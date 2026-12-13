@@ -45,6 +45,35 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(RoomFace.light.count, 10)
     }
 
+    /// Topics (user #568), a message relayed from a terminal (#586) and the user's own name (#591), as the service writes them.
+    func testTopicsRelayedAndTheUsersNameAreRead() throws {
+        let json = """
+        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":5,"readSeq":5},
+         "seats":[{"handle":"you","kind":"user","joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"name":"Ada"},
+                  {"handle":"web","kind":"session","joinedAt":0,"addedBy":"you","canAdd":false,"byAgent":false,"name":null}],
+         "messages":[{"seq":1,"from":"you","to":["web"],"text":"登录","at":1000},
+                     {"seq":3,"from":"web","to":["you"],"text":"好了","at":5000,"topic":1,"alsoRoom":true,"relayed":true},
+                     {"seq":4,"from":"you","to":[],"text":"另一件事","at":4000}],
+         "topics":{"1":{"replies":2,"last":{"seq":3,"from":"web","at":5000},"people":["you","web"],"followers":["you"],"seen":2},
+                   "x":{"replies":1}}}
+        """
+        let room = try JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        XCTAssertEqual(room.seat("you")?.name, "Ada")
+        XCTAssertNil(room.seat("web")?.name)
+        XCTAssertEqual(room.messages[1].topic, 1)
+        XCTAssertTrue(room.messages[1].alsoRoom)
+        XCTAssertTrue(room.messages[1].relayed)
+        XCTAssertFalse(room.messages[0].relayed)
+        XCTAssertEqual(Array(room.topics.keys), [1], "a key that is not a number is left out")
+        let topic = try XCTUnwrap(room.topics[1])
+        XCTAssertEqual(topic.replies, 2)
+        XCTAssertTrue(topic.unseen, "another's reply after where the user read to")
+        XCTAssertEqual(topic.followers, ["you"])
+        // By the latest reply, the topic's first message stands after what was said since it was started.
+        XCTAssertEqual(RoomRow.rows(room).map(\.message.seq), [1, 3, 4])
+        XCTAssertEqual(RoomRow.rows(room, byLatestReply: true).map(\.message.seq), [4, 1, 3])
+    }
+
     func testWhatWaitsOnTheUserIsReadAndSaid() throws {
         let items = try JSONDecoder().decode([RoomAttention].self, from: Data("""
         [{"room":"r1","roomName":"设计","kind":"blocked","task":4,"handle":"ios","text":"iOS 表单：等字段名","at":1},

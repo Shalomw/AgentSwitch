@@ -267,7 +267,7 @@ struct RoomMessageRow: View {
             VStack(alignment: .leading, spacing: classic ? 3 : 2) {
                 if let quoted, !tight { quote(quoted).padding(.bottom, classic ? 3 : 0) }
                 if !row.continues { head(seat, answers: tight ? quoted : nil) }
-                if let from = actions.fromTopic { RoomFromTopicLine(title: from) }
+                if let from = actions.fromTopic { RoomFromTopicLine(title: from) { actions.openTopic?(message.topic ?? message.seq) } }
                 // Classic (user #487: 每个人的消息分界区分度太低): what a message says, with its files, on a round block of
                 // its own, as wide as it is — the user's own on the accent's tint.
                 VStack(alignment: .leading, spacing: classic ? 3 : 2) {
@@ -331,6 +331,11 @@ struct RoomMessageRow: View {
                     Text("#\(message.seq)").mono(11).foregroundStyle(Look.faint)
                     Button { actions.reply(message.seq) } label: { LookGlyph(glyph: "↩", symbol: "arrowshape.turn.up.left", size: 13) }
                         .buttonStyle(.plain).foregroundStyle(Look.ink2).help("Reply")
+                    // Its talk at the side, not in the room's (user #568).
+                    if let openTopic = actions.openTopic, !message.deleted {
+                        Button { openTopic(message.topic ?? message.seq) } label: { LookGlyph(glyph: "≡", symbol: "bubble.left.and.text.bubble.right", size: 13) }
+                            .buttonStyle(.plain).foregroundStyle(Look.ink2).help("Reply in Topic")
+                    }
                 }
                 .padding(.trailing, 14).padding(.top, row.continues ? 1 : 9)
             }
@@ -340,6 +345,7 @@ struct RoomMessageRow: View {
         .contextMenu {
             if !message.deleted {
                 Button("Reply") { actions.reply(message.seq) }
+                if let openTopic = actions.openTopic { Button("Reply in Topic") { openTopic(message.topic ?? message.seq) } }
                 if row.answers > 0, let replies = actions.replies { Button("Show \(row.answers) Repl\(row.answers == 1 ? "y" : "ies")") { replies(message.seq) } }
                 if let onlyFrom = actions.onlyFrom { Button("Only Messages from \(message.from == Room.you ? Room.youWord : "@" + message.from)") { onlyFrom(message.from) } }
                 Button("Copy") { Clipboard.copy(message.text) }

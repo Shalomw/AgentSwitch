@@ -53,11 +53,12 @@ final class RoomsModel {
             taskFilter = nil
             draftTask = nil
             drawer = false
+            openTopic = nil
             closeSearch()
             taskSeen = [:]
             taskBase = nil
             if let selected, pinned == nil { UserDefaults.standard.set(selected, forKey: "roomsSelected") }
-            if let had { rows = RoomRow.rows(had.room, task: nil); seen(had.room) }
+            if let had { rows = RoomRow.rows(had.room, task: nil, byLatestReply: byLatestReply); seen(had.room) }
             let writing = selected.flatMap { drafts[$0] } ?? Draft()
             attachTokens = writing.tokens
             files = writing.files
@@ -100,9 +101,85 @@ final class RoomsModel {
         didSet {
             guard taskFilter != oldValue else { return }
             if let taskFilter { draftTask = taskFilter } else { draftTask = nil }
-            if let room { rows = RoomRow.rows(room, task: taskFilter); seen(room) }
+            if let room { rows = RoomRow.rows(room, task: taskFilter, byLatestReply: byLatestReply); seen(room) }
             if searching { Task { await runSearch() } }
         }
+    }
+
+    // topics (user #568: 类似飞书的 topic 机制)
+    /// A topic stands at its last reply (user #595: Topic 的排序方式), as Settings › Channels says.
+    var byLatestReply: Bool { RoomTopicOrder.load(UserDefaults.standard.string(forKey: RoomTopicOrder.key) ?? "") == .latest }
+    /// The order changed in Settings: the timeline laid again.
+    func relayout() { if let room { rows = RoomRow.rows(room, task: taskFilter, byLatestReply: byLatestReply) } }
+    /// The topic open at the side: the number of the message it hangs from.
+    var openTopic: Int? {
+        didSet {
+            guard openTopic != oldValue else { return }
+            topicThread = []
+            topicDraft = ""
+            topicAlso = false
+            closingTopic = false
+            if openTopic != nil, !demo { Task { await loadTopic() } }
+        }
+    }
+    /// The open topic whole: the message it hangs from, then its replies.
+    private(set) var topicThread: [RoomMessage] = []
+    var topicDraft = ""
+    /// The reply goes to the room's own talk as well (「同时发到群」; user #573: 默认不勾).
+    var topicAlso = false
+    /// Its conclusion is being written, to close it.
+    var closingTopic = false
+    private(set) var topicSending = false
+
+    func loadTopic() async {
+        guard !demo, let id = selected, let n = openTopic else { return }
+        do {
+            let thread = try await client().topicMessages(n, in: id)
+            guard openTopic == n, selected == id else { return }
+            topicThread = thread
+            // Read: as far as it goes now.
+            if let last = thread.last, last.seq > (room?.topics[n]?.seen ?? 0) { try? await client().markTopic(n, seen: last.seq, in: id) }
+        } catch {
+            problem = Self.say(error)
+        }
+    }
+
+    #if DEBUG
+    /// The design preview: a topic open at the side with these in it.
+    func showTopic(demo n: Int, thread: [RoomMessage]) { openTopic = n; topicThread = thread }
+    #endif
+
+    /// A reply in the open topic.
+    func sendInTopic() {
+        guard let id = selected, let n = openTopic, !topicSending else { return }
+        let text = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let also = topicAlso
+        topicSending = true
+        Task {
+            do {
+                try await client().say(text, topic: n, alsoRoom: also, in: id)
+                if topicDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { topicDraft = "" }
+                problem = nil
+            } catch {
+                problem = Self.say(error)
+            }
+            topicSending = false
+            await loadTopic()
+            await load()
+        }
+    }
+
+    /// The open topic closed with what it came to; "" opens it again.
+    func closeTopic(_ conclusion: String) {
+        guard let id = selected, let n = openTopic else { return }
+        closingTopic = false
+        act { try await $0.markTopic(n, closed: conclusion.trimmingCharacters(in: .whitespacesAndNewlines), in: id) }
+    }
+
+    func followTopic(_ on: Bool) {
+        guard let id = selected, let n = openTopic else { return }
+        act { try await $0.markTopic(n, follow: on, in: id) }
     }
 
     // the task drawer (2026-11-24, user #191: 任务栏收进抽屉)
@@ -384,7 +461,7 @@ final class RoomsModel {
         loaded = true
         selected = room.room.id
         self.room = room
-        rows = RoomRow.rows(room, task: taskFilter)
+        rows = RoomRow.rows(room, task: taskFilter, byLatestReply: byLatestReply)
         seen(room)
     }
 
@@ -437,9 +514,11 @@ final class RoomsModel {
                 guard id == selected else { return }
                 roomVersion = answer.version
                 room = answer.value
-                rows = RoomRow.rows(answer.value, task: taskFilter)
+                rows = RoomRow.rows(answer.value, task: taskFilter, byLatestReply: byLatestReply)
                 seen(answer.value)
                 typed()
+                // The topic open at the side, read again when something was said in it.
+                if let n = openTopic, answer.value.topics[n]?.last?.seq ?? n != topicThread.last?.seq { await loadTopic() }
             }
             if let room, room.room.id == id, room.room.lastSeq > room.room.readSeq {
                 try? await client().markRead(room.room.lastSeq, in: id)

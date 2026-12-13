@@ -3,7 +3,7 @@ import SwiftUI
 
 // Topics (user #564–#568: 感觉 as 得搞个类似飞书的 topic 机制 · 还得有 task tracker · 你先出设计稿让我审批): a message
 // the talk about it hangs from, read and answered at the side; a task is a topic with a state and an owner. The
-// design, drawn on made-up rooms for the user to approve; nothing here is the service's yet.
+// board and RoomTopicDesign are still the design's (made-up rooms, DEBUG); the rest is the service's.
 
 /// What the timeline shows of a topic under its first message.
 struct RoomTopicPeek {
@@ -134,50 +134,82 @@ struct RoomTopicFooter: View {
     }
 }
 
-/// A reply given in a topic and sent to the whole room as well: which topic, above it.
+/// A reply given in a topic and sent to the whole room as well: which topic, above it; a click opens it.
 struct RoomFromTopicLine: View {
     let title: String
+    var open: () -> Void = {}
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "arrow.turn.down.right").font(.system(size: 9.5, weight: .semibold))
-            Text("回复了话题「\(title)」· 同时发到群").font(.system(size: 11.5))
+        Button(action: open) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.turn.down.right").font(.system(size: 9.5, weight: .semibold))
+                Text("回复了话题「\(title)」· 同时发到群").font(.system(size: 11.5)).lineLimit(1)
+            }
+            .foregroundStyle(Look.faint)
         }
-        .foregroundStyle(Look.faint)
+        .buttonStyle(.plain)
+        .help("打开这个话题")
+    }
+}
+
+extension RoomTopicPeek {
+    /// What the timeline shows of the topic hanging from `root`.
+    static func of(_ info: RoomTopicInfo, root: RoomMessage, room: Room) -> RoomTopicPeek {
+        let lastAt = info.last.map { TimeText.at(Date(timeIntervalSince1970: Double($0.at) / 1000)) } ?? ""
+        return RoomTopicPeek(replies: info.replies, faces: info.people.filter { $0 != Room.you || info.people.count == 1 }, last: info.last.map { $0.from == Room.you ? Room.youWord : $0.from } ?? "", lastAt: lastAt,
+                             unread: info.unseen ? 1 : 0, task: root.task.flatMap { n in room.tasks.first { $0.n == n } },
+                             following: info.followers.contains(Room.you), closed: info.closed?.text)
+    }
+
+    /// A topic's title: its task's, or the first words of the message it hangs from.
+    static func title(_ root: RoomMessage?, n: Int, room: Room) -> String {
+        if let task = root?.task.flatMap({ t in room.tasks.first { $0.n == t } }) { return "T\(task.n) \(task.title)" }
+        guard let root, !root.deleted else { return "#\(n)" }
+        let head = RoomText.quoteHead(root.text, handles: Set(room.seats.map(\.handle)))
+        return head.isEmpty ? "#\(n)" : head
     }
 }
 
 /// A topic at the side of the room: its first message, the replies under it, the box to answer in. A task's topic
-/// has its state, owner and what it waits for at the top.
+/// has its state, owner and what it waits for at the top. Closed, it says what it came to; a reply opens it again.
 struct RoomTopicPanel: View {
+    @Bindable var model: RoomsModel
     let room: Room
-    let thread: Room
-    let peek: RoomTopicPeek
-    let title: String
-    var close: () -> Void = {}
+    let n: Int
+    @State private var conclusion = ""
     @Environment(\.interfaceLook) private var look
+
+    private var info: RoomTopicInfo? { room.topics[n] }
+    private var root: RoomMessage? { model.topicThread.first { $0.seq == n } ?? room.messages.first { $0.seq == n } }
+    private var thread: Room { Room(room: room.room, seats: room.seats, messages: model.topicThread, receipts: room.receipts, tasks: room.tasks) }
+    private var peek: RoomTopicPeek? { info.flatMap { i in root.map { RoomTopicPeek.of(i, root: $0, room: room) } } }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             HairRule(color: Look.line)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    let rows = RoomRow.rows(thread, task: nil)
-                    if let first = rows.first {
-                        RoomMessageRow(row: first, room: thread, actions: RoomRowActions())
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        let rows = RoomRow.rows(thread, task: nil)
+                        if let first = rows.first {
+                            RoomMessageRow(row: first, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }))
+                        }
+                        HStack(spacing: 8) {
+                            Text("\(max(rows.count - 1, 0)) 条回复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Look.faint)
+                            Rectangle().fill(Look.line).frame(height: 1)
+                        }
+                        .padding(.horizontal, 18).padding(.vertical, 8)
+                        ForEach(rows.dropFirst()) { row in
+                            RoomMessageRow(row: row, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }))
+                        }
+                        Color.clear.frame(height: 1).id("topicEnd")
                     }
-                    HStack(spacing: 8) {
-                        Text("\(rows.count - 1) 条回复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Look.faint)
-                        Rectangle().fill(Look.line).frame(height: 1)
-                    }
-                    .padding(.horizontal, 18).padding(.vertical, 8)
-                    ForEach(rows.dropFirst()) { row in
-                        RoomMessageRow(row: row, room: thread, actions: RoomRowActions())
-                    }
+                    .padding(.bottom, 10)
                 }
-                .padding(.bottom, 10)
+                .onChange(of: model.topicThread.last?.seq) { DispatchQueue.main.async { proxy.scrollTo("topicEnd", anchor: .bottom) } }
             }
             HairRule(color: look.isClassic ? .clear : Look.line)
+            if let closed = info?.closed { closedLine(closed) }
             writer
         }
         .background(Look.panel)
@@ -187,24 +219,28 @@ struct RoomTopicPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text("话题").mono(12, weight: .semibold).foregroundStyle(Look.faint)
-                Text(title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
+                Text(RoomTopicPeek.title(root, n: n, room: room)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
                 Spacer(minLength: 4)
-                Button {} label: {
+                let following = peek?.following ?? false
+                Button { model.followTopic(!following) } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: peek.following ? "bell.fill" : "bell").font(.system(size: 10.5))
-                        Text(peek.following ? "已关注" : "关注").font(.system(size: 11.5))
+                        Image(systemName: following ? "bell.fill" : "bell").font(.system(size: 10.5))
+                        Text(following ? "已关注" : "关注").font(.system(size: 11.5))
                     }
                     .foregroundStyle(Look.ink2)
                 }
                 .buttonStyle(.plain)
                 .help("关注的话题有新回复时提醒你")
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.faint) }
-                    .buttonStyle(.plain)
+                if info?.closed == nil {
+                    Button { model.closingTopic.toggle(); conclusion = "" } label: { Text("结束").font(.system(size: 11.5)).foregroundStyle(Look.ink2) }
+                        .buttonStyle(.plain).help("写一句结论，结束这个话题：群里只留一行")
+                }
+                Button { model.openTopic = nil } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.faint) }
+                    .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("关上话题")
             }
-            if let task = peek.task {
+            if let task = peek?.task {
                 HStack(spacing: 10) {
-                    // A click: 待办 · 进行中 · 卡住（写原因）· 完成.
-                    RoomTaskStateChip(state: task.state.rawValue, menu: true)
+                    RoomTaskStateChip(state: task.state.rawValue)
                     if let owner = task.owner {
                         HStack(spacing: 5) {
                             Text("负责").font(.system(size: 11.5)).foregroundStyle(Look.faint)
@@ -213,35 +249,57 @@ struct RoomTopicPanel: View {
                         }
                     }
                     if !task.after.isEmpty {
-                        Text("在 " + task.after.map { "T\($0) ✓" }.joined(separator: " ") + " 之后").font(.system(size: 11.5)).foregroundStyle(Look.faint)
+                        Text("在 " + task.after.map { "T\($0)" }.joined(separator: " ") + " 之后").font(.system(size: 11.5)).foregroundStyle(Look.faint)
                     }
                     Spacer()
                 }
             }
-            HStack(spacing: 6) {
-                HStack(spacing: -4) {
-                    ForEach(peek.faces, id: \.self) { handle in RoomFaceView(seat: room.seat(handle), side: 16, cell: 2.4) }
+            if let people = info?.people, !people.isEmpty {
+                HStack(spacing: 6) {
+                    HStack(spacing: -4) {
+                        ForEach(people, id: \.self) { handle in RoomFaceView(seat: room.seat(handle), side: 16, cell: 2.4) }
+                    }
+                    Text("只有参与的人会收到这里的消息；@ 别人会把他拉进来").font(.system(size: 11.5)).foregroundStyle(Look.faint)
                 }
-                Text("只有参与的人会收到这里的消息；@ 别人会把他拉进来").font(.system(size: 11.5)).foregroundStyle(Look.faint)
+            }
+            if model.closingTopic {
+                HStack(spacing: 6) {
+                    RoomField(prompt: "结论，一句话", text: $conclusion, submit: { if !conclusion.trimmingCharacters(in: .whitespaces).isEmpty { model.closeTopic(conclusion) } })
+                    Button { model.closeTopic(conclusion) } label: { BracketLabel(word: "Close Topic", key: "↩") }
+                        .buttonStyle(BracketButtonStyle(role: .primary)).disabled(conclusion.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
 
+    private func closedLine(_ closed: RoomTopicInfo.Closed) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Color.ok)
+            Text("已结：" + closed.text).font(.system(size: 12)).foregroundStyle(Look.ink2).lineLimit(2)
+            Spacer(minLength: 4)
+            Button { model.closeTopic("") } label: { Text("重新打开").font(.system(size: 11.5)).foregroundStyle(Color.signal) }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14).padding(.top, 8)
+    }
+
     private var writer: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .bottom, spacing: 8) {
-                Text("回复话题…").font(.system(size: 13)).foregroundStyle(Look.faint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: look.isClassic ? 16 : 0, style: .continuous).fill(Look.raised))
-                Image(systemName: "arrow.up.circle.fill").font(.system(size: 22)).foregroundStyle(Look.faint)
+                RoomField(prompt: "回复话题…", text: $model.topicDraft, submit: { model.sendInTopic() })
+                Button { model.sendInTopic() } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
+                        .foregroundStyle(model.topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.topicSending ? Look.faint : Color.signal)
+                }
+                .buttonStyle(.plain).disabled(model.topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.topicSending)
             }
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.square.fill").font(.system(size: 13)).foregroundStyle(Color.signal)
-                Text("同时发送到群").font(.system(size: 12)).foregroundStyle(Look.ink)
-                Text("群里的人都能看到这条，但不会叫醒没被 @ 的成员").font(.system(size: 11)).foregroundStyle(Look.faint)
+            Toggle(isOn: $model.topicAlso) {
+                HStack(spacing: 6) {
+                    Text("同时发送到群").font(.system(size: 12)).foregroundStyle(Look.ink)
+                    Text("群里的人都能看到这条，但不会叫醒没被 @ 的成员").font(.system(size: 11)).foregroundStyle(Look.faint).lineLimit(1)
+                }
             }
+            .toggleStyle(.checkbox)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
     }
@@ -348,12 +406,12 @@ enum RoomTopicDesign {
         """.utf8))
     }
 
-    static func room(id: String, messages: [String], tasks: String = "[]") -> Room {
+    static func room(id: String, messages: [String], tasks: String = "[]", topics: String = "{}") -> Room {
         let seatsJSON = String(data: try! JSONSerialization.data(withJSONObject: seatsRaw), encoding: .utf8)!
         let json = """
         {"room":{"id":"\(id)","name":"重构登录模块","topic":"接口先定，三端跟着改","paused":false,"lastSeq":40,"readSeq":40},
          "seats":\(seatsJSON),"messages":[\(messages.joined(separator: ","))],"receipts":{},"reads":{},"notes":null,
-         "folder":"/Users/you/Library/Application Support/AgentSwitch/room-files/login","tasks":\(tasks),"claims":[]}
+         "folder":"/Users/you/Library/Application Support/AgentSwitch/room-files/login","tasks":\(tasks),"claims":[],"topics":\(topics)}
         """
         return try! JSONDecoder().decode(Room.self, from: Data(json.utf8))
     }
@@ -370,8 +428,12 @@ enum RoomTopicDesign {
          "card": ["agent": "claude-code", "name": "web", "cwd": "/Users/you/Projects/Shop/web", "model": "claude-sonnet-5-5", "mode": "default"]],
     ]
 
-    static func m(_ seq: Int, _ from: String, _ text: String, _ minutes: Int64, task: Int? = nil, to: [String] = []) -> String {
-        "{\"seq\":\(seq),\"from\":\"\(from)\",\"to\":\(to.map { "\"\($0)\"" }),\(task.map { "\"task\":\($0)," } ?? "")\"text\":\(j(text)),\"at\":\(at(minutes))}"
+    static func m(_ seq: Int, _ from: String, _ text: String, _ minutes: Int64, task: Int? = nil, to: [String] = [], topic: Int? = nil, also: Bool = false) -> String {
+        "{\"seq\":\(seq),\"from\":\"\(from)\",\"to\":[\(to.map { "\"\($0)\"" }.joined(separator: ","))],\(task.map { "\"task\":\($0)," } ?? "")\(topic.map { "\"topic\":\($0)," } ?? "")\(also ? "\"alsoRoom\":true," : "")\"text\":\(j(text)),\"at\":\(at(minutes))}"
+    }
+
+    static func t(_ replies: Int, last: (Int, String, Int64), people: [String], closed: String? = nil, follow: Bool = true, seen: Int = 0) -> String {
+        "{\"replies\":\(replies),\"last\":{\"seq\":\(last.0),\"from\":\"\(last.1)\",\"at\":\(at(last.2))},\"people\":[\(people.map { "\"\($0)\"" }.joined(separator: ","))],\(closed.map { "\"closed\":{\"at\":\(at(60)),\"by\":\"daemon\",\"text\":\(j($0))}," } ?? "")\"followers\":\(follow ? "[\"you\"]" : "[]"),\"seen\":\(seen)}"
     }
 
     static let tasksJSON = """
@@ -388,8 +450,13 @@ enum RoomTopicDesign {
             m(9, "daemon", "iPhone 这边同样加 `expiresAt`，注意旧缓存里没有这个字段，要给默认值。", 57, task: 3, to: ["ios-app"]),
             m(14, "web", "首页登录后跳回原页面的问题，根因在回调地址，我开个话题单独说，免得刷屏。", 40, to: ["daemon"]),
             m(21, "you", "大家注意：今晚 8 点前不要动 main 分支，我在打包。", 20),
-            m(30, "mac-app", "@you 模型加好了，测试都过了。要不要现在就发一版？", 3, task: 2, to: ["you"]),
-        ], tasks: tasksJSON)
+            m(30, "mac-app", "@you 模型加好了，测试都过了。要不要现在就发一版？", 3, task: 2, to: ["you"], topic: 8, also: true),
+        ], tasks: tasksJSON, topics: """
+        {"1":\(t(6, last: (7, "daemon", 62), people: ["you", "daemon", "mac-app", "ios-app"], closed: "/login 返回加 expiresAt（Unix 毫秒），见 interface.md", seen: 7)),
+         "8":\(t(5, last: (30, "mac-app", 3), people: ["daemon", "mac-app"], seen: 13)),
+         "9":\(t(3, last: (20, "ios-app", 12), people: ["daemon", "ios-app"], seen: 20)),
+         "14":\(t(5, last: (27, "daemon", 14), people: ["web", "daemon"], follow: false, seen: 16))}
+        """)
     }
 
     static let peeks: [Int: RoomTopicPeek] = [
@@ -401,13 +468,6 @@ enum RoomTopicDesign {
 
     /// Replies given in a topic and sent to the room as well.
     static let fromTopic: [Int: String] = [30: "T2 Mac 的模型跟着改"]
-
-    static func dress(_ a: inout RoomRowActions, _ row: RoomRow) {
-        guard on else { return }
-        a.topic = peeks[row.id]
-        if open == row.id { a.lit = true }
-        a.fromTopic = fromTopic[row.id]
-    }
 
     /// The topic open at the side: its first message and the replies.
     static func thread(_ root: Int) -> (Room, RoomTopicPeek, String)? {

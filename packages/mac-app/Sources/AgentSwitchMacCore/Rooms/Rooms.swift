@@ -346,14 +346,20 @@ public struct RoomMessage: Decodable, Equatable, Sendable, Identifiable {
     /// Not posted by its sender: what it said last in its terminal at the end of a turn the room started, posted for it
     /// because it posted nothing (user #586): 「转自终端」.
     public let relayed: Bool
+    /// Said in a topic (user #568): the number of the message the topic hangs from; nil: in the room's own talk.
+    public let topic: Int?
+    /// Said in a topic and sent to the room as well (「同时发到群」).
+    public let alsoRoom: Bool
 
     public var id: Int { seq }
     public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
-    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, deleted, rewound, aside, relayed }
+    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, deleted, rewound, aside, relayed, topic, alsoRoom }
 
-    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, deleted: Bool = false, rewound: Bool = false, aside: Bool = false, relayed: Bool = false) {
+    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, deleted: Bool = false, rewound: Bool = false, aside: Bool = false, relayed: Bool = false, topic: Int? = nil, alsoRoom: Bool = false) {
         self.relayed = relayed
+        self.topic = topic
+        self.alsoRoom = alsoRoom
         self.deleted = deleted
         self.rewound = rewound
         self.aside = aside
@@ -381,6 +387,8 @@ public struct RoomMessage: Decodable, Equatable, Sendable, Identifiable {
         rewound = (try? c.contains(.rewound) && !c.decodeNil(forKey: .rewound)) ?? false
         aside = (try? c.contains(.aside) && !c.decodeNil(forKey: .aside)) ?? false
         relayed = (try? c.contains(.relayed) && !c.decodeNil(forKey: .relayed)) ?? false
+        topic = try? c.decodeIfPresent(Int.self, forKey: .topic)
+        alsoRoom = (try? c.decodeIfPresent(Bool.self, forKey: .alsoRoom)) ?? false
     }
 }
 
@@ -703,6 +711,47 @@ public struct RoomModels: Decodable, Equatable, Sendable {
     public let agents: [String: Agent]
 }
 
+/// A topic as the room's screen shows it under the message it hangs from (user #568): its replies, the last one,
+/// who has spoken in it; closed with what it came to; who follows it and how far the user has read it.
+public struct RoomTopicInfo: Decodable, Equatable, Sendable {
+    public struct Last: Decodable, Equatable, Sendable {
+        public let seq: Int
+        public let from: String
+        public let at: Int64
+        public init(seq: Int, from: String, at: Int64) { self.seq = seq; self.from = from; self.at = at }
+    }
+    public struct Closed: Decodable, Equatable, Sendable {
+        public let at: Int64
+        public let by: String
+        public let text: String
+    }
+    public let replies: Int
+    public let last: Last?
+    public let people: [String]
+    public let closed: Closed?
+    public let followers: [String]
+    public let seen: Int?
+
+    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen }
+
+    public init(replies: Int, last: Last?, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil) {
+        self.replies = replies; self.last = last; self.people = people; self.closed = closed; self.followers = followers; self.seen = seen
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        replies = (try? c.decodeIfPresent(Int.self, forKey: .replies)) ?? 0
+        last = try? c.decodeIfPresent(Last.self, forKey: .last)
+        people = (try? c.decodeIfPresent([String].self, forKey: .people)) ?? []
+        closed = try? c.decodeIfPresent(Closed.self, forKey: .closed)
+        followers = (try? c.decodeIfPresent([String].self, forKey: .followers)) ?? []
+        seen = try? c.decodeIfPresent(Int.self, forKey: .seen)
+    }
+
+    /// Something in it the user has not read: its last reply is another's, after where the user read to.
+    public var unseen: Bool { guard let last, replies > 0 else { return false }; return last.from != Room.you && last.seq > (seen ?? 0) }
+}
+
 /// A room as it is read: itself, its seats (those that left too: they said things), what was said, and the receipts
 /// still open.
 public struct Room: Decodable, Equatable, Sendable {
@@ -761,8 +810,10 @@ public struct Room: Decodable, Equatable, Sendable {
     public let taskStats: [Int: RoomSeat.Stats]
     /// What is on the room's stage (user #368), the latest put up last.
     public let stage: [StageItem]
+    /// The room's topics, by the number of the message each hangs from (user #568).
+    public let topics: [Int: RoomTopicInfo]
 
-    private enum CodingKeys: String, CodingKey { case room, seats, messages, receipts, notes, tasks, claims, folder, reads, taskStats, stage }
+    private enum CodingKeys: String, CodingKey { case room, seats, messages, receipts, notes, tasks, claims, folder, reads, taskStats, stage, topics }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -778,6 +829,8 @@ public struct Room: Decodable, Equatable, Sendable {
         let stats = (try? c.decodeIfPresent([String: RoomSeat.Stats].self, forKey: .taskStats)) ?? [:]
         taskStats = Dictionary(uniqueKeysWithValues: stats.compactMap { k, v in Int(k).map { ($0, v) } })
         stage = ((try? c.decodeIfPresent([StageLenient].self, forKey: .stage)) ?? []).compactMap(\.value)
+        let topics = (try? c.decodeIfPresent([String: RoomTopicInfo].self, forKey: .topics)) ?? [:]
+        self.topics = Dictionary(uniqueKeysWithValues: topics.compactMap { k, v in Int(k).map { ($0, v) } })
     }
 
     /// The tasks in the order they are read: being done, to do, done (the last finished first).
@@ -800,10 +853,11 @@ public struct Room: Decodable, Equatable, Sendable {
     /// What a member says it is changing now.
     public func claim(of handle: String) -> RoomClaim? { claims.first { $0.handle == handle } }
 
-    public init(room: Head, seats: [RoomSeat], messages: [RoomMessage], receipts: [String: [String: String]] = [:], notes: RoomNotes? = nil, stage: [StageItem] = []) {
+    public init(room: Head, seats: [RoomSeat], messages: [RoomMessage], receipts: [String: [String: String]] = [:], notes: RoomNotes? = nil, stage: [StageItem] = [], topics: [Int: RoomTopicInfo] = [:], tasks: [RoomTask] = []) {
+        self.topics = topics
         self.stage = stage
         self.notes = notes
-        self.tasks = []
+        self.tasks = tasks
         self.claims = []
         self.reads = [:]
         self.taskStats = [:]
@@ -1084,12 +1138,18 @@ public struct RoomRow: Equatable, Sendable, Identifiable {
     public static let together: Int64 = 5 * 60 * 1000
 
     /// `task`: only the messages about that task of the list (the label clicked); nil: all of them.
-    public static func rows(_ room: Room, task: Int? = nil, now: Date = Date(), calendar: Calendar = .current) -> [RoomRow] {
+    /// `byLatestReply` (user #595: Topic 的排序方式): a topic stands at its last reply, not where it was started.
+    public static func rows(_ room: Room, task: Int? = nil, byLatestReply: Bool = false, now: Date = Date(), calendar: Calendar = .current) -> [RoomRow] {
         var out: [RoomRow] = []
         var previous: RoomMessage?
         var answers: [Int: Int] = [:]
         for message in room.messages { if let n = message.replyTo { answers[n, default: 0] += 1 } }
-        for message in room.messages where task == nil || message.task == task {
+        let ordered = !byLatestReply || room.topics.isEmpty ? room.messages : room.messages.enumerated().sorted { a, b in
+            let ka = room.topics[a.element.seq].flatMap { $0.replies > 0 ? $0.last?.at : nil } ?? a.element.at
+            let kb = room.topics[b.element.seq].flatMap { $0.replies > 0 ? $0.last?.at : nil } ?? b.element.at
+            return ka == kb ? a.offset < b.offset : ka < kb
+        }.map(\.element)
+        for message in ordered where task == nil || message.task == task {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             let continues = !newDay && previous?.from == message.from && message.replyTo == nil && previous?.task == message.task && message.at - (previous?.at ?? 0) <= together
             out.append(RoomRow(message: message, continues: continues, day: newDay ? TimeText.day(message.date, now: now, calendar: calendar) : nil,
@@ -1113,7 +1173,8 @@ public extension DaemonClient {
 
     /// A room with its last messages, unless unchanged.
     func room(_ id: String, version: String? = nil) async throws -> Versioned<Room>? {
-        guard let answer = try await callUnlessUnchanged("/rooms/\(DaemonClient.segment(id))", version: version) else { return nil }
+        // The room's own talk: a topic's replies are read in the topic (user #568).
+        guard let answer = try await callUnlessUnchanged("/rooms/\(DaemonClient.segment(id))?main=1", version: version) else { return nil }
         return Versioned(value: try decode(Room.self, answer.value), version: answer.version)
     }
 
@@ -1271,9 +1332,24 @@ public extension DaemonClient {
         _ = try await call("PUT", "/rooms/\(DaemonClient.segment(room))/notes", body: try JSONSerialization.data(withJSONObject: ["text": text]), timeout: 10)
     }
 
-    func say(_ text: String, replyTo: Int? = nil, files: [String] = [], task: Int? = nil, in room: String) async throws {
-        let object = DaemonClient.sayBody(text, replyTo: replyTo, files: files, task: task)
+    func say(_ text: String, replyTo: Int? = nil, files: [String] = [], task: Int? = nil, topic: Int? = nil, alsoRoom: Bool = false, in room: String) async throws {
+        var object = DaemonClient.sayBody(text, replyTo: replyTo, files: files, task: task)
+        if let topic { object["topic"] = topic; if alsoRoom { object["alsoRoom"] = true } }
         _ = try await call("POST", "/rooms/\(DaemonClient.segment(room))/messages", body: try JSONSerialization.data(withJSONObject: object), timeout: 10)
+    }
+
+    /// A topic whole (user #568): the message it hangs from first, then its replies.
+    func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
+        try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(topic)", timeout: 10)).messages
+    }
+
+    /// A topic closed with what it came to (`closed` "" opens it again), followed or not, read this far.
+    func markTopic(_ topic: Int, closed: String? = nil, follow: Bool? = nil, seen: Int? = nil, in room: String) async throws {
+        var object: [String: Any] = [:]
+        if let closed { object["closed"] = closed.isEmpty ? NSNull() : closed }
+        if let follow { object["follow"] = follow }
+        if let seen { object["seen"] = seen }
+        _ = try await call("POST", "/rooms/\(DaemonClient.segment(room))/topics/\(topic)", body: try JSONSerialization.data(withJSONObject: object), timeout: 10)
     }
 
     private struct Attention: Decodable { let items: [RoomAttention] }

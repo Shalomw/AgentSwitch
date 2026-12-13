@@ -609,6 +609,7 @@ private struct RoomView: View {
     /// as the table, 200 messages or 1000 — or the table, every row reused, all the room's past scrolled through.
     @AppStorage(RoomTimeline.key) private var timelineWord = "stack"
     @AppStorage(RoomTypingStyle.key) private var typingWord = RoomTypingStyle.hop.rawValue
+    @AppStorage(RoomTopicOrder.key) private var topicOrderWord = RoomTopicOrder.started.rawValue
     /// What is asked of the table: to the end, to a message.
     @State private var ask = RoomTableAsk()
     /// The message gone to, lit a moment.
@@ -622,13 +623,11 @@ private struct RoomView: View {
             let stage = !room.stage.isEmpty && model.stageShown ? min(max(geo.size.width * 0.5, 340), max(geo.size.width - 460, 340)) : 0
             HStack(spacing: 0) {
                 talk.frame(maxWidth: .infinity)
-                #if DEBUG
-                // A topic open at the side (user #568, the design).
-                if RoomTopicDesign.on, let open = RoomTopicDesign.open, let (thread, peek, title) = RoomTopicDesign.thread(open) {
+                // A topic open at the side (user #568).
+                if let n = model.openTopic {
                     Rectangle().fill(Look.line).frame(width: 1)
-                    RoomTopicPanel(room: room, thread: thread, peek: peek, title: title).frame(width: min(440, geo.size.width * 0.45))
+                    RoomTopicPanel(model: model, room: room, n: n).frame(width: min(440, geo.size.width * 0.45))
                 }
-                #endif
                 // The stage beside the talk (user #368), when something is on it and it is out.
                 if stage > 0 {
                     Rectangle().fill(Look.line).frame(width: 1)
@@ -640,6 +639,10 @@ private struct RoomView: View {
         }
         .animation(.easeOut(duration: 0.2), value: model.stageShown)
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
+        .onChange(of: topicOrderWord) { model.relayout() }
+        #if DEBUG
+        .onAppear { if RoomTopicDesign.on, let n = RoomTopicDesign.open, let t = RoomTopicDesign.thread(n) { model.showTopic(demo: n, thread: t.0.messages) } }
+        #endif
     }
 
     private var talk: some View {
@@ -944,15 +947,16 @@ private struct RoomView: View {
         return h.finalize()
     }
 
-    /// The design's topics on a row (user #568), in the preview only.
+    /// A row's topic (user #568): its foot under the message it hangs from (one line once closed), the topic named
+    /// over a reply sent to the room as well, and the way to open it.
     private func dressed(_ row: RoomRow, _ a: RoomRowActions) -> RoomRowActions {
-        #if DEBUG
         var a = a
-        RoomTopicDesign.dress(&a, row)
+        let m = row.message
+        if m.topic == nil, let info = room.topics[m.seq], info.replies > 0 || info.closed != nil { a.topic = RoomTopicPeek.of(info, root: m, room: room) }
+        if m.alsoRoom, let n = m.topic { a.fromTopic = RoomTopicPeek.title(room.messages.first { $0.seq == n }, n: n, room: room) }
+        a.openTopic = { model.openTopic = $0 }
+        if model.openTopic == m.seq { a.lit = true }
         return a
-        #else
-        return a
-        #endif
     }
 
     private func actions(_ row: RoomRow) -> RoomRowActions {
