@@ -1048,6 +1048,22 @@ public struct RoomRow: Equatable, Sendable, Identifiable {
     public let forYou: Bool
     public var id: Int { message.seq }
 
+    public init(message: RoomMessage, continues: Bool, day: String? = nil, forYou: Bool = false) {
+        self.message = message
+        self.continues = continues
+        self.day = day
+        self.forYou = forYou
+    }
+
+    /// What the user is sending now, drawn at the timeline's end until the service has it (user #543): as the row it
+    /// will be, running on from the last one when that is the user's own, soon before.
+    public static func sending(_ text: String, files: [String], replyTo: Int?, task: Int?, after last: RoomMessage?, at: Date = Date()) -> RoomRow {
+        let ms = Int64(at.timeIntervalSince1970 * 1000)
+        let message = RoomMessage(seq: -1, from: Room.you, replyTo: replyTo, text: text, at: ms, files: files, task: task)
+        let continues = last.map { $0.from == Room.you && replyTo == nil && $0.task == task && ms - $0.at <= together && Calendar.current.isDate($0.date, inSameDayAs: at) } ?? false
+        return RoomRow(message: message, continues: continues)
+    }
+
     /// Messages of one seat within this long run together.
     public static let together: Int64 = 5 * 60 * 1000
 

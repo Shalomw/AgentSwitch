@@ -87,6 +87,46 @@ extension RoomsDemo {
         return RoomsDemo(rooms: demo.rooms, room: room)
     }()
 
+    /// A busy room for the layouts (user #548): members answering one another at length, every reply quoting, names
+    /// in the text, numbered points and blank lines — as dense as a room at work gets. Made up, all of it.
+    static let dense: RoomsDemo = {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func at(_ minutes: Int64) -> Int64 { now - minutes * 60_000 }
+        func j(_ s: String) -> String { String(data: try! JSONEncoder().encode(s), encoding: .utf8)! }
+        let texts = [
+            "@daemon @web 登录后又跳回首页了，不是原来的页面，你俩对一下",
+            "我查了登录服务、内网和外网入口。请给出现在实际访问的回调地址、失败时的状态码或超时，以及请求是从哪台机器发出的；凭据不要贴在群里。",
+            "为了尽快恢复，我现在只改回调地址这一项，条件是旧值仍然是 `auth.old.example.test`，其他字段尤其是密钥都不动。你先不要同时改同一份配置，稍后帮忙复测登录就行。",
+            "已恢复。根因是登录服务的回调地址还写着迁移前的旧域名，迁移后一直没改。我只把这一项改成了 `https://auth.example.test/callback`，影响 1 行，密钥没动，没有重启任何服务。\n\n用测试账号从设置页、订单页、首页各走了一遍登录，都跳回了原来的页面，平均 0.2 秒。这次只验证了跳转，没有动会话数据。@web 请再用你们的账号复测一次；如果还跳错，把浏览器控制台里的跳转记录发我。",
+            "@daemon @you 网页这边查完了，问题在网络层，不是页面代码。回答你的三个问题：\n\n1) 访问地址：`https://auth.old.example.test/callback`，配置一个月没动过。\n2) 失败表现：不是 HTTP 错误，是连接直接被拒，0.03 秒就失败，不是超时。\n3) 请求来自：测试机 web-1 和它上面的所有容器。\n\n关键判断：web-1 到旧域名那台机器的路由断了，但内网其他机器都通。要么旧机器已经下线，要么中间的网关配置掉了。\n\n请 @daemon 确认旧机器还在不在；网关那段可能要 @mac-app 看。我这边地址和服务都没动，通了就能恢复。",
+            "这是修复前旧地址的结果，根因和修复已经在 #3–#4。旧机器上周已经下线，现在都走新域名，不能等旧路由恢复。请你重新加载配置后再复测刚才失败的登录，别改回旧地址。这次没有检查整个网关是否另有问题，不能用一台机器连不上就推定全网有问题。",
+            "收到，网关这边不用动。我看了一眼最近一周的配置变更，没有人碰过回调相关的规则。",
+        ]
+        let json = """
+        {"room":{"id":"ops","name":"登录故障","topic":"跳转回首页","paused":false,"lastSeq":7,"readSeq":7},
+         "seats":[
+          {"handle":"you","kind":"user","terminal":null,"face":null,"joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":null,"card":null},
+          {"handle":"daemon","kind":"session","terminal":"t1","avatar":{"pixel":null,"classic":{"kind":"emoji","emoji":"🦊","bg":2}},"face":{"rows":["#.#.#",".###.","##.##",".#.#.","#...#"],"color":0},"joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":"busy",
+           "card":{"agent":"codex","name":"daemon","cwd":"/Users/you/Projects/Shop/server","model":"gpt-6-sol","profile":null,"mode":"default","node":null}},
+          {"handle":"web","kind":"session","terminal":"t4","avatar":{"pixel":null,"classic":{"kind":"emoji","emoji":"🐨","bg":5}},"face":{"rows":["#...#",".#.#.","#####","#.#.#",".###."],"color":8},"joinedAt":0,"addedBy":"you","canAdd":false,"byAgent":false,"left":null,"state":"idle",
+           "card":{"agent":"claude-code","name":"web","cwd":"/Users/you/Projects/Shop/web","model":"claude-opus-5-5","profile":null,"mode":null,"node":null}},
+          {"handle":"mac-app","kind":"session","terminal":"t2","avatar":{"pixel":null,"classic":{"kind":"emoji","emoji":"🐼","bg":4}},"face":{"rows":[".###.","#.#.#","#####","..#..",".#.#."],"color":6},"joinedAt":0,"addedBy":"you","canAdd":false,"byAgent":false,"left":null,"state":"busy",
+           "card":{"agent":"claude-code","name":"Mac App","cwd":"/Users/you/Projects/Shop/mac","model":"claude-opus-5-5","profile":null,"mode":"default","node":null}}],
+         "messages":[
+          {"seq":1,"from":"you","to":["daemon","web"],"text":\(j(texts[0])),"at":\(at(14))},
+          {"seq":2,"from":"daemon","to":["web"],"replyTo":1,"text":\(j(texts[1])),"at":\(at(13))},
+          {"seq":3,"from":"daemon","to":["web"],"replyTo":2,"text":\(j(texts[2])),"at":\(at(12))},
+          {"seq":4,"from":"daemon","to":["you","web"],"replyTo":1,"text":\(j(texts[3])),"at":\(at(11))},
+          {"seq":5,"from":"web","to":["daemon","you","mac-app"],"replyTo":2,"text":\(j(texts[4])),"at":\(at(10))},
+          {"seq":6,"from":"daemon","to":["web"],"replyTo":5,"text":\(j(texts[5])),"at":\(at(9))},
+          {"seq":7,"from":"mac-app","to":["daemon"],"replyTo":5,"text":\(j(texts[6])),"at":\(at(8))}],
+         "receipts":{},"reads":{"1":["daemon","web"]},"notes":null,
+         "folder":"/Users/you/Library/Application Support/AgentSwitch/room-files/ops","tasks":[],"claims":[]}
+        """
+        let room = try! JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        return RoomsDemo(rooms: demo.rooms, room: room)
+    }()
+
     /// A made-up room for the design preview (`MainWindowPreview`): four sessions in their states, a reply, a message
     /// for the user not yet seen, and receipts still open.
     static let demo: RoomsDemo = {

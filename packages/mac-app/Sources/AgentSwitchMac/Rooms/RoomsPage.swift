@@ -595,6 +595,8 @@ private struct RoomView: View {
     /// The reader is at the timeline's end (2026-11-24, user: 应该加一个回到底部的按钮): `↓ Latest` is away; `unseen`:
     /// a message came while they were reading further up, and they were left where they were.
     @State private var atEnd = true
+    /// How tightly messages are laid (user #548), chosen in the room's menu.
+    @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
     @State private var unseen = false
     /// The message gone to, lit a moment.
     @State private var lit: Int?
@@ -630,6 +632,7 @@ private struct RoomView: View {
             if let said = model.problem ?? model.error { problem(said) }
             if let carrying = model.carrying { carried(carrying.text, busy: carrying.busy) }
             if model.searching { RoomSearchResults(model: model, room: room) } else { timeline }
+            if !model.searching { RoomTypingLine(handles: model.typing.map(\.handle)).animation(.easeOut(duration: 0.2), value: model.typing.map(\.handle)) }
             HairRule(color: look.isClassic ? .clear : Look.line)
             RoomWriter(model: model, room: room)
         }
@@ -834,6 +837,9 @@ private struct RoomView: View {
                 // The room's own password book, a window of its own (user #416).
                 Button("Passwords…") { PasswordsOpener.showRoom(model.nodeId, room.room.id, room.room.name) }
                 Button(room.notes == nil ? "Notes…" : "Notes · \(room.notes!.who)…") { model.open(.notes) }
+                Picker("Layout", selection: $layoutWord) {
+                    ForEach(RoomLayout.allCases, id: \.rawValue) { layout in Text(layout.title).tag(layout.rawValue) }
+                }
                 Divider()
                 if room.room.desk != true, let summary = model.summary {
                     Button(summary.pinned ? "Unpin Channel" : "Pin Channel to Top") { model.setPinned(!summary.pinned, room: summary.id) }
@@ -895,6 +901,13 @@ private struct RoomView: View {
                                                                                        jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }))
                                 .id(row.id)
                         }
+                        if let outgoing = model.outgoingRow, model.taskFilter == nil || model.taskFilter == outgoing.message.task {
+                            RoomMessageRow(row: outgoing, room: room, actions: RoomRowActions())
+                                .overlay(alignment: .bottomTrailing) { Text("发送中…").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.trailing, 14).padding(.bottom, 3) }
+                                .modifier(RiseIn())
+                                .id("outgoing")
+                        }
+                        if model.taskFilter == nil { RoomTypingRows(seats: model.typing) }
                         Color.clear.frame(height: 1).id("end")
                             .onAppear { atEnd = true; unseen = false }
                             .onDisappear { atEnd = false }
@@ -912,6 +925,8 @@ private struct RoomView: View {
                 .onChange(of: room.room.id) { settle(proxy) }
                 .onChange(of: model.taskFilter) { proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: model.jump) { if let seq = model.jump { goTo(seq, proxy) } }
+                .onChange(of: model.outgoing?.row.message.at) { if model.outgoing != nil { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } } }
+                .onChange(of: model.typing.map(\.handle)) { if atEnd { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
                 .onChange(of: model.rows.last?.id) {
                     // Followed while the reader is at the end, or when it is the user's own; else left where it is.
                     if atEnd || room.messages.last?.from == Room.you { proxy.scrollTo("end", anchor: .bottom) } else { unseen = true }

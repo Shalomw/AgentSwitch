@@ -272,6 +272,20 @@ final class RoomsModel {
     private(set) var files: [String] = []
     private(set) var focusRequests = 0
     private(set) var sending = false
+    /// The message on its way, drawn rising at the timeline's end until the room read back has it (user #543), and
+    /// the last seq there was when it was sent.
+    private(set) var outgoing: (row: RoomRow, after: Int)?
+    /// The outgoing message while the room does not have it yet.
+    var outgoingRow: RoomRow? {
+        guard let outgoing else { return nil }
+        let there = room?.messages.contains { $0.seq > outgoing.after && $0.from == Room.you && $0.text == outgoing.row.message.text } ?? false
+        return there ? nil : outgoing.row
+    }
+    /// The members answering now (user #543): seated here, their session working, not stuck retrying or failed.
+    var typing: [RoomSeat] {
+        guard let room, !room.room.paused else { return [] }
+        return room.seats.filter { !$0.isUser && $0.here && $0.state == .busy && $0.retrying == nil && $0.failed == nil && !$0.compacting }
+    }
     /// The names offered for the `@…` being typed, and the one the keys are on.
     private(set) var offered: [String] = []
     private(set) var offeredIndex = 0
@@ -632,6 +646,7 @@ final class RoomsModel {
         guard canSend, let id = selected else { return }
         let text = draft, reply = replyTo, sent = files, task = draftTask
         sending = true
+        outgoing = (RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last), room?.messages.last?.seq ?? 0)
         Task {
             do {
                 try await client().say(text, replyTo: reply, files: sent, task: task, in: id)
@@ -644,6 +659,7 @@ final class RoomsModel {
             }
             sending = false
             await load()
+            outgoing = nil
         }
     }
 

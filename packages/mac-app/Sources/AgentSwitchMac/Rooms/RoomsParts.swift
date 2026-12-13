@@ -210,12 +210,17 @@ struct RoomMessageRow: View {
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
     @Environment(\.interfaceLook) private var look
+    /// How tightly messages are laid (user #548: 群聊信息密度很大，有没有什么排版能让它好看一些).
+    @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
+    private var layout: RoomLayout { RoomLayout(rawValue: layoutWord) ?? .standard }
 
     private var message: RoomMessage { row.message }
     private var handles: Set<String> { Set(room.seats.map(\.handle)) }
     /// Folded to this many lines when longer.
-    private static let foldLines = 12
-    private var long: Bool { RoomText.isLong(message.text, lines: Self.foldLines) }
+    private var foldLines: Int { layout == .roomy ? 12 : 6 }
+    /// The digest: a message of several paragraphs shows its first, the rest behind 展开全文.
+    private var digest: (lead: String, more: Int)? { layout == .digest && !message.deleted ? RoomLayout.digest(message.text) : nil }
+    private var long: Bool { digest != nil || RoomText.isLong(message.text, lines: foldLines) }
 
     var body: some View {
         let seat = room.seat(message.from)
@@ -224,31 +229,38 @@ struct RoomMessageRow: View {
         // above both with a hook down to the face, more air between speakers.
         let face: CGFloat = classic ? 30 : 26
         let quoted = message.replyTo.flatMap { n in room.messages.first { $0.seq == n } }
+        let tight = layout != .roomy
         HStack(alignment: .top, spacing: 12) {
             if row.continues {
                 Color.clear.frame(width: face, height: 1)
             } else {
                 Button { actions.card(message.from) } label: { RoomFaceView(seat: seat, side: face, cell: classic ? 5 : 4) }.buttonStyle(.plain)
-                    .padding(.top, classic ? (quoted == nil ? 2 : 22) : 1)
-                    .overlay(alignment: .topLeading) { if classic, quoted != nil { ReplyHook().stroke(Look.faint, lineWidth: 1.5).frame(width: 22, height: 11).offset(x: face / 2, y: 8) } }
+                    .padding(.top, classic ? (quoted == nil || tight ? 2 : 22) : 1)
+                    .overlay(alignment: .topLeading) { if classic, quoted != nil, !tight { ReplyHook().stroke(Look.faint, lineWidth: 1.5).frame(width: 22, height: 11).offset(x: face / 2, y: 8) } }
             }
             VStack(alignment: .leading, spacing: classic ? 3 : 2) {
-                if let quoted { quote(quoted).padding(.bottom, classic ? 3 : 0) }
-                if !row.continues { head(seat) }
+                if let quoted, !tight { quote(quoted).padding(.bottom, classic ? 3 : 0) }
+                if !row.continues { head(seat, answers: tight ? quoted : nil) }
                 // Classic (user #487: 每个人的消息分界区分度太低): what a message says, with its files, on a round block of
                 // its own, as wide as it is — the user's own on the accent's tint.
                 VStack(alignment: .leading, spacing: classic ? 3 : 2) {
                 if message.deleted {
                     Text("这条消息已删除").font(.system(size: Look.scaled(13))).italic().foregroundStyle(Look.faint)
                 } else {
-                    RoomMessageText(text: message.text, handles: handles, size: classic ? 13 : 13.5, fold: long && !expanded ? Self.foldLines : nil)
-                        .opacity(message.rewound ? 0.55 : 1)
+                    if let digest, !expanded {
+                        RoomMessageText(text: digest.lead, handles: handles, size: 13, tinted: false, bold: true, lineSpacing: 3)
+                            .opacity(message.rewound ? 0.55 : 1)
+                    } else {
+                        RoomMessageText(text: message.text, handles: handles, size: tight ? 13 : classic ? 13 : 13.5, fold: long && !expanded ? foldLines : nil,
+                                        tinted: !tight, lineSpacing: tight ? 3 : 4)
+                            .opacity(message.rewound ? 0.55 : 1)
+                    }
                     if message.rewound {
                         Text("已退回 · 它退回到这之前了，不记得说过这条").font(.system(size: 11.5)).foregroundStyle(Look.faint)
                     }
                     if long {
                         Button { expanded.toggle() } label: {
-                            Text(expanded ? "收起" : "展开全文").font(.system(size: 12)).foregroundStyle(Color.signal)
+                            Text(expanded ? "收起" : digest.map { "展开全文（还有 \($0.more) 段）" } ?? "展开全文").font(.system(size: 12)).foregroundStyle(Color.signal)
                         }
                         .buttonStyle(.plain)
                         .padding(.top, 2)
@@ -256,6 +268,7 @@ struct RoomMessageRow: View {
                 }
                 if !shownFiles.isEmpty { files }
                 }
+                .frame(maxWidth: tight ? 680 : nil, alignment: .leading)
                 // A box under what was said in both looks (user #621: the pixel look as layered as the classic): the
                 // classic look's round bubble; the pixel look's square one a ground a step up, yours one more.
                 .padding(.horizontal, classic ? 11 : 10).padding(.vertical, classic ? 7 : 6)
@@ -267,10 +280,10 @@ struct RoomMessageRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, classic ? 18 : 14)
-        .padding(.top, row.continues ? (classic ? 2 : 1) : classic ? 7 : 9)
+        .padding(.top, row.continues ? (classic ? 2 : 1) : tight ? (classic ? 4 : 6) : classic ? 7 : 9)
         .padding(.bottom, classic ? 2 : 3)
         .background(actions.lit ? Color.signal.opacity(0.14) : row.forYou && look.isClassic ? Color.waiting.opacity(0.07) : hovering && !classic ? Look.hover : Color.clear)
-        .padding(.top, !row.continues && classic ? 4 : 0)
+        .padding(.top, !row.continues && classic && !tight ? 4 : 0)
         // For the user and not yet seen: amber, the colour of what waits for you.
         .overlay(alignment: .leading) { if row.forYou { Rectangle().fill(Color.waiting).frame(width: 3) } }
         .overlay(alignment: .bottomTrailing) { readCount.padding(.trailing, 14).padding(.bottom, 3) }
@@ -302,7 +315,7 @@ struct RoomMessageRow: View {
         }
     }
 
-    private func head(_ seat: RoomSeat?) -> some View {
+    private func head(_ seat: RoomSeat?, answers quoted: RoomMessage? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button { actions.card(message.from) } label: {
                 Text(seat?.isUser == true ? "You" : message.from).mono(13, weight: .semibold).foregroundStyle(Look.ink)
@@ -310,6 +323,14 @@ struct RoomMessageRow: View {
             .buttonStyle(.plain)
             if let agent = seat?.card?.agent { AgentSprite(harness: agent).scaleEffect(0.8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
             Text(TimeText.at(message.date)).mono(11.5).foregroundStyle(Look.faint)
+            if let quoted {
+                // The message answered, in the head's line instead of one of its own (the tighter layouts).
+                Button { actions.jump(quoted.seq) } label: {
+                    Text("↩ \(quoted.from == Room.you ? "You" : quoted.from) #\(quoted.seq)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
+                }
+                .buttonStyle(.plain)
+                .help(quoted.deleted ? "跳到 #\(quoted.seq)" : "跳到 #\(quoted.seq)：" + RoomText.quoteHead(quoted.text, handles: handles))
+            }
             if message.aside { RoomAsideLabel() }
             if let n = message.task, !actions.inTask { RoomTaskLabel(n: n, title: room.tasks.first { $0.n == n }?.title) { actions.task(n) } }
         }
@@ -475,6 +496,11 @@ struct RoomMessageText: View {
     /// Folded to this many lines (a long message before 展开全文): then only what comes before its first table, and
     /// the table's first rows, are shown.
     var fold: Int? = nil
+    /// The classic look's tint behind an `@name`; off: the name in the accent alone.
+    var tinted = true
+    /// The digest's lead: all of it bold.
+    var bold = false
+    var lineSpacing: CGFloat = 4
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
@@ -516,9 +542,9 @@ struct RoomMessageText: View {
     }
 
     private func words(_ words: String, limit: Int?) -> some View {
-        Text(RoomRich.text(words, handles: handles, look: look, size: size))
-            .font(.system(size: Look.scaled(size)))
-            .lineSpacing(4)
+        Text(RoomRich.text(words, handles: handles, look: look, size: size, tinted: tinted, bold: bold))
+            .font(.system(size: Look.scaled(size), weight: bold ? .semibold : .regular))
+            .lineSpacing(lineSpacing)
             .foregroundStyle(Look.ink)
             .textSelection(.enabled)
             .lineLimit(limit)
@@ -529,7 +555,7 @@ struct RoomMessageText: View {
 enum RoomRich {
     /// A message's text as it is drawn: code in fixed-width letters on a wash, an `@name` bold in the pixel look and in
     /// the accent in the classic one — never a status colour — and the user's own name alone on a ground.
-    static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size base: CGFloat = 13.5) -> AttributedString {
+    static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size base: CGFloat = 13.5, tinted: Bool = true, bold: Bool = false) -> AttributedString {
         var out = AttributedString()
         let size = Look.scaled(base)
         var lineStart = true
@@ -542,7 +568,9 @@ enum RoomRich {
             }
             switch piece {
             case .plain(let s):
-                out += markdown(s, lineStart: lineStart, size: size)
+                var run = markdown(s, lineStart: lineStart, size: size)
+                if bold { for r in run.runs where r.font == nil { run[r.range].font = .system(size: size, weight: .semibold) } }
+                out += run
             case .code(let s):
                 var run = AttributedString(s)
                 run.font = .system(size: size * 0.88, design: .monospaced)
@@ -555,7 +583,7 @@ enum RoomRich {
                     // A soft tint behind every name, a little stronger behind the user's own: a solid block was loud.
                     run.font = .system(size: size, weight: .medium)
                     run.foregroundColor = Color.signal
-                    run.backgroundColor = Color.signal.opacity(me ? 0.22 : 0.12)
+                    if tinted || me { run.backgroundColor = Color.signal.opacity(me ? 0.22 : 0.12) }
                 } else {
                     run.font = .system(size: size - 0.5, weight: .semibold, design: .monospaced)
                     run.foregroundColor = me ? Look.ground : Look.ink

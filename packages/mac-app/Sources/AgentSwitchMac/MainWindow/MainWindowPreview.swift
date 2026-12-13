@@ -123,6 +123,18 @@ enum MainWindowPreview {
     /// (`-appearance classic` for the other).
     static func renderRooms(model: AppModel, into directory: URL) async throws {
         let name = InterfaceLook.current.isClassic ? "main-rooms-classic" : "main-rooms"
+        // The layouts side by side on a busy room (user #548), and two members answering while the user's message
+        // is on its way (user #543).
+        RoomsDemo.instead = .dense
+        for layout in RoomLayout.allCases {
+            UserDefaults.standard.set(layout.rawValue, forKey: RoomLayout.key)
+            for (tail, system) in [("", NSAppearance(named: .aqua)), ("-dark", NSAppearance(named: .darkAqua))] {
+                try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1440, height: 900), to: directory.appendingPathComponent("\(name)-layout-\(layout.rawValue)\(tail).png"))
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: RoomLayout.key)
+        RoomsDemo.instead = nil
+        if UserDefaults.standard.bool(forKey: "designPreviewLayoutsOnly") { return }
         try await shot(model: model, page: .rooms, system: NSAppearance(named: .darkAqua), size: NSSize(width: 1180, height: 720), to: directory.appendingPathComponent("\(name).png"))
         // The README's picture (user #675): a room at work, one notice, a screenshot a member sent.
         RoomsDemo.instead = .showcase
