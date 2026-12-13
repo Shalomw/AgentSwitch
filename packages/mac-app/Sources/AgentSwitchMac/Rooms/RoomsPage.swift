@@ -988,8 +988,9 @@ private struct RoomView: View {
         let m = row.message
         if m.topic == nil, let info = room.topics[m.seq], info.replies > 0 || info.closed != nil {
             a.topic = RoomTopicPeek.of(info, root: m, room: room)
-            // Its answers in the room are in the same panel (user #724): counted with the topic's.
-            a.topic?.replies += row.answers
+            // Its answers in the room are in the same panel (user #724): counted with the topic's, every one of them —
+            // the panel counts the one right under it too, and the two numbers are to agree (user #765).
+            a.topic?.replies += room.messages.lazy.filter { $0.replyTo == m.seq && $0.topic != m.seq }.count
         }
         if m.alsoRoom, let n = m.topic { a.fromTopic = RoomTopicPeek.title(room.messages.first { $0.seq == n }, n: n, room: room) }
         a.openTopic = { model.openTopic = $0 }

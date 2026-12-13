@@ -425,7 +425,7 @@ enum RoomTopicDesign {
         {"1":\(t(6, last: (7, "daemon", 62), people: ["you", "daemon", "mac-app", "ios-app"], closed: "/login 返回加 expiresAt（Unix 毫秒），见 interface.md", seen: 7)),
          "8":\(t(5, last: (30, "mac-app", 3), people: ["daemon", "mac-app"], seen: 13)),
          "9":\(t(3, last: (20, "ios-app", 12), people: ["daemon", "ios-app"], seen: 20)),
-         "14":\(t(5, last: (27, "daemon", 14), people: ["web", "daemon"], follow: false, seen: 16))}
+         "14":\(t(6, last: (27, "daemon", 14), people: ["web", "daemon"], follow: false, seen: 16))}
         """, receipts: #"{"26":{"web":"queued"}}"#, reads: #"{"26":["daemon"]}"#)
     }
 
