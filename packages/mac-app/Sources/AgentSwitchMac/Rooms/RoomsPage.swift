@@ -595,6 +595,13 @@ private struct RoomView: View {
     /// The reader is at the timeline's end (2026-11-24, user: 应该加一个回到底部的按钮): `↓ Latest` is away; `unseen`:
     /// a message came while they were reading further up, and they were left where they were.
     @State private var atEnd = true
+    /// How many of the loaded rows are laid out, the newest (user #557: 消息多了之后切换群组会延迟一两秒): a room
+    /// opens on its last `step`, and `step` more come in above whenever the top is reached.
+    @State private var window = RoomView.step
+    /// The timeline has come to rest at its end since it opened: only then does reaching the top bring more in (on
+    /// its first layout it stands at the top a moment).
+    @State private var rested = false
+    static let step = 40
     /// How tightly messages are laid (user #548), chosen in the room's menu.
     @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
     @State private var unseen = false
@@ -895,9 +902,17 @@ private struct RoomView: View {
                     // heights of the rows it has not drawn, and the page then stood past them, blank, with `↓ Latest`
                     // — the guards below did not catch every case. A room's page is 200 messages, a few pages read
                     // back at most; beyond `eagerRows` it is lazy again.
-                    EagerOrLazy(eager: model.rows.count <= Self.eagerRows) {
-                        if room.messages.first?.seq == 1 { opening }
-                        ForEach(model.rows) { row in
+                    let shown = model.rows.suffix(window)
+                    EagerOrLazy(eager: shown.count <= Self.eagerRows) {
+                        if shown.count < model.rows.count {
+                            // The top reached: the rows above come in, and the one that was first stays in place.
+                            Button { grow(proxy, keeping: shown.first?.id, asked: true) } label: {
+                                Text("Earlier Messages").font(.system(size: 12)).foregroundStyle(Color.signal).frame(maxWidth: .infinity).padding(.vertical, 8)
+                            }
+                            .buttonStyle(.plain)
+                            .onAppear { grow(proxy, keeping: shown.first?.id) }
+                        } else if room.messages.first?.seq == 1 { opening }
+                        ForEach(shown) { row in
                             if let day = row.day { RoomDayLine(day: day) }
                             RoomMessageRow(row: row, room: room, actions: RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
                                                                                        jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) }))
@@ -924,8 +939,8 @@ private struct RoomView: View {
                 .defaultScrollAnchor(.bottom)
                 .modifier(PastTheEnd(proxy: proxy))
                 .onAppear { if let seq = model.jump { goTo(seq, proxy) } else { settle(proxy) } }
-                .onChange(of: room.room.id) { settle(proxy) }
-                .onChange(of: model.taskFilter) { proxy.scrollTo("end", anchor: .bottom) }
+                .onChange(of: room.room.id) { window = Self.step; rested = false; settle(proxy) }
+                .onChange(of: model.taskFilter) { window = Self.step; proxy.scrollTo("end", anchor: .bottom) }
                 .onChange(of: model.jump) { if let seq = model.jump { goTo(seq, proxy) } }
                 .onChange(of: model.outgoing?.row.message.at) { if model.outgoing != nil { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } } }
                 .onChange(of: model.typing.map(\.handle)) { if atEnd { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } } }
@@ -962,12 +977,22 @@ private struct RoomView: View {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if model.jump == nil { proxy.scrollTo("end", anchor: .bottom) }
             }
+            rested = true
         }
     }
 
     /// A message gone to: brought to the middle and lit a moment.
+    private func grow(_ proxy: ScrollViewProxy, keeping first: Int?, asked: Bool = false) {
+        guard rested || asked, window < model.rows.count else { return }
+        window += Self.step
+        guard let first else { return }
+        Task { @MainActor in proxy.scrollTo(first, anchor: .top) }
+    }
+
     private func goTo(_ seq: Int, _ proxy: ScrollViewProxy) {
         model.jump = nil
+        // One above what is laid out: laid out down from it first.
+        if let at = model.rows.firstIndex(where: { $0.id == seq }), model.rows.count - at > window { window = model.rows.count - at + 4 }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(60))
             withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(seq, anchor: .center) }
