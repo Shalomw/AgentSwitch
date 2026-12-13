@@ -618,6 +618,15 @@ private struct RoomView: View {
     @State private var lit: Int?
     /// Files held over the room (user #914: 拖到窗口里就可以直接加入).
     @State private var dropping = false
+    /// The message just sent on its way from the box to its place, over everything (user #783: 发送消息的动画从下往上飞入的
+    /// 时候，经过输入框的时候会被裁减 — risen inside the timeline, it was cut at the timeline's edge). Its row waits unseen
+    /// until it lands.
+    @State private var flight: RoomFlight?
+    /// What stands between the timeline's last row and the box's foot, for where the flight starts and lands.
+    @State private var writerHeight: CGFloat = 0
+    @State private var typingLineHeight: CGFloat = 0
+    @State private var typingRowsHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -660,6 +669,37 @@ private struct RoomView: View {
         }
     }
 
+    /// The message just sent, from over the box to the foot of the timeline, where its row is once the timeline has
+    /// gone to its end.
+    @ViewBuilder private var flying: some View {
+        if let flight {
+            // The timeline's foot: its padding (the stack's and the table's alike), who is answering, the line under it.
+            let foot = 14 + typingRowsHeight + typingLineHeight
+            RoomMessageRow(row: flight.row, room: room, actions: RoomRowActions())
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .scaleEffect(flight.landed ? 1 : 0.94, anchor: .bottomLeading)
+                .opacity(flight.landed ? 1 : 0.4)
+                .offset(y: flight.landed ? -foot : writerHeight * 0.7)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// The row of the user's message read back while the one on its way is still in the air: it shows when that lands.
+    private func awaited(_ seq: Int) -> Bool { flight != nil && model.risen == seq }
+
+    private func fly() {
+        guard let row = model.outgoing?.row, !reduceMotion else { return }
+        let at = row.message.at
+        flight = RoomFlight(row: row)
+        Task { @MainActor in
+            // Drawn where it starts first, then sent on its way.
+            try? await Task.sleep(for: .milliseconds(16))
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { flight?.landed = true }
+            try? await Task.sleep(for: .milliseconds(420))
+            if flight?.row.message.at == at { flight = nil }
+        }
+    }
+
     private var talk: some View {
         VStack(spacing: 0) {
             if model.searching { RoomSearchBar(model: model, room: room) } else { head }
@@ -671,16 +711,24 @@ private struct RoomView: View {
             if let carrying = model.carrying { carried(carrying.text, busy: carrying.busy) }
             VStack(spacing: 0) {
                 if model.searching { RoomSearchResults(model: model, room: room) } else { timeline }
-                if !model.searching { RoomTypingLine(handles: model.typing.map(\.handle)).animation(.easeOut(duration: 0.2), value: model.typing.map(\.handle)) }
+                if !model.searching {
+                    RoomTypingLine(handles: model.typing.map(\.handle)).animation(.easeOut(duration: 0.2), value: model.typing.map(\.handle))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingLineHeight = $0 }
+                }
             }
+            .overlay(alignment: .bottom) { flying }
             // A topic open at the side (user #568), over the timeline's right edge, not beside the talk: the talk keeps
             // its width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡); the
             // room's bar and its box stay clear.
             .overlay(alignment: .trailing) { topicPanel }
             .animation(.snappy(duration: 0.25), value: model.openTopic)
+            // Over the box below, so what flies from it is drawn whole.
+            .zIndex(1)
             HairRule(color: look.isClassic ? .clear : Look.line)
             RoomWriter(model: model, room: room)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { writerHeight = $0 }
         }
+        .onChange(of: model.outgoing?.row.message.at) { fly() }
         // A file dropped anywhere on the room is attached, as if dropped on the box (user #914).
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
@@ -1011,11 +1059,11 @@ private struct RoomView: View {
         switch line.kind {
         case .opening: view = AnyView(opening)
         case .day(let day): view = AnyView(RoomDayLine(day: day))
-        case .message(let row): view = AnyView(RoomMessageRow(row: row, room: room, actions: actions(row)).modifier(RiseIn(on: model.risen == row.id)))
+        case .message(let row): view = AnyView(RoomMessageRow(row: row, room: room, actions: actions(row)).opacity(awaited(row.id) ? 0 : 1))
         case .outgoing(let row):
             view = AnyView(RoomMessageRow(row: row, room: room, actions: RoomRowActions())
                 .overlay(alignment: .bottomTrailing) { Text("发送中…").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.trailing, 14).padding(.bottom, 3) }
-                .modifier(RiseIn()))
+                .opacity(flight == nil ? 1 : 0))
         case .typing: view = AnyView(RoomTypingRows(seats: model.typing).padding(.bottom, 2))
         }
         return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look))
@@ -1085,16 +1133,19 @@ private struct RoomView: View {
                             if let day = row.day { RoomDayLine(day: day) }
                             RoomMessageRow(row: row, room: room, actions: dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
                                                                                        jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = $0 }, onlyFrom: { model.showFrom($0) })))
-                                .modifier(RiseIn(on: model.risen == row.id))
+                                .opacity(awaited(row.id) ? 0 : 1)
                                 .id(row.id)
                         }
                         if let outgoing = model.outgoingRow, model.taskFilter == nil || model.taskFilter == outgoing.message.task {
                             RoomMessageRow(row: outgoing, room: room, actions: RoomRowActions())
                                 .overlay(alignment: .bottomTrailing) { Text("发送中…").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.trailing, 14).padding(.bottom, 3) }
-                                .modifier(RiseIn())
+                                .opacity(flight == nil ? 1 : 0)
                                 .id("outgoing")
                         }
-                        if model.taskFilter == nil { RoomTypingRows(seats: model.typing) }
+                        if model.taskFilter == nil {
+                            RoomTypingRows(seats: model.typing)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 }
+                        }
                         Color.clear.frame(height: 1).id("end")
                             .onAppear { atEnd = true; unseen = false }
                             .onDisappear { atEnd = false }

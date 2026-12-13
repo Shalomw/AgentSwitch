@@ -117,21 +117,11 @@ enum RoomTyping {
     }
 }
 
-/// A message the user just sent rises from the box into the timeline with a small spring (the web demo's `rise`); as
-/// it is where motion is turned down.
-struct RiseIn: ViewModifier {
-    /// false: shown as it is (a row that only rises when it is the one just sent).
-    var on = true
-    @State private var shown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown || reduceMotion || !on ? 1 : 0)
-            .offset(y: shown || reduceMotion || !on ? 0 : 40)
-            .scaleEffect(shown || reduceMotion || !on ? 1 : 0.94, anchor: .bottomLeading)
-            .onAppear { withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { shown = true } }
-    }
+/// A message the user just sent on its way from the box into the timeline (the web demo's `rise`), drawn over both:
+/// where it starts, then `landed`. None where motion is turned down.
+struct RoomFlight {
+    let row: RoomRow
+    var landed = false
 }
 
 /// How tightly a room's messages are laid (user #548: 群聊信息密度很大): `roomy` as it was — the answered message on
