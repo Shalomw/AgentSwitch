@@ -31,8 +31,11 @@ export type MessageFilter = { readonly words?: string | undefined; readonly from
   /** One topic's replies (by its first message's number); `main`: the room's own talk — what is not said in a topic, or
    *  was sent to the room as well (user #568). */
   readonly topic?: number | undefined; readonly main?: boolean | undefined };
-/** A topic as its replies make it: how many, the last, who spoke in it first to last. */
-export type TopicRow = { readonly replies: number; readonly last: { readonly seq: number; readonly from: string; readonly at: number }; readonly people: readonly string[] };
+/** A topic as its replies make it: how many, the last, who spoke in it first to last; the answers to its first message
+ *  said in the room, which its page shows with its replies (user #724); its last two replies, shown under the message it
+ *  hangs from (user #782, as Feishu does). */
+export type TopicRow = { readonly replies: number; readonly last: { readonly seq: number; readonly from: string; readonly at: number }; readonly people: readonly string[];
+  readonly answers: number; readonly recent: readonly StoredMessage[] };
 
 export class RoomDb {
   private readonly db: DatabaseSync;
@@ -77,6 +80,8 @@ export class RoomDb {
       topics: p("SELECT topic, COUNT(*) AS n, MAX(seq) AS last FROM messages WHERE room = ? AND topic IS NOT NULL GROUP BY topic"),
       topicPeople: p("SELECT topic, sender, MIN(seq) AS first FROM messages WHERE room = ? AND topic IS NOT NULL GROUP BY topic, sender ORDER BY topic, first"),
       topicOf: p("SELECT seq, body FROM messages WHERE room = ? AND topic = ? ORDER BY seq"),
+      topicRecent: p("SELECT topic, seq, body FROM (SELECT topic, seq, body, ROW_NUMBER() OVER (PARTITION BY topic ORDER BY seq DESC) AS r FROM messages WHERE room = ? AND topic IS NOT NULL) WHERE r <= 2 ORDER BY seq"),
+      unreadTopics: p("SELECT DISTINCT topic FROM messages WHERE room = ? AND seq > ? AND topic IS NOT NULL AND sender != 'you'"),
     };
   }
 
@@ -169,11 +174,23 @@ export class RoomDb {
     const lasts = new Map((this.db.prepare(`SELECT seq, sender, at FROM messages WHERE room = ? AND seq IN (${rows.map(() => "?").join(",")})`).all(room, ...rows.map((r) => r.last)) as { seq: number; sender: string; at: number }[]).map((r) => [r.seq, r]));
     const people = new Map<number, string[]>();
     for (const r of this.q.topicPeople!.all(room) as { topic: number; sender: string }[]) people.set(r.topic, [...(people.get(r.topic) ?? []), r.sender]);
-    return new Map(rows.map((r) => { const l = lasts.get(r.last)!; return [r.topic, { replies: r.n, last: { seq: l.seq, from: l.sender, at: l.at }, people: people.get(r.topic) ?? [] }]; }));
+    const recent = new Map<number, StoredMessage[]>();
+    for (const r of this.q.topicRecent!.all(room) as { topic: number; seq: number; body: string }[]) recent.set(r.topic, [...(recent.get(r.topic) ?? []), { seq: r.seq, body: r.body }]);
+    // Said in the room to its first message, not in the topic itself.
+    const answers = new Map((this.db.prepare(`SELECT json_extract(body, '$.replyTo') AS n, COUNT(*) AS c FROM messages WHERE room = ? AND json_extract(body, '$.replyTo') IN (${rows.map(() => "?").join(",")}) AND (topic IS NULL OR topic != json_extract(body, '$.replyTo')) GROUP BY n`)
+      .all(room, ...rows.map((r) => r.topic)) as { n: number; c: number }[]).map((r) => [r.n, r.c]));
+    return new Map(rows.map((r) => { const l = lasts.get(r.last)!; return [r.topic, { replies: r.n, last: { seq: l.seq, from: l.sender, at: l.at }, people: people.get(r.topic) ?? [], answers: answers.get(r.topic) ?? 0, recent: recent.get(r.topic) ?? [] }]; }));
   }
 
   /** A topic's replies, oldest first. */
   topicOf(room: string, topic: number): StoredMessage[] { return this.q.topicOf!.all(room, topic) as StoredMessage[]; }
+  /** The topics another than the user said something in after `seq`. */
+  unreadTopics(room: string, after: number): number[] { return (this.q.unreadTopics!.all(room, after) as { topic: number }[]).map((r) => r.topic); }
+  /** The senders of these messages, by number. */
+  senders(room: string, seqs: readonly number[]): Map<number, string> {
+    if (!seqs.length) return new Map();
+    return new Map((this.db.prepare(`SELECT seq, sender FROM messages WHERE room = ? AND seq IN (${seqs.map(() => "?").join(",")})`).all(room, ...seqs) as { seq: number; sender: string }[]).map((r) => [r.seq, r.sender]));
+  }
 
   /** How many messages answer each of these. */
   replies(room: string, seqs: readonly number[]): Map<number, number> {

@@ -259,6 +259,8 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
   app.get("/rooms/avatars", (c) => c.json({ faces: FACES, art: PIXEL_ART, emoji: EMOJI.map((emoji, i) => ({ id: `e${i + 1}`, emoji })) }));
 
   // Everything in every room that waits on the user (等你处理), newest first.
+  // The topics the user follows, in every room (user #782: 左边栏加「话题」一组).
+  app.get("/rooms/topics", (c) => versionedJson(c, { topics: rooms.followedTopics() }));
   app.get("/rooms/attention", (c) => c.json({ items: rooms.list().flatMap(attentionOf).sort((a, b) => b.at - a.at) }));
 
   // Which models a session may start a session on, per profile (rooms/policy.ts): every agent's models and profiles,

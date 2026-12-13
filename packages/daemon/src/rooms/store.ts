@@ -149,10 +149,19 @@ export type Message = {
 export type TopicState = {
   readonly closed?: { readonly at: number; readonly by: string; readonly text: string };
   readonly followers?: readonly string[];
+  /** Who said they do not follow it, though they are among its people (user #782: 关注 means something): until they say
+   *  something in it again. */
+  readonly unfollowed?: readonly string[];
   readonly seen?: number;
 };
-/** A topic as the screens show it: its state and its replies. */
-export type TopicSummary = TopicState & TopicRow;
+/** One of a topic's last replies, as the screens show it under the message it hangs from. */
+export type TopicReply = { readonly seq: number; readonly from: string; readonly text: string; readonly at: number; readonly files: number; readonly deleted?: true };
+/** A topic as the screens show it: its state and its replies; `following`: the user follows it — said so, or began it
+ *  or spoke in it and has not said otherwise (user #782). */
+export type TopicSummary = TopicState & Omit<TopicRow, "recent"> & { readonly recent: readonly TopicReply[]; readonly following: boolean };
+/** A topic the user follows, wherever it is (the rooms list's 话题, user #782). */
+export type FollowedTopic = { readonly room: string; readonly roomName: string; readonly n: number; readonly title: string; readonly replies: number;
+  readonly last: { readonly seq: number; readonly from: string; readonly at: number; readonly text: string }; readonly unseen: boolean; readonly closed: boolean };
 
 /** One thing on the room's stage (user #366-#368: 直接做成通用舞台): what a member, or the user, put up for everyone to
  *  look at beside the talk — a browser tab of a member's (its live picture), a member's terminal (its screen), a file of
@@ -531,10 +540,38 @@ export class RoomStore {
     return found;
   }
 
-  /** How many after what the user has seen, and whether one of them is for the user. */
+  /** How many after what the user has seen, and whether one of them is for the user — named, or said in a topic the
+   *  user follows (user #782: 关注后有新回复发通知). */
   unread(id: string): { readonly count: number; readonly forYou: boolean } {
     const room = this.get(id);
-    return this.db.unread(id, room.readSeq);
+    const got = this.db.unread(id, room.readSeq);
+    if (got.forYou || !got.count) return got;
+    const topics = this.db.unreadTopics(id, room.readSeq);
+    return topics.length && this.followed(id, topics).size ? { ...got, forYou: true } : got;
+  }
+
+  /** Whether a message is for the user: named in it, or said by another in a topic the user follows. */
+  forYou(id: string, m: Message): boolean {
+    if (m.from === YOU) return false;
+    return m.to.includes(YOU) || (m.topic !== undefined && this.followed(id, [m.topic]).has(m.topic));
+  }
+
+  /** Which of these topics the user follows: said so, or began it (its first message theirs) or spoke in it, and has
+   *  not said otherwise (user #782). */
+  followed(id: string, topics: readonly number[], rows?: ReadonlyMap<number, TopicRow>): Set<number> {
+    const room = this.get(id);
+    const out = new Set<number>(), open: number[] = [];
+    for (const n of topics) {
+      const state = room.topics[n];
+      if (state?.followers?.includes(YOU)) out.add(n);
+      else if (!state?.unfollowed?.includes(YOU)) open.push(n);
+    }
+    if (open.length) {
+      const roots = this.db.senders(id, open);
+      const spoke = (n: number) => rows ? !!rows.get(n)?.people.includes(YOU) : parsed(this.db.topicOf(id, n)).some((m) => m.from === YOU);
+      for (const n of open) if (roots.get(n) === YOU || spoke(n)) out.add(n);
+    }
+    return out;
   }
 
   // ---- rooms
@@ -1179,6 +1216,8 @@ export class RoomStore {
       : (named.length === 0 || ownAnswer) && from.kind === "user"
         ? here.filter((s) => s.kind === "session" && (people ? people.has(s.handle) : s.canAdd) || named.includes(s.handle)).map((s) => s.handle)
         : here.filter((s) => named.includes(s.handle)).map((s) => s.handle);
+    // Said by the user in a topic they had stopped following: they follow it again (user #782).
+    const refollow = topic !== undefined && from.kind === "user" && room.topics[topic]?.unfollowed?.includes(YOU);
     // The file of messages is written first: after a crash between the two it may be one ahead of the room's count.
     const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}), ...(topic === undefined ? {} : { topic, ...(o.alsoRoom ? { alsoRoom: true as const } : {}) }), ...(o.relayed ? { relayed: true as const } : {}) };
     const waiting = to.filter((h) => h !== YOU);
@@ -1191,7 +1230,7 @@ export class RoomStore {
       readSeq: from.kind === "user" ? message.seq : room.readSeq,
       receipts: waiting.length ? { ...room.receipts, [message.seq]: Object.fromEntries(waiting.map((h) => [h, "sent" as Receipt])) } : room.receipts,
       // Said in a closed topic: it is open again.
-      ...(topic !== undefined && room.topics[topic]?.closed ? { topics: { ...room.topics, [topic]: withoutClosed(room.topics[topic]!) } } : {}),
+      ...(topic !== undefined && (room.topics[topic]?.closed || refollow) ? { topics: { ...room.topics, [topic]: withoutUnfollowed(withoutClosed(room.topics[topic]!), refollow ? YOU : null) } } : {}),
     });
     this.writeRecord(this.get(id), message);
     return message;
@@ -1221,7 +1260,32 @@ export class RoomStore {
   /** Every topic of the room with its replies and its state. */
   topicsOf(id: string): Record<string, TopicSummary> {
     const room = this.get(id);
-    return Object.fromEntries([...this.db.topics(id)].map(([n, row]) => [String(n), { ...row, ...(room.topics[n] ?? {}) }]));
+    const rows = this.db.topics(id);
+    const following = this.followed(id, [...rows.keys()], rows);
+    return Object.fromEntries([...rows].map(([n, row]) => [String(n), { ...row, ...(room.topics[n] ?? {}), recent: parsed(row.recent).map(topicReply), following: following.has(n) }]));
+  }
+
+  /** The topics the user follows in every room, those with what the user has not seen first, then the latest. */
+  followedTopics(limit = 100): FollowedTopic[] {
+    const out: FollowedTopic[] = [];
+    for (const room of this.list()) {
+      const rows = this.db.topics(room.id);
+      if (!rows.size) continue;
+      const followed = this.followed(room.id, [...rows.keys()], rows);
+      if (!followed.size) continue;
+      for (const n of followed) {
+        const row = rows.get(n)!, state = room.topics[n] ?? {};
+        const root = this.messages(room.id, { after: n - 1, limit: 1 })[0];
+        const last = parsed(row.recent).at(-1);
+        out.push({
+          room: room.id, roomName: room.name, n, title: root && root.seq === n ? (root.deleted ? "（已删除）" : oneLine(root.text, 80) || (root.files?.length ? "[文件]" : "")) : `#${n}`,
+          replies: row.replies + row.answers,
+          last: { seq: row.last.seq, from: row.last.from, at: row.last.at, text: last ? topicReply(last).text : "" },
+          unseen: row.last.from !== YOU && row.last.seq > (state.seen ?? 0), closed: state.closed !== undefined,
+        });
+      }
+    }
+    return out.sort((a, b) => Number(b.unseen) - Number(a.unseen) || b.last.at - a.last.at).slice(0, limit);
   }
 
   /** A topic closed with what it came to, or open again (`text` null): one line in the room's talk while closed. */
@@ -1242,8 +1306,11 @@ export class RoomStore {
     const was = room.topics[topic] ?? {};
     const who = o.handle ?? YOU;
     const followers = o.follow === undefined ? was.followers : o.follow ? [...new Set([...(was.followers ?? []), who])] : (was.followers ?? []).filter((h) => h !== who);
-    const next: TopicState = { ...was, ...(followers?.length ? { followers } : {}), ...(o.seen !== undefined ? { seen: Math.max(o.seen, was.seen ?? 0) } : {}) };
+    // Not followed said so, so that having spoken in it does not follow it still (user #782).
+    const unfollowed = o.follow === undefined ? was.unfollowed : o.follow ? (was.unfollowed ?? []).filter((h) => h !== who) : [...new Set([...(was.unfollowed ?? []), who])];
+    const next: TopicState = { ...was, ...(followers?.length ? { followers } : {}), ...(unfollowed?.length ? { unfollowed } : {}), ...(o.seen !== undefined ? { seen: Math.max(o.seen, was.seen ?? 0) } : {}) };
     if (!followers?.length) delete (next as { followers?: readonly string[] }).followers;
+    if (!unfollowed?.length) delete (next as { unfollowed?: readonly string[] }).unfollowed;
     return this.save({ ...room, topics: { ...room.topics, [topic]: next } });
   }
 
@@ -1549,6 +1616,24 @@ export function roomFrom(v: unknown): Room | null {
 
 function withoutClosed(t: TopicState): TopicState { const { closed: _closed, ...rest } = t; return rest; }
 
+function withoutUnfollowed(t: TopicState, who: string | null): TopicState {
+  if (who === null || !t.unfollowed) return t;
+  const { unfollowed, ...rest } = t;
+  const left = unfollowed.filter((h) => h !== who);
+  return left.length ? { ...rest, unfollowed: left } : rest;
+}
+
+/** A message in one line, at most `n` characters. */
+function oneLine(text: string, n: number): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > n ? `${one.slice(0, n - 1)}…` : one;
+}
+
+/** One of a topic's last replies as the screens show it: its words in a line or two. */
+function topicReply(m: Message): TopicReply {
+  return { seq: m.seq, from: m.from, text: m.deleted ? "" : oneLine(m.text, 160), at: m.at, files: m.files?.length ?? 0, ...(m.deleted ? { deleted: true as const } : {}) };
+}
+
 function topicsFrom(v: unknown): Record<string, TopicState> {
   if (!v || typeof v !== "object") return {};
   const out: Record<string, TopicState> = {};
@@ -1558,6 +1643,7 @@ function topicsFrom(v: unknown): Record<string, TopicState> {
     const state: TopicState = {
       ...(c && typeof c === "object" && num(c.at) && str(c.by) && typeof c.text === "string" ? { closed: { at: c.at, by: c.by, text: c.text } } : {}),
       ...(Array.isArray(t.followers) && t.followers.some(str) ? { followers: t.followers.filter(str) } : {}),
+      ...(Array.isArray(t.unfollowed) && t.unfollowed.some(str) ? { unfollowed: t.unfollowed.filter(str) } : {}),
       ...(num(t.seen) ? { seen: t.seen } : {}),
     };
     if (Object.keys(state).length) out[k] = state;

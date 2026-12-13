@@ -161,6 +161,7 @@ export const REMOTE_ROUTES: readonly (readonly [Method, string])[] = [
   ["GET", "/rooms"],
   ["POST", "/rooms"],
   ["GET", "/rooms/attention"],
+  ["GET", "/rooms/topics"],
   ["GET", "/rooms/avatars"],
   // The password book (vault/passwords.ts; user #356: 我可以看另一个节点的吗): a paired Mac or phone sees this node's.
   ["GET", "/passwords"],
