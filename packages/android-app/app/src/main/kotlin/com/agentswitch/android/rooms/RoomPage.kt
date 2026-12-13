@@ -623,7 +623,7 @@ private fun Timeline(
     val shown = model.shown
     val inTask = model.taskFilter
     val rows = remember(shown, model.allMessages, detail.topics) {
-        val made = RoomRow.rows(shown).map { r -> if (r.quoted == null && r.message.replyTo != null) r.copy(quoted = model.message(r.message.replyTo!!)) else r }
+        val made = RoomRow.rows(shown, topics = detail.topics).map { r -> if (r.quoted == null && r.message.replyTo != null) r.copy(quoted = model.message(r.message.replyTo!!)) else r }
         // A message after a closed topic's one line, or one sent from a topic, starts with its own head (user #568).
         made.mapIndexed { i, r ->
             val after = made.getOrNull(i - 1)?.message

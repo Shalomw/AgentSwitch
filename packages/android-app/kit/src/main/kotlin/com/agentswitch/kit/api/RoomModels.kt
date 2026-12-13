@@ -685,15 +685,20 @@ data class RoomRow(
 
         fun day(at: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
 
-        /** [task]: only the messages about that task of the list (its label tapped); null: all of them. */
-        fun rows(messages: List<RoomMessage>, zone: ZoneId = ZoneId.systemDefault(), task: Int? = null): List<RoomRow> {
+        /**
+         * [task]: only the messages about that task of the list (its label tapped); null: all of them. [topics]: the room's
+         * topics by the message each hangs from, for the answers' count.
+         */
+        fun rows(messages: List<RoomMessage>, zone: ZoneId = ZoneId.systemDefault(), task: Int? = null, topics: Map<Int, RoomTopicInfo> = emptyMap()): List<RoomRow> {
             val rows = ArrayList<RoomRow>(messages.size)
-            // Answers said in the room (a topic's own replies are counted by the topic), but not when they all sit straight
-            // under what they answer: those say so themselves (the Mac's rule, user #669; iOS RoomThread.of).
+            // Answers said in the room (a topic's own replies are counted by the topic). A message without a topic does
+            // not count them when they all sit straight under it: those say so themselves (the Mac's rule, user #669).
+            // One with a topic counts them all, so its foot says what its panel shows (user #765).
             val answers = HashMap<Int, Int>()
             for (m in messages) m.replyTo?.let { if (m.topic != it) answers[it] = (answers[it] ?: 0) + 1 }
             messages.forEachIndexed { i, m ->
                 val of = answers[m.seq] ?: return@forEachIndexed
+                if ((topics[m.seq]?.replies ?: 0) > 0) return@forEachIndexed
                 var adjacent = 0
                 while (i + 1 + adjacent < messages.size && messages[i + 1 + adjacent].replyTo == m.seq) adjacent++
                 if (adjacent == of) answers.remove(m.seq)

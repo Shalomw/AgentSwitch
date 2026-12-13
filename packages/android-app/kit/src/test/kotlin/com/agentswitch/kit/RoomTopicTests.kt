@@ -69,6 +69,12 @@ class RoomTopicTests {
         assertEquals(1, rows(listOf(msg(1), msg(2), msg(3, replyTo = 1)))[1])
         // A topic's own reply that quotes its root is the topic's count, not an answer.
         assertEquals(0, rows(listOf(msg(1), msg(2), msg(3, replyTo = 1, topic = 1)))[1])
+        // user #765: a message with a topic counts every answer, those straight under it too, as its panel shows them.
+        val withTopic = com.agentswitch.kit.api.RoomRow.rows(listOf(msg(1), msg(2, replyTo = 1), msg(3)), topics = mapOf(1 to RoomTopicInfo(replies = 2)))
+        assertEquals(1, withTopic.first().answers)
+        assertEquals(3, RoomTopicWords.foot(RoomTopicInfo(replies = 2), listOf(msg(2, replyTo = 1)))?.replies)
+        // A topic nobody has answered yet is none: the rule holds.
+        assertEquals(0, com.agentswitch.kit.api.RoomRow.rows(listOf(msg(1), msg(2, replyTo = 1)), topics = mapOf(1 to RoomTopicInfo())).first().answers)
     }
 
     @Test
