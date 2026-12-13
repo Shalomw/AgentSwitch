@@ -298,7 +298,8 @@ struct RoomMessageRow: View {
                 }
                 if !shownFiles.isEmpty { files }
                 }
-                .frame(maxWidth: tight ? 680 : nil, alignment: .leading)
+                // As wide as what it says (user #679: 我发送一个字也标记一整行), up to 680 in the tighter layouts.
+                .modifier(RoomHug(max: tight ? 680 : .infinity))
                 // A box under what was said in both looks (user #621: the pixel look as layered as the classic): the
                 // classic look's round bubble; the pixel look's square one a ground a step up, yours one more.
                 .padding(.horizontal, classic ? 11 : 10).padding(.vertical, classic ? 7 : 6)
@@ -1169,6 +1170,23 @@ struct RoomTaskLabel: View {
     static func word(_ n: Int, _ title: String?) -> String {
         guard let title, !title.isEmpty else { return "T\(n)" }
         return "T\(n) " + (title.count > 20 ? String(title.prefix(19)) + "…" : title)
+    }
+}
+
+/// A message's box as wide as what is in it: offered the room's width (or `max`), it takes only what its lines use.
+struct RoomHug: ViewModifier {
+    let max: CGFloat
+    func body(content: Content) -> some View { RoomHugLayout(max: max) { content } }
+}
+
+private struct RoomHugLayout: Layout {
+    let max: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let one = subviews.first else { return .zero }
+        return one.sizeThatFits(ProposedViewSize(width: proposal.width.map { min($0, max) } ?? (max.isFinite ? max : nil), height: proposal.height))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

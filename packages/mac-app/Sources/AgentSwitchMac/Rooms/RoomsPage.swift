@@ -627,8 +627,15 @@ private struct RoomView: View {
                 talk.frame(maxWidth: .infinity)
                 // A topic open at the side (user #568).
                 if let n = model.openTopic {
-                    Rectangle().fill(Look.line).frame(width: 1)
-                    RoomTopicPanel(model: model, room: room, n: n).frame(width: min(440, geo.size.width * 0.45))
+                    // Classic: a card of its own with its round corners, as the members' beside it (user #677: 上下没有
+                    // 圆角像是突然被截断了一样); the pixel look: square, a line between.
+                    if !look.isClassic { Rectangle().fill(Look.line).frame(width: 1) }
+                    RoomTopicPanel(model: model, room: room, n: n)
+                        .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).strokeBorder(look.isClassic ? Look.line : .clear, lineWidth: 1))
+                        .padding(look.isClassic ? EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 8) : EdgeInsets())
+                        .frame(width: min(440, geo.size.width * 0.45))
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
                 // The stage beside the talk (user #368), when something is on it and it is out.
                 if stage > 0 {
@@ -640,6 +647,7 @@ private struct RoomView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.stageShown)
+        .animation(.snappy(duration: 0.25), value: model.openTopic)
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
         .onChange(of: topicOrderWord) { model.relayout() }
         #if DEBUG
