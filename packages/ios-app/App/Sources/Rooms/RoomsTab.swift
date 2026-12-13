@@ -127,7 +127,7 @@ struct RoomsTab: View {
         let followed = store.topics
         if !followed.isEmpty {
             let fresh = followed.filter(\.unseen).count
-            RoomGroupHead(title: "话题", count: fresh, hot: fresh > 0, folded: $followedFolded)
+            RoomGroupHead(title: "Topics", count: fresh, hot: fresh > 0, folded: $followedFolded)
             if !followedFolded {
                 card(VStack(spacing: 0) {
                     ForEach(Array(followed.enumerated()), id: \.element.id) { i, topic in
