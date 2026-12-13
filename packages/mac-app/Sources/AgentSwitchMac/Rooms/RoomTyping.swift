@@ -85,15 +85,20 @@ struct RoomTypingLine: View {
 
     var body: some View {
         let style = RoomTypingStyle.load(styleWord)
-        if style != .off, let line = RoomTyping.line(handles) {
+        // Its room kept whether anyone is answering or not (user #702: 有时候会遮挡说话气泡): the line coming and going
+        // made the timeline shorter and longer, its last message cut under it while the timeline caught up.
+        if style != .off {
             HStack(spacing: 6) {
-                // The words say it already: the shimmer is the line's own, the dots a mark before it.
-                if style != .shimmer { TypingDots(dot: 3.5, color: Look.faint, glow: style == .glow) }
-                if style == .shimmer { ShimmerText(text: line, size: 11.5).lineLimit(1) } else {
-                    Text(line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.middle)
+                if let line = RoomTyping.line(handles) {
+                    // The words say it already: the shimmer is the line's own, the dots a mark before it.
+                    if style != .shimmer { TypingDots(dot: 3.5, color: Look.faint, glow: style == .glow) }
+                    if style == .shimmer { ShimmerText(text: line, size: 11.5).lineLimit(1) } else {
+                        Text(line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.middle)
+                    }
                 }
                 Spacer(minLength: 0)
             }
+            .frame(height: 15)
             .padding(.horizontal, 16).padding(.vertical, 4)
             .transition(.opacity)
         }
