@@ -131,20 +131,11 @@ struct MenuContentView: View {
             Color.clear.frame(width: 10, height: 1)
             Text("New Build · \(TimeText.build(built))").mono(11).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 8)
-            Button("Install…") { confirmUpdate(built) }
+            Button("Install…") { model.askToInstallUpdate(built) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .mono(11)
         }
-    }
-
-    private func confirmUpdate(_ built: String) {
-        let alert = NSAlert()
-        alert.messageText = "安装新版本？"
-        alert.informativeText = "AgentSwitch 将退出并替换为构建于 \(TimeText.build(built)) 的版本，正在运行的任务将中断。新版本 \(AppUpdate.healthWait) 秒内未启动时，自动恢复当前版本。macOS 请求文件夹访问权限时，请选择允许。"
-        alert.addButton(withTitle: "Install & Restart")
-        alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn { Task { await model.installUpdate() } }
     }
 
     // MARK: actions

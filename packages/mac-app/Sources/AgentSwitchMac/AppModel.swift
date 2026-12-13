@@ -295,6 +295,16 @@ final class AppModel {
         if stagedUpdate != nil { Task { await installUpdate() } }
     }
 
+    /// Asks, then installs the build waiting in `build/next` (the menu bar and Settings › General, user #638).
+    func askToInstallUpdate(_ built: String) {
+        let alert = NSAlert()
+        alert.messageText = "安装新版本？"
+        alert.informativeText = "AgentSwitch 将退出并替换为构建于 \(TimeText.build(built)) 的版本，正在运行的任务将中断。新版本 \(AppUpdate.healthWait) 秒内未启动时，自动恢复当前版本。macOS 请求文件夹访问权限时，请选择允许。"
+        alert.addButton(withTitle: "Install & Restart")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { Task { await installUpdate() } }
+    }
+
     /// The switch, all done by this app (macOS lets it touch its own folder; a helper left behind after it quit was held
     /// by the privacy checks): stop the children, swap the bundles, start the new copy and wait, hidden, for its daemon.
     /// It answers: this copy quits. It does not: this copy stops it, puts itself back and starts again. Nothing changes

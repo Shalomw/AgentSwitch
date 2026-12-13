@@ -249,6 +249,8 @@ struct DemoTransport: HTTPTransport {
         // A fresh Mac has no paired phone; its usage has no readings either.
         case ("GET", "/quota"): body = DemoData.quotaJSON(now: now, fresh: !backend.hasPairedDevices)
         case ("GET", "/settings/workdir"): body = backend.workDirJSON
+        // Settings › General › App Updates: a release downloaded and verified, waiting for the user's go-ahead.
+        case ("GET", "/update/release"): body = ["current": "0.9.0", "supported": true, "phase": "ready", "available": "0.9.1", "staged": "0.9.1"] as [String: Any]
         case ("PUT", "/settings/workdir"): (status, body) = backend.saveWorkDir(sent["path"] as? String)
         case ("POST", "/pairing"): body = try Self.pairing(now: now)
         case ("POST", "/local/console-link"): body = ["path": "/"]
