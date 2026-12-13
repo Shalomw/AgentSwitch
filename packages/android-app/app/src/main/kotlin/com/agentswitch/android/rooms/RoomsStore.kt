@@ -149,6 +149,21 @@ class RoomsStore {
         private set
     private var followedRead = false
 
+    /** What `GET /live` said for the user, told once each (user #782): its rooms' last messages seen. */
+    val said = com.agentswitch.kit.api.RoomLiveMessages()
+
+    /** The service has no `GET /live`: not asked again until the Mac changes. */
+    var liveUnsupported = false
+
+    private val open = ArrayList<String>()
+
+    /** The room on screen (its page, or one of its topics'): its messages are not told. */
+    val watching: String? get() = synchronized(open) { open.lastOrNull() }
+
+    fun enter(room: String) { synchronized(open) { open += room } }
+
+    fun leave(room: String) { synchronized(open) { open.remove(room) } }
+
     /** A topic read or followed on its page: the next read of the list reads the followed topics again. */
     fun followedStale() { followedRead = false }
 
@@ -202,6 +217,8 @@ class RoomsStore {
         attention = null
         followed = emptyList()
         followedRead = false
+        said.reset()
+        liveUnsupported = false
         avatars = null
         attentionTracker.reset()
         etag = null

@@ -177,7 +177,7 @@ class Follower(context: Context, private val settings: AppSettings, private val 
 /**
  * The service behind [Follower]: for as long as it runs the app is not frozen, and while the app is not in front it
  * asks the Mac every [Follower.pollMs] what the terminals are doing and what waits in the rooms — which is what posts
- * the notifications (`AppModel.refreshTerminals`, `AppModel.refreshRoomAttention`). It ends itself when [Follower]
+ * the notifications (`AppModel.refreshTerminals`, `AppModel.refreshRoomAttention`, `AppModel.refreshRoomMessages`). It ends itself when [Follower]
  * shows nothing.
  *
  * Its kind is `connectedDevice` (a paired Mac, reached over the network): no limit of hours a day, as `dataSync` has.
@@ -221,6 +221,7 @@ class FollowService : Service() {
                     try {
                         model.refreshTerminals()
                         model.refreshRoomAttention()
+                        model.refreshRoomMessages()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

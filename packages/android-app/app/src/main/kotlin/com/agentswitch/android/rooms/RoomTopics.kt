@@ -245,7 +245,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     }
     LaunchedEffect(demo) { if (app.api == null) topic.load(null, demo) }
     // Read or followed here: the list's 话题 is read again (user #782).
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { app.rooms.followedStale() } }
+    androidx.compose.runtime.DisposableEffect(Unit) { app.rooms.enter(model.id); onDispose { app.rooms.followedStale(); app.rooms.leave(model.id) } }
 
     val messages = topic.messages.orEmpty()
     // The first reply starts with its own head under `N 条回复`, though its sender wrote the message above too.

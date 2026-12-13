@@ -1,5 +1,7 @@
 package com.agentswitch.android
 
+import com.agentswitch.kit.api.liveRooms
+import com.agentswitch.kit.api.notice
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -162,6 +164,25 @@ class AppModel(
         val fresh = rooms.refreshAttention(api)
         if (asked != session || inFront) return
         for (item in fresh) notifier?.postRoom(item.room, item.identity, item.roomName.ifEmpty { "Rooms" }, item.notice, item.task, item.seq, item.card)
+    }
+
+    /**
+     * A message for the user in a room (iOS LiveFeed's rule, user #782): from each `GET /live`, a room's last message
+     * newer than the one seen, for the user — named, answering the user, said in a topic the user follows — and not in
+     * the room on screen; what was there at the first read is not news. From every tab and from behind (FollowService).
+     */
+    suspend fun refreshRoomMessages() {
+        val api = api ?: return
+        if (rooms.liveUnsupported) return
+        val asked = session
+        val feed = try { api.liveRooms() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return }
+        if (asked != session) return
+        if (feed == null) { rooms.liveUnsupported = true; return }
+        val told = synchronized(rooms.said) { rooms.said.receive(feed, watching = if (inFront) rooms.watching else null) }
+        for (room in told) {
+            val last = room.last ?: continue
+            notifier?.postRoom(room.id, "said:${room.id}", room.name.ifEmpty { "Rooms" }, last.notice(), task = null, seq = last.seq, card = null)
+        }
     }
 
     private var manager: ConnectionManager? = null

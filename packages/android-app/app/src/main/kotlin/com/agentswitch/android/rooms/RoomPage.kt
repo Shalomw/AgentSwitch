@@ -210,6 +210,9 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
     /** A topic's page (user #568): the message it hangs from, its replies, and a box to answer in it. */
     fun topic(n: Int) = nav.push("roomtopic:$id:$n") { RoomTopicPage(model, n) }
 
+    // On screen: its messages for the user are not told (user #782).
+    androidx.compose.runtime.DisposableEffect(id) { app.rooms.enter(id); onDispose { app.rooms.leave(id) } }
+
     // What 等你处理 opens the room on: the task, the message, a member's card — once the room is here.
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(detail != null) {
