@@ -6,50 +6,41 @@ import SwiftUI
 
 // MARK: - the task list
 
+/// The room's tasks as a board (user #633): a column for each state, a card for each task. Each task is a topic — a card
+/// opens its talk at the side; a card dragged to another column changes its state; its menu, whose it is.
 struct RoomTasksSheet: View {
     @Bindable var model: RoomsModel
     @State private var title = ""
     @State private var owner: String?
+    @State private var over: RoomTask.State?
     @Environment(\.interfaceLook) private var look
 
     private var room: Room? { model.room }
+    private static let columns: [RoomTask.State] = [.todo, .doing, .blocked, .done]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("Tasks").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
-                if let room, !room.tasks.isEmpty {
-                    Text("\(room.tasks(.blocked).isEmpty ? "" : "\(room.tasks(.blocked).count) blocked · ")\(room.tasks(.doing).count) doing · \(room.tasks(.todo).count) to do · \(room.tasks(.done).count) done").mono(11.5).foregroundStyle(Look.faint)
-                }
                 Spacer()
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             .background(look.isClassic ? Color.clear : Look.raised)
             HairRule(color: Look.line)
-            VStack(alignment: .leading, spacing: 10) {
-                Text("谁在做什么、做到哪了。成员用自己的工具加任务、领任务、标完成；别人正在做的任务，会话领不走。").font(.system(size: 12)).foregroundStyle(Look.faint)
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     RoomField(prompt: "New task", text: $title, submit: add)
                     ownerMenu(owner) { owner = $0 }
                     Button(action: add) { BracketLabel(word: "Add", key: "↩") }.buttonStyle(BracketButtonStyle(role: .primary))
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let room {
-                            if room.tasks.isEmpty {
-                                Text("还没有任务。").font(.system(size: 12.5)).foregroundStyle(Look.faint).padding(.vertical, 24).frame(maxWidth: .infinity)
-                            }
-                            group("Blocked", room.tasks(.blocked), in: room)
-                            group("Doing", room.tasks(.doing), in: room)
-                            group("To Do", room.tasks(.todo), in: room)
-                            group("Done", room.tasks(.done), in: room)
-                        }
+                if let room {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(Self.columns, id: \.self) { state in column(state, in: room) }
                     }
                 }
-                .frame(height: 320)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.vertical, 14)
             HairRule(color: Look.line)
             HStack(spacing: 10) {
@@ -60,7 +51,7 @@ struct RoomTasksSheet: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .frame(width: 640)
+        .frame(width: 860)
         .roomFloat()
     }
 
@@ -71,38 +62,95 @@ struct RoomTasksSheet: View {
         title = ""
     }
 
-    @ViewBuilder
-    private func group(_ name: String, _ tasks: [RoomTask], in room: Room) -> some View {
-        if !tasks.isEmpty {
-            Text(ClassicWords.word(name, in: look)).mono(11).foregroundStyle(Look.faint).padding(.top, 10).padding(.bottom, 4)
-            ForEach(tasks) { task in
-                row(task, in: room)
-                HairRule(color: Look.line)
+    private func column(_ state: RoomTask.State, in room: Room) -> some View {
+        let mine = room.tasks(state)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                RoomTaskStateChip(state: state.rawValue)
+                Text("\(mine.count)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
             }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(mine) { task in card(task, in: room) }
+                }
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: 400, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: look.isClassic ? 10 : 0, style: .continuous).fill(Look.raised.opacity(over == state ? 1 : 0.6)))
+        .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 10 : 0, style: .continuous).strokeBorder(over == state ? Color.signal.opacity(0.6) : .clear, lineWidth: 1))
+        .dropDestination(for: String.self) { items, _ in
+            for item in items { if let n = Int(item), room.tasks.first(where: { $0.n == n })?.state != state { model.setTask(n, state: state) } }
+            return true
+        } isTargeted: { over = $0 ? state : (over == state ? nil : over) }
+    }
+
+    private func card(_ task: RoomTask, in room: Room) -> some View {
+        let info = task.topic.flatMap { room.topics[$0] }
+        let waits = room.waits(task)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(task.name).mono(11, weight: .semibold).foregroundStyle(Look.faint)
+                Text(task.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(task.state == .done ? Look.faint : Look.ink)
+                    .strikethrough(task.state == .done, color: Look.faint).lineLimit(3)
+            }
+            if !waits.isEmpty {
+                Text("等 " + waits.map { "T\($0)" }.joined(separator: "、")).font(.system(size: 11)).foregroundStyle(Look.faint)
+            }
+            if let note = task.note {
+                Text(note).font(.system(size: 11)).foregroundStyle(task.state == .blocked ? Color.waiting : Look.ink2).lineLimit(3)
+            }
+            HStack(spacing: 5) {
+                if let owner = task.owner {
+                    RoomFaceView(seat: room.seat(owner), side: 16, cell: 2.4)
+                    Text(owner == Room.you ? Room.youWord : "@" + owner).font(.system(size: 11)).foregroundStyle(Look.ink2).lineLimit(1)
+                } else {
+                    Text("没人领").font(.system(size: 11)).foregroundStyle(Look.faint)
+                }
+                Spacer(minLength: 2)
+                if let info {
+                    Image(systemName: "bubble.left").font(.system(size: 9.5)).foregroundStyle(Look.faint)
+                    Text("\(info.replies)").font(.system(size: 11)).foregroundStyle(Look.faint)
+                    if info.unseen { Circle().fill(Color.signal).frame(width: 6, height: 6) }
+                }
+            }
+            if task.updatedAt > 0 {
+                Text(TimeText.moment(Date(timeIntervalSince1970: Double(task.updatedAt) / 1000))).font(.system(size: 10.5)).foregroundStyle(Look.faint)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous).fill(Look.panel))
+        .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous).strokeBorder(Look.line, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { open(task) }
+        .help(task.topic == nil ? task.title : "打开 \(task.name) 的话题")
+        .draggable(String(task.n))
+        .contextMenu {
+            if task.topic != nil { Button("Open Topic") { open(task) } }
+            Menu("State") {
+                ForEach(Self.columns, id: \.self) { state in
+                    Button(RoomTaskStateChip.word(state.rawValue)) { model.setTask(task.n, state: state) }.disabled(task.state == state)
+                }
+            }
+            Menu("Owner") {
+                Button("Nobody") { model.setTask(task.n, owner: nil) }
+                Divider()
+                Button(Room.youWord) { model.setTask(task.n, owner: Room.you) }
+                ForEach(room.sessions, id: \.handle) { seat in Button("@\(seat.handle)") { model.setTask(task.n, owner: seat.handle) } }
+            }
+            Divider()
+            Button("Delete", role: .destructive) { model.deleteTask(task.n) }
         }
     }
 
-    private func row(_ task: RoomTask, in room: Room) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(task.name).mono(12).foregroundStyle(Look.faint).frame(width: 30, alignment: .leading)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(task.title).font(.system(size: 13)).foregroundStyle(task.state == .done ? Look.ink2 : Look.ink)
-                    .strikethrough(task.state == .done, color: Look.faint).fixedSize(horizontal: false, vertical: true)
-                if let detail = task.detail { Text(detail).font(.system(size: 12)).foregroundStyle(Look.ink2).fixedSize(horizontal: false, vertical: true) }
-                let waits = room.waits(task)
-                if !waits.isEmpty { Text("Waits for " + waits.map { "T\($0)" }.joined(separator: ", ")).mono(11).foregroundStyle(Color.waiting) }
-                if let note = task.note { Text("→ " + note).font(.system(size: 12, design: .monospaced)).foregroundStyle(Look.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
-                if let cost = room.taskStats[task.n] { Text(cost.says).mono(11).foregroundStyle(Look.faint).help("这个任务至今的花费：被叫醒几次、送进去多少字、发了几条消息、调了几次房间工具") }
-            }
-            Spacer(minLength: 6)
-            ownerMenu(task.owner) { model.setTask(task.n, owner: $0) }
-            switch task.state {
-            case .done: Button { model.setTask(task.n, state: .todo) } label: { BracketLabel(word: "Reopen") }.buttonStyle(BracketButtonStyle(size: 12))
-            default: Button { model.setTask(task.n, state: .done) } label: { BracketLabel(word: "Done") }.buttonStyle(BracketButtonStyle(size: 12))
-            }
-            Button { model.deleteTask(task.n) } label: { BracketLabel(word: "Delete") }.buttonStyle(BracketButtonStyle(role: .destructive, size: 12))
-        }
-        .padding(.vertical, 7)
+    /// Its talk, at the side of the room: the board goes.
+    private func open(_ task: RoomTask) {
+        guard let topic = task.topic else { return }
+        model.sheet = nil
+        model.openTopic = topic
     }
 
     /// Whose a task is: a member of the room, or nobody.

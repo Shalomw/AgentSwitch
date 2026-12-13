@@ -606,11 +606,13 @@ public struct RoomTask: Decodable, Equatable, Sendable, Identifiable {
     public let after: [Int]
     /// How it ended, in a line.
     public let note: String?
+    /// The topic it is talked in: the seq of the message that added it (user #633, tasks as topics).
+    public let topic: Int?
 
     public var id: Int { n }
     public var name: String { "T\(n)" }
 
-    private enum CodingKeys: String, CodingKey { case n, title, detail, state, owner, by, updatedAt, after, note }
+    private enum CodingKeys: String, CodingKey { case n, title, detail, state, owner, by, updatedAt, after, note, topic }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -623,6 +625,7 @@ public struct RoomTask: Decodable, Equatable, Sendable, Identifiable {
         updatedAt = RoomJSON.int(c, .updatedAt) ?? 0
         after = (try? c.decodeIfPresent([Int].self, forKey: .after)) ?? []
         note = try? c.decodeIfPresent(String.self, forKey: .note)
+        topic = try? c.decodeIfPresent(Int.self, forKey: .topic)
     }
 }
 

@@ -3,7 +3,7 @@ import SwiftUI
 
 // Topics (user #564–#568: 感觉 as 得搞个类似飞书的 topic 机制 · 还得有 task tracker · 你先出设计稿让我审批): a message
 // the talk about it hangs from, read and answered at the side; a task is a topic with a state and an owner. The
-// board and RoomTopicDesign are still the design's (made-up rooms, DEBUG); the rest is the service's.
+// tasks are topics too (user #633): RoomTasksSheet is their board. RoomTopicDesign is the design's made-up room (DEBUG).
 
 /// What the timeline shows of a topic under its first message.
 struct RoomTopicPeek {
@@ -156,13 +156,18 @@ extension RoomTopicPeek {
     static func of(_ info: RoomTopicInfo, root: RoomMessage, room: Room) -> RoomTopicPeek {
         let lastAt = info.last.map { TimeText.at(Date(timeIntervalSince1970: Double($0.at) / 1000)) } ?? ""
         return RoomTopicPeek(replies: info.replies, faces: info.people.filter { $0 != Room.you || info.people.count == 1 }, last: info.last.map { $0.from == Room.you ? Room.youWord : $0.from } ?? "", lastAt: lastAt,
-                             unread: info.unseen ? 1 : 0, task: root.task.flatMap { n in room.tasks.first { $0.n == n } },
+                             unread: info.unseen ? 1 : 0, task: taskOf(root, room: room),
                              following: info.followers.contains(Room.you), closed: info.closed?.text)
+    }
+
+    /// The task a topic is the talk of: the one it was added with (user #633), or the one its first message is about.
+    static func taskOf(_ root: RoomMessage, room: Room) -> RoomTask? {
+        room.tasks.first { $0.topic == root.seq } ?? root.task.flatMap { n in room.tasks.first { $0.n == n } }
     }
 
     /// A topic's title: its task's, or the first words of the message it hangs from.
     static func title(_ root: RoomMessage?, n: Int, room: Room) -> String {
-        if let task = root?.task.flatMap({ t in room.tasks.first { $0.n == t } }) { return "T\(task.n) \(task.title)" }
+        if let task = room.tasks.first(where: { $0.topic == n }) ?? root.flatMap({ taskOf($0, room: room) }) { return "T\(task.n) \(task.title)" }
         guard let root, !root.deleted else { return "#\(n)" }
         let head = RoomText.quoteHead(root.text, handles: Set(room.seats.map(\.handle)))
         return head.isEmpty ? "#\(n)" : head
@@ -240,7 +245,13 @@ struct RoomTopicPanel: View {
             }
             if let task = peek?.task {
                 HStack(spacing: 10) {
-                    RoomTaskStateChip(state: task.state.rawValue)
+                    // Changed here as on the board (user #633).
+                    Menu {
+                        ForEach([RoomTask.State.todo, .doing, .blocked, .done], id: \.self) { state in
+                            Button(RoomTaskStateChip.word(state.rawValue)) { model.setTask(task.n, state: state) }.disabled(task.state == state)
+                        }
+                    } label: { RoomTaskStateChip(state: task.state.rawValue, menu: true) }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     if let owner = task.owner {
                         HStack(spacing: 5) {
                             Text("负责").font(.system(size: 11.5)).foregroundStyle(Look.faint)
@@ -305,85 +316,6 @@ struct RoomTopicPanel: View {
     }
 }
 
-/// The room's tasks as a board: a column for each state, a card for each task — its owner, its replies, what it waits
-/// for. A card opens the task's topic.
-struct RoomTaskBoard: View {
-    let room: Room
-    let cards: [(state: String, n: Int, title: String, owner: String?, replies: Int, unread: Int, waits: String?, at: String)]
-    var close: () -> Void = {}
-    @Environment(\.interfaceLook) private var look
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Tasks").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
-                Text("每个任务都是一个话题：点开就是它的讨论").font(.system(size: 11.5)).foregroundStyle(Look.faint)
-                Spacer()
-                Text("+ 新任务").font(.system(size: 12.5)).foregroundStyle(Color.signal)
-            }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            HairRule(color: Look.line)
-            HStack(alignment: .top, spacing: 10) {
-                ForEach(["todo", "doing", "blocked", "done"], id: \.self) { state in
-                    column(state)
-                }
-            }
-            .padding(14)
-            HairRule(color: Look.line)
-            HStack {
-                Text("拖动卡片改状态 · 成员用 room_tasks 改的也会实时出现在这里").font(.system(size: 11.5)).foregroundStyle(Look.faint)
-                Spacer()
-                Button(action: close) { BracketLabel(word: "Close", key: "esc") }.buttonStyle(BracketButtonStyle())
-            }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-        }
-        .frame(width: 800)
-        .roomFloat()
-    }
-
-    private func column(_ state: String) -> some View {
-        let mine = cards.filter { $0.state == state }
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                RoomTaskStateChip(state: state)
-                Text("\(mine.count)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
-            }
-            ForEach(mine, id: \.n) { card in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text("T\(card.n)").mono(11, weight: .semibold).foregroundStyle(Look.faint)
-                        Text(card.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(state == "done" ? Look.faint : Look.ink).lineLimit(2)
-                    }
-                    if let waits = card.waits {
-                        Text(waits).font(.system(size: 11)).foregroundStyle(state == "blocked" ? Color.waiting : Look.faint).lineLimit(2)
-                    }
-                    HStack(spacing: 5) {
-                        if let owner = card.owner {
-                            RoomFaceView(seat: room.seat(owner), side: 16, cell: 2.4)
-                            Text("@" + owner).font(.system(size: 11)).foregroundStyle(Look.ink2)
-                        } else {
-                            Text("没人领").font(.system(size: 11)).foregroundStyle(Look.faint)
-                        }
-                        Spacer(minLength: 2)
-                        Image(systemName: "bubble.left").font(.system(size: 9.5)).foregroundStyle(Look.faint)
-                        Text("\(card.replies)").font(.system(size: 11)).foregroundStyle(Look.faint)
-                        if card.unread > 0 { Circle().fill(Color.signal).frame(width: 6, height: 6) }
-                    }
-                    Text(card.at).font(.system(size: 10.5)).foregroundStyle(Look.faint)
-                }
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous).fill(Look.panel))
-                .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous).strokeBorder(Look.line, lineWidth: 1))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(8)
-        .frame(width: 183, height: 380, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: look.isClassic ? 10 : 0, style: .continuous).fill(Look.raised.opacity(0.6)))
-    }
-}
-
 #if DEBUG
 /// The made-up room the design is drawn on.
 @MainActor
@@ -437,9 +369,10 @@ enum RoomTopicDesign {
     }
 
     static let tasksJSON = """
-    [{"n":1,"title":"定登录接口","state":"done","owner":"daemon","by":"you","updatedAt":\(at(60))},
-     {"n":2,"title":"Mac 的模型跟着改","state":"doing","owner":"mac-app","by":"daemon","updatedAt":\(at(12)),"after":[1]},
-     {"n":3,"title":"iPhone 的模型跟着改","state":"blocked","owner":"ios-app","by":"daemon","updatedAt":\(at(12)),"after":[1],"note":"等你信任文件夹"}]
+    [{"n":1,"title":"定登录接口","state":"done","owner":"daemon","by":"you","updatedAt":\(at(60)),"topic":1,"note":"/login 返回加 expiresAt"},
+     {"n":2,"title":"Mac 的模型跟着改","state":"doing","owner":"mac-app","by":"daemon","updatedAt":\(at(12)),"after":[1],"topic":8},
+     {"n":3,"title":"iPhone 的模型跟着改","state":"blocked","owner":"ios-app","by":"daemon","updatedAt":\(at(12)),"after":[1],"note":"等你信任文件夹","topic":9},
+     {"n":4,"title":"发一版","state":"todo","owner":null,"by":"you","updatedAt":\(at(5)),"after":[2,3]}]
     """
 
     /// The room's talk: the topics' first messages, what was said to all, a reply sent to the room as well.
@@ -494,15 +427,5 @@ enum RoomTopicDesign {
         default: return nil
         }
     }
-
-    static let cards: [(state: String, n: Int, title: String, owner: String?, replies: Int, unread: Int, waits: String?, at: String)] = [
-        ("todo", 5, "发一版", nil, 0, 0, "在 T2、T3 之后", "5 分钟前"),
-        ("todo", 6, "web 端的类型跟着改", "web", 1, 0, "在 T1 之后", "20 分钟前"),
-        ("doing", 2, "Mac 的模型跟着改", "mac-app", 5, 2, nil, "3 分钟前"),
-        ("doing", 7, "登录页文案统一", "web", 4, 0, nil, "30 分钟前"),
-        ("blocked", 3, "iPhone 的模型跟着改", "ios-app", 3, 0, "等你信任文件夹", "12 分钟前"),
-        ("done", 4, "回调地址改到新域名", "daemon", 5, 0, nil, "14 分钟前"),
-        ("done", 1, "定登录接口", "daemon", 6, 0, nil, "1 小时前"),
-    ]
 }
 #endif

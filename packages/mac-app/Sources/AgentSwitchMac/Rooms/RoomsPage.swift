@@ -671,7 +671,7 @@ private struct RoomView: View {
         .overlay { if dropping { Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .overlay(alignment: .topLeading) { if model.drawer { RoomTaskDrawer(model: model, room: room).padding(.top, 40) } }
         #if DEBUG
-        .overlay { if RoomTopicDesign.on, RoomTopicDesign.board { ZStack { Color.black.opacity(0.18); RoomTaskBoard(room: room, cards: RoomTopicDesign.cards) } } }
+        .overlay { if RoomTopicDesign.on, RoomTopicDesign.board { ZStack { Color.black.opacity(0.18); RoomTasksSheet(model: model) } } }
         #endif
         // A picture, large, paged with ‹ › (user #554).
         .overlay { if let set = model.viewing { RoomPictureViewer(model: model, set: set) } }
