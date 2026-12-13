@@ -5,7 +5,7 @@ import SwiftUI
 /// One room (docs/chatroom-v0.md §10; its second version, design-room-ui-v2): its timeline and the box the user writes
 /// in. The timeline reads as a chat's: one head per speaker — face, name, agent, time — with what they say under it,
 /// no frames; a reply's quote in one line; on the user's own message for others, how many have read it. Each task of
-/// the room's list is like a channel: the title (`T3 登录接口 ▾`) or a swipe from the left pulls out the task drawer,
+/// the room's list is like a channel: the title (`T3 登录接口 ▾`) pulls out the task drawer,
 /// and a task picked narrows the timeline to it. ⌕ searches, 👥 opens the members. The room is read again every few
 /// seconds while the page is on screen, and what is in it is then seen.
 struct RoomPage: View {
@@ -94,7 +94,7 @@ struct RoomPage: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(tabTitle == nil ? .hidden : .automatic, for: .tabBar)
+        .hidesTabBarWhenPushed(tabTitle == nil)
         .toolbar {
             ToolbarItem(placement: .principal) { titleButton(detail) }
             ToolbarItem(placement: .primaryAction) {
@@ -466,11 +466,7 @@ struct RoomPage: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            // A swipe to the right from the page's left part pulls out the task drawer (the very edge is the way back).
-            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
-                guard drag.startLocation.x < 140, drag.translation.width > 70, abs(drag.translation.height) < 50 else { return }
-                withAnimation(.easeOut(duration: 0.2)) { drawer = true }
-            })
+            // No swipe pulls out the task drawer: one from the left fought the swipe back (user #590); the title opens it.
             .onChange(of: messages.last?.seq) {
                 if atEnd || messages.last?.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
             }

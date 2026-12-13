@@ -105,7 +105,7 @@ struct TerminalPage: View {
         .background { (simple ? Theme.base : Color.black).ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) { controls }
         // The whole height for the screen; back returns to the tabs.
-        .toolbar(.hidden, for: .tabBar)
+        .hidesTabBarWhenPushed()
         // The screen keeps the Mac's (dark) terminal colours in light mode too: the bar over it reads light on dark. The
         // record follows the phone's appearance.
         .toolbarColorScheme(simple ? nil : .dark, for: .navigationBar)

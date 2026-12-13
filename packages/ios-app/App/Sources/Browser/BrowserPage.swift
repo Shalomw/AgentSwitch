@@ -39,7 +39,7 @@ struct BrowserPage: View {
         }
         .background { Theme.base.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) { controls(store) }
-        .toolbar(.hidden, for: .tabBar)
+        .hidesTabBarWhenPushed()
         .navigationBarTitleDisplayMode(.inline)
         .toolbarRole(.editor)
         .toolbar {
