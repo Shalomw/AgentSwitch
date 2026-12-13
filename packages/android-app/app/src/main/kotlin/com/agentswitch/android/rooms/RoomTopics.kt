@@ -103,13 +103,19 @@ internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, new: Boolean = i
  */
 @Composable
 internal fun TopicRecent(replies: List<RoomTopicInfo.Reply>, detail: RoomDetail, open: () -> Unit) {
+    val classic = LocalLook.current.isClassic
+    val handles = remember(detail.seats) { RoomText.handles(detail.seats) }
     Column(Modifier.padding(top = 4.dp).clickable(role = Role.Button, onClickLabel = "打开话题", onClick = open), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         for (r in replies.takeLast(2)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 RoomAvatarView(detail.seat(r.from), handle = r.from, you = r.from == RoomSeat.you, side = 16.dp)
                 Text(RoomWords.who(r.from), color = Theme.ink, style = plain(12, FontWeight.SemiBold), maxLines = 1)
+                // Its words as Markdown, as the quote above a reply has them (the Mac's, iOS's).
+                val words = RoomTopicWords.recent(r)
                 Text(
-                    RoomTopicWords.recent(r), Modifier.weight(1f, fill = false),
+                    if (r.deleted || r.text.isBlank()) androidx.compose.ui.text.AnnotatedString(words)
+                    else RoomWords.text(words, handles, classic, Theme.secondaryInk, Theme.base, Theme.signal, Theme.code),
+                    Modifier.weight(1f, fill = false),
                     color = if (r.deleted) Theme.inkDim else Theme.secondaryInk, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }

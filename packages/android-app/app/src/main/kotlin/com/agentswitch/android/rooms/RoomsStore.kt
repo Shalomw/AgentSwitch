@@ -144,7 +144,7 @@ class RoomsStore {
         }
     }
 
-    /** The topics the user follows in every room (`GET /rooms/topics`, user #782): the list's 话题, read with it. */
+    /** The topics the user follows in every room (`GET /rooms/topics`, user #782): the list's Topics, read with it. */
     var followed: List<RoomFollowedTopic> by mutableStateOf(emptyList())
         private set
     private var followedRead = false

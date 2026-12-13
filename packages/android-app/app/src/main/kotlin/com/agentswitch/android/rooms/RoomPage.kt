@@ -130,7 +130,7 @@ import kotlinx.coroutines.launch
  * (`T3 登录接口 ▾`) — or a swipe from the left — pulls out the task drawer: `# 全部`, the tasks being done, blocked and
  * to do, the done ones folded, `+ 新任务`; a task picked shows its messages alone, and what is written there is about
  * it. ⌕ searches, the people open the members. The room is read again every few seconds while the page is on screen,
- * and what is in it is then seen. `openTask`, `openSeq`, `openCard`: what 等你处理 opens it on; `openTopicAt`: the topic the list's 话题 opens. `desk`: the page is the
+ * and what is in it is then seen. `openTask`, `openSeq`, `openCard`: what 等你处理 opens it on; `openTopicAt`: the topic the list's Topics opens. `desk`: the page is the
  * Dispatch tab's own (the dispatch desk, 调度台) — titled `Dispatch`, no `Back`, nothing to go back to when deleted.
  */
 @Composable

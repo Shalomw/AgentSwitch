@@ -169,10 +169,10 @@ fun RoomsTab() {
                             RoomListRow(room, index, index == desks.size - 1, groupCard(index, desks.size).clickable { open(room.id) })
                         }
                     }
-                    // The topics the user follows in every room (user #782), the unseen first: a tap opens its room on it.
+                    // `Topics`: those the user follows in every room (user #782; the name as the Mac's and iOS's), the unseen first: a tap opens its room on it.
                     val followed = store.followed
                     if (followed.isNotEmpty()) {
-                        item("g:followed") { RoomGroupHead("话题", followed.count { it.unseen }, hot = true, folded = folds.followed) { folds.followed = !folds.followed } }
+                        item("g:followed") { RoomGroupHead("Topics", followed.count { it.unseen }, hot = true, folded = folds.followed) { folds.followed = !folds.followed } }
                         if (!folds.followed) itemsIndexed(followed, key = { _, t -> "t:${t.room}:${t.n}" }) { index, t ->
                             FollowedTopicRow(t, index == followed.size - 1, groupCard(index, followed.size).clickable(role = Role.Button) { open(t.room, RoomOpening(topic = t.n)) })
                         }
@@ -216,7 +216,7 @@ private class RoomFolds(private val settings: com.agentswitch.android.AppSetting
     var dispatch: Boolean get() = d.value; set(v) { d.value = v; settings?.putBool("rooms.fold.dispatch", v) }
     /** `Channels` (once called Topics: its key stays). */
     var topics: Boolean get() = t.value; set(v) { t.value = v; settings?.putBool("rooms.fold.topics", v) }
-    /** `话题`: the topics the user follows. */
+    /** `Topics`: the topics the user follows. */
     var followed: Boolean get() = f.value; set(v) { f.value = v; settings?.putBool("rooms.fold.followed", v) }
 }
 
@@ -279,23 +279,25 @@ private fun MentionRow(m: Mention, last: Boolean, modifier: Modifier, open: () -
 }
 
 /** Where a room opens when asked from elsewhere (a 等你处理 notification): the task, the message, a member's card; the
- *  topic whose page opens over it (the list's 话题). */
+ *  topic whose page opens over it (the list's Topics). */
 data class RoomOpening(val task: Int? = null, val seq: Int? = null, val card: String? = null, val topic: Int? = null)
 
-/** A row of `话题`: what it began with, the room, who said the last thing and what, when; a red dot while unseen. */
+/** A row of `Topics`: what it began with, the room, who said the last thing and what, when; a red dot while unseen. */
 @Composable
 private fun FollowedTopicRow(t: RoomFollowedTopic, last: Boolean, modifier: Modifier) {
+    val classic = LocalLook.current.isClassic
     Column(modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.l, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(t.title.ifEmpty { "#${t.n}" }, Modifier.weight(1f), color = Theme.ink, style = plain(15, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Its words as Markdown, as the room shows them (no backticks left bare).
+                Text(RoomWords.text(t.title.ifEmpty { "#${t.n}" }, emptySet(), classic, Theme.ink, Theme.base, Theme.signal, Theme.code), Modifier.weight(1f), color = Theme.ink, style = plain(15, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 t.last?.let { Text(RoomWords.stamp(it.at), color = Theme.inkDim, style = plain(12), maxLines = 1) }
                 if (t.unseen) Box(Modifier.size(8.dp).background(Theme.failed, CircleShape).semantics { contentDescription = "未读" })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(t.roomName.ifEmpty { t.room }, color = Theme.signal, style = plain(13), maxLines = 1)
                 Text(
-                    RoomTopicWords.followedLast(t) ?: RoomTopicWords.replies(t.replies), Modifier.weight(1f),
+                    RoomWords.text(RoomTopicWords.followedLast(t) ?: RoomTopicWords.replies(t.replies), emptySet(), classic, Theme.secondaryInk, Theme.base, Theme.signal, Theme.code), Modifier.weight(1f),
                     color = Theme.secondaryInk, style = plain(13), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
