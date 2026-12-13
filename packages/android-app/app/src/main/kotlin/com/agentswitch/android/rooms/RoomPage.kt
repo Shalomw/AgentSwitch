@@ -327,6 +327,9 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
                     card = { n -> scope.launch { drawer.close() }; tasks(opening = n) },
                     add = { scope.launch { drawer.close() }; tasks(adding = true) },
                 )
+            } else {
+                // Its width before the room is here: a drawer first measured empty is placed as if open, over the room.
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxHeight().width(300.dp))
             }
         },
     ) {
