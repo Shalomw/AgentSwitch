@@ -811,16 +811,19 @@ struct RoomMessageRow: View {
         .accessibilityLabel("只看 T\(n) " + (detail.tasks.first { $0.n == n }?.title ?? ""))
     }
 
-    /// What it answers in one line: its author and its first words, as Markdown; a tap brings it into view.
+    /// What it answers in one line: its author and its first words, as Markdown, a size under the message's own (user
+    /// #789: the words had no size of their own and were drawn at the body's 17, bigger than the message); a tap
+    /// brings it into view.
+    private static let quoteSize: CGFloat = 14
     private func quote(_ n: Int) -> some View {
         Button { jump(n) } label: {
             HStack(spacing: 6) {
                 if look.isClassic { Theme.line.frame(width: 2, height: 14) } else { Text("┌").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.inkDim) }
                 if let quoted, quoted.deleted {
-                    (Text(RoomWords.who(quoted.from) + "：").font(.system(size: 12.5, weight: .semibold)) + Text("已删除").font(.system(size: 12.5)).italic())
+                    (Text(RoomWords.who(quoted.from) + "：").font(.system(size: Self.quoteSize, weight: .semibold)) + Text("已删除").font(.system(size: Self.quoteSize)).italic())
                         .foregroundStyle(.secondary).lineLimit(1)
                 } else if let quoted {
-                    (Text(RoomWords.who(quoted.from) + "：").font(.system(size: 12.5, weight: .semibold)) + Text(RoomWords.inline(RoomRow.quoteLine(quoted.text), size: 12.5)))
+                    (Text(RoomWords.who(quoted.from) + "：").font(.system(size: Self.quoteSize, weight: .semibold)) + Text(RoomWords.inline(RoomRow.quoteLine(quoted.text), size: Self.quoteSize)).font(.system(size: Self.quoteSize)))
                         .foregroundStyle(.secondary).lineLimit(1)
                 } else {
                     Text("#\(n)").mono(12).foregroundStyle(.secondary)
