@@ -90,6 +90,7 @@ struct RoomTaskDrawer: View {
 /// The room's bar while searching (⌕): the words, and the way back.
 struct RoomSearchBar: View {
     @Bindable var model: RoomsModel
+    let room: Room
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -103,6 +104,7 @@ struct RoomSearchBar: View {
                     Task { try? await Task.sleep(for: .milliseconds(250)); if q == model.query { await model.runSearch() } }
                 }
             if model.finding { BrailleSpinner() }
+            RoomSearchFilters(model: model, room: room)
             Button { model.closeSearch() } label: { Text("Done").font(.system(size: 12.5)) }.buttonStyle(BracketButtonStyle(size: 12))
                 .keyboardShortcut(.cancelAction)
         }
@@ -122,10 +124,10 @@ struct RoomSearchResults: View {
     var body: some View {
         let q = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
         Group {
-            if q.isEmpty {
-                hint("输入要找的字。三个字以上用全文索引，更快。")
+            if !model.searchAsks {
+                hint("输入要找的字，或在右边选只看某个人、某段时间。三个字以上用全文索引，更快。")
             } else if model.found.isEmpty, !model.finding {
-                hint("没有找到“\(q)”。")
+                hint(q.isEmpty ? "没有符合条件的消息。" : "没有找到“\(q)”。")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -150,6 +152,8 @@ struct RoomSearchResults: View {
                     Text(m.from == Room.you ? "You" : m.from).mono(12.5, weight: .semibold).foregroundStyle(Look.ink)
                     Text(TimeText.at(m.date)).mono(11).foregroundStyle(Look.faint)
                     if let n = m.task { Text("T\(n)").mono(11).foregroundStyle(Look.ink2) }
+                    // What it answers (user #554: 当前的方案好像都直接忽略掉了引用来源).
+                    if let r = m.replyTo { Text("↩ #\(r)").mono(11).foregroundStyle(Look.faint) }
                     Spacer()
                     Text("#\(m.seq)").mono(11).foregroundStyle(Look.faint)
                 }

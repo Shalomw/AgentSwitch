@@ -155,6 +155,9 @@ enum MainWindowPreview {
             ("drawer", { $0.drawer = true }),
             ("task", { $0.taskFilter = 1 }),
             ("search", { $0.searching = true; $0.query = "毫秒"; $0.show(demoFound: demo.room.messages.filter { $0.text.contains("毫秒") }.reversed(), attention: []) }),
+            // A room's history looked through (user #554): a picture paged with ‹ ›, one member's words in a day.
+            ("picture", { $0.view(picture: RoomsDemo.demoPicture) }),
+            ("search-from", { $0.searching = true; $0.searchFrom = "daemon"; $0.searchSpan = .today; $0.show(demoFound: demo.room.messages.filter { $0.from == "daemon" }.reversed(), attention: []) }),
             ("attention", { $0.show(demoFound: [], attention: RoomsDemo.attention); $0.attentionShown = true }),
             ("avatar", { $0.show(demoLibrary: RoomsDemo.library); $0.chooseAvatar("daemon") }),
             // A member's thinking, at hand (user #350), and a turn that failed with Retry.

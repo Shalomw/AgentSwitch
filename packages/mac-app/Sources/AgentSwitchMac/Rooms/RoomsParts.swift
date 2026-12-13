@@ -198,6 +198,10 @@ struct RoomRowActions {
     var poke: ([String]) -> Void = { _ in }
     /// 删除消息 (user #278): asks first.
     var delete: ((RoomMessage) -> Void)?
+    /// The messages that answer this one (user #554), in the search.
+    var replies: ((Int) -> Void)?
+    /// Only this member's messages, in the search.
+    var onlyFrom: ((String) -> Void)?
 }
 
 /// One message (§10): the speaker's face, name and the time on the first of a run; the quoted one above a reply; the
@@ -275,6 +279,15 @@ struct RoomMessageRow: View {
                 .background(RoundedRectangle(cornerRadius: classic ? Look.cardRadius : 0, style: .continuous)
                     .fill(seat?.isUser == true ? (classic ? Color.signal.opacity(0.07) : Look.raised) : Look.panel))
                 .padding(.top, classic && !row.continues ? 2 : 0)
+                if row.answers > 0, let replies = actions.replies {
+                    // Who answered it (user #554: 看某个消息被谁引用回复过).
+                    Button { replies(message.seq) } label: {
+                        Text("\(row.answers) 条回复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.signal)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 1)
+                    .help("只看回复 #\(message.seq) 的消息")
+                }
                 failures
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -302,6 +315,8 @@ struct RoomMessageRow: View {
         .contextMenu {
             if !message.deleted {
                 Button("Reply") { actions.reply(message.seq) }
+                if row.answers > 0, let replies = actions.replies { Button("Show \(row.answers) Repl\(row.answers == 1 ? "y" : "ies")") { replies(message.seq) } }
+                if let onlyFrom = actions.onlyFrom { Button("Only Messages from \(message.from == Room.you ? "You" : "@" + message.from)") { onlyFrom(message.from) } }
                 Button("Copy") { Clipboard.copy(message.text) }
                 ForEach(Array(RoomText.links(message.text).prefix(3)), id: \.self) { link in
                     Button("Copy Link  \(link.count > 48 ? String(link.prefix(48)) + "…" : link)") { Clipboard.copy(link) }

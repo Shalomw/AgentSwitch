@@ -1046,13 +1046,16 @@ public struct RoomRow: Equatable, Sendable, Identifiable {
     public let day: String?
     /// It is for the user and the user has not seen it: amber, what waits for you.
     public let forYou: Bool
+    /// How many of the room's loaded messages answer it (user #554: 看某个消息被谁引用回复过).
+    public var answers: Int = 0
     public var id: Int { message.seq }
 
-    public init(message: RoomMessage, continues: Bool, day: String? = nil, forYou: Bool = false) {
+    public init(message: RoomMessage, continues: Bool, day: String? = nil, forYou: Bool = false, answers: Int = 0) {
         self.message = message
         self.continues = continues
         self.day = day
         self.forYou = forYou
+        self.answers = answers
     }
 
     /// What the user is sending now, drawn at the timeline's end until the service has it (user #543): as the row it
@@ -1071,11 +1074,13 @@ public struct RoomRow: Equatable, Sendable, Identifiable {
     public static func rows(_ room: Room, task: Int? = nil, now: Date = Date(), calendar: Calendar = .current) -> [RoomRow] {
         var out: [RoomRow] = []
         var previous: RoomMessage?
+        var answers: [Int: Int] = [:]
+        for message in room.messages { if let n = message.replyTo { answers[n, default: 0] += 1 } }
         for message in room.messages where task == nil || message.task == task {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             let continues = !newDay && previous?.from == message.from && message.replyTo == nil && previous?.task == message.task && message.at - (previous?.at ?? 0) <= together
             out.append(RoomRow(message: message, continues: continues, day: newDay ? TimeText.day(message.date, now: now, calendar: calendar) : nil,
-                               forYou: message.seq > room.room.readSeq && message.from != Room.you && message.to.contains(Room.you)))
+                               forYou: message.seq > room.room.readSeq && message.from != Room.you && message.to.contains(Room.you), answers: answers[message.seq] ?? 0))
             previous = message
         }
         return out
@@ -1266,9 +1271,15 @@ public extension DaemonClient {
 
     private struct Found: Decodable { let messages: [RoomMessage] }
     /// The messages of a room whose words contain `query`, newest first; of one task when `task` is given.
-    func searchRoom(_ room: String, query: String, task: Int? = nil, limit: Int = 50) async throws -> [RoomMessage] {
+    /// Narrowed further (user #554): one member's (`from`), within a time (`since`/`until`), those answering one message
+    /// (`replies`); any of them together.
+    func searchRoom(_ room: String, query: String, task: Int? = nil, from: String? = nil, since: Date? = nil, until: Date? = nil, replies: Int? = nil, limit: Int = 50) async throws -> [RoomMessage] {
         var path = "/rooms/\(DaemonClient.segment(room))/messages?limit=\(limit)&q=\(query.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))) ?? "")"
         if let task { path += "&task=\(task)" }
+        if let from { path += "&from=\(from.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? from)" }
+        if let since { path += "&after=\(Int64(since.timeIntervalSince1970 * 1000))" }
+        if let until { path += "&until=\(Int64(until.timeIntervalSince1970 * 1000))" }
+        if let replies { path += "&replies=\(replies)" }
         return try decode(Found.self, try await call("GET", path, timeout: 10)).messages
     }
 

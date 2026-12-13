@@ -135,18 +135,49 @@ final class RoomsModel {
     /// The design preview: what a search found and what waits on the user, as they are, the service never asked.
     func show(demoFound: [RoomMessage], attention items: [RoomAttention]) { found = demoFound; attention = items }
 
-    func closeSearch() { searching = false; query = ""; found = []; opened = nil }
+    /// The search narrowed (user #554): one member's words, a time, the answers to one message.
+    var searchFrom: String? { didSet { if searching { Task { await runSearch() } } } }
+    var searchSpan: RoomSpan = .any { didSet { if searching { Task { await runSearch() } } } }
+    var searchReplies: Int? { didSet { if searching { Task { await runSearch() } } } }
+    /// Anything to search by: words, a member, a time or a message's answers.
+    var searchAsks: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || searchFrom != nil || searchSpan != .any || searchReplies != nil }
+
+    func closeSearch() { searching = false; query = ""; found = []; opened = nil; searchFrom = nil; searchSpan = .any; searchReplies = nil }
+
+    /// The search opened on what answers one message (its `N 条回复` clicked).
+    func showReplies(_ seq: Int) { query = ""; searchFrom = nil; searchSpan = .any; searchReplies = seq; searching = true; Task { await runSearch() } }
+    /// The search opened on one member's words.
+    func showFrom(_ handle: String) { query = ""; searchReplies = nil; searchFrom = handle; searching = true; Task { await runSearch() } }
 
     func runSearch() async {
-        guard let id = selected else { return }
+        guard !demo, let id = selected else { return }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { found = []; return }
+        guard searchAsks else { found = []; return }
+        let asked = (q, searchFrom, searchSpan, searchReplies)
         finding = true
         defer { finding = false }
         do {
-            let answer = try await client().searchRoom(id, query: q, task: taskFilter)
-            if q == query.trimmingCharacters(in: .whitespacesAndNewlines) { found = answer }
+            let (since, until) = searchSpan.range(now: Date())
+            let answer = try await client().searchRoom(id, query: q, task: taskFilter, from: searchFrom, since: since, until: until, replies: searchReplies, limit: 200)
+            if asked == (query.trimmingCharacters(in: .whitespacesAndNewlines), searchFrom, searchSpan, searchReplies) { found = answer }
         } catch { problem = Self.say(error) }
+    }
+
+    /// The picture viewer (user #554: 群内图片能不能改成按前后按钮可翻页的): the room's pictures in the order they
+    /// were sent, and the one on screen.
+    var viewing: RoomPictureSet?
+
+    /// A picture clicked: the viewer, on it, with every picture of the loaded room to page through.
+    func view(picture path: String) {
+        guard let room else { return }
+        var all: [RoomPictureSet.Item] = []
+        for message in room.messages where !message.deleted {
+            for file in message.files where RoomPictures.isPicture(file) && !all.contains(where: { $0.path == file }) {
+                all.append(.init(path: file, from: message.from, at: message.date, seq: message.seq))
+            }
+        }
+        if !all.contains(where: { $0.path == path }) { all.append(.init(path: path, from: "", at: Date(), seq: 0)) }
+        viewing = RoomPictureSet(items: all, index: all.firstIndex { $0.path == path } ?? 0)
     }
 
     /// A message to bring into view and light for a moment (a quote, a search result, an item of 等你处理).

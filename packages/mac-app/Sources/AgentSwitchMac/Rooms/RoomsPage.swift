@@ -624,7 +624,7 @@ private struct RoomView: View {
 
     private var talk: some View {
         VStack(spacing: 0) {
-            if model.searching { RoomSearchBar(model: model) } else { head }
+            if model.searching { RoomSearchBar(model: model, room: room) } else { head }
             // No lines across the content in the classic look (§8.1): the bar and the box stand on the page's ground.
             HairRule(color: look.isClassic ? .clear : Look.line)
             if room.room.paused { banner } else if let rounds = room.room.rounds { told(rounds) }
@@ -645,6 +645,8 @@ private struct RoomView: View {
         } isTargeted: { dropping = $0 }
         .overlay { if dropping { Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .overlay(alignment: .topLeading) { if model.drawer { RoomTaskDrawer(model: model, room: room).padding(.top, 40) } }
+        // A picture, large, paged with ‹ › (user #554).
+        .overlay { if let set = model.viewing { RoomPictureViewer(model: model, set: set) } }
         .overlay(alignment: .topTrailing) {
             if let handle = model.card, let seat = room.seat(handle), !seat.isUser {
                 let running = seat.terminal.flatMap { id in model.terminals.first { $0.id == id } }
@@ -897,8 +899,8 @@ private struct RoomView: View {
                         if room.messages.first?.seq == 1 { opening }
                         ForEach(model.rows) { row in
                             if let day = row.day { RoomDayLine(day: day) }
-                            RoomMessageRow(row: row, room: room, actions: RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
-                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }))
+                            RoomMessageRow(row: row, room: room, actions: RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
+                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) }))
                                 .id(row.id)
                         }
                         if let outgoing = model.outgoingRow, model.taskFilter == nil || model.taskFilter == outgoing.message.task {
