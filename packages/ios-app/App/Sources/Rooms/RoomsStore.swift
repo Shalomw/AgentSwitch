@@ -236,13 +236,23 @@ final class RoomPageModel {
             return
         }
         // The room as it was last time, while this read is on its way (ResponseCache).
-        if detail == nil, let kept = api.cached(["rooms", id], as: RoomDetail.self) { take(kept.value) }
+        let first = detail == nil
+        if first {
+            let reading = CACurrentMediaTime()
+            let kept = api.cached(["rooms", id], as: RoomDetail.self)
+            OpenClock.mark("kept room read in \(OpenClock.ms(since: reading))ms, \(kept.map { "\($0.value.messages.count) messages" } ?? "none")")
+            if let kept { take(kept.value) }
+        }
         do {
             let before = detail?.room.lastSeq
+            let asking = CACurrentMediaTime()
             if let fresh = try await api.room(id, etag: etag) { take(fresh.room); etag = fresh.etag }
+            if first { OpenClock.mark("room read from the Mac in \(OpenClock.ms(since: asking))ms") }
             error = nil
             if before != detail?.room.lastSeq || (taskFilter != nil && taskMessages == nil) || byTaskRead == nil { await readTasks(api) }
+            if first { OpenClock.mark("tasks read") }
             await markRead(api)
+            if first { OpenClock.mark("marked read") }
         } catch APIError.http(let status, _) where status == 404 {
             gone = true
         } catch {

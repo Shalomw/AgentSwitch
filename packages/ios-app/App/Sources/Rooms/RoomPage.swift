@@ -33,6 +33,14 @@ struct RoomPage: View {
     @State private var fileToShow: String?
     /// The reader is at the timeline's end; `unseen`: a message came while they were not.
     @State private var atEnd = true
+    /// How many of the timeline's last rows are drawn: `firstRows` at first, `moreRows` more each time the top comes near.
+    @State private var drawnRows = RoomPage.firstRows
+    static let firstRows = 40
+    static let moreRows = 30
+    /// The page is on screen and at its end: from now on the top coming near is the user scrolling up.
+    @State private var settled = false
+    /// How far above the top of what is drawn the rows before it are drawn.
+    private static let nearTop: CGFloat = 300
     @State private var unseen = false
     @State private var visibleHeight: CGFloat = 0
     /// A message marked for a moment, once brought into view.
@@ -63,6 +71,7 @@ struct RoomPage: View {
         self.tabTitle = tabTitle
         _model = State(initialValue: RoomPageModel(id: id, detail: detail))
         _opening = State(initialValue: open)
+        OpenClock.begin("room", id: id)
     }
 
     var body: some View {
@@ -171,9 +180,10 @@ struct RoomPage: View {
         .onChange(of: model.gone) { _, gone in if gone { Task { await app.rooms.refresh(app.api) }; dismiss() } }
         .onDisappear {
             if app.viewedRoom == model.id { app.viewedRoom = nil }
+            OpenClock.end(model.id)
             Task { await app.rooms.refresh(app.api) }
         }
-        .onAppear { app.viewedRoom = model.id }
+        .onAppear { app.viewedRoom = model.id; OpenClock.mark(model.detail == nil ? "page appears, empty" : "page appears") }
         // The user's own avatar, one for every room (user #495).
         .sheet(isPresented: $ownAvatar) { RoomAvatarPicker(model: model, handle: RoomSeat.you).followsLook() }
         .sheet(item: $members) { asked in
@@ -422,7 +432,11 @@ struct RoomPage: View {
 
     private func timeline(_ detail: RoomDetail) -> some View {
         let messages = model.shown
-        let rows = RoomRow.rows(messages)
+        let all = RoomRow.rows(messages)
+        // The last rows only (user #617: 点开群聊要等 1 到 2 秒): laying out the 200 the Mac sends held the push up.
+        let rows = Array(all.suffix(drawnRows))
+        let hidden = all.count - rows.count
+        OpenClock.mark("timeline built, \(rows.count) of \(all.count) rows")
         let handles = RoomText.handles(of: detail.seats)
         let task = model.taskFilter.flatMap { n in detail.tasks.first { $0.n == n } }
         // The room's beginning is on the page: its first message, or none yet.
@@ -431,10 +445,19 @@ struct RoomPage: View {
             ScrollView {
                 // Not lazy (2026-11-24, user: 白屏bug): a lazy stack guesses the heights of rows it has not drawn,
                 // and a jump to its end as the keyboard came up landed past what was drawn — an empty screen
-                // until it was dragged. A room holds a few hundred messages at most: laid out whole, the end is
-                // where it is.
+                // until it was dragged. What is drawn is laid out whole, the end where it is; but only the last
+                // `firstRows` at first, more as the top comes near.
                 VStack(alignment: .leading, spacing: 0) {
-                    if let task {
+                    if hidden > 0 {
+                        // Scrolled near the top of what is drawn: the rows above it, the same row staying in place.
+                        Color.clear.frame(height: 1)
+                            .onGeometryChange(for: Bool.self) { $0.frame(in: .named("roomTimeline")).maxY > -Self.nearTop } action: { near in
+                                // Not while the page first lays out, at the top before it is put at the end.
+                                guard near, settled, let top = rows.first?.id else { return }
+                                drawnRows += Self.moreRows
+                                DispatchQueue.main.async { proxy.scrollTo(top, anchor: .top) }
+                            }
+                    } else if let task {
                         RoomTaskCard(task: task, detail: detail)
                     } else if atStart {
                         RoomOpening(detail: detail)
@@ -457,6 +480,11 @@ struct RoomPage: View {
                             .id(row.id)
                     }
                     Color.clear.frame(height: 8).id("end").reportsListEnd(in: "roomTimeline")
+                        .onAppear {
+                            OpenClock.mark("timeline laid out")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { settled = true }
+                            DispatchQueue.main.async { OpenClock.mark("timeline on screen") }
+                        }
                 }
             }
             .coordinateSpace(name: "roomTimeline")
@@ -472,9 +500,11 @@ struct RoomPage: View {
             .onChange(of: messages.last?.seq) {
                 if atEnd || messages.last?.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
             }
-            .onChange(of: model.taskFilter) { DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: model.taskFilter) { drawnRows = Self.firstRows; DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: model.focus) { _, seq in
                 guard let seq else { return }
+                // Drawn down from it, if it is above what is.
+                if let i = all.firstIndex(where: { $0.id == seq }) { drawnRows = max(drawnRows, all.count - i + 5) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(seq, anchor: .center) }
                     flash = seq

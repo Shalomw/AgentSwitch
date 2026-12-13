@@ -71,6 +71,8 @@ private struct TabBarHider: UIViewControllerRepresentable {
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
+            OpenClock.mark("push begins")
+            transitionCoordinator?.animate(alongsideTransition: nil) { _ in OpenClock.mark("push done") }
             if let found = tabBarController { tabs = found }
             guard on, let tabs, !tabs.isTabBarHidden else { return }
             let bar = tabs.tabBar
