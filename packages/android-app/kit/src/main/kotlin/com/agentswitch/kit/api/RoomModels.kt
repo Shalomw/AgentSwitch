@@ -304,6 +304,8 @@ data class RoomTask(
     val after: List<Int> = emptyList(),
     /** How it ended, in a line: the result, or the file that holds it; for one blocked, what it waits for. */
     val note: String? = null,
+    /** The message its talk hangs from (c3827f79): its topic, closed when it is done; null from a Mac before. */
+    val topic: Int? = null,
 ) {
     /** A state this app does not know is one still to do. */
     val state: RoomTaskState get() = RoomTaskState.of(stateName) ?: RoomTaskState.Todo

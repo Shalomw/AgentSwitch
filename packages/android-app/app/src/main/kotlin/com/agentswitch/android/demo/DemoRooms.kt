@@ -81,7 +81,7 @@ object DemoRooms {
     private val tasks = listOf(
         RoomTask(n = 1, title = "定登录接口", stateName = "done", owner = "daemon", by = RoomSeat.you, createdAt = ago(280), updatedAt = ago(200), note = "接口写在 api.md：POST /login，返回 token 和过期时间"),
         RoomTask(n = 2, title = "服务端实现 /login 和刷新 token", detail = "按 api.md。密码错误五次后锁十分钟；刷新 token 只能用一次。", stateName = "doing", owner = "daemon", by = RoomSeat.you, createdAt = ago(270), updatedAt = ago(35), after = listOf(1)),
-        RoomTask(n = 3, title = "登录页：表单、错误提示、记住我", stateName = "doing", owner = "web", by = "daemon", createdAt = ago(260), updatedAt = ago(50), after = listOf(1)),
+        RoomTask(n = 3, title = "登录页：表单、错误提示、记住我", stateName = "doing", owner = "web", by = "daemon", createdAt = ago(260), updatedAt = ago(50), after = listOf(1), topic = 3),
         RoomTask(n = 4, title = "联调：登录页接上真实接口", stateName = "blocked", note = "等 T2 的刷新接口定下字段名", owner = "web", by = RoomSeat.you, createdAt = ago(250), updatedAt = ago(250), after = listOf(2, 3)),
         RoomTask(n = 5, title = "写登录流程的说明文档", detail = "放到共享文件夹，给之后接手的人看。", stateName = "todo", by = "daemon", createdAt = ago(110), updatedAt = ago(110), after = listOf(4)),
         RoomTask(n = 6, title = "补登录失败的测试", stateName = "todo", by = "web", createdAt = ago(40), updatedAt = ago(40)),

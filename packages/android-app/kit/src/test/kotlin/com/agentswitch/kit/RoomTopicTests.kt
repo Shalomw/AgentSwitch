@@ -39,6 +39,13 @@ class RoomTopicTests {
     }
 
     @Test
+    fun aTasksTalkIsItsTopic() {
+        // c3827f79: a task keeps the message its topic hangs from; a Mac before says none.
+        assertEquals(33, KitJson.decodeFromString(com.agentswitch.kit.api.RoomTask.serializer(), """{"n":2,"title":"卡片","state":"doing","topic":33}""").topic)
+        assertNull(KitJson.decodeFromString(com.agentswitch.kit.api.RoomTask.serializer(), """{"n":2,"title":"卡片","state":"doing"}""").topic)
+    }
+
+    @Test
     fun newMeansAnothersReplyPastWhereTheUserRead() {
         val last = RoomTopicInfo.Last(seq = 9, from = "daemon", at = 1)
         assertTrue(RoomTopicInfo(replies = 2, last = last).unseen)

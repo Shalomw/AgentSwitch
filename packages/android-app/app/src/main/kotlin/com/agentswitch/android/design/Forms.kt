@@ -2,6 +2,7 @@ package com.agentswitch.android.design
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -141,12 +142,18 @@ fun FormSection(label: String? = null, footer: String? = null, modifier: Modifie
 }
 
 /** One row of a group: any content, at the row's height and margins; a hair rule above every row but the first. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun FormRow(modifier: Modifier = Modifier, first: Boolean = false, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
+fun FormRow(modifier: Modifier = Modifier, first: Boolean = false, onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         if (!first) HairRule(Modifier.padding(start = 16.dp))
         Row(
-            modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            modifier.fillMaxWidth()
+                .then(
+                    // A long press (a task's menu) beside the tap; a row without one is tapped as before.
+                    if (onLongClick != null) Modifier.combinedClickable(onLongClick = onLongClick, onClick = onClick ?: {})
+                    else if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+                )
                 .defaultMinSize(minHeight = 46.dp).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),

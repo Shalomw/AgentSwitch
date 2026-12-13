@@ -74,6 +74,7 @@ fun RoomTasksSheet(model: RoomPageModel, opening: Int? = null, adding: Boolean =
     val classic = LocalLook.current.isClassic
     var open by remember { mutableStateOf(opening) }
     var writing by remember { mutableStateOf(adding) }
+    var menu by remember { mutableStateOf<PixelBox?>(null) }
     val detail = model.detail
     val shown = open
     if (writing) {
@@ -83,7 +84,7 @@ fun RoomTasksSheet(model: RoomPageModel, opening: Int? = null, adding: Boolean =
     }
     if (shown != null) {
         BackHandler { open = null }
-        TaskPage(model, shown, back = { open = null })
+        TaskPage(model, shown, back = { open = null }, openTopic = { openTaskTopic(nav, model, it) })
         return
     }
     FormPage(
@@ -100,10 +101,23 @@ fun RoomTasksSheet(model: RoomPageModel, opening: Int? = null, adding: Boolean =
             val of = detail.tasks(state)
             if (of.isEmpty()) continue
             FormSection("${state.chinese} · ${of.size}") {
-                of.forEachIndexed { i, task -> FormRow(first = i == 0, onClick = { model.error = null; open = task.n }) { TaskRow(task, detail) } }
+                of.forEachIndexed { i, task ->
+                    FormRow(
+                        first = i == 0, onClick = { model.error = null; open = task.n },
+                        // A task's talk is its topic (c3827f79; the iPhone's 375af5b9): 打开话题, where it has one.
+                        onLongClick = task.topic?.let { n -> { menu = PixelBox(head = task.label, cancel = null, actions = listOf(PixelBox.Action("打开话题") { openTaskTopic(nav, model, n) })) } },
+                    ) { TaskRow(task, detail) }
+                }
             }
         }
     }
+    PixelBoxEffect(menu, { menu = null }) { it }
+}
+
+/** A task's topic opened (c3827f79): the task list goes first, then the topic's page comes over the room. */
+private fun openTaskTopic(nav: com.agentswitch.android.Nav, model: RoomPageModel, n: Int) {
+    nav.dismiss("roomtasks:${model.id}")
+    nav.push("roomtopic:${model.id}:$n") { RoomTopicPage(model, n) }
 }
 
 /** `T3`, the title; under it whose it is, what it waits for; and how it ended. */
@@ -160,7 +174,7 @@ private fun OwnerRows(detail: RoomDetail?, owner: String?, enabled: Boolean, pic
 
 /** One task: what it is, how far, whose; done or to do again, another owner, off the list. */
 @Composable
-private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit) {
+private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit, openTopic: (Int) -> Unit) {
     val app = LocalAppModel.current
     val scope = rememberCoroutineScope()
     val detail = model.detail
@@ -209,6 +223,8 @@ private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit) {
                 act { if (handle == null) it.setRoomTask(model.id, n, clearOwner = true) else it.setRoomTask(model.id, n, owner = handle) }
             }
         }
+        // Its talk, a topic of the room (c3827f79): what was said of it and how it changed.
+        task.topic?.let { topic -> FormSection { FormRow(first = true, onClick = { openTopic(topic) }) { Text("打开话题", Modifier.weight(1f), color = Theme.signal, style = plain(16)); Text("›", color = Theme.inkDim, style = plain(17)) } } }
         FormSection {
             val dim = Modifier.alpha(if (busy) 0.4f else 1f)
             var first = true
