@@ -391,16 +391,17 @@ struct RoomMessageRow: View {
         Button { actions.jump(quoted.seq) } label: {
             HStack(spacing: 6) {
                 Rectangle().fill(Color.signal.opacity(0.55)).frame(width: 2)
-                Text(quoted.from == Room.you ? Room.youWord : quoted.from).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
+                Text(quoted.from == Room.you ? Room.youWord : quoted.from).font(.system(size: Look.scaled(10.5), weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
                 if quoted.deleted {
-                    Text("已删除").font(.system(size: 11.5)).italic().foregroundStyle(Look.faint)
+                    Text("已删除").font(.system(size: Look.scaled(10.5))).italic().foregroundStyle(Look.faint)
                 } else {
-                    Text(RoomRich.text(RoomText.quoteHead(quoted.text, handles: handles), handles: handles, look: look, size: 11.5)).foregroundStyle(Look.faint).truncationMode(.tail)
+                    Text(RoomRich.text(RoomText.quoteHead(quoted.text, handles: handles), handles: handles, look: look, size: 10.5, tinted: false)).foregroundStyle(Look.faint).truncationMode(.tail)
                 }
             }
             .lineLimit(1)
-            .padding(.trailing, 8)
-            .frame(height: 18)
+            .padding(.trailing, 7)
+            .padding(.vertical, 1.5)
+            .fixedSize(horizontal: false, vertical: true)
             .background(Look.raised.opacity(0.7))
             .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 4 : 0, style: .continuous))
             .frame(maxWidth: 560, alignment: .leading)

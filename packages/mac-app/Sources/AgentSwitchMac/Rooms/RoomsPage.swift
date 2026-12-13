@@ -624,19 +624,9 @@ private struct RoomView: View {
             // The stage takes up to half of the room's width, never so much that the talk is narrower than 460 points.
             let stage = !room.stage.isEmpty && model.stageShown ? min(max(geo.size.width * 0.5, 340), max(geo.size.width - 460, 340)) : 0
             HStack(spacing: 0) {
+                // A topic open at the side (user #568), over the talk's right edge, not beside it: the talk keeps its
+                // width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡).
                 talk.frame(maxWidth: .infinity)
-                // A topic open at the side (user #568).
-                if let n = model.openTopic {
-                    // Classic: a card of its own with its round corners, as the members' beside it (user #677: 上下没有
-                    // 圆角像是突然被截断了一样); the pixel look: square, a line between.
-                    if !look.isClassic { Rectangle().fill(Look.line).frame(width: 1) }
-                    RoomTopicPanel(model: model, room: room, n: n)
-                        .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).strokeBorder(look.isClassic ? Look.line : .clear, lineWidth: 1))
-                        .padding(look.isClassic ? EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 8) : EdgeInsets())
-                        .frame(width: min(440, geo.size.width * 0.45))
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
                 // The stage beside the talk (user #368), when something is on it and it is out.
                 if stage > 0 {
                     Rectangle().fill(Look.line).frame(width: 1)
@@ -647,12 +637,27 @@ private struct RoomView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.stageShown)
-        .animation(.snappy(duration: 0.25), value: model.openTopic)
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
         .onChange(of: topicOrderWord) { model.relayout() }
         #if DEBUG
         .onAppear { if RoomTopicDesign.on, let n = RoomTopicDesign.open, let t = RoomTopicDesign.thread(n) { model.showTopic(demo: n, thread: t.0.messages) } }
         #endif
+    }
+
+    @ViewBuilder
+    private var topicPanel: some View {
+        if let n = model.openTopic {
+            HStack(spacing: 0) {
+                if !look.isClassic { Rectangle().fill(Look.line).frame(width: 1) }
+                RoomTopicPanel(model: model, room: room, n: n)
+                    .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).strokeBorder(look.isClassic ? Look.line : .clear, lineWidth: 1))
+            }
+            .shadow(color: .black.opacity(look.isClassic ? 0.12 : 0.25), radius: look.isClassic ? 16 : 8, x: -2)
+            .padding(look.isClassic ? EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 10) : EdgeInsets())
+            .frame(maxWidth: 440)
+            .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
     }
 
     private var talk: some View {
@@ -664,8 +669,15 @@ private struct RoomView: View {
             needs
             if let said = model.problem ?? model.error { problem(said) }
             if let carrying = model.carrying { carried(carrying.text, busy: carrying.busy) }
-            if model.searching { RoomSearchResults(model: model, room: room) } else { timeline }
-            if !model.searching { RoomTypingLine(handles: model.typing.map(\.handle)).animation(.easeOut(duration: 0.2), value: model.typing.map(\.handle)) }
+            VStack(spacing: 0) {
+                if model.searching { RoomSearchResults(model: model, room: room) } else { timeline }
+                if !model.searching { RoomTypingLine(handles: model.typing.map(\.handle)).animation(.easeOut(duration: 0.2), value: model.typing.map(\.handle)) }
+            }
+            // A topic open at the side (user #568), over the timeline's right edge, not beside the talk: the talk keeps
+            // its width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡); the
+            // room's bar and its box stay clear.
+            .overlay(alignment: .trailing) { topicPanel }
+            .animation(.snappy(duration: 0.25), value: model.openTopic)
             HairRule(color: look.isClassic ? .clear : Look.line)
             RoomWriter(model: model, room: room)
         }
