@@ -80,7 +80,8 @@ enum DemoRooms {
           {"seq":37,"from":"ios-app","to":["you"],"replyTo":36,"text":"@you 订阅页的字段名还没定，`links` 是数组还是对象？定了我接着做。","at":\(now - 600_000),"task":4,"expects":"answer"},
           {"seq":38,"from":"daemon","to":["android","ios-app"],"relayed":true,"text":"@android @ios-app `PROCESS-NAME` 的规则手机上都去掉了，重新拉一次配置。","at":\(now - 300_000),"task":3},
           {"seq":39,"from":"daemon","to":["you"],"replyTo":34,"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}],
-         "topics":{"34":{"replies":3,"last":{"seq":41,"from":"daemon","at":\(now - 120_000)},"people":["mac-app","daemon"],"followers":["mac-app","daemon"],"seen":35},
+         "topics":{"34":{"replies":3,"last":{"seq":41,"from":"daemon","at":\(now - 120_000)},"people":["mac-app","daemon"],"followers":["mac-app","daemon"],"seen":35,"following":true,"answers":1,
+                         "recent":[{"seq":40,"from":"mac-app","text":"好。那 Tailscale 没开的时候，links 里就只有一条？","at":\(now - 300_000)},{"seq":41,"from":"daemon","text":"对，只有局域网那条。卡片上照有几条画几条就行。","at":\(now - 120_000)}]},
                    "31":{"replies":2,"last":{"seq":43,"from":"you","at":\(now - 86_400_000 - 300_000)},"people":["you","daemon"],"followers":["you","daemon"],"seen":43,
                          "closed":{"at":\(now - 86_400_000 - 200_000),"by":"you","text":"GET /clash 多一个 phone 字段，三端照这个做"}}},
          "receipts":{"36":{"web":"ended","gate":"queued"},"38":{"android":"queued","ios-app":"delivered"}},
@@ -130,6 +131,17 @@ enum DemoRooms {
           {"path":"api-notes.md","size":731,"modifiedAt":\(now - 86_400_000 - 500_000)},
           {"path":"old/process-name-rules.patch","size":212,"modifiedAt":\(now - 4 * 86_400_000)}],"more":false}
         """)
+    }
+
+    /// The topics the user follows in every room (the Rooms list's 「话题」, user #782): made up.
+    static var followedTopics: [RoomFollowedTopic] {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        return [
+            RoomFollowedTopic(room: roomId, roomName: "接口联调", n: 34, title: "@daemon links 里局域网和 Tailscale 的顺序固定吗？", replies: 4,
+                              last: .init(seq: 41, from: "daemon", at: now - 120_000, text: "对，只有局域网那条。卡片上照有几条画几条就行。"), unseen: true),
+            RoomFollowedTopic(room: "b1b2c3d4e5", roomName: "demo-app 发布", n: 9, title: "迁移脚本先在测试库跑一遍", replies: 2,
+                              last: .init(seq: 11, from: "you", at: now - 3_900_000, text: "好，跑完我再看。")),
+        ]
     }
 
     /// A sample topic whole, by the message it hangs from: that message first, then its replies.

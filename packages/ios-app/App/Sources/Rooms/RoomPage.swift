@@ -504,7 +504,8 @@ struct RoomPage: View {
                                        delete: { deletingMessage = $0 },
                                        topic: threads[m.seq],
                                        fromTopic: m.alsoRoom ? m.topic.map { n in RoomTopicWords.title(model.message(n), n: n, detail: detail) } : nil,
-                                       openTopic: { openTopic = $0 })
+                                       openTopic: { openTopic = $0 },
+                                       topicOf: { topicRoot(of: $0, detail: detail) })
                             .id(row.id)
                         }
                     }
@@ -567,6 +568,20 @@ struct RoomPage: View {
         .padding(.vertical, 24)
     }
 
+    /// The topic a message's talk is in (user #782): the one it is said in, or its own, or up its quotes to the first
+    /// message there is on the page — as far as the page goes.
+    private func topicRoot(of m: RoomMessage, detail: RoomDetail) -> Int {
+        if let n = m.topic { return n }
+        var at = m
+        var hops = 0
+        while detail.topics[at.seq] == nil, let up = at.replyTo, let above = model.message(up), hops < 100 {
+            if let n = above.topic { return n }
+            at = above
+            hops += 1
+        }
+        return at.seq
+    }
+
     /// Where 等你处理 asked the page to open, once.
     private func openAsked() {
         guard let open = opening else { return }
@@ -574,6 +589,8 @@ struct RoomPage: View {
         if let task = open.task { model.taskFilter = task }
         if let seq = open.seq { Task { await model.reveal(seq, api: app.api) } }
         if let card = open.card { members = MembersRequest(card: card) }
+        // Once the room has come in: a push during its own is lost.
+        if let topic = open.topic { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { openTopic = topic } }
     }
 
     /// A file by where it is on the Mac — one a message came with from outside the shared folder, or any `Show in
@@ -652,6 +669,8 @@ struct RoomMessageRow: View {
     var inRoom = false
     var fromTopic: String? = nil
     var openTopic: ((Int) -> Void)? = nil
+    /// The topic 在话题里回复 opens for it: its own, or up its quotes to the first (user #782).
+    var topicOf: ((RoomMessage) -> Int)? = nil
     @Environment(\.interfaceLook) private var look
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
@@ -695,7 +714,7 @@ struct RoomMessageRow: View {
             .contextMenu {
                 if !m.deleted, let reply { Button("Reply", systemImage: "arrowshape.turn.up.left") { reply() } }
                 // Its talk on a page of its own (the Mac's #568): the topic it is in, or one hanging from it.
-                if !m.deleted, let openTopic { Button("在话题里回复", systemImage: "bubble.left.and.text.bubble.right") { openTopic(m.topic ?? m.seq) } }
+                if !m.deleted, let openTopic { Button("在话题里回复", systemImage: "bubble.left.and.text.bubble.right") { openTopic(topicOf?(m) ?? m.topic ?? m.seq) } }
                 if m.from != RoomSeat.you, seat?.here == true { Button("Mention", systemImage: "at") { mention(m.from) } }
                 if tagTask, let n = m.task { Button("只看 T\(n)", systemImage: "number") { openTask(n) } }
                 if !m.deleted {

@@ -21,8 +21,8 @@ enum RoomTopicWords {
     static func replies(_ n: Int) -> String { "\(n) 条回复" }
 }
 
-/// A topic's foot under its first message: who has spoken, how many replies, a mark for what is new, the last. A tap
-/// opens it.
+/// A topic's foot under its first message: its last two replies a line each (user #782), then who has spoken, how many
+/// replies, a mark for what is new in one followed, the last. A tap on any of it opens it.
 struct RoomTopicFoot: View {
     let info: RoomThread
     let detail: RoomDetail
@@ -31,6 +31,15 @@ struct RoomTopicFoot: View {
 
     var body: some View {
         Button(action: open) {
+            VStack(alignment: .leading, spacing: 5) {
+            ForEach(info.recent) { reply in
+                HStack(spacing: 6) {
+                    RoomFaceView(seat: detail.seat(reply.from), handle: reply.from, side: 16)
+                    Text(RoomWords.who(reply.from)).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.secondaryInk).lineLimit(1).fixedSize()
+                    Text(reply.line).font(.system(size: 12.5)).foregroundStyle(reply.deleted ? Theme.inkDim : Theme.ink).lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+            }
             HStack(spacing: 7) {
                 HStack(spacing: -5) {
                     ForEach(faces, id: \.self) { handle in
@@ -49,6 +58,7 @@ struct RoomTopicFoot: View {
                 }
                 Spacer(minLength: 0)
                 LookGlyph.onward().foregroundStyle(Theme.inkDim)
+            }
             }
             .padding(.horizontal, 9).padding(.vertical, 6)
             .background {

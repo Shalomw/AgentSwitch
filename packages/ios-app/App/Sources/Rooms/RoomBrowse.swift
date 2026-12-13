@@ -12,6 +12,8 @@ enum RoomRoute: Hashable {
         var task: Int?
         var seq: Int?
         var card: String?
+        /// A topic's page, by the message it hangs from (the list's 「话题」, user #782).
+        var topic: Int?
     }
 
     case room(String, Open? = nil)

@@ -20,6 +20,7 @@ struct RoomsTab: View {
     @AppStorage("rooms.fold.mentions") private var mentionsFolded = false
     @AppStorage("rooms.fold.dispatch") private var dispatchFolded = false
     @AppStorage("rooms.fold.topics") private var topicsFolded = false
+    @AppStorage("rooms.fold.followed") private var followedFolded = false
 
     var body: some View {
         let store = model.rooms
@@ -122,8 +123,24 @@ struct RoomsTab: View {
             RoomGroupHead(title: "Dispatch", count: desks.reduce(0) { $0 + $1.unread }, hot: desks.contains(where: \.forYou), folded: $dispatchFolded)
             if !dispatchFolded { card(rows(desks)) }
         }
+        // The topics the user follows in every room (user #782), the unread first; none, no group.
+        let followed = store.topics
+        if !followed.isEmpty {
+            let fresh = followed.filter(\.unseen).count
+            RoomGroupHead(title: "话题", count: fresh, hot: fresh > 0, folded: $followedFolded)
+            if !followedFolded {
+                card(VStack(spacing: 0) {
+                    ForEach(Array(followed.enumerated()), id: \.element.id) { i, topic in
+                        let route = RoomRoute.room(topic.room, .init(topic: topic.n))
+                        Button { open(route) } label: { RoomFollowedTopicRow(topic: topic, last: i == followed.count - 1) }
+                            .buttonStyle(RowPressStyle(held: held == route))
+                    }
+                })
+            }
+        }
+        // The rooms themselves (user #782: 原来的 Topics 组改名 Channels).
         if !topics.isEmpty {
-            RoomGroupHead(title: "Topics", count: topics.reduce(0) { $0 + $1.unread }, hot: topics.contains(where: \.forYou), folded: $topicsFolded)
+            RoomGroupHead(title: "Channels", count: topics.reduce(0) { $0 + $1.unread }, hot: topics.contains(where: \.forYou), folded: $topicsFolded)
             if !topicsFolded { card(rows(topics)) }
         }
     }
@@ -274,6 +291,40 @@ private struct RowPressStyle: ButtonStyle {
             .background { if lit { Color(uiColor: .systemFill) } }
             // On at once; off slowly, as a system list's.
             .animation(lit ? nil : .easeOut(duration: 0.25), value: lit)
+    }
+}
+
+/// A topic the user follows, in the list's 「话题」 (user #782): what began it, its room, who said what last and when; a
+/// dot while something in it is unread.
+private struct RoomFollowedTopicRow: View {
+    let topic: RoomFollowedTopic
+    let last: Bool
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Circle().fill(topic.unseen ? Theme.failed : Color.clear).frame(width: 8, height: 8).padding(.top, 6)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(topic.title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Spacer(minLength: 6)
+                    if let at = topic.last?.date { Text(RoomWords.time(at)).mono(11).foregroundStyle(Theme.inkDim).fixedSize() }
+                }
+                Text(look.isClassic ? topic.roomName : "#" + topic.roomName).font(.system(size: 12.5)).foregroundStyle(Theme.secondaryInk).lineLimit(1)
+                if let line = topic.last, !line.text.isEmpty {
+                    Text(RoomWords.who(line.from) + "：" + line.text).font(.system(size: 13.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            LookGlyph.onward().foregroundStyle(Theme.inkDim).padding(.top, 3)
+        }
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { if !(look.isClassic && last) { HairRule().padding(.leading, look.isClassic ? Theme.Space.l : 0) } }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(topic.unseen ? "有新回复" : "")
     }
 }
 

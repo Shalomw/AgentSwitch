@@ -285,6 +285,17 @@ extension AgentSwitchAPI {
             .filter { $0.seq == topic || $0.topic == topic || $0.replyTo == topic }
     }
 
+    /// The topics the user follows in every room (user #782), the unread first; nil: unchanged since `etag`. A service
+    /// before has none.
+    public func followedTopics(etag: String?) async throws -> (topics: [RoomFollowedTopic], etag: String?)? {
+        do {
+            guard let got: (folder: RoomFollowedTopics, etag: String?) = try await versioned(["rooms", "topics"], query: [], etag: etag) else { return nil }
+            return (got.folder.topics, got.etag)
+        } catch APIError.http(let status, _) where status == 404 || status == 403 {
+            return ([], nil)
+        }
+    }
+
     /// A topic closed with what it came to (`closed` "" opens it again), followed or not, read this far; the room's
     /// topics as they are after.
     @discardableResult

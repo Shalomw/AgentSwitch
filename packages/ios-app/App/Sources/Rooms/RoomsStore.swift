@@ -38,6 +38,9 @@ final class RoomsStore {
     /// The items there were at the last read, by identity (room, kind, member, task, message); nil before the first
     /// read, whose items are not new to anyone (they were there when the app started).
     @ObservationIgnored private var attentionSeen: Set<String>?
+    /// The topics the user follows in every room (user #782): the list's 「话题」, read with it.
+    private(set) var topics: [RoomFollowedTopic] = []
+    @ObservationIgnored private var topicsEtag: String?
     /// Items not there at the last read: the app tells of them (a notification while it is not in front).
     @ObservationIgnored var newAttention: ((@MainActor ([RoomAttentionItem]) -> Void))?
 
@@ -80,6 +83,7 @@ final class RoomsStore {
             // Read again when the count changed — and when the list did while something waits: one item can take
             // another's place with the count the same.
             if attentionAt != attentionCount || (fresh != nil && attentionCount > 0) { await refreshAttention(api) }
+            await refreshTopics(api, asked: asked)
         } catch is RoomsUnsupported {
             guard asked == generation else { return }
             unsupported = true
@@ -91,8 +95,17 @@ final class RoomsStore {
         }
     }
 
+    /// The followed topics read again, unless unchanged; a Mac before them has none.
+    private func refreshTopics(_ api: AgentSwitchAPI, asked: Int) async {
+        guard let got = try? await api.followedTopics(etag: topicsEtag), asked == generation else { return }
+        topics = got.topics
+        topicsEtag = got.etag
+    }
+
     func reset() {
         generation += 1
+        topics = []
+        topicsEtag = nil
         ChannelsWidgetFeed.forget()
         list = nil
         keptAt = nil
@@ -106,7 +119,9 @@ final class RoomsStore {
 
     #if DEBUG
     /// The sample screens' rooms.
-    func show(_ list: RoomList, attention: [RoomAttentionItem] = []) { self.list = list; self.attention = attention; attentionAt = list.attention; ChannelsWidgetFeed.save(list) }
+    func show(_ list: RoomList, attention: [RoomAttentionItem] = [], topics: [RoomFollowedTopic] = []) {
+        self.list = list; self.attention = attention; self.topics = topics; attentionAt = list.attention; ChannelsWidgetFeed.save(list)
+    }
     #endif
 }
 

@@ -166,8 +166,10 @@ final class RoomTests: XCTestCase {
         let topics = [3: RoomTopicInfo(replies: 2, last: .init(seq: 9, from: "you", at: 9), people: ["you", "daemon"], seen: 9),
                       7: RoomTopicInfo(replies: 1, last: .init(seq: 8, from: "web", at: 8), people: ["web"], closed: .init(text: "好"))]
         let threads = RoomThread.of(talk, topics: topics, readSeq: 5)
-        // #1: an answer straight under it and one further down: both counted, the later one another's and new.
-        XCTAssertEqual(threads[1], RoomThread(replies: 2, people: ["web", "daemon"], last: .init(seq: 6, from: "daemon", at: 6), unseen: true))
+        // #1: an answer straight under it and one further down: both counted, both shown in a line; answers alone are
+        // no topic followed, so nothing is new (user #782).
+        XCTAssertEqual(threads[1], RoomThread(replies: 2, people: ["web", "daemon"], last: .init(seq: 6, from: "daemon", at: 6), unseen: false,
+                                              recent: [.init(seq: 2, from: "web", text: "x", at: 2), .init(seq: 6, from: "daemon", text: "x", at: 6)]))
         // #3: its topic's two and the answer straight under it — with a topic, every answer counts, as its page holds
         // them (user #765); read up to #5.
         XCTAssertEqual(threads[3]?.replies, 3)
@@ -178,6 +180,53 @@ final class RoomTests: XCTestCase {
         XCTAssertNil(RoomThread.of([m(1, "you", nil), m(2, "web", 1)], topics: [:], readSeq: 0)[1])
         XCTAssertNil(threads[7])
         XCTAssertEqual(threads.keys.sorted(), [1, 3])
+    }
+
+    /// Topics, the second round (user #782): followed or not (a service before: followed), the last two replies in a
+    /// line, the answers in the room; new only in one followed; the user's followed topics in every room.
+    func testTopicsAreFollowedShowTheirLastRepliesAndAreListed() async throws {
+        let info = { (json: String) in try JSONDecoder().decode(RoomTopicInfo.self, from: Data(json.utf8)) }
+        let old = try info(#"{"replies":2,"last":{"seq":9,"from":"web","at":9}}"#)
+        XCTAssertTrue(old.following)
+        XCTAssertTrue(old.recent.isEmpty)
+        XCTAssertNil(old.answers)
+        let now = try info(#"""
+        {"replies":3,"last":{"seq":9,"from":"web","at":9},"people":["web"],"following":false,"answers":1,
+         "recent":[{"seq":7,"from":"daemon","text":"一","at":7},{"seq":8,"from":"web","text":"","at":8,"files":["a.png"]},{"seq":9,"from":"web","text":"x","at":9,"deleted":true}]}
+        """#)
+        XCTAssertFalse(now.following)
+        XCTAssertFalse(now.followed)
+        XCTAssertEqual(now.recent.map(\.seq), [8, 9])   // the last two
+        XCTAssertEqual(now.recent.map(\.line), ["[文件]", "（已删除）"])
+        XCTAssertEqual(now.answers, 1)
+
+        let m = { (seq: Int, from: String, replyTo: Int?) in RoomMessage(seq: seq, from: from, replyTo: replyTo, text: "说 \(seq)", at: Int64(seq)) }
+        let talk = [m(1, "you", nil), m(2, "web", nil), m(3, "daemon", 1), m(4, "web", 2)]
+        let unfollowed = RoomTopicInfo(replies: 2, last: .init(seq: 9, from: "web", at: 9), seen: 0, following: false,
+                                       recent: [.init(seq: 8, from: "daemon", text: "八"), .init(seq: 9, from: "web", text: "九")], answers: 3)
+        let threads = RoomThread.of(talk, topics: [1: unfollowed], readSeq: 0)
+        XCTAssertEqual(threads[1]?.unseen, false)                  // not followed: nothing new said
+        XCTAssertEqual(threads[1]?.replies, 5)                     // the service's count of its answers in the room
+        XCTAssertEqual(threads[1]?.recent.map(\.seq), [8, 9])
+        let followed = RoomTopicInfo(replies: 2, last: .init(seq: 9, from: "web", at: 9), seen: 0, following: true)
+        XCTAssertEqual(RoomThread.of(talk, topics: [1: followed], readSeq: 0)[1]?.unseen, true)
+        // Answers alone: no topic to follow; their last two in lines.
+        let alone = RoomThread.of([m(2, "web", nil), m(5, "you", nil), m(6, "daemon", 2), m(7, "web", 2)], topics: [:], readSeq: 0)
+        XCTAssertEqual(alone[2]?.unseen, false)
+        XCTAssertEqual(alone[2]?.recent.map(\.line), ["说 6", "说 7"])
+
+        let transport = FakeTransport { req, _ in
+            if req.url?.path == "/rooms/topics" {
+                return (Data(#"{"topics":[{"room":"r1","roomName":"登录","n":3,"title":"根因在回调地址","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"复测通过"},"unseen":true,"closed":false},{"room":"r2"}]}"#.utf8), httpResponse(req.url))
+            }
+            return (Data(#"{"error":"not found"}"#.utf8), httpResponse(req.url, status: 404))
+        }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        let got = try await api.followedTopics(etag: nil)
+        XCTAssertEqual(got?.topics.count, 1)                       // one that does not read is left out
+        XCTAssertEqual(got?.topics.first?.id, "r1#3")
+        XCTAssertEqual(got?.topics.first?.last?.text, "复测通过")
+        XCTAssertTrue(got?.topics.first?.unseen == true)
     }
 
     func testTheListIsReadAndSaysItsLastLine() throws {

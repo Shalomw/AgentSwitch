@@ -698,11 +698,20 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
     public let followers: [String]
     /// The last of it the user has read.
     public let seen: Int?
+    /// The user follows it (user #782): said so, or began it or spoke in it and has not said not. A service before
+    /// says nothing: followed, as it was.
+    public let following: Bool
+    /// Its last two replies, each in a line.
+    public let recent: [RoomTopicReply]
+    /// The answers to its message said in the room, not in it; nil from a service before.
+    public let answers: Int?
 
-    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen }
+    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen, following, recent, answers }
 
-    public init(replies: Int, last: Last? = nil, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil) {
+    public init(replies: Int, last: Last? = nil, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil,
+                following: Bool = true, recent: [RoomTopicReply] = [], answers: Int? = nil) {
         self.replies = replies; self.last = last; self.people = people; self.closed = closed; self.followers = followers; self.seen = seen
+        self.following = following; self.recent = recent; self.answers = answers
     }
 
     public init(from decoder: Decoder) throws {
@@ -713,11 +722,15 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
         closed = (try? c.decodeIfPresent(Closed.self, forKey: .closed)).flatMap { $0 }
         followers = (try? c.decodeIfPresent([String].self, forKey: .followers)).flatMap { $0 } ?? []
         seen = (try? c.decodeIfPresent(Int.self, forKey: .seen)).flatMap { $0 }
+        following = (try? c.decodeIfPresent(Bool.self, forKey: .following)).flatMap { $0 } ?? true
+        recent = ((try? c.decodeIfPresent([RoomTopicReply].self, forKey: .recent)).flatMap { $0 } ?? []).suffix(2)
+        answers = (try? c.decodeIfPresent(Int.self, forKey: .answers)).flatMap { $0 }
     }
 
     /// Something in it the user has not read: its last reply is another's, after where the user read to.
     public var unseen: Bool { guard let last, replies > 0 else { return false }; return last.from != RoomSeat.you && last.seq > (seen ?? 0) }
-    public var followed: Bool { followers.contains(RoomSeat.you) }
+    /// Followed, as the service says (user #782).
+    public var followed: Bool { following }
     /// Shown under the message it hangs from: answered, or closed.
     public var shows: Bool { replies > 0 || closed != nil }
 
@@ -727,6 +740,114 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
     }
 }
 
+/// A reply of a topic in a line (user #782: 消息下面露出最近 2 条回复): who, what — `[文件]` for files alone,
+/// `（已删除）` when deleted.
+public struct RoomTopicReply: Decodable, Sendable, Hashable, Identifiable {
+    public let seq: Int
+    public let from: String
+    public let text: String
+    public let at: Int64
+    public let files: [String]
+    public let deleted: Bool
+
+    public var id: Int { seq }
+    public var date: Date { Date(timeIntervalSince1970: TimeInterval(at) / 1000) }
+
+    private enum CodingKeys: String, CodingKey { case seq, from, text, at, files, deleted }
+
+    public init(seq: Int, from: String, text: String, at: Int64 = 0, files: [String] = [], deleted: Bool = false) {
+        self.seq = seq; self.from = from; self.text = text; self.at = at; self.files = files; self.deleted = deleted
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try c.decode(Int.self, forKey: .seq)
+        from = (try? c.decode(String.self, forKey: .from)) ?? ""
+        text = (try? c.decodeIfPresent(String.self, forKey: .text)).flatMap { $0 } ?? ""
+        at = (try? c.decode(Int64.self, forKey: .at)) ?? 0
+        files = (try? c.decodeIfPresent([String].self, forKey: .files)).flatMap { $0 } ?? []
+        deleted = (try? c.decodeIfPresent(Bool.self, forKey: .deleted)).flatMap { $0 } ?? false
+    }
+
+    /// A message of the room as such a line: its words in one.
+    public init(_ m: RoomMessage) {
+        self.init(seq: m.seq, from: m.from, text: RoomRow.quote(m.text), at: m.at, files: m.files, deleted: m.deleted)
+    }
+
+    /// What the line says.
+    public var line: String {
+        if deleted { return "（已删除）" }
+        let words = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty && !files.isEmpty ? "[文件]" : words
+    }
+}
+
+/// A topic the user follows, in any room (`GET /rooms/topics`, user #782): the Rooms list's 「话题」.
+public struct RoomFollowedTopic: Decodable, Sendable, Hashable, Identifiable {
+    public struct Last: Decodable, Sendable, Hashable {
+        public let seq: Int
+        public let from: String
+        public let at: Int64
+        public let text: String
+        public var date: Date { Date(timeIntervalSince1970: TimeInterval(at) / 1000) }
+        public init(seq: Int, from: String, at: Int64, text: String) { self.seq = seq; self.from = from; self.at = at; self.text = text }
+        private enum CodingKeys: String, CodingKey { case seq, from, at, text }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            seq = (try? c.decode(Int.self, forKey: .seq)) ?? 0
+            from = (try? c.decode(String.self, forKey: .from)) ?? ""
+            at = (try? c.decode(Int64.self, forKey: .at)) ?? 0
+            text = (try? c.decodeIfPresent(String.self, forKey: .text)).flatMap { $0 } ?? ""
+        }
+    }
+    public let room: String
+    public let roomName: String
+    public let n: Int
+    public let title: String
+    /// With the answers said in the room.
+    public let replies: Int
+    public let last: Last?
+    public let unseen: Bool
+    public let closed: Bool
+
+    public var id: String { "\(room)#\(n)" }
+
+    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed }
+
+    public init(room: String, roomName: String, n: Int, title: String, replies: Int = 0, last: Last? = nil, unseen: Bool = false, closed: Bool = false) {
+        self.room = room; self.roomName = roomName; self.n = n; self.title = title; self.replies = replies; self.last = last; self.unseen = unseen; self.closed = closed
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        room = try c.decode(String.self, forKey: .room)
+        n = try c.decode(Int.self, forKey: .n)
+        roomName = (try? c.decode(String.self, forKey: .roomName)) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? "#\(n)"
+        replies = (try? c.decode(Int.self, forKey: .replies)) ?? 0
+        last = (try? c.decodeIfPresent(Last.self, forKey: .last)).flatMap { $0 }
+        unseen = (try? c.decode(Bool.self, forKey: .unseen)) ?? false
+        // `closed` as the service says it: a flag, or what it came to.
+        closed = (try? c.decode(Bool.self, forKey: .closed)) ?? ((try? c.decodeNil(forKey: .closed)) == false && c.contains(.closed))
+    }
+}
+
+public struct RoomFollowedTopics: Decodable, Sendable, Hashable {
+    public let topics: [RoomFollowedTopic]
+    private enum CodingKeys: String, CodingKey { case topics }
+    public init(topics: [RoomFollowedTopic]) { self.topics = topics }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        topics = ((try? c.decode([Lenient<RoomFollowedTopic>].self, forKey: .topics)) ?? []).compactMap(\.value)
+    }
+}
+
+/// One of a list read as far as it reads: what does not is left out.
+struct Lenient<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+}
+
 /// What the timeline says under a message of the talk about it (user #724: 回复和话题用同一个面板): its topic's
 /// replies and the answers to it said in the room, together — how many, who, the last, whether something is new.
 public struct RoomThread: Sendable, Hashable {
@@ -734,10 +855,13 @@ public struct RoomThread: Sendable, Hashable {
     /// Who has spoken in it, first to last.
     public let people: [String]
     public let last: RoomTopicInfo.Last?
+    /// Something new in a topic the user follows (user #782: 「N 条新」只给关注的话题).
     public let unseen: Bool
+    /// The last two replies, shown over the count (user #782).
+    public let recent: [RoomTopicReply]
 
-    public init(replies: Int, people: [String] = [], last: RoomTopicInfo.Last? = nil, unseen: Bool = false) {
-        self.replies = replies; self.people = people; self.last = last; self.unseen = unseen
+    public init(replies: Int, people: [String] = [], last: RoomTopicInfo.Last? = nil, unseen: Bool = false, recent: [RoomTopicReply] = []) {
+        self.replies = replies; self.people = people; self.last = last; self.unseen = unseen; self.recent = recent
     }
 
     /// The threads of the room's talk by the message each hangs from: an open topic answered, with every answer to it
@@ -761,10 +885,16 @@ public struct RoomThread: Sendable, Hashable {
             guard topic != nil || !said.isEmpty else { continue }
             var people = topic?.people ?? []
             for a in said where !people.contains(a.from) { people.append(a.from) }
-            let answered = said.last.map { RoomTopicInfo.Last(seq: $0.seq, from: $0.from, at: $0.at) }
-            let last = [topic?.last, answered].compactMap { $0 }.max { $0.seq < $1.seq }
-            let unseen = (topic?.unseen ?? false) || said.contains { $0.from != RoomSeat.you && $0.seq > readSeq }
-            out[m.seq] = RoomThread(replies: (topic?.replies ?? 0) + said.count, people: people, last: last, unseen: unseen)
+            let lastAnswer = said.last.map { RoomTopicInfo.Last(seq: $0.seq, from: $0.from, at: $0.at) }
+            let last = [topic?.last, lastAnswer].compactMap { $0 }.max { $0.seq < $1.seq }
+            // New only in a topic the user follows (user #782); answers alone are no topic to follow.
+            let unseen = topic.map { $0.unseen && $0.following } ?? false
+            // The service counts its answers in the room, those not on this page too.
+            let answered = topic?.answers.map { max($0, said.count) } ?? said.count
+            // Its own last two replies, or the last two answers; with both, the last two of them.
+            let recent = (topic?.recent ?? []) + said.suffix(2).map(RoomTopicReply.init)
+            out[m.seq] = RoomThread(replies: (topic?.replies ?? 0) + answered, people: people, last: last, unseen: unseen,
+                                    recent: Array(recent.sorted { $0.seq < $1.seq }.suffix(2)))
         }
         return out
     }
