@@ -688,7 +688,7 @@ private struct RoomView: View {
             model.attach(urls: files)
             return true
         } isTargeted: { dropping = $0 }
-        .overlay { if dropping { Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
+        .overlay { if dropping { RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .overlay(alignment: .topLeading) { if model.drawer { RoomTaskDrawer(model: model, room: room).padding(.top, 40) } }
         #if DEBUG
         .overlay { if RoomTopicDesign.on, RoomTopicDesign.board { ZStack { Color.black.opacity(0.18); RoomTasksSheet(model: model) } } }

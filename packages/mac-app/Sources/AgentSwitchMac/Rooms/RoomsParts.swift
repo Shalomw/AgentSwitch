@@ -332,10 +332,21 @@ struct RoomMessageRow: View {
         .padding(.horizontal, classic ? 18 : 14)
         .padding(.top, row.continues ? (classic ? 2 : 1) : tight ? (classic ? 4 : 6) : classic ? 7 : 9)
         .padding(.bottom, classic ? 2 : 3)
-        .background(actions.lit ? Color.signal.opacity(0.14) : row.forYou && look.isClassic ? Color.waiting.opacity(0.07) : hovering && !classic ? Look.hover : Color.clear)
+        // Lit (its topic open, a search's find): in the classic look a round card a little in from the edges, not a
+        // square band across the page (user #729: 这个直角也改一下).
+        .background {
+            RoundedRectangle(cornerRadius: classic ? Look.cardRadius : 0, style: .continuous)
+                .fill(actions.lit ? Color.signal.opacity(0.14) : row.forYou && look.isClassic ? Color.waiting.opacity(0.07) : hovering && !classic ? Look.hover : Color.clear)
+                .padding(.horizontal, classic ? 6 : 0)
+        }
         .padding(.top, !row.continues && classic && !tight ? 4 : 0)
         // For the user and not yet seen: amber, the colour of what waits for you.
-        .overlay(alignment: .leading) { if row.forYou { Rectangle().fill(Color.waiting).frame(width: 3) } }
+        .overlay(alignment: .leading) {
+            if row.forYou {
+                RoundedRectangle(cornerRadius: classic ? 1.5 : 0).fill(Color.waiting).frame(width: 3)
+                    .padding(.leading, classic ? 6 : 0).padding(.vertical, classic ? 6 : 0)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if hovering {
                 HStack(spacing: 8) {

@@ -121,10 +121,13 @@ struct RoomPictureViewer: View {
     @Bindable var model: RoomsModel
     let set: RoomPictureSet
     @FocusState private var focused: Bool
+    @Environment(\.interfaceLook) private var look
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.82).contentShape(Rectangle()).onTapGesture { model.viewing = nil }
+            // Round in the classic look, as the cards beside it (user #731: 看图片的这个直角蒙版也改一下).
+            RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).fill(Color.black.opacity(0.82))
+                .contentShape(Rectangle()).onTapGesture { model.viewing = nil }
             if let item = set.current {
                 VStack(spacing: 12) {
                     picture(item.path)
