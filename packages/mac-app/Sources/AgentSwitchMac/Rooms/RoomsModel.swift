@@ -238,7 +238,14 @@ final class RoomsModel {
         defer { finding = false }
         do {
             let (since, until) = searchSpan.range(now: Date())
-            let answer = try await client().searchRoom(id, query: q, task: taskFilter, from: searchFrom, since: since, until: until, replies: searchReplies, limit: 200)
+            var answer = try await client().searchRoom(id, query: q, task: taskFilter, from: searchFrom, since: since, until: until, replies: searchReplies, limit: 200)
+            // A service before 1.5.8 (another node's, often) knows no `replies` and answers with the room's whole talk
+            // (user #661: 点了之后出来的是全部的消息记录): only what answers the message is kept.
+            // So with whose words and when.
+            if let n = searchReplies { answer = answer.filter { $0.replyTo == n } }
+            if let from = searchFrom { answer = answer.filter { $0.from == from } }
+            if let since { answer = answer.filter { Double($0.at) >= since.timeIntervalSince1970 * 1000 } }
+            if let until { answer = answer.filter { Double($0.at) <= until.timeIntervalSince1970 * 1000 } }
             if asked == (query.trimmingCharacters(in: .whitespacesAndNewlines), searchFrom, searchSpan, searchReplies) { found = answer }
         } catch { problem = Self.say(error) }
     }
