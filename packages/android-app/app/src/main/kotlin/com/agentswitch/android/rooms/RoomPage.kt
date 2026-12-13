@@ -115,6 +115,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import com.agentswitch.kit.api.RoomTask
 import com.agentswitch.kit.api.RoomTaskState
 import com.agentswitch.kit.api.RoomText
+import com.agentswitch.kit.api.RoomTopicWords
 import com.agentswitch.kit.api.updateRoom
 import java.time.Instant
 import java.time.LocalDate
@@ -764,7 +765,7 @@ private fun dayLine(ms: Long): String {
 internal fun MessageRow(
     row: RoomRow, detail: RoomDetail, model: RoomPageModel, handles: Set<String>, showTask: Boolean, forMe: Boolean,
     openCard: (String) -> Unit, reply: () -> Unit, mention: (String) -> Unit, showMenu: (PixelBox) -> Unit, jump: (Int) -> Unit,
-    openTopic: (Int) -> Unit = {}, inTopic: Boolean = false,
+    openTopic: (Int) -> Unit = {}, inTopic: Boolean = false, threadRoot: Int? = null, inRoom: Boolean = false,
 ) {
     val classic = LocalLook.current.isClassic
     val m = row.message
@@ -823,8 +824,11 @@ internal fun MessageRow(
                 // Sent from a topic to the room too (phones.md §4): `回复了话题「…」` above it; a tap opens the topic.
                 if (!inTopic && m.alsoRoom) m.topic?.let { n -> TopicFromLine(n, model.message(n)) { openTopic(n) } }
                 // The message it answers, in one line above the head (Discord's): who said it and how it began; a tap goes there.
-                row.quoted?.let { QuoteBar(it, handles) { jump(it.seq) } }
-                    ?: m.replyTo?.let { n -> QuoteGone(n) { jump(n) } }
+                // In a message's panel its answers are not quoted (user #724): all of them answer it.
+                if (m.replyTo == null || m.replyTo != threadRoot) {
+                    row.quoted?.let { QuoteBar(it, handles) { jump(it.seq) } }
+                        ?: m.replyTo?.let { n -> QuoteGone(n) { jump(n) } }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (row.continues) Spacer(Modifier.size(faceSide, 1.dp))
                     else RoomAvatarView(seat, handle = m.from, modifier = Modifier.padding(top = 2.dp).clickable(role = Role.Button) { openCard(m.from) }, you = m.from == RoomSeat.you, side = faceSide)
@@ -843,6 +847,8 @@ internal fun MessageRow(
                                 if (m.aside) AsideTag()
                                 // What it said only in its terminal, posted for it (user #586; the Mac's RoomsParts).
                                 if (m.relayed) AsideTag("转自终端", Modifier.semantics { contentDescription = "转自终端：它这一轮没在群里回，这是它在终端里最后说的话，替它发到群里" })
+                                // In a message's panel, one said in the room as well (user #725: 回复和话题如何区分).
+                                if (inRoom) AsideTag("群里", Modifier.semantics { contentDescription = "群里：这条在群里也看得到；在这里回的只在这里，除非勾上“同时发送到群”" })
                             }
                         }
                         // Classic (the Mac's, user #487: 每个人的消息分界区分度太低): what a message says, with its files, on a
@@ -875,7 +881,11 @@ internal fun MessageRow(
                         }
                         }
                         // Its topic's foot (phones.md §1): who is in it, how many replies, new ones, the last; a tap opens it.
-                        topic?.takeIf { it.replies > 0 }?.let { TopicFoot(it, detail) { openTopic(m.seq) } }
+                        // With the answers to it said in the room, counted together (user #724); a tap opens them all.
+                        if (!inTopic && (row.answers > 0 || (topic?.replies ?: 0) > 0)) {
+                            val answers = remember(model.allMessages, m.seq) { model.allMessages.filter { it.replyTo == m.seq } }
+                            RoomTopicWords.foot(topic, answers)?.let { TopicFoot(it, detail, new = topic?.unseen == true) { openTopic(m.seq) } }
+                        }
                         val readers = detail.readers(m)
                         val poke = if (m.from == RoomSeat.you && model.waitingFor(m.seq).isNotEmpty()) m.seq else null
                         if (readers != null || poke != null) ReadMark(readers, showMenu, poke?.let { seq -> { scope.launch { model.poke(api, seq) } } }, poking = model.poking == m.seq)

@@ -676,6 +676,8 @@ data class RoomRow(
     val newDay: Boolean,
     /** The message it answers, when the page has it. */
     val quoted: RoomMessage?,
+    /** How many of the messages the page has answer it (user #554); with its topic's replies, its foot's count (user #724). */
+    val answers: Int = 0,
 ) {
     companion object {
         /** Messages further apart than this do not run together. */
@@ -686,13 +688,15 @@ data class RoomRow(
         /** [task]: only the messages about that task of the list (its label tapped); null: all of them. */
         fun rows(messages: List<RoomMessage>, zone: ZoneId = ZoneId.systemDefault(), task: Int? = null): List<RoomRow> {
             val rows = ArrayList<RoomRow>(messages.size)
+            val answers = HashMap<Int, Int>()
+            for (m in messages) m.replyTo?.let { answers[it] = (answers[it] ?: 0) + 1 }
             var before: RoomMessage? = null
             for (m in messages) {
                 if (task != null && m.task != task) continue
                 val b = before
                 val newDay = b == null || day(b.at, zone) != day(m.at, zone)
                 val continues = !newDay && m.replyTo == null && b?.from == m.from && b.task == m.task && m.at - (b?.at ?: m.at) < gapMs
-                rows += RoomRow(m, continues, newDay, m.replyTo?.let { n -> messages.firstOrNull { it.seq == n } })
+                rows += RoomRow(m, continues, newDay, m.replyTo?.let { n -> messages.firstOrNull { it.seq == n } }, answers[m.seq] ?: 0)
                 before = m
             }
             return rows
@@ -871,6 +875,18 @@ data class RoomTopicInfo(
 object RoomTopicWords {
     /** `5 条回复`. */
     fun replies(n: Int): String = "$n 条回复"
+
+    /**
+     * What a message's foot says (user #724: 回复和话题用同一个面板): its topic's replies and the answers to it said in
+     * the room, together — counted, their people, the last of them; new only as the topic says. Null: neither.
+     */
+    fun foot(info: RoomTopicInfo?, answers: List<RoomMessage>): RoomTopicInfo? {
+        val replies = (info?.replies ?: 0) + answers.size
+        if (replies == 0) return null
+        val lastAnswer = answers.maxByOrNull { it.seq }?.let { RoomTopicInfo.Last(it.seq, it.from, it.at) }
+        val last = listOfNotNull(info?.last?.takeIf { info.replies > 0 }, lastAnswer).maxByOrNull { it.seq }
+        return (info ?: RoomTopicInfo()).copy(replies = replies, last = last, people = (info?.people.orEmpty() + answers.map { it.from }).distinct())
+    }
 
     /** The foot's last words: `最后 @daemon · 16:15` (the user: `最后 Ada · …`); `time` writes the time as the page does. */
     fun last(info: RoomTopicInfo, time: (Long) -> String): String? = info.last?.takeIf { info.replies > 0 }?.let { "最后 ${if (it.from == RoomSeat.you) RoomYou.word else "@" + it.from} · ${time(it.at)}" }

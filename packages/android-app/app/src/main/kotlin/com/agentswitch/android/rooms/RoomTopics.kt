@@ -74,7 +74,7 @@ import kotlinx.coroutines.launch
 
 /** Under a message with replies in its topic: who is in it, `N 条回复`, `新` when another's reply is unread, the last. */
 @Composable
-internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, open: () -> Unit) {
+internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, new: Boolean = info.unseen, open: () -> Unit) {
     val classic = LocalLook.current.isClassic
     Row(
         Modifier.padding(top = 4.dp).grounded(if (classic) Theme.panel else Color.Transparent, 8.dp).framed(Theme.line, if (classic) 8.dp else 0.dp)
@@ -86,7 +86,7 @@ internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, open: () -> Unit
             for (h in info.people.take(3)) RoomAvatarView(detail.seat(h), handle = h, you = h == RoomSeat.you, side = 16.dp)
         }
         Text(RoomTopicWords.replies(info.replies), color = Theme.signal, style = plain(13, FontWeight.SemiBold), maxLines = 1)
-        if (info.unseen) Text(
+        if (new) Text(
             "新", Modifier.background(Theme.signal, androidx.compose.foundation.shape.RoundedCornerShape(if (classic) 8.dp else 0.dp)).padding(horizontal = 5.dp),
             color = Color.White, style = plain(11, FontWeight.SemiBold), maxLines = 1,
         )
@@ -149,7 +149,8 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
 
     suspend fun load(api: AgentSwitchAPI?, demo: List<RoomMessage>? = null, force: Boolean = false) {
         if (api == null) { if (messages == null) messages = demo ?: room.message(n)?.let { listOf(it) }; return }
-        val last = info?.last?.seq ?: 0
+        // Read again when its topic has a new reply, or the room a new answer to it (user #724: both are in it).
+        val last = maxOf(info?.last?.seq ?: 0, room.allMessages.lastOrNull { it.replyTo == n }?.seq ?: 0)
         if (force || messages == null || last != readAt) {
             try {
                 messages = api.topicMessages(room.id, n)
@@ -257,7 +258,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                 Text("正在读取话题…", Modifier.padding(16.dp), color = Theme.secondaryInk, style = plain(14))
             } else LazyColumn(Modifier.fillMaxSize(), state = state) {
                 items(rows.take(1), key = { it.message.seq }) { row ->
-                    MessageRow(row, detail, model, handles, showTask = true, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true)
+                    MessageRow(row, detail, model, handles, showTask = true, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true, threadRoot = n)
                 }
                 item("count") {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -266,7 +267,9 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                     }
                 }
                 items(rows.drop(1), key = { it.message.seq }) { row ->
-                    MessageRow(row, detail, model, handles, showTask = false, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true)
+                    // An answer said in the room, or a reply sent there as well: 群里 (user #725).
+                    val m = row.message
+                    MessageRow(row, detail, model, handles, showTask = false, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true, threadRoot = n, inRoom = m.topic == null || m.alsoRoom)
                 }
                 item("end") { Spacer(Modifier.size(10.dp)) }
             }

@@ -39,6 +39,24 @@ class RoomTopicTests {
     }
 
     @Test
+    fun aMessagesFootCountsItsTopicAndItsAnswersInTheRoom() {
+        // user #724: the answers to a message said in the room and its topic's replies are one panel, one count.
+        val root = RoomMessage(seq = 3, from = "web", text = "根因在回调地址", at = 1)
+        val answer = RoomMessage(seq = 9, from = "ios-app", text = "iPhone 上也是", at = 5, replyTo = 3)
+        val rows = com.agentswitch.kit.api.RoomRow.rows(listOf(root, RoomMessage(seq = 4, from = "daemon", text = "x", at = 2), answer))
+        assertEquals(listOf(1, 0, 0), rows.map { it.answers })
+        val info = RoomTopicInfo(replies = 2, last = RoomTopicInfo.Last(8, "daemon", 4), people = listOf("web", "daemon"), seen = 7)
+        val foot = RoomTopicWords.foot(info, listOf(answer))!!
+        assertEquals(3, foot.replies)
+        assertEquals(9, foot.last?.seq)
+        assertEquals(listOf("web", "daemon", "ios-app"), foot.people)
+        // Answers alone make a foot; nothing makes none.
+        assertEquals(1, RoomTopicWords.foot(null, listOf(answer))?.replies)
+        assertNull(RoomTopicWords.foot(null, emptyList()))
+        assertNull(RoomTopicWords.foot(RoomTopicInfo(), emptyList()))
+    }
+
+    @Test
     fun aTasksTalkIsItsTopic() {
         // c3827f79: a task keeps the message its topic hangs from; a Mac before says none.
         assertEquals(33, KitJson.decodeFromString(com.agentswitch.kit.api.RoomTask.serializer(), """{"n":2,"title":"卡片","state":"doing","topic":33}""").topic)

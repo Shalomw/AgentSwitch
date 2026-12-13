@@ -119,9 +119,11 @@ object DemoRooms {
         rawTopics = mapOf("3" to RoomTopicInfo(replies = 3, last = RoomTopicInfo.Last(seq = 8, from = "daemon", at = ago(12)), people = listOf("web", "daemon", RoomSeat.you), followers = listOf("web", RoomSeat.you), seen = 7)),
     )
 
-    /** The topic under seq 3 whole, as `GET /rooms/:id/messages?topic=3` gives it: the message first, then its replies. */
+    /** The topic under seq 3 whole, as `GET /rooms/:id/messages?topic=3` gives it: the message first, then its replies
+     *  and the answer to it said in the room (seq 4, user #724), each where it falls. */
     val topics: Map<Int, List<RoomMessage>> = mapOf(3 to listOf(
         messages[2],
+        messages[3],
         RoomMessage(seq = 6, from = "daemon", to = listOf("web"), text = "@web 登录按钮的禁用态用 `opacity: 0.4`，和设置页一致。", at = ago(44), topic = 3),
         RoomMessage(seq = 7, from = RoomSeat.you, to = listOf("web", "daemon"), text = "错误提示放在输入框下面，不要弹窗。", at = ago(30), topic = 3),
         RoomMessage(seq = 8, from = "daemon", to = listOf(RoomSeat.you), text = "好，`Login.tsx` 里改成行内提示了，截图稍后发。", at = ago(12), topic = 3),

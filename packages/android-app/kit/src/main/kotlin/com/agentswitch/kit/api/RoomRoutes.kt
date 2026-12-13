@@ -98,9 +98,14 @@ suspend fun AgentSwitchAPI.unseat(handle: String, room: String) {
 suspend fun AgentSwitchAPI.say(text: String, room: String, replyTo: Int? = null, files: List<String> = emptyList(), task: Int? = null, expects: String? = null, topic: Int? = null, alsoRoom: Boolean = false): RoomSaid =
     post(listOf("rooms", room, "messages"), SayBody(text, replyTo, files.ifEmpty { null }, expects, task, topic, if (topic != null && alsoRoom) true else null), SayBody.serializer(), RoomSaid.serializer())
 
-/** A topic whole (user #568; `GET /rooms/:id/messages?topic=n`): the message it hangs from first, then its replies. */
+/**
+ * A topic whole (user #568; `GET /rooms/:id/messages?topic=n`): the message it hangs from first, then its replies —
+ * with the answers to that message said in the room, each where it falls (user #724: 回复和话题用同一个面板). A message
+ * with no topic gives itself and its answers. What else an older Mac sends is left out.
+ */
 suspend fun AgentSwitchAPI.topicMessages(room: String, topic: Int): List<RoomMessage> =
     get(listOf("rooms", room, "messages"), RoomMessagePage.serializer(), listOf(URLQueryItem("topic", topic.toString()))).messages
+        .filter { it.seq == topic || it.topic == topic || it.replyTo == topic }
 
 /**
  * A topic marked (`POST /rooms/:id/topics/:n`): `close` closes it with what it came to, "" opens it again; `follow`
