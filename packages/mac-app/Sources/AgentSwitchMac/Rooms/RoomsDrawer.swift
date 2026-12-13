@@ -149,7 +149,7 @@ struct RoomSearchResults: View {
         return Button { model.go(to: m.seq) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(m.from == Room.you ? "You" : m.from).mono(12.5, weight: .semibold).foregroundStyle(Look.ink)
+                    Text(m.from == Room.you ? Room.youWord : m.from).mono(12.5, weight: .semibold).foregroundStyle(Look.ink)
                     Text(TimeText.at(m.date)).mono(11).foregroundStyle(Look.faint)
                     if let n = m.task { Text("T\(n)").mono(11).foregroundStyle(Look.ink2) }
                     // What it answers (user #554: 当前的方案好像都直接忽略掉了引用来源).
@@ -272,6 +272,7 @@ struct RoomAvatarSheet: View {
     @Bindable var model: RoomsModel
     @State private var classicTab = false
     @State private var bg = 0
+    @State private var name = ""
     @Environment(\.interfaceLook) private var look
 
     private var seat: RoomSeat? { model.avatarSeat.flatMap { model.room?.seat($0) } }
@@ -279,7 +280,7 @@ struct RoomAvatarSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("Avatar · @\(model.avatarSeat ?? "")").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
+                Text(seat?.isUser == true ? "\(Room.youWord) · Name & Avatar" : "Avatar · @\(model.avatarSeat ?? "")").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
                 Spacer()
                 RoomFaceView(seat: seat, side: 30).environment(\.interfaceLook, .pixel)
                 RoomFaceView(seat: seat, side: 30).environment(\.interfaceLook, .classic)
@@ -287,6 +288,17 @@ struct RoomAvatarSheet: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .background(look.isClassic ? Color.clear : Look.raised)
             HairRule(color: Look.line)
+            // The user's own name, the same in every room (user #591: "You" 要支持改名); @you still reaches them.
+            if seat?.isUser == true {
+                HStack(spacing: 6) {
+                    Text("Name").mono(12).foregroundStyle(Look.ink2)
+                    RoomField(prompt: "You", text: $name, submit: { model.setYourName(name) })
+                    Button { model.setYourName(name) } label: { BracketLabel(word: "Save", key: "↩") }
+                        .buttonStyle(BracketButtonStyle(role: .primary)).disabled(name.trimmingCharacters(in: .whitespaces) == (seat?.name ?? ""))
+                }
+                .help("你在所有房间里显示的名字。留空就是 You。成员照样用 @you 叫你，@ 这个名字也行。")
+                .padding(.horizontal, 16).padding(.top, 12)
+            }
             Picker("", selection: $classicTab) {
                 Text("Pixel").tag(false)
                 Text("Classic").tag(true)
@@ -315,7 +327,7 @@ struct RoomAvatarSheet: View {
         }
         .frame(width: 620)
         .roomFloat()
-        .onAppear { bg = seat?.avatar?.classic?.bg ?? seat?.face?.colorIndex ?? 0 }
+        .onAppear { bg = seat?.avatar?.classic?.bg ?? seat?.face?.colorIndex ?? 0; name = seat?.name ?? "" }
     }
 
     private let columns = [GridItem(.adaptive(minimum: 44, maximum: 52), spacing: 8)]

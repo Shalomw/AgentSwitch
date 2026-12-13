@@ -1167,7 +1167,7 @@ private struct RoomWriter: View {
             if let reply = model.replyTo, let quoted = room.messages.first(where: { $0.seq == reply }) {
                 HStack(spacing: 8) {
                     LookGlyph(glyph: "↩", symbol: "arrowshape.turn.up.left", size: 13)
-                    Text("Reply to \(quoted.from == Room.you ? "You" : quoted.from)").mono(12)
+                    Text("Reply to \(quoted.from == Room.you ? Room.youWord : quoted.from)").mono(12)
                     // Its Markdown drawn, as in the line above a reply: the marks themselves were shown here (user #463).
                     let handles = Set(room.seats.map(\.handle))
                     Text(RoomRich.text(RoomText.quoteHead(quoted.text, handles: handles, limit: 120), handles: handles, look: look, size: 12)).lineLimit(1).truncationMode(.tail)

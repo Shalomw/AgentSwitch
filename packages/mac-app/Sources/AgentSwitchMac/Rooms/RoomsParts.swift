@@ -58,7 +58,7 @@ struct RoomFaceView: View {
                     .help(r.says)
             }
         }
-        .accessibilityLabel(seat.map { $0.isUser ? "You" : "@\($0.handle)" + ($0.rewound?.marked == true ? "，已退回" : "") } ?? "")
+        .accessibilityLabel(seat.map { $0.isUser ? Room.youWord : "@\($0.handle)" + ($0.rewound?.marked == true ? "，已退回" : "") } ?? "")
     }
 }
 
@@ -341,7 +341,7 @@ struct RoomMessageRow: View {
             if !message.deleted {
                 Button("Reply") { actions.reply(message.seq) }
                 if row.answers > 0, let replies = actions.replies { Button("Show \(row.answers) Repl\(row.answers == 1 ? "y" : "ies")") { replies(message.seq) } }
-                if let onlyFrom = actions.onlyFrom { Button("Only Messages from \(message.from == Room.you ? "You" : "@" + message.from)") { onlyFrom(message.from) } }
+                if let onlyFrom = actions.onlyFrom { Button("Only Messages from \(message.from == Room.you ? Room.youWord : "@" + message.from)") { onlyFrom(message.from) } }
                 Button("Copy") { Clipboard.copy(message.text) }
                 ForEach(Array(RoomText.links(message.text).prefix(3)), id: \.self) { link in
                     Button("Copy Link  \(link.count > 48 ? String(link.prefix(48)) + "…" : link)") { Clipboard.copy(link) }
@@ -358,7 +358,7 @@ struct RoomMessageRow: View {
     private func head(_ seat: RoomSeat?, answers quoted: RoomMessage? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button { actions.card(message.from) } label: {
-                Text(seat?.isUser == true ? "You" : message.from).mono(13, weight: .semibold).foregroundStyle(Look.ink)
+                Text(seat?.isUser == true ? Room.youWord : message.from).mono(13, weight: .semibold).foregroundStyle(Look.ink)
             }
             .buttonStyle(.plain)
             if let agent = seat?.card?.agent { AgentSprite(harness: agent).scaleEffect(0.8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
@@ -366,7 +366,7 @@ struct RoomMessageRow: View {
             if let quoted {
                 // The message answered, in the head's line instead of one of its own (the tighter layouts).
                 Button { actions.jump(quoted.seq) } label: {
-                    Text("↩ \(quoted.from == Room.you ? "You" : quoted.from) #\(quoted.seq)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
+                    Text("↩ \(quoted.from == Room.you ? Room.youWord : quoted.from) #\(quoted.seq)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
                 }
                 .buttonStyle(.plain)
                 .help(quoted.deleted ? "跳到 #\(quoted.seq)" : "跳到 #\(quoted.seq)：" + RoomText.quoteHead(quoted.text, handles: handles))
@@ -388,7 +388,7 @@ struct RoomMessageRow: View {
                 } else {
                     Text("┌─").code(12).foregroundStyle(Look.faint)
                 }
-                Text(quoted.from == Room.you ? "You" : quoted.from).font(.system(size: 12, weight: .medium))
+                Text(quoted.from == Room.you ? Room.youWord : quoted.from).font(.system(size: 12, weight: .medium))
                 if quoted.deleted {
                     Text("已删除").font(.system(size: 12)).italic().foregroundStyle(Look.faint)
                 } else {
@@ -734,7 +734,7 @@ struct RoomMemberRow: View {
                         }
                     }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("@\(seat.handle)").mono(12.5).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
+                    Text(seat.isUser ? Room.youWord : "@\(seat.handle)").mono(12.5).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
                     HStack(spacing: 0) {
                         Text(ClassicWords.phrase(sub, in: look)).foregroundStyle(Look.faint)
                         // Without the Kit it must be resumed once (§6): it needs the user, so amber, with its words.
@@ -832,7 +832,7 @@ struct RoomMemberCard: View {
                 if seat.needsResume { line("Kit", "No Kit", color: .waiting) }
                 if seat.canAdd { line("Role", "Admin") }
                 if seat.muted { line("Muted", "by @" + (seat.mutedBy ?? "?"), color: .waiting) }
-                line("Seated By", seat.addedBy == Room.you ? "You" : "@\(seat.addedBy)")
+                line("Seated By", seat.addedBy == Room.you ? Room.youWord : "@\(seat.addedBy)")
                 if seat.here { line("Unread", seat.unread == 0 ? "Read everything" : "\(seat.unread) messages", help: "房间里它还没读过的消息数（它入座之后别人说的）。") }
                 if let asks = seat.asks { line("Asks", asks.title, color: .waiting, help: asks.options.joined(separator: "\n")) }
                 if let stats = seat.stats { line("Channel Cost", stats.says, help: "这个成员在房间里的开销：被唤醒几次、送进去多少字、发了几条消息、调了几次房间工具。花了多少 token 要看它自己的用量。") }

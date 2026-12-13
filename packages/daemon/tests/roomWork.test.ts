@@ -639,6 +639,10 @@ describe("a seat's name", () => {
     expect(store.post(room.id, { from: "you", text: "@frontend-form @ui hi" }).to).toEqual(["web"]);
     expect((await call("PATCH", `/rooms/${room.id}/seats/api`, { name: "backend" })).body.seat.handle).toBe("backend");
     expect(store.roomsOf("api")[0]!.seat.handle).toBe("backend");
+    // The user's own name (user #591): the handle stays you, the name is shown on the seat.
+    expect((await call("PATCH", `/rooms/${room.id}/seats/you`, { name: "Ada" })).body.seat).toMatchObject({ handle: "you", name: "Ada" });
+    expect((await call("GET", `/rooms/${room.id}`)).body.seats.find((s: { handle: string }) => s.handle === "you").name).toBe("Ada");
+    expect((await call("PATCH", `/rooms/${room.id}/seats/you`, { name: "a@b" })).status).toBe(400);
     // A newcomer named as one of the old names is not given it: @ui and @frontend-form still mean @web.
     const seat = store.seat(room.id, { terminal: "ui2", was: { agent: "codex", name: "ui", cwd: "/w", model: null, profile: null } });
     expect(seat.handle).toBe("ui-2");

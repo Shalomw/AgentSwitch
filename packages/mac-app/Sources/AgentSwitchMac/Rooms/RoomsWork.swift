@@ -110,12 +110,12 @@ struct RoomTasksSheet: View {
         Menu {
             Button("Nobody") { set(nil) }
             Divider()
-            Button("You") { set(Room.you) }
+            Button(Room.youWord) { set(Room.you) }
             ForEach(room?.sessions ?? [], id: \.handle) { seat in
                 Button("@\(seat.handle)") { set(seat.handle) }
             }
         } label: {
-            Text(owner.map { $0 == Room.you ? "You" : "@\($0)" } ?? "Nobody").mono(12).foregroundStyle(owner == nil ? Look.faint : Look.ink).lineLimit(1)
+            Text(owner.map { $0 == Room.you ? Room.youWord : "@\($0)" } ?? "Nobody").mono(12).foregroundStyle(owner == nil ? Look.faint : Look.ink).lineLimit(1)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

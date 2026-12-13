@@ -172,7 +172,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
   };
 
   const seatsOf = (room: Room): SeatView[] => { const unread = rooms.unreadCounts(room.id); return room.seats.map((seat) => {
-    const view = { ...seatView(seat, host(), hasKit, room.stats[seat.handle], seat.kind === "session" && seat.left === undefined ? unread.get(seat.handle) ?? 0 : 0), avatar: rooms.avatarOf(seat) };
+    const view = { ...seatView(seat, host(), hasKit, room.stats[seat.handle], seat.kind === "session" && seat.left === undefined ? unread.get(seat.handle) ?? 0 : 0), avatar: rooms.avatarOf(seat), ...(seat.kind === "user" ? { name: rooms.userName() } : {}) };
     // What it is called now is kept for the day its terminal is gone.
     if (seat.terminal && view.card && seat.left === undefined && host()?.get(seat.terminal)) {
       const { mode: _mode, node: _node, ...was } = view.card;
@@ -471,6 +471,12 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       if (body.data.canAdd !== undefined) rooms.setCanAdd(id, handle, body.data.canAdd);
       if (body.data.muted !== undefined) rooms.setMuted(id, YOU, handle, body.data.muted);
       if (body.data.rewindSeen) rooms.rewindSeen(id, handle);
+      // The user's own name (user #591): one for every room, the handle staying `you`.
+      if (handle === YOU && body.data.name !== undefined) {
+        const name = rooms.setUserName(body.data.name);
+        for (const r of rooms.list()) deps.roomsChanged?.(r.id);
+        return c.json({ seat: { ...seatView(rooms.get(id).seats.find((s) => s.handle === YOU)!, host(), hasKit), name } });
+      }
       const named = body.data.name === undefined ? handle : rooms.rename(id, YOU, handle, body.data.name).handle;
       const seat = rooms.get(id).seats.find((s) => s.handle === named);
       if (!seat) throw new RoomError(404, `房间里没有 @${handle}`);

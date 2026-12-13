@@ -18,6 +18,10 @@ import { ALL, freeHandle, handleFrom, mentions, YOU } from "./names.js";
 /** The most a session may say in one message: the rest belongs in a file. */
 /** The key the user's own avatar is kept under (sessions' are `s:` and `t:`). */
 const USER_AVATAR = "u:you";
+/** The key the name the user goes by is kept under, beside the avatars (user #591: "You" 要支持改名). */
+const USER_NAME = "u:name";
+/** The longest name the user goes by. */
+export const MAX_USER_NAME = 24;
 
 export const MAX_SESSION_TEXT = 800;
 export const MAX_ROOMS = 100, MAX_SEATS = 16, MAX_NAME = 60, MAX_TOPIC = 300, MAX_TEXT = 16_000;
@@ -432,6 +436,31 @@ export class RoomStore {
     const avatar = this.avatarOf(seat);
     if (!avatar) return;
     for (const key of keys) if (!this.db.avatar(key)) this.db.putAvatar(key, JSON.stringify(avatar));
+  }
+
+  /** The name the user goes by, the same in every room (user #591: "You" 要支持改名); null: none, "You". The seat's
+   *  handle stays `you`: what is said, read and addressed is kept under it, and `@you` reaches the user as before. */
+  userName(): string | null {
+    const raw = this.db.avatar(USER_NAME);
+    if (!raw) return null;
+    try { const name = (JSON.parse(raw) as { name?: unknown }).name; return typeof name === "string" && name ? name : null; } catch { return null; }
+  }
+
+  /** The user goes by `wanted` (null or blank: by "You" again). Letters, digits, spaces, `-` and `_`. */
+  setUserName(wanted: string | null): string | null {
+    const name = (wanted ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
+    if (!name) { this.db.putAvatar(USER_NAME, JSON.stringify({})); return null; }
+    if ([...name].length > MAX_USER_NAME) throw new RoomError(400, `名字最多 ${MAX_USER_NAME} 个字`);
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} _-]*$/u.test(name)) throw new RoomError(400, "名字只能有文字、数字、空格、- 和 _");
+    if ([ALL, "everyone", "here", "room"].includes(handleFrom(name, ""))) throw new RoomError(409, `@${handleFrom(name, "")} 是保留的名字`);
+    this.db.putAvatar(USER_NAME, JSON.stringify({ name }));
+    return name;
+  }
+
+  /** The `@name` the user's name is written as (`@laura` for "Laura"), which reaches `@you` where no member has it. */
+  userHandle(): string | null {
+    const name = this.userName();
+    return name ? handleFrom(name, "") || null : null;
   }
 
   /** The user's avatar changed, one look or both; null: back to `YOU`. */
@@ -1100,7 +1129,8 @@ export class RoomStore {
     if (ownAnswer) named.push(...answered.to.filter((h) => h !== from.handle));
     else if (answered && answered.seq === o.replyTo && named.length === 0) named.push(answered.from);
     const here = room.seats.filter((s) => s.left === undefined && s.handle !== from.handle);
-    for (let i = 0; i < named.length; i++) named[i] = handleIn(room, named[i]!);
+    const mine = this.userHandle();
+    for (let i = 0; i < named.length; i++) named[i] = mine && named[i] === mine && !room.seats.some((s) => s.handle === mine) && room.renames[mine] === undefined ? YOU : handleIn(room, named[i]!);
     // `@all` is the user's alone (§4). Written by a session it is words and calls nobody: refusing the whole message
     // for it cost a session its report twice (2026-11-23), when it only spoke of the rule.
     // At the dispatch desk what the user says is for the dispatch, named or not (2026-11-24).

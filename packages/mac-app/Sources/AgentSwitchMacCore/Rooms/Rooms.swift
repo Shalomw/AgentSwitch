@@ -232,6 +232,8 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
     public let kit: Bool?
     /// Its session's avatar, one for each look (2026-11-24); nil: unchosen.
     public let avatar: RoomAvatar?
+    /// The user's seat: the name the user goes by, the same in every room (user #591); nil: "You".
+    public let name: String?
     /// Brought with its room from another node (user #328): that node's name. No session runs for it here until one
     /// of this node's takes the seat (`takeSeat`); nil: it sat down here.
     public let from: String?
@@ -263,11 +265,12 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
     public var here: Bool { left == nil }
     public var state: SeatState? { stateWord.map { SeatState(rawValue: $0) ?? .error } }
 
-    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, card, kit, muted, mutedBy, rewound, stats, asks, unread, avatar, from, compacting, failed, retrying, stateWord = "state" }
+    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, card, kit, muted, mutedBy, rewound, stats, asks, unread, avatar, name, from, compacting, failed, retrying, stateWord = "state" }
 
     public init(handle: String, kind: String = "session", terminal: String? = nil, face: RoomFace? = nil, joinedAt: Int64 = 0, addedBy: String = Room.you,
                 canAdd: Bool = false, byAgent: Bool = false, left: Int64? = nil, muted: Bool = false, mutedBy: String? = nil,
-                state: SeatState? = nil, card: SeatCard? = nil, kit: Bool? = nil, rewound: Rewound? = nil, from: String? = nil, avatar: RoomAvatar? = nil) {
+                state: SeatState? = nil, card: SeatCard? = nil, kit: Bool? = nil, rewound: Rewound? = nil, from: String? = nil, avatar: RoomAvatar? = nil, name: String? = nil) {
+        self.name = name
         self.kit = kit
         self.from = from
         self.compacting = false
@@ -298,6 +301,7 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
         handle = try c.decode(String.self, forKey: .handle)
         kind = (try? c.decode(String.self, forKey: .kind)) ?? "session"
         terminal = try? c.decodeIfPresent(String.self, forKey: .terminal)
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0.isEmpty ? nil : $0 }
         face = try? c.decodeIfPresent(RoomFace.self, forKey: .face)
         joinedAt = RoomJSON.int(c, .joinedAt) ?? 0
         addedBy = (try? c.decodeIfPresent(String.self, forKey: .addedBy)) ?? Room.you
@@ -436,7 +440,7 @@ public struct RoomNotes: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case text, at, by }
     public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
-    public var who: String { by == Room.you ? "You" : "@\(by)" }
+    public var who: String { by == Room.you ? Room.youWord : "@\(by)" }
 }
 
 /// Where a message is on its way to a seat (§5); a seat that has dealt with it has none.
@@ -570,7 +574,7 @@ public struct RoomSummary: Decodable, Equatable, Sendable, Identifiable {
     public var lastLine: String {
         guard let last else { return topic }
         let text = last.text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
-        return "\(last.from == Room.you ? "You" : last.from): \(text)"
+        return "\(last.from == Room.you ? Room.youWord : last.from): \(text)"
     }
 }
 
@@ -704,6 +708,10 @@ public struct RoomModels: Decodable, Equatable, Sendable {
 public struct Room: Decodable, Equatable, Sendable {
     public static let you = "you"
     public static let all = "all"
+    /// The name the user goes by (user #591), as the service last said it; nil: "You". Set where rooms are read.
+    nonisolated(unsafe) public static var youName: String?
+    /// What the user is called on the screens: their name, or "You".
+    public static var youWord: String { youName ?? "You" }
 
     public struct Head: Decodable, Equatable, Sendable {
         public let id: String
@@ -842,7 +850,7 @@ public enum RoomText {
         } else {
             word = receipt.word
         }
-        return "\(receipt.tick) \(handle == Room.you ? "You" : handle) · \(classic ? ClassicWords.word(word, in: .classic) : word)"
+        return "\(receipt.tick) \(handle == Room.you ? Room.youWord : handle) · \(classic ? ClassicWords.word(word, in: .classic) : word)"
     }
 
     /// A receipt that says something went wrong (red); the others are quiet.

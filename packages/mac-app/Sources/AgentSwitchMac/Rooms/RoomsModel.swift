@@ -23,7 +23,10 @@ final class RoomsModel {
     @ObservationIgnored var nodeId: String?
 
     private(set) var rooms: [RoomSummary] = []
-    private(set) var room: Room?
+    private(set) var room: Room? {
+        // The name the user goes by (user #591) is the same in every room: whichever is read says it.
+        didSet { if let you = room?.seat(Room.you) { Room.youName = you.name } }
+    }
     private(set) var rows: [RoomRow] = []
     /// The rooms were read at least once (an empty list is then "no rooms", not "not yet").
     private(set) var loaded = false
@@ -268,6 +271,13 @@ final class RoomsModel {
         card = nil
         open(.avatar)
         if avatarLibrary == nil, !demo { Task { avatarLibrary = try? await client().avatarLibrary() } }
+    }
+
+    /// The name the user goes by in every room (user #591); blank: "You" again.
+    func setYourName(_ name: String) {
+        guard let id = selected else { return }
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        act { try await $0.renameSeat(Room.you, to: clean.isEmpty ? " " : clean, in: id) }
     }
 
     /// The design preview: the library as it is.

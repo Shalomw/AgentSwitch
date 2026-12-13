@@ -433,7 +433,7 @@ export class RoomDelivery {
   /** One message as its addressee gets it (§3). */
   envelope(room: Room, message: Message, to: Seat): string {
     const who = (handle: string): string => {
-      if (handle === YOU) return "@you (the user)";
+      if (handle === YOU) { const name = this.o.store.userName(); return name ? `@you (the user, ${name})` : "@you (the user)"; }
       const seat = room.seats.find((s) => s.handle === handle);
       const live = seat?.terminal ? this.o.seat(seat.terminal) : null;
       const card = live?.card ?? seat?.was;

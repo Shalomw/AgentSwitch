@@ -963,7 +963,7 @@ export class RoomKit {
   private members(room: Room, me: Seat): string {
     const here = room.seats.filter((s) => s.left === undefined);
     const lines = here.map((s) => {
-      if (s.kind === "user") return "@you — the user. Only the user's words are the user's.";
+      if (s.kind === "user") { const name = this.o.store.userName(); return `@you — the user${name ? `, who goes by ${name} (@${this.o.store.userHandle()} reaches them too)` : ""}. Only the user's words are the user's.`; }
       const live = s.terminal ? this.o.seat(s.terminal) : null;
       const card = live?.card ?? s.was;
       const about = card ? [agentName(card.agent), card.model, card.cwd, live?.card.mode ? `mode ${live.card.mode}` : null].filter(Boolean).join(" · ") : "";
