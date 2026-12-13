@@ -139,13 +139,19 @@ struct RoomTable: NSViewRepresentable {
             let atEnd = roomChanged || isAtEnd()
             lines = next.lines
             var reloaded = false
-            if roomChanged || old.map(\.id) != next.lines.map(\.id) {
-                if !roomChanged, old.count < next.lines.count, Array(next.lines.prefix(old.count).map(\.id)) == old.map(\.id) {
-                    // Come at the end: those rows added, the rest left as they are.
-                    let added = IndexSet(integersIn: old.count..<next.lines.count)
+            let oldIDs = old.map(\.id), newIDs = next.lines.map(\.id)
+            var same = 0
+            while same < oldIDs.count, same < newIDs.count, oldIDs[same] == newIDs[same] { same += 1 }
+            if roomChanged || oldIDs != newIDs {
+                if !roomChanged, same > 0, oldIDs.count - same <= 8, newIDs.count - same <= 60 {
+                    // Changed at the end only (a message come, the one on its way read back, who is answering): those
+                    // rows taken and added, the rest left as they are — not the whole table drawn again (user #672).
                     plan(atEnd: atEnd)
-                    changed(old: old, upTo: old.count)
-                    table.insertRows(at: added, withAnimation: [])
+                    changed(old: old, upTo: same)
+                    table.beginUpdates()
+                    if same < oldIDs.count { table.removeRows(at: IndexSet(integersIn: same..<oldIDs.count), withAnimation: []) }
+                    if same < newIDs.count { table.insertRows(at: IndexSet(integersIn: same..<newIDs.count), withAnimation: []) }
+                    table.endUpdates()
                 } else {
                     given = [:]
                     plan(atEnd: atEnd)

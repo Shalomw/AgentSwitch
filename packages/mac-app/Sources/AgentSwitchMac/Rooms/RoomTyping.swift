@@ -115,14 +115,16 @@ enum RoomTyping {
 /// A message the user just sent rises from the box into the timeline with a small spring (the web demo's `rise`); as
 /// it is where motion is turned down.
 struct RiseIn: ViewModifier {
+    /// false: shown as it is (a row that only rises when it is the one just sent).
+    var on = true
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .opacity(shown || reduceMotion ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 40)
-            .scaleEffect(shown || reduceMotion ? 1 : 0.94, anchor: .bottomLeading)
+            .opacity(shown || reduceMotion || !on ? 1 : 0)
+            .offset(y: shown || reduceMotion || !on ? 0 : 40)
+            .scaleEffect(shown || reduceMotion || !on ? 1 : 0.94, anchor: .bottomLeading)
             .onAppear { withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { shown = true } }
     }
 }

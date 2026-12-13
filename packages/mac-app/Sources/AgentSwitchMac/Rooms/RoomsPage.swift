@@ -974,7 +974,7 @@ private struct RoomView: View {
         switch line.kind {
         case .opening: view = AnyView(opening)
         case .day(let day): view = AnyView(RoomDayLine(day: day))
-        case .message(let row): view = AnyView(RoomMessageRow(row: row, room: room, actions: actions(row)))
+        case .message(let row): view = AnyView(RoomMessageRow(row: row, room: room, actions: actions(row)).modifier(RiseIn(on: model.risen == row.id)))
         case .outgoing(let row):
             view = AnyView(RoomMessageRow(row: row, room: room, actions: RoomRowActions())
                 .overlay(alignment: .bottomTrailing) { Text("发送中…").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.trailing, 14).padding(.bottom, 3) }
@@ -1048,6 +1048,7 @@ private struct RoomView: View {
                             if let day = row.day { RoomDayLine(day: day) }
                             RoomMessageRow(row: row, room: room, actions: dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
                                                                                        jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) })))
+                                .modifier(RiseIn(on: model.risen == row.id))
                                 .id(row.id)
                         }
                         if let outgoing = model.outgoingRow, model.taskFilter == nil || model.taskFilter == outgoing.message.task {

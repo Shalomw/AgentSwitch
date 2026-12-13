@@ -406,6 +406,9 @@ final class RoomsModel {
     /// The message on its way, drawn rising at the timeline's end until the room read back has it (user #543), and
     /// the last seq there was when it was sent.
     private(set) var outgoing: (row: RoomRow, after: Int)?
+    /// The user's message just read back while its outgoing row had not finished rising (a service that answers at
+    /// once): it rises in its place (user #672: 发消息也没有动画). Cleared once it has.
+    private(set) var risen: Int?
     /// The outgoing message while the room does not have it yet.
     var outgoingRow: RoomRow? {
         guard let outgoing else { return nil }
@@ -779,7 +782,8 @@ final class RoomsModel {
         guard canSend, let id = selected else { return }
         let text = draft, reply = replyTo, sent = files, task = draftTask
         sending = true
-        outgoing = (RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last), room?.messages.last?.seq ?? 0)
+        let after = room?.messages.last?.seq ?? 0, shownAt = Date()
+        outgoing = (RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last), after)
         Task {
             do {
                 try await client().say(text, replyTo: reply, files: sent, task: task, in: id)
@@ -792,6 +796,10 @@ final class RoomsModel {
             }
             sending = false
             await load()
+            if Date().timeIntervalSince(shownAt) < 0.45, let own = room?.messages.last(where: { $0.seq > after && $0.from == Room.you && $0.text == text })?.seq {
+                risen = own
+                Task { try? await Task.sleep(for: .seconds(1)); if risen == own { risen = nil } }
+            }
             outgoing = nil
         }
     }

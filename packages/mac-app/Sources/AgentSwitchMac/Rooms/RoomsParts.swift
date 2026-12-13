@@ -266,7 +266,10 @@ struct RoomMessageRow: View {
             }
             VStack(alignment: .leading, spacing: classic ? 3 : 2) {
                 if let quoted, !tight { quote(quoted).padding(.bottom, classic ? 3 : 0) }
-                if !row.continues { head(seat, answers: tight ? quoted : nil) }
+                if !row.continues { head(seat) }
+                // The tighter layouts (user #671: 回复的哪个消息一眼看不出来): what it answers on a slim bar of its own
+                // under the name, its writer and first words, not only `↩ who #n` in the head's line.
+                if let quoted, tight { slimQuote(quoted).padding(.bottom, 1) }
                 if let from = actions.fromTopic { RoomFromTopicLine(title: from) { actions.openTopic?(message.topic ?? message.seq) } }
                 // Classic (user #487: 每个人的消息分界区分度太低): what a message says, with its files, on a round block of
                 // its own, as wide as it is — the user's own on the accent's tint.
@@ -379,6 +382,31 @@ struct RoomMessageRow: View {
             if let n = message.task, !actions.inTask { RoomTaskLabel(n: n, title: room.tasks.first { $0.n == n }?.title) { actions.task(n) } }
         }
         .lineLimit(1)
+    }
+
+    /// The message answered, in the tighter layouts: a bar in the accent, its writer and its first words; a click goes
+    /// to it.
+    private func slimQuote(_ quoted: RoomMessage) -> some View {
+        Button { actions.jump(quoted.seq) } label: {
+            HStack(spacing: 6) {
+                Rectangle().fill(Color.signal.opacity(0.55)).frame(width: 2)
+                Text(quoted.from == Room.you ? Room.youWord : quoted.from).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
+                if quoted.deleted {
+                    Text("已删除").font(.system(size: 11.5)).italic().foregroundStyle(Look.faint)
+                } else {
+                    Text(RoomRich.text(RoomText.quoteHead(quoted.text, handles: handles), handles: handles, look: look, size: 11.5)).foregroundStyle(Look.faint).truncationMode(.tail)
+                }
+            }
+            .lineLimit(1)
+            .padding(.trailing, 8)
+            .frame(height: 18)
+            .background(Look.raised.opacity(0.7))
+            .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 4 : 0, style: .continuous))
+            .frame(maxWidth: 560, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("跳到 #\(quoted.seq)")
     }
 
     /// The message answered, on one line above (2026-11-24, user: 引用标识里的内容加上 md 解析): its author and its first
