@@ -16,6 +16,7 @@ import { MAX_NAME, MAX_PUT, MAX_TEXT, MAX_TOPIC, RoomError, type Message, type R
 import type { Running } from "../rooms/follow.js";
 import { resumeEnded, resumeSeat } from "../rooms/kit.js";
 import { YOU } from "../rooms/names.js";
+import { when } from "../rooms/when.js";
 import { classicFrom, defaultBg, EMOJI, FACES, pixelFrom, type ClassicAvatar, type PixelAvatar } from "../rooms/avatars.js";
 import { PIXEL_ART } from "../rooms/avatarArt.js";
 import type { SeatCard, SeatLive, SeatState } from "../rooms/state.js";
@@ -331,7 +332,15 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const int = (name: string): number | undefined => { const v = Number(c.req.query(name)); return Number.isInteger(v) && v >= 0 ? v : undefined; };
       const limit = Math.min(Math.max(int("limit") ?? PAGE, 1), 200);
       const q = (c.req.query("q") ?? "").trim().slice(0, 200), task = int("task"), before = int("before");
-      const messages = q ? rooms.search(room.id, q, limit).filter((m) => task === undefined || m.task === task)
+      // Narrowed further (user #554): one member's (`from`), within a time (`after`/`until`, ms or as room_read takes
+      // them), those answering one message (`replies`). Any of them together, newest first like a search.
+      const from = c.req.query("from")?.trim().replace(/^@/, "").toLowerCase() || undefined, replies = int("replies");
+      const after = c.req.query("after"), until = c.req.query("until");
+      const since = after === undefined ? undefined : when(after), till = until === undefined ? undefined : when(until, Date.now(), true);
+      if ((after !== undefined && since === undefined) || (until !== undefined && till === undefined)) throw new RoomError(400, "时间写法不对");
+      const narrowed = from !== undefined || replies !== undefined || since !== undefined || till !== undefined;
+      const messages = narrowed ? rooms.find(room.id, { words: q || undefined, from, since, until: till, task, replyTo: replies, beforeSeq: before }, limit).messages.reverse()
+        : q ? rooms.search(room.id, q, limit).filter((m) => task === undefined || m.task === task)
         : task !== undefined ? rooms.messagesOfTask(room.id, task, limit)
         : before !== undefined ? rooms.messagesBefore(room.id, before, limit)
         : rooms.messages(room.id, { limit });

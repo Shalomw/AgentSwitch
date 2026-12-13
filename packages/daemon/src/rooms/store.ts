@@ -7,7 +7,7 @@
  *  the receipt goes: a room shows only what has not arrived. */
 
 import { randomBytes } from "node:crypto";
-import { importFiles, RoomDb, type StoredMessage } from "./db.js";
+import { importFiles, RoomDb, type MessageFilter, type StoredMessage } from "./db.js";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, join, sep } from "node:path";
@@ -448,6 +448,15 @@ export class RoomStore {
 
   /** The last `limit` about one task, oldest first. */
   messagesOfTask(id: string, task: number, limit: number): Message[] { this.get(id); return parsed(this.db.taskTail(id, task, limit)); }
+
+  /** The messages meeting a filter (db.ts `find`), oldest first, and how many meet it in all. */
+  find(id: string, f: MessageFilter, limit: number): { readonly messages: Message[]; readonly total: number } {
+    this.get(id);
+    return { messages: parsed(this.db.find(id, f, limit)), total: this.db.howMany(id, f) };
+  }
+
+  /** How many messages answer each of these numbers (user #554: 看某个消息被谁引用回复过). */
+  replyCounts(id: string, seqs: readonly number[]): Map<number, number> { this.get(id); return this.db.replies(id, seqs); }
 
   /** The newest `limit` whose words contain `text`, newest first. */
   search(id: string, text: string, limit: number): Message[] { this.get(id); return parsed(this.db.search(id, text, limit)); }
@@ -1041,7 +1050,11 @@ export class RoomStore {
     // Only when it names nobody else (user #260: a session answered the user's message while asking another
     // session, and the question went to the user's 等你处理 too).
     const named = [...mentions(text), ...(o.to ?? []).map((n) => n.replace(/^@/, "").toLowerCase())];
-    if (answered && answered.seq === o.replyTo && named.length === 0) named.push(answered.from);
+    // Answering one's own message (user #554: 我回复我自己的消息，管理员应该也能看到才对) goes on to those the first
+    // one was for; the user's, to the room's admins as well.
+    const ownAnswer = answered !== undefined && answered.seq === o.replyTo && answered.from === from.handle && named.length === 0;
+    if (ownAnswer) named.push(...answered.to.filter((h) => h !== from.handle));
+    else if (answered && answered.seq === o.replyTo && named.length === 0) named.push(answered.from);
     const here = room.seats.filter((s) => s.left === undefined && s.handle !== from.handle);
     for (let i = 0; i < named.length; i++) named[i] = handleIn(room, named[i]!);
     // `@all` is the user's alone (§4). Written by a session it is words and calls nobody: refusing the whole message
@@ -1051,8 +1064,8 @@ export class RoomStore {
     // a room with no admin is as before: it calls nobody.
     const to = (named.includes(ALL) || (room.desk && named.length === 0)) && from.kind === "user"
       ? here.filter((s) => s.kind === "session").map((s) => s.handle)
-      : named.length === 0 && from.kind === "user"
-        ? here.filter((s) => s.kind === "session" && s.canAdd).map((s) => s.handle)
+      : (named.length === 0 || ownAnswer) && from.kind === "user"
+        ? here.filter((s) => s.kind === "session" && (s.canAdd || named.includes(s.handle))).map((s) => s.handle)
         : here.filter((s) => named.includes(s.handle)).map((s) => s.handle);
     // The file of messages is written first: after a crash between the two it may be one ahead of the room's count.
     const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}) };

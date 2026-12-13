@@ -26,6 +26,8 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_words USING fts5(words, room UNINDEX
 
 /** One message as the store has it; `body` is its JSON. */
 export type StoredMessage = { readonly seq: number; readonly body: string };
+/** What a search of a room's messages may narrow by; each given one must hold. `since`/`until`: ms since 1970. */
+export type MessageFilter = { readonly words?: string | undefined; readonly from?: string | undefined; readonly since?: number | undefined; readonly until?: number | undefined; readonly task?: number | undefined; readonly replyTo?: number | undefined; readonly beforeSeq?: number | undefined; readonly afterSeq?: number | undefined };
 
 export class RoomDb {
   private readonly db: DatabaseSync;
@@ -110,6 +112,46 @@ export class RoomDb {
     return this.q.like!.all(room, `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, n) as StoredMessage[];
   }
 
+
+  /** The messages that meet all of what is given (user #554: by words, by one member, within a time, answering one
+   *  message, of a task, before or after a number): the newest `n`, or with `afterSeq` the oldest `n` after it;
+   *  oldest first. Words go by the full-text index from three characters, by a plain scan below that. */
+  find(room: string, f: MessageFilter, n: number): StoredMessage[] {
+    const [where, args] = this.filter(room, f);
+    const oldest = f.afterSeq !== undefined;
+    const rows = this.db.prepare(`SELECT m.seq AS seq, m.body AS body FROM messages m WHERE ${where} ORDER BY m.seq ${oldest ? "ASC" : "DESC"} LIMIT ?`).all(...args, n) as StoredMessage[];
+    return oldest ? rows : rows.reverse();
+  }
+
+  /** How many messages meet a filter, all of them (past a page). */
+  howMany(room: string, f: MessageFilter): number {
+    const [where, args] = this.filter(room, f);
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE ${where}`).get(...args) as { n: number }).n;
+  }
+
+  private filter(room: string, f: MessageFilter): [string, (string | number)[]] {
+    const where = ["m.room = ?"], args: (string | number)[] = [room];
+    const t = f.words?.trim();
+    if (t) {
+      if ([...t].length >= 3) { where.push("m.seq IN (SELECT seq FROM messages_words WHERE messages_words MATCH ? AND room = ?)"); args.push(`"${t.replace(/"/g, '""')}"`, room); }
+      else { where.push("m.words LIKE ? ESCAPE '\\'"); args.push(`%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); }
+    }
+    if (f.from !== undefined) { where.push("m.sender = ?"); args.push(f.from); }
+    if (f.since !== undefined) { where.push("m.at >= ?"); args.push(f.since); }
+    if (f.until !== undefined) { where.push("m.at <= ?"); args.push(f.until); }
+    if (f.task !== undefined) { where.push("m.task = ?"); args.push(f.task); }
+    if (f.replyTo !== undefined) { where.push("json_extract(m.body, '$.replyTo') = ?"); args.push(f.replyTo); }
+    if (f.beforeSeq !== undefined) { where.push("m.seq < ?"); args.push(f.beforeSeq); }
+    if (f.afterSeq !== undefined) { where.push("m.seq > ?"); args.push(f.afterSeq); }
+    return [where.join(" AND "), args];
+  }
+
+  /** How many messages answer each of these. */
+  replies(room: string, seqs: readonly number[]): Map<number, number> {
+    if (!seqs.length) return new Map();
+    const rows = this.db.prepare(`SELECT json_extract(body, '$.replyTo') AS n, COUNT(*) AS c FROM messages WHERE room = ? AND json_extract(body, '$.replyTo') IN (${seqs.map(() => "?").join(",")}) GROUP BY n`).all(room, ...seqs) as { n: number; c: number }[];
+    return new Map(rows.map((r) => [r.n, r.c]));
+  }
 
   /** A session's avatar (avatars.ts), by one of its keys. */
   avatar(key: string): string | null { return (this.q.avatar!.get(key) as { value: string } | undefined)?.value ?? null; }

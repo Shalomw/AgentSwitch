@@ -11,6 +11,7 @@ import { YOU } from "./names.js";
 import { agentName, STATE_MEETS, type SeatLookup } from "./state.js";
 import { classicFrom, defaultBg, LIBRARY_SAYS, pixelFrom, type ClassicAvatar, type PixelAvatar } from "./avatars.js";
 import { stageItemFor, type StageSources } from "./stage.js";
+import { when } from "./when.js";
 import { MAX_SESSION_TEXT, MAX_STARTED, RoomError, handleIn, type Claim, type Message, type Room, type RoomStore, type Seat, type SeatWas, type Task } from "./store.js";
 
 /** What bringing sessions in needs of the rest of AgentSwitch (§6 开了“拉会话”才有的): the lists, a check, and
@@ -64,7 +65,7 @@ const TOOLS: readonly KitTool[] = [
   },
   {
     name: "room_read",
-    description: "Read a Chat Room you sit in. No arguments: what you have not read yet, each message once — short ones whole, the rest as one line each. `seq`: one message whole (`part` for the next part of a long one). `search` (words), `task`, `from`, `before`: an index, one line a message, newest last — then ask for the ones you need by `seq`. Messages not addressed to you reach you only this way.",
+    description: "Read a Chat Room you sit in. No arguments: what you have not read yet. `seq`: one message whole (`part`: the next part). `search`, `from`, `since`/`until`, `replies`, `task`, `before`: an index, any together, newest last; then read by `seq`. A long history: a small subagent reads and sums it up.",
     inputSchema: {
       type: "object",
       properties: {
@@ -73,6 +74,9 @@ const TOOLS: readonly KitTool[] = [
         search: { type: "string", description: "Messages whose words contain this." },
         task: { type: "integer", description: "Messages about this task (3 for T3)." },
         from: { type: "string", description: "One member's messages." },
+        since: { type: "string", description: "HH:MM, MM-DD HH:MM, ISO, or 2h (back)." },
+        until: { type: "string" },
+        replies: { type: "integer", description: "What answers #n." },
         before: { type: "integer", description: "The page of messages before this number." },
         room: ROOM_ARG,
       },
@@ -840,30 +844,32 @@ export class RoomKit {
   private read(room: Room, seat: Seat, args: Record<string, unknown>): string {
     const seq = int(args.seq);
     if (seq !== undefined) return this.one(room, seat, seq, int(args.part) ?? 1);
-    const search = str(args.search), task = int(args.task), before = int(args.before), after = int(args.after);
+    const search = str(args.search), task = int(args.task), before = int(args.before), after = int(args.after), replies = int(args.replies);
     const from = str(args.from)?.replace(/^@/, "").toLowerCase();
-    if (!search && task === undefined && before === undefined && after === undefined && !from && args.all !== true) return this.unread(room, seat);
+    const now = Date.now();
+    const since = args.since === undefined ? undefined : when(args.since, now), until = args.until === undefined ? undefined : when(args.until, now, true);
+    if (args.since !== undefined && since === undefined) throw new RoomError(400, `"since": ${JSON.stringify(args.since)} is not a time. Write HH:MM, MM-DD HH:MM, 2026-12-13, an ISO time, or 30m / 2h / 3d back from now.`);
+    if (args.until !== undefined && until === undefined) throw new RoomError(400, `"until": ${JSON.stringify(args.until)} is not a time. Write it as since.`);
+    if (!search && task === undefined && before === undefined && after === undefined && !from && since === undefined && until === undefined && replies === undefined && args.all !== true) return this.unread(room, seat);
     // An index: one line a message, newest last; the ones it needs it asks for by number.
     const store = this.o.store;
     const limit = Math.min(Math.max(int(args.limit) ?? INDEX_LINES, 1), 100);
-    let found: Message[] = search ? store.search(room.id, search, 300).reverse()
-      : task !== undefined ? store.messagesOfTask(room.id, task, 300)
-      : before !== undefined ? store.messagesBefore(room.id, before, 300)
-      : after !== undefined ? store.messages(room.id, { after, limit: 300 })
-      : store.messages(room.id, { limit: 300 });
-    if (from) found = found.filter((m) => m.from === from);
-    if (task !== undefined) found = found.filter((m) => m.task === task);
-    const total = found.length;
-    const shown = after !== undefined ? found.slice(0, limit) : found.slice(-limit);
-    const what = [search ? `containing "${search}"` : "", task === undefined ? "" : `about T${task}`, from ? `from @${from}` : "", before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
+    const { messages: shown, total } = store.find(room.id, { words: search, from, since, until, task, replyTo: replies, beforeSeq: before, afterSeq: after }, limit);
+    const span = since !== undefined || until !== undefined ? `${since === undefined ? "" : `from ${hm(since)}`}${since !== undefined && until !== undefined ? " " : ""}${until === undefined ? "" : `until ${hm(until)}`}` : "";
+    const what = [search ? `containing "${search}"` : "", task === undefined ? "" : `about T${task}`, from ? `from @${from}` : "", span, replies === undefined ? "" : `answering #${replies}`, before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
     if (!total) return `No messages in "${room.name}"${what ? ` ${what}` : ""}.`;
-    const more = total > shown.length ? ` (${total - shown.length} more${after !== undefined ? ` after #${shown.at(-1)!.seq}` : `: before: ${shown[0]!.seq}`})` : "";
+    const more = total > shown.length ? ` (${total - shown.length} more${after !== undefined ? ` after #${shown.at(-1)!.seq}: after: ${shown.at(-1)!.seq}` : `: before: ${shown[0]!.seq}`})` : "";
     const reads = store.get(room.id).reads;
-    return [`"${room.name}": ${shown.length} of ${total} message${total === 1 ? "" : "s"}${what ? ` ${what}` : ""}${more}. Whole: room_read { seq }.`, ...shown.map((m) => `${this.line(m, search)}${readBy(m, seat.handle, reads, " ")}`)].join("\n");
+    const answered = store.replyCounts(room.id, shown.map((m) => m.seq));
+    const quoted = replies === undefined ? [] : store.find(room.id, { afterSeq: replies - 1 }, 1).messages.filter((m) => m.seq === replies);
+    const head = `"${room.name}": ${shown.length} of ${total} message${total === 1 ? "" : "s"}${what ? ` ${what}` : ""}${more}. Whole: room_read { seq }.`;
+    // Past a few pages, reading it all here fills the context (user #554): narrow it, or let a small model summarize.
+    const big = total > 3 * limit ? `\n${total} is a lot to read here: narrow it (from, since/until, search, task), or have a small, cheap subagent read them with these filters and summarize.` : "";
+    return [head + big, ...quoted.map((m) => `Answered: ${this.line(m)}`), ...shown.map((m) => `${this.line(m, search, answered.get(m.seq))}${readBy(m, seat.handle, reads, " ")}`)].join("\n");
   }
 
   /** One message as a line of an index: who, when, which task, the start of it (or the words around `hit`). */
-  private line(m: Message, hit?: string): string {
+  private line(m: Message, hit?: string, answers?: number): string {
     const words = said(m).replace(/\s+/g, " ").trim();
     let shown = [...words].slice(0, 80).join("");
     if (hit) {
@@ -871,7 +877,7 @@ export class RoomKit {
       if (at > 40) shown = `…${[...words.slice(at - 30)].slice(0, 80).join("")}`;
     }
     const long = [...words].length > [...shown.replace(/^…/, "")].length;
-    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}: ${shown}${long ? "…" : ""}${long ? ` (${[...words].length} chars)` : ""}${m.files?.length ? ` [${m.files.length} file${m.files.length === 1 ? "" : "s"}]` : ""}`;
+    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}: ${shown}${long ? "…" : ""}${long ? ` (${[...words].length} chars)` : ""}${m.files?.length ? ` [${m.files.length} file${m.files.length === 1 ? "" : "s"}]` : ""}${answers ? ` [${answers} repl${answers === 1 ? "y" : "ies"}: room_read { replies: ${m.seq} }]` : ""}`;
   }
 
   /** What it has not read: the short ones whole while they fit, the rest a line each (read them by number). */
@@ -917,7 +923,8 @@ export class RoomKit {
     if (m.from !== seat.handle) this.o.store.markRead(room.id, seat.handle, [m.seq]);
     const waits = room.receipts[String(m.seq)]?.[seat.handle];
     if (waits === "sent" || waits === "queued") this.o.store.setReceipt(room.id, m.seq, seat.handle, null);
-    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}`;
+    const answers = p === parts ? this.o.store.replyCounts(room.id, [m.seq]).get(m.seq) ?? 0 : 0;
+    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}${answers ? `\n(${answers} repl${answers === 1 ? "y" : "ies"} to it: room_read { replies: ${m.seq} })` : ""}`;
   }
 
   private members(room: Room, me: Seat): string {
