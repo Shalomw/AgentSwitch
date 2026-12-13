@@ -246,6 +246,26 @@ describe("a terminal's own programs", () => {
     expect(await ask("t3", { op: "wait" })).toMatchObject({ status: 200, body: { text: expect.stringContaining("@ios 好了") } });
     expect(store.get(room.id).receipts).toEqual({ 1: { ios: "delivered" } });
   });
+
+  it("give agy's and Grok's Kit server their terminal's browser session, and nobody else's (user #712)", async () => {
+    const { kit, delivery, store } = made();
+    const app = new Hono();
+    const harness: Record<string, string> = { a1: "agy", g1: "grok", c1: "codex", a2: "agy" };
+    const given: Record<string, unknown> = { a1: { session: "s-a1", token: "t-a1" }, g1: { session: "s-g1", token: "t-g1", key: "work" }, c1: { session: "s-c1", token: "t-c1" } };
+    const host = { get: (id: string) => (harness[id] ? { harness: harness[id] } : null), browserGiven: (id: string) => given[id] ?? null,
+      profileOf: (id: string, token: string) => { if (token !== `tok-${id}`) throw new Error("forbidden"); return { harness: harness[id], profile: null }; } };
+    mountRooms(app, { rooms: store, roomKit: kit, roomDelivery: delivery, terminals: { host } } as unknown as ApiDeps);
+    const ask = async (id: string, token = `tok-${id}`) => {
+      const res = await app.request("/terminals/room", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-agentswitch-terminal": id }, body: JSON.stringify({ op: "browser" }) });
+      return { status: res.status, body: await res.json() as any };
+    };
+    expect(await ask("a1")).toEqual({ status: 200, body: { browser: { session: "s-a1", token: "t-a1" } } });
+    expect((await ask("g1")).body.browser).toEqual({ session: "s-g1", token: "t-g1", key: "work" });
+    // Codex has its own `browser` server: its Kit carries none.
+    expect((await ask("c1")).body).toEqual({ browser: null });
+    expect((await ask("a2")).body).toEqual({ browser: null });
+    expect((await ask("a1", "tok-g1")).status).toBe(403);
+  });
 });
 
 describe("bringing sessions in (Admin)", () => {

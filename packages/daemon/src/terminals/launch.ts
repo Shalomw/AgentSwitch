@@ -114,8 +114,13 @@ export type LauncherOptions = {
 /** The bridge's command line; with the session it was made for, which a held terminal keeps for the next daemon. */
 export type BridgeCommand = readonly string[] & { readonly minted?: { readonly session: string; readonly token: string; readonly key?: string } };
 
-/** The agents that take MCP servers, and so the browser tool. */
-export const BROWSER_HARNESSES: ReadonlySet<TerminalHarness> = new Set(["claude-code", "codex", "opencode"]);
+/** The agents given the browser tool: a session of the shared browser minted for each of their terminals. */
+export const BROWSER_HARNESSES: ReadonlySet<TerminalHarness> = new Set(["claude-code", "codex", "opencode", "agy", "grok"]);
+/** Those of them that take MCP servers from their own configuration files only, none for one start (user #712: agy
+ *  could not use AgentSwitch's browser): the Chatroom Kit's server, the one entry of ours there, carries the browser
+ *  tools too — in a terminal of ours it is given that terminal's session by the service (`/terminals/room`, op
+ *  `browser`) and lists the browser's tools beside the room's (roomKitClient.ts). */
+export const KIT_BROWSER_HARNESSES: ReadonlySet<TerminalHarness> = new Set(["agy", "grok"]);
 /** The MCP server's name in each agent's configuration: its tools show as `browser_navigate`, … under it. */
 export const BROWSER_SERVER = "browser";
 /** What a terminal's agent is told about the `browser` tools it has (docs/browser-v0.md §6 告诉 agent 用哪个, 2026-10-03,
@@ -361,7 +366,11 @@ export function agentLauncher(opts: LauncherOptions): Launcher {
     // own being its way on; its CA is trusted besides the usual roots (Node's extra CA; the roots with it for
     // OpenSSL and Rust: Codex, curl, git), only the models' connections being its.
     if (req.gate) Object.assign(env, { NODE_EXTRA_CA_CERTS: req.gate.ca, SSL_CERT_FILE: req.gate.bundle });
-    const bridge = opts.browser && BROWSER_HARNESSES.has(req.harness) ? opts.browser({ id: req.id, harness: req.harness, cwd: req.cwd, ...(req.browserKey ? { browserKey: req.browserKey } : {}) }) : null;
+    const askBrowser = () => opts.browser!({ id: req.id, harness: req.harness, cwd: req.cwd, ...(req.browserKey ? { browserKey: req.browserKey } : {}) });
+    // One reached through the Kit's server goes without it when there is none (a profile's own browser not running),
+    // as it went before it had one; the others are not started without theirs.
+    const bridge = !opts.browser || !BROWSER_HARNESSES.has(req.harness) ? null
+      : KIT_BROWSER_HARNESSES.has(req.harness) ? (() => { try { return askBrowser(); } catch { return null; } })() : askBrowser();
     minted = bridge?.minted ?? null;
     // A profile with a browser of its own: a web address the agent asks the system to open — its sign-in page — is
     // opened there, not in the user's own browser, which leaves this Mac another way (§5.1).

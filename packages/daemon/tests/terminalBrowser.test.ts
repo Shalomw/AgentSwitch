@@ -89,6 +89,23 @@ describe("the browser tool in a terminal's session config", () => {
     expect(both.permission.read).toMatchObject({ "/as/gate": "deny" });
   });
 
+  it("agy and Grok: a session minted for the terminal, carried by the Kit's server (no browser server of their own); without one they still start", () => {
+    const stateDir = mkdtempSync(join(tmpdir(), "agentswitch-term-browser-"));
+    const minted = Object.assign([...BRIDGE], { minted: { session: "s1", token: "t1" } });
+    let fails = false;
+    const launch = agentLauncher({ binaries: { agy: "/bin/agy", grok: "/bin/grok", codex: "/bin/codex" }, hookUrl: () => "http://127.0.0.1:4711", stateDir, node: "/n/node", hookScript: "/h/hook.js", env: { PATH: "/usr/bin", HOME: "/Users/u" },
+      browser: () => { if (fails) throw new Error("profile browser is unavailable"); return minted; } });
+    for (const harness of ["agy", "grok"] as const) {
+      const plan = launch({ id: `${harness}1`, harness, cwd: "/tmp", mode: "auto", hookToken: "tok" });
+      expect(plan.browser).toEqual({ session: "s1", token: "t1" });
+      expect(plan.args.join(" ")).not.toContain("bridgeClient");
+      expect(Object.values(plan.env).join(" ")).not.toContain("t1");
+    }
+    fails = true;
+    expect(launch({ id: "agy2", harness: "agy", cwd: "/tmp", mode: "auto", hookToken: "tok" }).browser).toBeUndefined();
+    expect(() => launch({ id: "x9", harness: "codex", cwd: "/tmp", mode: "auto", hookToken: "tok" })).toThrow("profile browser is unavailable");
+  });
+
   it("none for pi (no MCP), none when the browser is off or gives no bridge", () => {
     const { launch, asked } = launcher(() => BRIDGE);
     const pi = launch({ id: "p1", harness: "pi", cwd: "/tmp", mode: "manual", hookToken: "tok" });

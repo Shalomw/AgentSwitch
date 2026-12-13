@@ -23,6 +23,7 @@ import type { SeatCard, SeatLive, SeatState } from "../rooms/state.js";
 
 export type { SeatCard, SeatState } from "../rooms/state.js";
 import type { TerminalHost, TerminalInfo } from "../terminals/host.js";
+import { KIT_BROWSER_HARNESSES } from "../terminals/launch.js";
 import { profileModelLists } from "./profileModels.js";
 import { LIFETIME_MAX_MS, LIFETIME_MIN_MS } from "../rooms/lifetime.js";
 import { roomOrg } from "./roomOrg.js";
@@ -153,6 +154,7 @@ const Asked = z.discriminatedUnion("op", [
   z.object({ op: z.literal("watch"), version: z.string().max(2000) }),
   z.object({ op: z.literal("call"), name: z.string().min(1).max(100), args: z.record(z.string(), z.unknown()).optional() }),
   z.object({ op: z.literal("wait") }),
+  z.object({ op: z.literal("browser") }),
 ]);
 /** How long a `watch` is held, and how often it looks. */
 const WATCH_MS = 3 * 60_000, WATCH_STEP_MS = 1500;
@@ -741,6 +743,12 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     try { terminals.profileOf(id, token); } catch { return c.json({ error: "unknown terminal or hook token" }, 403); }
     const asked = body.data;
     if (asked.op === "wait") return c.json(await delivery.wait(id, c.req.raw.signal));
+    // The Kit's server of an agent that takes no MCP server for one start (agy, Grok): the browser session its
+    // terminal was given, which it then carries beside the room's tools. None for the others: theirs is their own.
+    if (asked.op === "browser") {
+      const given = KIT_BROWSER_HARNESSES.has(terminals.get(id)?.harness ?? "codex") ? terminals.browserGiven(id) : null;
+      return c.json({ browser: given });
+    }
     kit.met(id);
     // Codex and OpenCode list an MCP server's tools when they start and do not list them again when told they
     // changed (2026-11-23: a Codex session seated after it started had no room tools at all): theirs are always there.

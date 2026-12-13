@@ -1695,6 +1695,11 @@ export class TerminalHost {
     return { harness: s.harness, profile: s.profile?.id ?? null };
   }
 
+  /** The browser session terminal `id`'s agent was given as it started (its token too), or null. */
+  browserGiven(id: string): { readonly session: string; readonly token: string; readonly key?: string } | null {
+    return this.sessions.get(id)?.given.browser ?? null;
+  }
+
   /** Which browser terminal `id`'s agent uses, for the screens: a profile's own by its key, null the shared one;
    *  undefined when there is no such terminal. */
   browserKeyOf(id: string): string | null | undefined {
