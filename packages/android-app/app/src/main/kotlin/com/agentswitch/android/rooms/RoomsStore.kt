@@ -142,6 +142,10 @@ class RoomsStore {
     var demoFiles: Map<String, RoomFiles> = emptyMap()
         private set
 
+    /** The sample rooms' topics whole (user #568), by the room's id and the number of the message each hangs from. */
+    var demoTopics: Map<String, Map<Int, List<RoomMessage>>> = emptyMap()
+        private set
+
     /** The sample rooms' files as their bytes, by where each would be on the Mac: what a room's page shows and opens. */
     var demoBytes: Map<String, ByteArray> = emptyMap()
         private set
@@ -163,8 +167,9 @@ class RoomsStore {
         }
     }
 
-    fun setDemo(list: RoomList, details: Map<String, RoomDetail>, files: Map<String, RoomFiles>, bytes: Map<String, ByteArray> = emptyMap(), attention: List<RoomAttentionItem> = emptyList(), avatars: com.agentswitch.kit.api.RoomAvatarLibrary? = null) {
+    fun setDemo(list: RoomList, details: Map<String, RoomDetail>, files: Map<String, RoomFiles>, bytes: Map<String, ByteArray> = emptyMap(), attention: List<RoomAttentionItem> = emptyList(), avatars: com.agentswitch.kit.api.RoomAvatarLibrary? = null, topics: Map<String, Map<Int, List<RoomMessage>>> = emptyMap()) {
         this.list = list
+        demoTopics = topics
         this.avatars = avatars
         this.attention = attention
         demoDetails = details
@@ -308,7 +313,8 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
     private fun keep(messages: List<RoomMessage>) {
         if (messages.isEmpty()) return
         val next = java.util.TreeMap(kept)
-        for (m in messages) next[m.seq] = m
+        // The room's own talk (user #568): a topic's replies are read in the topic, but for those sent to the room too.
+        for (m in messages) if (m.topic == null || m.alsoRoom) next[m.seq] = m
         kept = next
         allMessages = next.values.toList()
     }
@@ -344,7 +350,7 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
         if (api == null || first <= 1 || loadingOlder) return false
         loadingOlder = true
         return try {
-            val page = api.roomMessages(id, before = first, limit = 200).messages
+            val page = api.roomMessages(id, before = first, limit = 200, main = true).messages
             keep(page)
             page.isNotEmpty()
         } catch (e: CancellationException) {

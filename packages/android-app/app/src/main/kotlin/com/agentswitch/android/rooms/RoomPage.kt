@@ -206,6 +206,9 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
 
     fun search() = nav.present("roomsearch:$id") { RoomSearchSheet(model) { seq -> jump(seq) } }
 
+    /** A topic's page (user #568): the message it hangs from, its replies, and a box to answer in it. */
+    fun topic(n: Int) = nav.push("roomtopic:$id:$n") { RoomTopicPage(model, n) }
+
     // What 等你处理 opens the room on: the task, the message, a member's card — once the room is here.
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(detail != null) {
@@ -396,6 +399,7 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
                             // The user's own face opens the choice of their avatar (the Mac's, user #495); another's, its card.
                             detail, model, openCard = { if (it == RoomSeat.you) nav.present("roomavatar:$id:you") { RoomAvatarSheet(model, RoomSeat.you) } else members(it) }, reply = { model.replyTo = it; runCatching { focus.requestFocus() } },
                             mention = ::mention, showMenu = { menu = it }, jump = ::jump, older = { scope.launch { model.loadOlder(app.api) } },
+                            openTopic = ::topic,
                         )
                     }
                 }
@@ -613,12 +617,17 @@ private fun DrawerTaskRow(t: RoomTask, detail: RoomDetail, model: RoomPageModel,
 @Composable
 private fun Timeline(
     detail: RoomDetail, model: RoomPageModel, openCard: (String) -> Unit, reply: (Int) -> Unit, mention: (String) -> Unit,
-    showMenu: (PixelBox) -> Unit, jump: (Int) -> Unit, older: () -> Unit,
+    showMenu: (PixelBox) -> Unit, jump: (Int) -> Unit, older: () -> Unit, openTopic: (Int) -> Unit,
 ) {
     val shown = model.shown
     val inTask = model.taskFilter
-    val rows = remember(shown, model.allMessages) {
-        RoomRow.rows(shown).map { r -> if (r.quoted == null && r.message.replyTo != null) r.copy(quoted = model.message(r.message.replyTo!!)) else r }
+    val rows = remember(shown, model.allMessages, detail.topics) {
+        val made = RoomRow.rows(shown).map { r -> if (r.quoted == null && r.message.replyTo != null) r.copy(quoted = model.message(r.message.replyTo!!)) else r }
+        // A message after a closed topic's one line, or one sent from a topic, starts with its own head (user #568).
+        made.mapIndexed { i, r ->
+            val after = made.getOrNull(i - 1)?.message
+            if (r.continues && (r.message.alsoRoom || (after != null && detail.topic(after.seq)?.closed != null))) r.copy(continues = false) else r
+        }
     }
     val handles = remember(detail.seats) { RoomText.handles(detail.seats) }
     val state = rememberLazyListState()
@@ -672,6 +681,7 @@ private fun Timeline(
                     row, detail, model, handles, showTask = inTask == null,
                     forMe = RoomSeat.you in row.message.to && row.message.seq > (model.seenAtOpen ?: Int.MAX_VALUE),
                     openCard = openCard, reply = { reply(row.message.seq) }, mention = mention, showMenu = showMenu, jump = jump,
+                    openTopic = openTopic,
                 )
             }
             item("end") { Spacer(Modifier.height(10.dp)) }
@@ -745,10 +755,16 @@ private fun dayLine(ms: Long): String {
  * `showTask`: in `# 全部`, a message about a task says which (`T3`) after the name.
  */
 @OptIn(ExperimentalFoundationApi::class)
+/**
+ * One message of the timeline. `openTopic` opens a topic's page (user #568): from its foot, its folded line when
+ * closed, the line above a reply sent from a topic, or the menu. `inTopic`: drawn on a topic's page, where none of
+ * that is, and the menu only copies (the room's own box and sheets are not there).
+ */
 @Composable
-private fun MessageRow(
+internal fun MessageRow(
     row: RoomRow, detail: RoomDetail, model: RoomPageModel, handles: Set<String>, showTask: Boolean, forMe: Boolean,
     openCard: (String) -> Unit, reply: () -> Unit, mention: (String) -> Unit, showMenu: (PixelBox) -> Unit, jump: (Int) -> Unit,
+    openTopic: (Int) -> Unit = {}, inTopic: Boolean = false,
 ) {
     val classic = LocalLook.current.isClassic
     val m = row.message
@@ -769,6 +785,12 @@ private fun MessageRow(
                 HairRule(Modifier.weight(1f))
             }
         }
+        // A closed topic is one line in the room's talk, with what it came to (phones.md §3, README C).
+        val topic = if (inTopic) null else detail.topic(m.seq)
+        if (topic?.closed != null) {
+            TopicClosedLine(topic) { openTopic(m.seq) }
+            return@Column
+        }
         Box(
             Modifier.fillMaxWidth().onGloballyPositioned { bounds = it.boundsInRoot() }
                 .background(
@@ -783,11 +805,13 @@ private fun MessageRow(
                     onLongClick = {
                         // A long press: answer it, name who said it, take its words, delete it (asks first). A deleted
                         // one has nothing left to do.
-                        if (!m.deleted) showMenu(PixelBox(anchor = bounds, cancel = null, actions = listOfNotNull(
-                            PixelBox.Action("Reply") { reply() },
-                            if (m.from != RoomSeat.you && seat?.here == true) PixelBox.Action("Mention") { mention(m.from) } else null,
+                        if (!m.deleted) showMenu(PixelBox(anchor = bounds, cancel = null, width = if (inTopic) PixelBox.menuWidth else 200.dp, actions = listOfNotNull(
+                            if (inTopic) null else PixelBox.Action("Reply") { reply() },
+                            // Answered in its topic (phones.md §5); one sent from a topic opens that topic.
+                            if (inTopic) null else PixelBox.Action("在话题里回复") { openTopic(m.topic ?: m.seq) },
+                            if (!inTopic && m.from != RoomSeat.you && seat?.here == true) PixelBox.Action("Mention") { mention(m.from) } else null,
                             PixelBox.Action("Copy", icon = "doc.on.clipboard") { clipboard.setText(AnnotatedString(m.text)) },
-                            PixelBox.Action("删除消息…", PixelBox.Action.Role.Destructive, icon = "trash") { model.deleting = m },
+                            if (inTopic) null else PixelBox.Action("删除消息…", PixelBox.Action.Role.Destructive, icon = "trash") { model.deleting = m },
                         )))
                     },
                     onClick = { },
@@ -796,6 +820,8 @@ private fun MessageRow(
             // As tall as the message (the row has no height of its own to fill until it is measured).
             if (forMe) Box(Modifier.matchParentSize()) { Box(Modifier.width(3.dp).fillMaxHeight().background(Theme.waiting)) }
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = if (row.continues) 1.dp else 10.dp, bottom = 3.dp)) {
+                // Sent from a topic to the room too (phones.md §4): `回复了话题「…」` above it; a tap opens the topic.
+                if (!inTopic && m.alsoRoom) m.topic?.let { n -> TopicFromLine(n, model.message(n)) { openTopic(n) } }
                 // The message it answers, in one line above the head (Discord's): who said it and how it began; a tap goes there.
                 row.quoted?.let { QuoteBar(it, handles) { jump(it.seq) } }
                     ?: m.replyTo?.let { n -> QuoteGone(n) { jump(n) } }
@@ -848,6 +874,8 @@ private fun MessageRow(
                             MessageFiles(model, m.files + named)
                         }
                         }
+                        // Its topic's foot (phones.md §1): who is in it, how many replies, new ones, the last; a tap opens it.
+                        topic?.takeIf { it.replies > 0 }?.let { TopicFoot(it, detail) { openTopic(m.seq) } }
                         val readers = detail.readers(m)
                         val poke = if (m.from == RoomSeat.you && model.waitingFor(m.seq).isNotEmpty()) m.seq else null
                         if (readers != null || poke != null) ReadMark(readers, showMenu, poke?.let { seq -> { scope.launch { model.poke(api, seq) } } }, poking = model.poking == m.seq)

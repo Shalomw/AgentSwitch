@@ -230,6 +230,10 @@ data class RoomMessage(
     /** Posted for a member that answered a turn of the room only in its terminal, not in the room (user #586): the
      *  last thing it said there, a small 「转自终端」 beside its name. */
     val relayed: Boolean = false,
+    /** Said in a topic (user #568): the number of the message the topic hangs from; null: in the room's own talk. */
+    val topic: Int? = null,
+    /** Said in a topic and sent to the room as well (「同时发到群」): it stands in the room's talk too. */
+    val alsoRoom: Boolean = false,
 ) {
     /** Deleted by the user: drawn as 「这条消息已删除」 in its place. */
     val deleted: Boolean get() = deletion != null && deletion !is JsonNull
@@ -428,7 +432,15 @@ data class RoomDetail(
     val reads: Map<String, List<String>> = emptyMap(),
     /** What each task of the list has cost, by its number. */
     @SerialName("taskStats") private val rawTaskStats: Map<String, RoomStats> = emptyMap(),
+    /** The room's topics (user #568), by the number of the message each hangs from; read as [topics]. */
+    @SerialName("topics") private val rawTopics: Map<String, RoomTopicInfo> = emptyMap(),
 ) {
+    /** The room's topics by the number of the message each hangs from (the Mac's `Room.topics`). */
+    val topics: Map<Int, RoomTopicInfo> get() = rawTopics.entries.mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }.toMap()
+
+    /** The topic hanging from message `seq`; null: none (or one nobody has answered and nobody closed). */
+    fun topic(seq: Int): RoomTopicInfo? = rawTopics[seq.toString()]
+
     /** What one task has cost the room; null before anything was counted for it. */
     fun taskStats(n: Int): RoomStats? = rawTaskStats[n.toString()]
 
@@ -825,4 +837,51 @@ object RoomYou {
 
     /** What `PATCH /rooms/:id/seats/you {name}` is sent: the name trimmed, or one space for none ("You" again). */
     fun sent(typed: String): String = typed.trim().ifEmpty { " " }
+}
+
+/**
+ * A topic as the room shows it under the message it hangs from (user #568; the Mac's `RoomTopicInfo`): its replies,
+ * the last one, who has spoken in it; closed with what it came to; who follows it and how far the user has read it.
+ */
+@Serializable
+data class RoomTopicInfo(
+    val replies: Int = 0,
+    val last: Last? = null,
+    val people: List<String> = emptyList(),
+    val closed: Closed? = null,
+    val followers: List<String> = emptyList(),
+    val seen: Int? = null,
+) {
+    @Serializable
+    data class Last(val seq: Int = 0, val from: String = "", val at: Long = 0)
+
+    @Serializable
+    data class Closed(val at: Long = 0, val by: String = "", val text: String = "")
+
+    /** Something in it the user has not read: its last reply is another's, after where the user read to. */
+    val unseen: Boolean get() { val last = last ?: return false; return replies > 0 && last.from != RoomSeat.you && last.seq > (seen ?: 0) }
+
+    /** The user follows it: its replies reach them. */
+    val followed: Boolean get() = RoomSeat.you in followers
+}
+
+/** What the room's screen says of topics (phones.md; the Mac's RoomTopics), in one place. */
+object RoomTopicWords {
+    /** `5 条回复`. */
+    fun replies(n: Int): String = "$n 条回复"
+
+    /** The foot's last words: `最后 @daemon · 16:15` (the user: `最后 Ada · …`); `time` writes the time as the page does. */
+    fun last(info: RoomTopicInfo, time: (Long) -> String): String? = info.last?.takeIf { info.replies > 0 }?.let { "最后 ${if (it.from == RoomSeat.you) RoomYou.word else "@" + it.from} · ${time(it.at)}" }
+
+    /** A closed topic folded into one line of the room's talk: `✓ 结论 · 6 条回复 · 已结`. */
+    fun closedLine(info: RoomTopicInfo): String {
+        val said = info.closed?.text?.trim().orEmpty()
+        return listOfNotNull(if (said.isEmpty()) "✓" else "✓ $said", if (info.replies > 0) replies(info.replies) else null, "已结").joinToString(" · ")
+    }
+
+    /** Above a message sent from a topic to the room too: `回复了话题「首页登录后…」`. `root`: the message it hangs from, when the page has it. */
+    fun fromTopic(n: Int, root: RoomMessage?): String {
+        val head = root?.takeIf { !it.deleted }?.text?.let { RoomRow.quoteLine(it, 24) }?.ifEmpty { null }
+        return "回复了话题「${head ?: "#$n"}」"
+    }
 }

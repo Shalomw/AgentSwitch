@@ -1,0 +1,314 @@
+package com.agentswitch.android.rooms
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.agentswitch.android.LocalAppModel
+import com.agentswitch.android.LocalNav
+import com.agentswitch.android.design.BarBack
+import com.agentswitch.android.design.BarWord
+import com.agentswitch.android.design.HairRule
+import com.agentswitch.android.design.LocalLook
+import com.agentswitch.android.design.NavBar
+import com.agentswitch.android.design.PixelBox
+import com.agentswitch.android.design.PixelBoxEffect
+import com.agentswitch.android.design.PlainField
+import com.agentswitch.android.design.Theme
+import com.agentswitch.android.design.framed
+import com.agentswitch.android.design.grounded
+import com.agentswitch.android.design.mono
+import com.agentswitch.android.design.plain
+import com.agentswitch.android.WhileStarted
+import com.agentswitch.kit.api.AgentSwitchAPI
+import com.agentswitch.kit.api.RoomDetail
+import com.agentswitch.kit.api.RoomMessage
+import com.agentswitch.kit.api.RoomRow
+import com.agentswitch.kit.api.RoomSeat
+import com.agentswitch.kit.api.RoomText
+import com.agentswitch.kit.api.RoomTopicInfo
+import com.agentswitch.kit.api.RoomTopicWords
+import com.agentswitch.kit.api.markTopic
+import com.agentswitch.kit.api.say
+import com.agentswitch.kit.api.topicMessages
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+// Topics (user #568; the Mac's 04a200ef, room-files topic-design/phones.md): a message's talk hangs from it — its foot
+// under it in the room, its page with the message first and the replies under it, answered there and sent to the room
+// too only when asked; followed, closed with what it came to (then one line in the room) and opened again.
+
+/** Under a message with replies in its topic: who is in it, `N 条回复`, `新` when another's reply is unread, the last. */
+@Composable
+internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, open: () -> Unit) {
+    val classic = LocalLook.current.isClassic
+    Row(
+        Modifier.padding(top = 4.dp).grounded(if (classic) Theme.panel else Color.Transparent, 8.dp).framed(Theme.line, if (classic) 8.dp else 0.dp)
+            .clickable(role = Role.Button, onClickLabel = "打开话题", onClick = open)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+            for (h in info.people.take(3)) RoomAvatarView(detail.seat(h), handle = h, you = h == RoomSeat.you, side = 16.dp)
+        }
+        Text(RoomTopicWords.replies(info.replies), color = Theme.signal, style = plain(13, FontWeight.SemiBold), maxLines = 1)
+        if (info.unseen) Text(
+            "新", Modifier.background(Theme.signal, androidx.compose.foundation.shape.RoundedCornerShape(if (classic) 8.dp else 0.dp)).padding(horizontal = 5.dp),
+            color = Color.White, style = plain(11, FontWeight.SemiBold), maxLines = 1,
+        )
+        RoomTopicWords.last(info, RoomWords::time)?.let {
+            Text(it, Modifier.weight(1f, fill = false), color = Theme.inkDim, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text("›", color = Theme.inkDim, style = plain(15))
+    }
+}
+
+/** A closed topic folded into one line of the room's talk (README C): `✓ 结论 · 6 条回复 · 已结`; a tap opens it. */
+@Composable
+internal fun TopicClosedLine(info: RoomTopicInfo, open: () -> Unit) {
+    val classic = LocalLook.current.isClassic
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+            .grounded(if (classic) Theme.panel else Color.Transparent, 8.dp).framed(Theme.line, if (classic) 8.dp else 0.dp)
+            .clickable(role = Role.Button, onClickLabel = "打开话题", onClick = open)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(RoomTopicWords.closedLine(info), Modifier.weight(1f), color = Theme.secondaryInk, style = plain(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("›", Modifier.padding(start = 6.dp), color = Theme.inkDim, style = plain(15))
+    }
+}
+
+/** Above a reply sent from a topic to the room too (phones.md §4): `↪ 回复了话题「…」`; a tap opens the topic. */
+@Composable
+internal fun TopicFromLine(n: Int, root: RoomMessage?, open: () -> Unit) {
+    Text(
+        "↪ " + RoomTopicWords.fromTopic(n, root),
+        Modifier.fillMaxWidth().padding(start = 36.dp, bottom = 2.dp).clickable(role = Role.Button, onClickLabel = "打开话题", onClick = open),
+        color = Theme.inkDim, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** One topic's page: its messages as the Mac gives them, the box to answer in it, and what the user does to it. */
+@Stable
+class RoomTopicModel(val room: RoomPageModel, val n: Int) {
+    /** The message it hangs from first, then its replies; null before the first read. */
+    var messages: List<RoomMessage>? by mutableStateOf(null)
+        private set
+    var draft: String by mutableStateOf("")
+
+    /** 同时发送到群: the reply stands in the room's talk too. Off by default (README A). */
+    var alsoRoom: Boolean by mutableStateOf(false)
+    var sending: Boolean by mutableStateOf(false)
+        private set
+    var error: String? by mutableStateOf(null)
+
+    /** Writing what it came to, before it is closed. */
+    var closing: Boolean by mutableStateOf(false)
+    var conclusion: String by mutableStateOf("")
+
+    /** The topic's last reply when it was read: read again when another came. */
+    private var readAt = -1
+    private var seenSent = 0
+
+    val info: RoomTopicInfo? get() = room.detail?.topic(n)
+
+    suspend fun load(api: AgentSwitchAPI?, demo: List<RoomMessage>? = null, force: Boolean = false) {
+        if (api == null) { if (messages == null) messages = demo ?: room.message(n)?.let { listOf(it) }; return }
+        val last = info?.last?.seq ?: 0
+        if (force || messages == null || last != readAt) {
+            try {
+                messages = api.topicMessages(room.id, n)
+                readAt = last
+                error = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: e.javaClass.simpleName
+                return
+            }
+        }
+        // Opened, it is read to its last message (phones.md §2).
+        val newest = messages?.lastOrNull()?.seq ?: return
+        if (newest > (info?.seen ?: 0) && newest > seenSent) {
+            seenSent = newest
+            try { api.markTopic(room.id, n, seen = newest); room.refresh(api) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
+    suspend fun send(api: AgentSwitchAPI?) {
+        val text = draft.trim()
+        if (api == null || text.isEmpty() || sending) return
+        sending = true
+        try {
+            api.say(text, room.id, topic = n, alsoRoom = alsoRoom)
+            draft = ""
+            alsoRoom = false
+            error = null
+            room.refresh(api)
+            load(api, force = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: e.javaClass.simpleName
+        } finally {
+            sending = false
+        }
+    }
+
+    /** Followed or not; closed with what it came to, or opened again (`close` ""). */
+    suspend fun mark(api: AgentSwitchAPI?, close: String? = null, follow: Boolean? = null) {
+        if (room.run(api) { it.markTopic(room.id, n, close = close, follow = follow) }) { error = null; closing = false; conclusion = "" }
+        else error = room.error
+    }
+}
+
+/**
+ * A topic's page (phones.md §2): the message it hangs from at the top, its replies under it; 关注 / 取消关注, 结束 with
+ * a sentence of what it came to (重新打开 once closed); the box at the bottom with 同时发送到群 under it, off. Opened, the
+ * topic is read to its last message.
+ */
+@Composable
+fun RoomTopicPage(model: RoomPageModel, n: Int) {
+    val app = LocalAppModel.current
+    val nav = LocalNav.current
+    val classic = LocalLook.current.isClassic
+    val scope = rememberCoroutineScope()
+    val topic = remember(model, n) { RoomTopicModel(model, n) }
+    val detail = model.detail
+    val info = topic.info
+    val closed = info?.closed
+    var menu by remember { mutableStateOf<PixelBox?>(null) }
+    val demo = app.rooms.demoTopics[model.id]?.get(n)
+
+    WhileStarted(app.connection.endpoint) {
+        while (true) {
+            model.refresh(app.api)
+            topic.load(app.api, demo)
+            delay(RoomPageModel.pollIntervalMs)
+        }
+    }
+    LaunchedEffect(demo) { if (app.api == null) topic.load(null, demo) }
+
+    val messages = topic.messages.orEmpty()
+    // The first reply starts with its own head under `N 条回复`, though its sender wrote the message above too.
+    val rows = remember(messages) { RoomRow.rows(messages).mapIndexed { i, r -> if (i == 1 && r.continues) r.copy(continues = false) else r } }
+    val handles = remember(detail?.seats) { RoomText.handles(detail?.seats.orEmpty()) }
+    val state = rememberLazyListState()
+    LaunchedEffect(messages.lastOrNull()?.seq) { if (rows.isNotEmpty()) state.scrollToItem(rows.size + 1) }
+
+    Column(Modifier.fillMaxSize().background(Theme.base).imePadding()) {
+        NavBar(
+            "话题",
+            leading = { BarBack({ nav.pop() }, word = detail?.room?.name?.takeIf { it.length <= 8 } ?: "Back") },
+            trailing = {
+                val api = app.api
+                BarWord(if (info?.followed == true) "取消关注" else "关注", { scope.launch { topic.mark(api, follow = info?.followed != true) } }, enabled = detail != null)
+                if (closed != null) BarWord("重新打开", { scope.launch { topic.mark(api, close = "") } }, enabled = detail != null)
+                else BarWord("结束", { topic.closing = !topic.closing }, enabled = detail != null)
+            },
+        )
+        // Who it reaches (the Mac's head): only those in it; `@` someone and they are in it.
+        Text("只有参与的人会收到这里的消息；@ 别人会把他拉进来。", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), color = Theme.inkDim, style = plain(12))
+        closed?.let { c ->
+            Text(
+                "✓ 已结" + (if (c.text.isNotBlank()) "：${c.text}" else "") + " · ${RoomWords.who(c.by)} ${RoomWords.time(c.at)}",
+                Modifier.fillMaxWidth().background(Theme.done.copy(alpha = 0.10f)).padding(horizontal = 14.dp, vertical = 8.dp),
+                color = Theme.ink, style = plain(14),
+            )
+        }
+        HairRule()
+        Box(Modifier.weight(1f)) {
+            if (detail == null || (topic.messages == null && topic.error == null)) {
+                Text("正在读取话题…", Modifier.padding(16.dp), color = Theme.secondaryInk, style = plain(14))
+            } else LazyColumn(Modifier.fillMaxSize(), state = state) {
+                items(rows.take(1), key = { it.message.seq }) { row ->
+                    MessageRow(row, detail, model, handles, showTask = true, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true)
+                }
+                item("count") {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(if (rows.size > 1) RoomTopicWords.replies(rows.size - 1) else "还没有回复", color = Theme.secondaryInk, style = plain(12))
+                        HairRule(Modifier.weight(1f))
+                    }
+                }
+                items(rows.drop(1), key = { it.message.seq }) { row ->
+                    MessageRow(row, detail, model, handles, showTask = false, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true)
+                }
+                item("end") { Spacer(Modifier.size(10.dp)) }
+            }
+        }
+        topic.error?.let { Text(it, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), color = Theme.failed, style = plain(13)) }
+        HairRule()
+        if (topic.closing) {
+            // 结束: a sentence of what it came to (README C: the room then shows this line only).
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlainField(
+                    topic.conclusion, { topic.conclusion = it }, Modifier.weight(1f).heightIn(min = 36.dp), placeholder = "一句话写下结论…",
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { scope.launch { topic.mark(app.api, close = topic.conclusion.ifBlank { "已结" }) } }),
+                )
+                BarWord("取消", { topic.closing = false })
+                BarWord("结束", { scope.launch { topic.mark(app.api, close = topic.conclusion.ifBlank { "已结" }) } }, color = Theme.signal)
+            }
+            HairRule()
+        }
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlainField(
+                    topic.draft, { topic.draft = it },
+                    Modifier.weight(1f).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+                    placeholder = "回复话题…", singleLine = false, enabled = !topic.sending,
+                )
+                BarWord("Send", { scope.launch { topic.send(app.api) } }, enabled = topic.draft.isNotBlank() && !topic.sending && app.api != null, color = Theme.signal)
+            }
+            // 同时发送到群 (README A: off unless asked): the room sees it, but it wakes nobody `@`-named there.
+            Row(
+                Modifier.clickable(role = Role.Checkbox) { topic.alsoRoom = !topic.alsoRoom }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier.size(18.dp).grounded(if (topic.alsoRoom) Theme.signal else Color.Transparent, if (classic) 5.dp else 0.dp)
+                        .framed(if (topic.alsoRoom) Theme.signal else Theme.secondaryInk, if (classic) 5.dp else 0.dp),
+                    contentAlignment = Alignment.Center,
+                ) { if (topic.alsoRoom) Text("✓", color = Color.White, style = mono(12, FontWeight.Bold)) }
+                Text("同时发送到群", color = Theme.ink, style = plain(14))
+                Text("群里的人都能看到，但不叫醒被 @ 的成员", Modifier.weight(1f, fill = false), color = Theme.inkDim, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    PixelBoxEffect(menu, { menu = null }) { it }
+}

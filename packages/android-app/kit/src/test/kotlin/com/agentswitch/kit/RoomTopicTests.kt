@@ -1,0 +1,66 @@
+package com.agentswitch.kit
+
+import com.agentswitch.kit.api.RoomDetail
+import com.agentswitch.kit.api.RoomMessage
+import com.agentswitch.kit.api.RoomTopicInfo
+import com.agentswitch.kit.api.RoomTopicWords
+import com.agentswitch.kit.api.RoomYou
+import com.agentswitch.kit.support.KitJson
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Topics (user #568; topic-design/phones.md): what the room says of them, and how they are drawn. */
+class RoomTopicTests {
+    @AfterTest fun forget() { RoomYou.name = null }
+
+    @Test
+    fun aRoomSaysItsTopicsAndAMessageWhereItWasSaid() {
+        val d = KitJson.decodeFromString(RoomDetail.serializer(), """{"room":{"id":"r"},
+            "messages":[{"seq":3,"from":"web","text":"根因在回调地址","at":1},{"seq":9,"from":"daemon","text":"改好了","at":2,"topic":3,"alsoRoom":true}],
+            "topics":{"3":{"replies":5,"last":{"seq":9,"from":"daemon","at":2},"people":["web","daemon"],"followers":["you"],"seen":7},
+                      "12":{"replies":2,"last":{"seq":14,"from":"you","at":5},"closed":{"at":6,"by":"you","text":"/login 返回加 expiresAt"}}}}""")
+        val t = d.topic(3)!!
+        assertEquals(5, t.replies)
+        assertEquals(listOf("web", "daemon"), t.people)
+        assertTrue(t.followed)
+        assertTrue(t.unseen)
+        assertNull(t.closed)
+        assertEquals("/login 返回加 expiresAt", d.topics.getValue(12).closed?.text)
+        assertNull(d.topic(4))
+        val m = d.messages[1]
+        assertEquals(3, m.topic)
+        assertTrue(m.alsoRoom)
+        assertNull(d.messages[0].topic)
+        assertFalse(d.messages[0].alsoRoom)
+    }
+
+    @Test
+    fun newMeansAnothersReplyPastWhereTheUserRead() {
+        val last = RoomTopicInfo.Last(seq = 9, from = "daemon", at = 1)
+        assertTrue(RoomTopicInfo(replies = 2, last = last).unseen)
+        assertTrue(RoomTopicInfo(replies = 2, last = last, seen = 8).unseen)
+        assertFalse(RoomTopicInfo(replies = 2, last = last, seen = 9).unseen)
+        assertFalse(RoomTopicInfo(replies = 2, last = last.copy(from = "you")).unseen)
+        assertFalse(RoomTopicInfo(replies = 0, last = last).unseen)
+    }
+
+    @Test
+    fun theWordsOfAFootAClosedLineAndAReplyFromATopic() {
+        val info = RoomTopicInfo(replies = 6, last = RoomTopicInfo.Last(9, "daemon", 1))
+        assertEquals("6 条回复", RoomTopicWords.replies(6))
+        assertEquals("最后 @daemon · 16:15", RoomTopicWords.last(info) { "16:15" })
+        RoomYou.name = "Ada"
+        assertEquals("最后 Ada · 16:15", RoomTopicWords.last(info.copy(last = info.last!!.copy(from = "you"))) { "16:15" })
+        assertNull(RoomTopicWords.last(info.copy(replies = 0)) { "16:15" })
+        val closed = info.copy(closed = RoomTopicInfo.Closed(at = 2, by = "you", text = " /login 返回加 expiresAt "))
+        assertEquals("✓ /login 返回加 expiresAt · 6 条回复 · 已结", RoomTopicWords.closedLine(closed))
+        assertEquals("✓ · 已结", RoomTopicWords.closedLine(RoomTopicInfo(closed = RoomTopicInfo.Closed())))
+        val root = RoomMessage(seq = 3, from = "web", text = "首页登录后跳回原页面的问题，根因在回调地址，我开个话题单独说，免得刷屏。", at = 1)
+        assertEquals("回复了话题「首页登录后跳回原页面的问题，根因在回调地址，我开…」", RoomTopicWords.fromTopic(3, root))
+        assertEquals("回复了话题「#3」", RoomTopicWords.fromTopic(3, null))
+    }
+}

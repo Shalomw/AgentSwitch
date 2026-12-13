@@ -22,6 +22,7 @@ import com.agentswitch.kit.api.RoomAttentionItem
 import com.agentswitch.kit.api.RoomSummary
 import com.agentswitch.kit.api.RoomTask
 import com.agentswitch.kit.api.RoomTaskCounts
+import com.agentswitch.kit.api.RoomTopicInfo
 import com.agentswitch.kit.api.SeatCard
 
 /**
@@ -114,7 +115,17 @@ object DemoRooms {
         // Who has read the user's first message (2026-11-24: `1/2 已读`), and what the work has cost so far.
         reads = mapOf("1" to listOf("daemon"), "2" to listOf("web"), "3" to listOf("daemon")),
         rawTaskStats = mapOf("2" to RoomStats(wakes = 6, chars = 8_400, posts = 4, calls = 11), "3" to RoomStats(wakes = 3, chars = 2_100, posts = 2, calls = 5)),
+        // A topic under seq 3 (user #568): its foot says 3 replies, one the user has not read.
+        rawTopics = mapOf("3" to RoomTopicInfo(replies = 3, last = RoomTopicInfo.Last(seq = 8, from = "daemon", at = ago(12)), people = listOf("web", "daemon", RoomSeat.you), followers = listOf("web", RoomSeat.you), seen = 7)),
     )
+
+    /** The topic under seq 3 whole, as `GET /rooms/:id/messages?topic=3` gives it: the message first, then its replies. */
+    val topics: Map<Int, List<RoomMessage>> = mapOf(3 to listOf(
+        messages[2],
+        RoomMessage(seq = 6, from = "daemon", to = listOf("web"), text = "@web 登录按钮的禁用态用 `opacity: 0.4`，和设置页一致。", at = ago(44), topic = 3),
+        RoomMessage(seq = 7, from = RoomSeat.you, to = listOf("web", "daemon"), text = "错误提示放在输入框下面，不要弹窗。", at = ago(30), topic = 3),
+        RoomMessage(seq = 8, from = "daemon", to = listOf(RoomSeat.you), text = "好，`Login.tsx` 里改成行内提示了，截图稍后发。", at = ago(12), topic = 3),
+    ))
 
     val files = RoomFiles(
         folder = folder,
