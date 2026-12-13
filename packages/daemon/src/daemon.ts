@@ -542,6 +542,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
       agyError: (conversation) => agyErrors(agyHome(), conversation, 1).find((e) => !e.cancelled) ?? null,
       mailNow: (id) => (roomKit.has(id) ? roomDelivery.duringTurn(id) : null),
       prompted: (id, prompt) => roomDelivery.userTyped(id, prompt),
+      turnSaid: (id, said) => { if (roomKit.has(id)) roomDelivery.turnSaid(id, said); },
       floor: (tool, input, cwd) => { const d = decideTool(tool, input, canonical(cwd), new Set(), termProt); return d.kind === "deny" ? d.reason : null; },
       ...(agents ? {
         onExit: (id: string) => {

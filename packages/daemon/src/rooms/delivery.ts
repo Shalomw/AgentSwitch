@@ -13,6 +13,8 @@
  *  it asked the user. A paused room gives nothing. What goes in carries its envelope — room, number, from whom, to
  *  whom — and is never the user's words. */
 
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { agentName, type SeatLookup, type SeatState } from "./state.js";
 import { YOU } from "./names.js";
 import { MAX_SESSION_TEXT, type Message, type Room, type RoomStore, type Seat } from "./store.js";
@@ -54,6 +56,9 @@ const TYPED_NOTE_MS = 10 * 60_000;
 const POKED_MS = 60_000;
 const hm = (at: number): string => { const t = new Date(at); return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
 
+/** How much of a too-long answer relayed from a terminal is the message (the rest is in its file). */
+const RELAY_HEAD = 600;
+
 /** States in which a message waits for the seat (it will take it later by itself). */
 const LATER: ReadonlySet<SeatState> = new Set(["busy", "waiting", "reconnecting", "limited", "error", "offline", "blocked"]);
 
@@ -84,6 +89,9 @@ export class RoomDelivery {
   /** Who started each terminal's turn last: the room (a message given to it) or the user (typing in its terminal). The
    *  island tells a turn the room started by the room's reply, not by the terminal's end (user #340). */
   private readonly startedBy = new Map<string, "room" | "user">();
+  /** What each terminal was last given, while its turn runs: the message it answers, and how far each of its rooms
+   *  had gone then — what it posts after that is its answer (user #586: 默认全在群里回复). */
+  private readonly lastGiven = new Map<string, { readonly room: string; readonly seat: string; readonly message: Message; readonly upTo: ReadonlyMap<string, number> }>();
   /** Terminals whose own `aside` is being asked now: one at a time (§13). */
   private readonly asides = new Set<string>();
   private now(): number { return (this.o.now ?? Date.now)(); }
@@ -126,6 +134,7 @@ export class RoomDelivery {
     if (/^\s*(\[Room |<task-notification|<system-reminder|\[SYSTEM NOTIFICATION|<cross-session-message|Stop hook)/.test(bare)) return null;
     if (this.now() - (this.pokedAt.get(terminal) ?? -Infinity) < POKED_MS && prompt.includes("[Room ")) return null;
     this.startedBy.set(terminal, "user");
+    this.lastGiven.delete(terminal);
     const sits = this.o.store.roomsOf(terminal);
     if (!sits.length) return null;
     const now = this.now();
@@ -297,8 +306,45 @@ export class RoomDelivery {
   /** The terminal's last turn was started by the room (a message given to it), not by the user in its terminal. */
   turnByRoom(terminal: string): boolean { return this.startedBy.get(terminal) === "room"; }
 
+  /** A turn the room started ended with what the agent said last in its terminal (Claude Code's and Codex's end of
+   *  turn say it), and it posted nothing: the room would not see the answer (user #586: 模型有的时候一直闷声做任务
+   *  也不在群里回复进度…它自己在终端里回复了). What it said is posted for it, to whoever woke it, in the topic it was
+   *  woken in, marked as relayed from its terminal; what is too long for a message goes into the shared folder and
+   *  the message is its beginning and the file. Only an answer: a colleague's message that asked none is not. */
+  turnSaid(terminal: string, said: unknown): Message | null {
+    const given = this.lastGiven.get(terminal);
+    this.lastGiven.delete(terminal);
+    const text = typeof said === "string" ? said.replace(/\r\n?/g, "\n").trim() : "";
+    if (!given || !text || this.startedBy.get(terminal) !== "room") return null;
+    const m = given.message;
+    if (m.expects === "none" || (m.from !== YOU && m.expects !== "answer")) return null;
+    for (const { room, seat } of this.o.store.roomsOf(terminal)) {
+      const from = given.upTo.get(room.id) ?? room.lastSeq;
+      if (room.lastSeq > from && this.o.store.messages(room.id, { after: from }).some((x) => x.from === seat.handle)) return null;
+    }
+    try {
+      const room = this.o.store.get(given.room);
+      const seat = room.seats.find((s) => s.handle === given.seat && s.left === undefined);
+      if (!seat || seat.muted) return null;
+      const chars = [...text];
+      let body = text;
+      const files: string[] = [];
+      if (chars.length > MAX_SESSION_TEXT) {
+        const file = join(this.o.store.folder(room.id), `${given.seat}-${m.seq}-${this.now()}.md`);
+        writeFileSync(file, `${text}\n`, { mode: 0o600 });
+        files.push(file);
+        body = `${chars.slice(0, RELAY_HEAD).join("").trimEnd()}…`;
+      }
+      return this.o.store.post(room.id, { from: given.seat, text: body, to: [m.from], replyTo: m.seq, ...(m.topic === undefined ? {} : { topic: m.topic }), ...(files.length ? { files } : {}), relayed: true });
+    } catch {
+      return null;
+    }
+  }
+
   private given(terminal: string, waiting: readonly { room: Room; seat: Seat; message: Message }[], taken = true): string {
     this.startedBy.set(terminal, "room");
+    const newest = waiting[waiting.length - 1]!;
+    this.lastGiven.set(terminal, { room: newest.room.id, seat: newest.seat.handle, message: newest.message, upTo: new Map(this.o.store.roomsOf(terminal).map(({ room }) => [room.id, room.lastSeq])) });
     let text = this.textOf(waiting);
     if (!this.told.has(terminal)) {
       text += ` New here or taking over? The room's record: ${this.o.store.recordDir(waiting[waiting.length - 1]!.room.id)}/README.md.`;
@@ -377,8 +423,10 @@ export class RoomDelivery {
       : last.message.expects === "answer"
         ? "Its sender waits for an answer: room_post it (@ whoever it is for)."
         : "If an answer is needed, room_post it (@ whoever it is for); else go on with your work.";
+    // The room does not see the terminal (user #586: 它自己在终端里回复了): answers and progress go where it was asked.
+    const room = last.message.expects === "none" ? "" : " Answer in the room, not the terminal: the room does not see what you write there. On long work, room_post a line of progress at each step.";
     const there = last.message.topic === undefined ? "" : ` Answer in its topic: room_post { topic: ${last.message.topic} }; its earlier replies: room_read { topic: ${last.message.topic} }.`;
-    const how = `${whose} ${read} ${answer}${there}`;
+    const how = `${whose} ${read} ${answer}${room}${there}`;
     return `${this.envelope(last.room, last.message, last.seat)}${before}\n\n---\n\n${how}`;
   }
 

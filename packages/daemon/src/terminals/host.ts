@@ -340,6 +340,9 @@ export type TerminalHostOptions = {
    *  goes on with a text given at this moment (the answer to its end-of-turn hook) — the text, or null for none. For
    *  an agent that does not, it is only told. */
   readonly mail?: (id: string, takes: boolean) => string | null;
+  /** A terminal's turn ended with these words of its agent's last (Claude Code's and Codex's end of turn say them):
+   *  told before `mail`, which may give it more (a room posts them for it when it posted nothing; user #586). */
+  readonly turnSaid?: (id: string, said: unknown) => void;
   /** What a session in the middle of a turn is given at once, between two of its tool calls; null: nothing. */
   readonly mailNow?: (id: string) => string | null;
   /** The user typed a prompt into the terminal itself (not a room's delivery): a word to give the session with it,
@@ -1103,7 +1106,7 @@ export class TerminalHost {
   private readonly workListeners = new Set<(cwd: string) => void>();
   /** Each program's own commands, by its kind and path, as read off a terminal running it. */
   private readonly learned = new Map<string, readonly ListedCommand[]>();
-  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "agyError" | "modelGate">> & { now: () => number };
+  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "turnSaid" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "agyError" | "modelGate">> & { now: () => number };
   private helperChecked = false;
 
   constructor(private readonly opts: TerminalHostOptions) {
@@ -1767,6 +1770,7 @@ export class TerminalHost {
       }
       case "Stop": {
         this.settleAll(s, "idle"); s.calls.clear(); this.noSubagents(s); this.turnEnded(s, true, p.last_assistant_message); this.setStatus(s, "idle"); this.daybreakLooks(s);
+        if (!agentId) this.opts.turnSaid?.(s.id, p.last_assistant_message);
         // A room's messages that waited for this turn to end (docs/chatroom-v0.md §5, §12): it goes on with them
         // instead of stopping. Claude Code takes them as added context (no "stop hook" notice on its screen); Codex as
         // the reason it may not stop yet.
@@ -1933,7 +1937,7 @@ export class TerminalHost {
         // there is, and it is followed as before.
         if (s.hooks && s.sessionByHook && thread && thread !== s.agentSessionId) return null;
         if (thread) this.reported(s, thread);
-        if (p.type === "agent-turn-complete") { this.turnEnded(s, true, p["last-assistant-message"]); this.setStatus(s, "idle"); if (!s.hooks) this.opts.mail?.(s.id, false); }
+        if (p.type === "agent-turn-complete") { this.turnEnded(s, true, p["last-assistant-message"]); this.opts.turnSaid?.(s.id, p["last-assistant-message"]); this.setStatus(s, "idle"); if (!s.hooks) this.opts.mail?.(s.id, false); }
         return null;
       }
       // The ACP driver (acpDriver.ts). A tool the agent begins: what the terminal is doing. One it asks leave for

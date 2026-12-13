@@ -836,7 +836,8 @@ describe("terminal host", () => {
   it("goes on with a Chat Room's waiting messages when a turn ends: Claude Code as added context, Codex as the reason not to stop (docs/chatroom-v0.md §12)", async () => {
     const waiting = new Map<string, string>();
     const told: string[] = [];
-    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), mail: (id, takes) => { told.push(`${takes}`); const text = waiting.get(id) ?? null; waiting.delete(id); return takes ? text : null; } });
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), mail: (id, takes) => { told.push(`${takes}`); const text = waiting.get(id) ?? null; waiting.delete(id); return takes ? text : null; },
+      turnSaid: (_id, said) => { told.push(`said ${String(said)}`); } });
     closers.push(() => host.closeAll());
     const tokenOf = (id: string) => (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(id)!.hookToken;
     const claude = await host.spawn({ harness: "claude-code", cwd: tmpdir() }), codex = await host.spawn({ harness: "codex", cwd: tmpdir() });
@@ -844,12 +845,13 @@ describe("terminal host", () => {
     expect(await host.hook(claude.id, tokenOf(claude.id), { event: "Stop", payload: {} })).toBeNull();
     expect(host.get(claude.id)!.status).toBe("idle");
     waiting.set(claude.id, "[Room r · #1]"); waiting.set(codex.id, "[Room r · #2]");
-    expect(await host.hook(claude.id, tokenOf(claude.id), { event: "Stop", payload: {} })).toEqual({ hookSpecificOutput: { hookEventName: "Stop", additionalContext: "[Room r · #1]" } });
+    expect(await host.hook(claude.id, tokenOf(claude.id), { event: "Stop", payload: { last_assistant_message: "done" } })).toEqual({ hookSpecificOutput: { hookEventName: "Stop", additionalContext: "[Room r · #1]" } });
     expect(await host.hook(codex.id, tokenOf(codex.id), { event: "Stop", payload: {} })).toEqual({ decision: "block", reason: "[Room r · #2]" });
     // It is at work again, not at rest.
     expect(host.get(claude.id)!.status).toBe("working");
     expect(host.get(codex.id)!.status).toBe("working");
-    expect(told).toEqual(["true", "true", "true"]);
+    // What it said last is told before what waits is given (a room posts it for a turn it started; user #586).
+    expect(told).toEqual(["said undefined", "true", "said done", "true", "said undefined", "true"]);
   });
 
   it("learns an agent's own commands from a terminal running it: types `/`, walks its list, takes the `/` out (2026-10-08)", async () => {
