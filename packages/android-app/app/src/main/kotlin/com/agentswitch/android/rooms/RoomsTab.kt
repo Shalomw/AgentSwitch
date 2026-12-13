@@ -271,7 +271,9 @@ private fun MentionRow(m: Mention, last: Boolean, modifier: Modifier, open: () -
             Text("@", Modifier.width(16.dp), color = Theme.waiting, style = if (classic) plain(16) else mono(15), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(m.roomName, color = Theme.ink, style = plain(15, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(m.line, color = if (m.urgent) Theme.waiting else Theme.secondaryInk, style = plain(13), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Its words as Markdown, as the room shows them (no backticks left bare).
+                val ink = if (m.urgent) Theme.waiting else Theme.secondaryInk
+                Text(RoomWords.text(m.line, emptySet(), classic, ink, Theme.base, Theme.signal, Theme.code), color = ink, style = plain(13), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (!last) HairRule(Modifier.padding(start = 42.dp))
