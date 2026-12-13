@@ -327,7 +327,8 @@ private fun RoomListRow(room: RoomSummary, index: Int, last: Boolean, modifier: 
                 if (room.desk && room.name != "调度台") DeskBadge()
                 if (room.unread > 0) UnreadCount(room.unread, room.forYou)
             }
-            Text(room.lastLine, color = Theme.secondaryInk, style = plain(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // Its words as Markdown, as the room shows them (no backticks left bare).
+            Text(RoomWords.text(room.lastLine, emptySet(), classic, Theme.secondaryInk, Theme.base, Theme.signal, Theme.code), color = Theme.secondaryInk, style = plain(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!last) HairRule(Modifier.padding(start = Theme.Space.l))
     }
