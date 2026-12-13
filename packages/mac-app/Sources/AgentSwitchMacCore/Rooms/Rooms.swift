@@ -1421,12 +1421,14 @@ public extension DaemonClient {
     }
 
     /// A task the user adds; `owner`: the member whose it is.
-    func addTask(_ title: String, detail: String = "", owner: String? = nil, in room: String) async throws {
-        _ = try await call("POST", "/rooms/\(DaemonClient.segment(room))/tasks", body: try JSONSerialization.data(withJSONObject: DaemonClient.taskBody(title: title, detail: detail, owner: owner)), timeout: 10)
+    /// A topic given a status (user #837): `topic`, one already there; else a new one begun with the title.
+    func addTask(_ title: String, detail: String = "", owner: String? = nil, topic: Int? = nil, in room: String) async throws {
+        _ = try await call("POST", "/rooms/\(DaemonClient.segment(room))/tasks", body: try JSONSerialization.data(withJSONObject: DaemonClient.taskBody(title: title, detail: detail, owner: owner, topic: topic)), timeout: 10)
     }
 
-    static func taskBody(title: String, detail: String, owner: String?) -> [String: Any] {
+    static func taskBody(title: String, detail: String, owner: String?, topic: Int? = nil) -> [String: Any] {
         var object: [String: Any] = ["title": title]
+        if let topic { object["topic"] = topic }
         if !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { object["detail"] = detail }
         if let owner { object["owner"] = owner }
         return object

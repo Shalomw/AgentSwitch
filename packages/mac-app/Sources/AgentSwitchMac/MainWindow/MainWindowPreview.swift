@@ -179,8 +179,6 @@ enum MainWindowPreview {
         // The second version (design-room-ui-v2.md): the task drawer out, one task shown, a search, 等你处理.
         let demo = RoomsDemo.demo
         let steps: [(String, (RoomsModel) -> Void)] = [
-            ("drawer", { $0.drawer = true }),
-            ("task", { $0.taskFilter = 1 }),
             ("search", { $0.searching = true; $0.query = "毫秒"; $0.show(demoFound: demo.room.messages.filter { $0.text.contains("毫秒") }.reversed(), attention: []) }),
             // A room's history looked through (user #554): a picture paged with ‹ ›, one member's words in a day.
             ("picture", { $0.view(picture: RoomsDemo.demoPicture) }),

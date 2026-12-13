@@ -453,7 +453,7 @@ final class RoomsModel {
         Task {
             await load()
             switch item.kind {
-            case .blocked: if let n = item.task { taskFilter = n }
+            case .blocked: if let n = item.task, let topic = room?.tasks.first(where: { $0.n == n })?.topic { openTopic = topic }
             case .question: if let seq = item.seq { go(to: seq) }
             case .trust, .asks, .permission: card = item.handle
             default: break
@@ -1011,6 +1011,15 @@ final class RoomsModel {
         guard let id = selected else { return }
         act { try await $0.addTask(title, detail: detail, owner: owner, in: id) }
     }
+
+    /// A topic already there given a status, to do (user #837: 任何话题都能设状态), and whose it is.
+    func track(topic n: Int, owner: String?) {
+        guard let id = selected else { return }
+        act { try await $0.addTask("", owner: owner, topic: n, in: id) }
+    }
+
+    /// The status of the topic hanging from #`n`, if it has one.
+    func status(of n: Int) -> RoomTask? { room?.tasks.first { $0.topic == n } }
 
     func setTask(_ n: Int, state: RoomTask.State) {
         guard let id = selected else { return }

@@ -169,7 +169,7 @@ private struct RoomTopicCard: View {
                 }
                 Text(TimeText.at(Date(timeIntervalSince1970: Double(topic.last.at) / 1000))).font(.system(size: 11.5)).foregroundStyle(Look.faint)
             }
-            Text(topic.task.map { "T\($0.n) \($0.title)" } ?? topic.title)
+            Text(topic.task?.title ?? topic.title)
                 .font(.system(size: 14, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !topic.recent.isEmpty {
@@ -226,7 +226,7 @@ struct RoomTopicListPanel: View {
             switch self {
             case .all: "全部"
             case .following: "我关注的"
-            case .tasks: "任务"
+            case .tasks: "有状态"
             case .closed: "已结"
             }
         }
@@ -243,8 +243,8 @@ struct RoomTopicListPanel: View {
     private var items: [Item] {
         room.topics.map { n, info in
             let root = room.messages.first { $0.seq == n }
-            let task = room.tasks.first { $0.topic == n } ?? root.flatMap { RoomTopicPeek.taskOf($0, room: room) }
-            let title = task.map { "T\($0.n) \($0.title)" } ?? (root != nil ? RoomTopicPeek.title(root, n: n, room: room) : (info.title ?? "#\(n)"))
+            let task = room.tasks.first { $0.topic == n }
+            let title = task.map(\.title) ?? (root != nil ? RoomTopicPeek.title(root, n: n, room: room) : (info.title ?? "#\(n)"))
             return Item(n: n, info: info, title: title, task: task)
         }
         .sorted { ($0.info.last?.at ?? 0) > ($1.info.last?.at ?? 0) }

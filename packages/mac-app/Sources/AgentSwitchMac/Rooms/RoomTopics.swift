@@ -36,7 +36,7 @@ struct RoomTopicClosedRow: View {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Color.ok)
                 if let task = peek.task {
-                    Text("T\(task.n) \(task.title)").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Look.ink2).lineLimit(1).fixedSize()
+                    Text(task.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Look.ink2).lineLimit(1).fixedSize()
                 } else {
                     RoomFaceView(seat: room.seat(message.from), side: 16, cell: 2.4)
                     Text(RoomText.quoteHead(message.text, handles: Set(room.seats.map(\.handle)))).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Look.ink2).lineLimit(1)
@@ -210,14 +210,15 @@ extension RoomTopicPeek {
                              following: info.following, closed: info.closed?.text, recent: info.recent)
     }
 
-    /// The task a topic is the talk of: the one it was added with (user #633), or the one its first message is about.
+    /// A topic's status (user #837): the one given to it. (A first message about a status of another topic is not
+    /// this one's.)
     static func taskOf(_ root: RoomMessage, room: Room) -> RoomTask? {
-        room.tasks.first { $0.topic == root.seq } ?? root.task.flatMap { n in room.tasks.first { $0.n == n } }
+        room.tasks.first { $0.topic == root.seq } ?? root.task.flatMap { n in room.tasks.first { $0.n == n && $0.topic == nil } }
     }
 
-    /// A topic's title: its task's, or the first words of the message it hangs from.
+    /// A topic's title: its status's (user #837), or the first words of the message it hangs from.
     static func title(_ root: RoomMessage?, n: Int, room: Room) -> String {
-        if let task = room.tasks.first(where: { $0.topic == n }) ?? root.flatMap({ taskOf($0, room: room) }) { return "T\(task.n) \(task.title)" }
+        if let task = room.tasks.first(where: { $0.topic == n }) ?? root.flatMap({ taskOf($0, room: room) }) { return task.title }
         guard let root, !root.deleted else { return "#\(n)" }
         let head = RoomText.quoteHead(root.text, handles: Set(room.seats.map(\.handle)))
         return head.isEmpty ? "#\(n)" : head
@@ -303,27 +304,56 @@ struct RoomTopicPanel: View {
                 Button { model.openTopic = nil } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.faint) }
                     .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("关上话题")
             }
-            if let task = peek?.task {
+            if let task = room.tasks.first(where: { $0.topic == n }) {
                 HStack(spacing: 10) {
-                    // Changed here as on the board (user #633).
+                    // Changed here as on the board (user #633); the status taken away, a topic as any other (#837).
                     Menu {
                         ForEach([RoomTask.State.todo, .doing, .blocked, .done], id: \.self) { state in
                             Button(RoomTaskStateChip.word(state.rawValue)) { model.setTask(task.n, state: state) }.disabled(task.state == state)
                         }
+                        Divider()
+                        Button("去掉状态") { model.deleteTask(task.n) }
                     } label: { RoomTaskStateChip(state: task.state.rawValue, menu: true) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    if let owner = task.owner {
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    Menu {
+                        Button("没人负责") { model.setTask(task.n, owner: nil) }
+                        Divider()
+                        Button(Room.youWord) { model.setTask(task.n, owner: Room.you) }
+                        ForEach(room.sessions, id: \.handle) { seat in Button("@\(seat.handle)") { model.setTask(task.n, owner: seat.handle) } }
+                    } label: {
                         HStack(spacing: 5) {
                             Text("负责").font(.system(size: 11.5)).foregroundStyle(Look.faint)
-                            RoomFaceView(seat: room.seat(owner), side: 16, cell: 2.4)
-                            Text("@" + owner).font(.system(size: 12)).foregroundStyle(Look.ink)
+                            if let owner = task.owner {
+                                RoomFaceView(seat: room.seat(owner), side: 16, cell: 2.4)
+                                Text(owner == Room.you ? Room.youWord : "@" + owner).font(.system(size: 12)).foregroundStyle(Look.ink)
+                            } else {
+                                Text("没人").font(.system(size: 12)).foregroundStyle(Look.faint)
+                            }
                         }
                     }
-                    if !task.after.isEmpty {
-                        Text("在 " + task.after.map { "T\($0)" }.joined(separator: " ") + " 之后").font(.system(size: 11.5)).foregroundStyle(Look.faint)
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("交给谁做")
+                    if task.state == .blocked, let note = task.note {
+                        Text(note).font(.system(size: 11.5)).foregroundStyle(Color.waiting).lineLimit(1).truncationMode(.tail)
                     }
                     Spacer()
                 }
+            } else if info?.closed == nil {
+                // Any topic may be worked on (user #837): given a status, to do, and someone to do it.
+                Menu {
+                    Button("设为待办") { model.track(topic: n, owner: nil) }
+                    Divider()
+                    Button("交给 \(Room.youWord)") { model.track(topic: n, owner: Room.you) }
+                    ForEach(room.sessions, id: \.handle) { seat in Button("交给 @\(seat.handle)") { model.track(topic: n, owner: seat.handle) } }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus.circle").font(.system(size: 11))
+                        Text("设状态").font(.system(size: 11.5))
+                    }
+                    .foregroundStyle(Look.ink2)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("给这个话题加上状态（待办、进行中、卡住、完成）和负责人，它就是一件要做的事")
             }
             if let people = info?.people, !people.isEmpty {
                 HStack(spacing: 6) {
@@ -477,7 +507,7 @@ enum RoomTopicDesign {
     static var main: Room {
         room(id: "login", messages: [
             m(1, "you", "@daemon 登录接口的返回里加一个 `expiresAt`，改完告诉另外两边。", 95, task: 1, to: ["daemon"]),
-            m(8, "daemon", "接口定了，Mac 和 iPhone 两边的模型要跟着加 `expiresAt`（毫秒）。我开了两个任务，各自领走。", 58, task: 2, to: ["mac-app"]),
+            m(8, "daemon", "接口定了，Mac 和 iPhone 两边的模型要跟着加 `expiresAt`（毫秒）。我开了两个话题，各自领走。", 58, task: 2, to: ["mac-app"]),
             m(9, "daemon", "iPhone 这边同样加 `expiresAt`，注意旧缓存里没有这个字段，要给默认值。", 57, task: 3, to: ["ios-app"]),
             m(14, "web", "首页登录后跳回原页面的问题，根因在回调地址，我开个话题单独说，免得刷屏。", 40, to: ["daemon"]),
             m(19, "ios-app", "iPhone 上也是这样，登录后回到了首页。", 34, replyTo: 14),
@@ -499,7 +529,7 @@ enum RoomTopicDesign {
     ]
 
     /// Replies given in a topic and sent to the room as well.
-    static let fromTopic: [Int: String] = [30: "T2 Mac 的模型跟着改"]
+    static let fromTopic: [Int: String] = [30: "Mac 的模型跟着改"]
 
     /// The topics the user follows, in this room and another.
     static var followed: [FollowedTopic] {
@@ -527,7 +557,7 @@ enum RoomTopicDesign {
         switch root {
         case 8:
             return (room(id: "t2", messages: [
-                m(8, "daemon", "接口定了，Mac 和 iPhone 两边的模型要跟着加 `expiresAt`（毫秒）。我开了两个任务，各自领走。", 58, task: 2),
+                m(8, "daemon", "接口定了，Mac 和 iPhone 两边的模型要跟着加 `expiresAt`（毫秒）。我开了两个话题，各自领走。", 58, task: 2),
                 m(10, "mac-app", "领了。先改 `Session`，再补解析的测试。", 55, topic: 8),
                 m(12, "mac-app", "@daemon `expiresAt` 是绝对时间还是剩余毫秒数？", 50, topic: 8),
                 m(13, "daemon", "绝对时间，Unix 毫秒。", 49, topic: 8),

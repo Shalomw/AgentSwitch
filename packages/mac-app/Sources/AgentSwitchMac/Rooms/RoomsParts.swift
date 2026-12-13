@@ -402,7 +402,10 @@ struct RoomMessageRow: View {
             if actions.inRoom { RoomAsideLabel(word: "群里", help: "这条在群里也看得到；在这里回的只在这里，除非勾上“同时发送到群”") }
             if message.aside { RoomAsideLabel() }
             if message.relayed { RoomAsideLabel(word: "转自终端", help: "它这一轮没在群里回，这是它在终端里最后说的话，替它发到群里") }
-            if let n = message.task, !actions.inTask { RoomTaskLabel(n: n, title: room.tasks.first { $0.n == n }?.title) { actions.task(n) } }
+            // Said in the room about a topic being worked on, not in it (user #837): which, and a click opens it.
+            if let n = message.task, !actions.inTask, message.topic == nil, let t = room.tasks.first(where: { $0.n == n }), let topic = t.topic, topic != message.seq {
+                RoomTaskLabel(n: n, title: t.title) { actions.task(topic) }
+            }
         }
         .lineLimit(1)
     }
@@ -1165,7 +1168,8 @@ struct RoomAsideLabel: View {
     }
 }
 
-/// A message's task (2026-11-24, user: 给消息加tag): `T3 登录接口`; a click shows that task's messages alone.
+/// The topic a message said in the room is about (2026-11-24, user: 给消息加tag; a task's then, a topic's since #837):
+/// `↗ 登录接口`; a click opens it.
 struct RoomTaskLabel: View {
     let n: Int
     let title: String?
@@ -1180,7 +1184,7 @@ struct RoomTaskLabel: View {
                 .framed(Look.line, radius: look.isClassic ? 4 : 0)
         }
         .buttonStyle(.plain)
-        .help("只看这个任务的消息")
+        .help("打开这个话题")
     }
 
     /// A task's state in the user's words.
@@ -1193,10 +1197,10 @@ struct RoomTaskLabel: View {
         }
     }
 
-    /// `T3 登录接口`, the title cut to what fits beside a name.
+    /// `↗ 登录接口`, the title cut to what fits beside a name.
     static func word(_ n: Int, _ title: String?) -> String {
-        guard let title, !title.isEmpty else { return "T\(n)" }
-        return "T\(n) " + (title.count > 20 ? String(title.prefix(19)) + "…" : title)
+        guard let title, !title.isEmpty else { return "↗ 话题" }
+        return "↗ " + (title.count > 20 ? String(title.prefix(19)) + "…" : title)
     }
 }
 

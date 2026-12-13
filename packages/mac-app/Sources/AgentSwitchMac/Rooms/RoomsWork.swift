@@ -6,8 +6,8 @@ import SwiftUI
 
 // MARK: - the task list
 
-/// The room's tasks as a board (user #633): a column for each state, a card for each task. Each task is a topic — a card
-/// opens its talk at the side; a card dragged to another column changes its state; its menu, whose it is.
+/// The topics with a status as a board (user #633; #837: no tasks, only topics): a column for each state, a card for
+/// each — a card opens it at the side; dragged to another column, its state changes; its menu, whose it is.
 struct RoomTasksSheet: View {
     @Bindable var model: RoomsModel
     @State private var title = ""
@@ -21,7 +21,8 @@ struct RoomTasksSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Tasks").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
+                Text("Board").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
+                Text("带状态的话题，按状态排").font(.system(size: 12)).foregroundStyle(Look.faint)
                 Spacer()
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
@@ -29,7 +30,7 @@ struct RoomTasksSheet: View {
             HairRule(color: Look.line)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    RoomField(prompt: "New task", text: $title, submit: add)
+                    RoomField(prompt: "新话题：要做的事", text: $title, submit: add)
                     ownerMenu(owner) { owner = $0 }
                     Button(action: add) { BracketLabel(word: "Add", key: "↩") }.buttonStyle(BracketButtonStyle(role: .primary))
                         .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -92,12 +93,8 @@ struct RoomTasksSheet: View {
         let waits = room.waits(task)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(task.name).mono(11, weight: .semibold).foregroundStyle(Look.faint)
                 Text(task.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(task.state == .done ? Look.faint : Look.ink)
                     .strikethrough(task.state == .done, color: Look.faint).lineLimit(3)
-            }
-            if !waits.isEmpty {
-                Text("等 " + waits.map { "T\($0)" }.joined(separator: "、")).font(.system(size: 11)).foregroundStyle(Look.faint)
             }
             if let note = task.note {
                 Text(note).font(.system(size: 11)).foregroundStyle(task.state == .blocked ? Color.waiting : Look.ink2).lineLimit(3)
@@ -107,7 +104,7 @@ struct RoomTasksSheet: View {
                     RoomFaceView(seat: room.seat(owner), side: 16, cell: 2.4)
                     Text(owner == Room.you ? Room.youWord : "@" + owner).font(.system(size: 11)).foregroundStyle(Look.ink2).lineLimit(1)
                 } else {
-                    Text("没人领").font(.system(size: 11)).foregroundStyle(Look.faint)
+                    Text("没人负责").font(.system(size: 11)).foregroundStyle(Look.faint)
                 }
                 Spacer(minLength: 2)
                 if let info {
@@ -126,7 +123,7 @@ struct RoomTasksSheet: View {
         .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous).strokeBorder(Look.line, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { open(task) }
-        .help(task.topic == nil ? task.title : "打开 \(task.name) 的话题")
+        .help(task.topic == nil ? task.title : "打开这个话题")
         .draggable(String(task.n))
         .contextMenu {
             if task.topic != nil { Button("Open Topic") { open(task) } }
@@ -142,7 +139,7 @@ struct RoomTasksSheet: View {
                 ForEach(room.sessions, id: \.handle) { seat in Button("@\(seat.handle)") { model.setTask(task.n, owner: seat.handle) } }
             }
             Divider()
-            Button("Delete", role: .destructive) { model.deleteTask(task.n) }
+            Button("Remove Status") { model.deleteTask(task.n) }
         }
     }
 

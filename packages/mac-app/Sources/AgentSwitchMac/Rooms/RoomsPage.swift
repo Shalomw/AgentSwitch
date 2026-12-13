@@ -128,7 +128,7 @@ private struct DeskOff: View {
         VStack(spacing: 12) {
             if let dispatch, !dispatch.settings.on {
                 Text("调度还没打开").font(.system(size: 15, weight: .semibold)).foregroundStyle(Look.ink)
-                Text("打开后，调度是一个一直在的会话，在「调度台」等你说话：你说要做什么，它开房间、拉人或开新会话、分任务、向你汇报。")
+                Text("打开后，调度是一个一直在的会话，在「调度台」等你说话：你说要做什么，它开房间、拉人或开新会话、分活、向你汇报。")
                     .foregroundStyle(Look.ink2).lineSpacing(4)
                 HStack(spacing: 10) {
                     Button(action: turnOn) { BracketLabel(word: turningOn ? "Turning On…" : "Turn On") }
@@ -753,7 +753,6 @@ private struct RoomView: View {
             return true
         } isTargeted: { dropping = $0 }
         .overlay { if dropping { RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
-        .overlay(alignment: .topLeading) { if model.drawer { RoomTaskDrawer(model: model, room: room).padding(.top, 40) } }
         #if DEBUG
         .overlay { if RoomTopicDesign.on, RoomTopicDesign.board { ZStack { Color.black.opacity(0.18); RoomTasksSheet(model: model) } } }
         #endif
@@ -914,25 +913,17 @@ private struct RoomView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("这个群的话题：进行中的、已结的，可以只看关注的或任务（⌘⇧T）")
+        .help("这个群的话题：进行中的、已结的，可以只看关注的或有状态的（⌘⇧T）")
         .keyboardShortcut("t", modifiers: [.command, .shift])
     }
 
     private var head: some View {
-        let task = model.taskFilter.flatMap { n in room.tasks.first { $0.n == n } }
+        // No tasks any more (user #837): the drawer of them is gone; the channel's topics are at its side (话题).
+        let task: RoomTask? = nil
         return HStack(spacing: 10) {
-            Button { model.drawer.toggle() } label: {
-                HStack(spacing: 6) {
-                    Text(task.map { RoomTaskLabel.word($0.n, $0.title) } ?? "# " + room.room.name)
-                        .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    LookGlyph(glyph: model.drawer ? "▴" : "▾", symbol: model.drawer ? "chevron.up" : "chevron.down", size: 10).foregroundStyle(Look.ink2)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .fixedSize()
-            .help("任务：点开选一个任务，只看它的消息（⌘T）")
-            .keyboardShortcut("t", modifiers: .command)
+            Text("# " + room.room.name)
+                .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
+                .fixedSize()
             if let task {
                 Text(["@" + (task.owner ?? "—"), RoomTaskLabel.stateWord(task.state)].joined(separator: " · ")).mono(12).foregroundStyle(Look.ink2).lineLimit(1)
                 if task.state == .blocked, let note = task.note { Text(note).font(.system(size: 12)).foregroundStyle(Color.waiting).lineLimit(1).truncationMode(.tail) }
@@ -971,7 +962,8 @@ private struct RoomView: View {
                 .buttonStyle(.plain).help(model.stageShown ? "收起舞台" : "打开舞台：台上有 \(room.stage.count) 项")
             }
             Menu {
-                Button(room.tasks.isEmpty ? "Tasks…" : "Tasks \(room.tasks(.done).count)/\(room.tasks.count)…") { model.open(.tasks) }
+                // The topics with a status, a column for each (user #837: 看板改成按状态排的话题).
+                Button(room.tasks.isEmpty ? "Board…" : "Board \(room.tasks(.done).count)/\(room.tasks.count)…") { model.open(.tasks) }
                 Button("Files…") { model.open(.files) }
                 if model.redactOn { Button("Words…") { model.open(.words) } }
                 // The room's own password book, a window of its own (user #416).
@@ -994,7 +986,7 @@ private struct RoomView: View {
                         Button(target.name) { model.moveRoom(to: app.client(on: target.id), named: target.id == nil ? "这台 Mac" : target.name) }
                     }
                 }
-                .help("把这个群复制一份到另一个节点：消息、任务、笔记和文件都带过去，这里的群保持原样。")
+                .help("把这个群复制一份到另一个节点：消息、话题、笔记和文件都带过去，这里的群保持原样。")
                 Button("Import Channel…") { model.importRooms() }
                 Divider()
                 Button("Edit Channel…") { model.open(.edit) }
@@ -1013,7 +1005,7 @@ private struct RoomView: View {
             .tint(Look.ink)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("任务表、共享文件、置顶笔记、房间设置")
+            .help("看板、共享文件、置顶笔记、房间设置")
         }
         .padding(.horizontal, 14)
         .frame(height: 40)
@@ -1092,7 +1084,7 @@ private struct RoomView: View {
 
     private func actions(_ row: RoomRow) -> RoomRowActions {
         let key = "\(room.room.id)#\(row.id)"
-        return dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
+        return dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.openTopic = $0 },
                               jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = $0 }, onlyFrom: { model.showFrom($0) },
                               opened: model.openedMessages.contains(key), setOpened: { open in if open { model.openedMessages.insert(key) } else { model.openedMessages.remove(key) } }))
     }
@@ -1175,7 +1167,7 @@ private struct RoomView: View {
                         } else if room.messages.first?.seq == 1 { opening }
                         ForEach(shown) { row in
                             if let day = row.day { RoomDayLine(day: day) }
-                            RoomMessageRow(row: row, room: room, actions: dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
+                            RoomMessageRow(row: row, room: room, actions: dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.openTopic = $0 },
                                                                                        jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = $0 }, onlyFrom: { model.showFrom($0) })))
                                 .opacity(awaited(row.id) ? 0 : 1)
                                 .id(row.id)
@@ -1335,21 +1327,9 @@ private struct RoomWriter: View {
             HStack(alignment: .bottom, spacing: 8) {
                 // `+`: files; in a room with tasks, the task this message is about too (user #438: `Task: —` under the
                 // box was in the way — it shows there only once a task is chosen).
-                if room.tasks.isEmpty || model.taskFilter != nil {
-                    Button { model.pickFiles() } label: { plus.frame(height: Self.boxHeight) }
-                        .buttonStyle(.plain)
-                        .help(model.uploading > 0 ? "正在上传…" : "Attach Files")
-                } else {
-                    Menu {
-                        Button("Attach Files…") { model.pickFiles() }
-                        Menu("Task") { taskChoices }
-                    } label: { plus.frame(height: Self.boxHeight) }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .frame(width: 30, height: Self.boxHeight)
-                    .help(model.uploading > 0 ? "正在上传…" : "Attach Files, Task")
-                }
+                Button { model.pickFiles() } label: { plus.frame(height: Self.boxHeight) }
+                    .buttonStyle(.plain)
+                    .help(model.uploading > 0 ? "正在上传…" : "Attach Files")
                 ComposeField(text: $model.draft, height: $model.draftHeight, focusRequests: model.focusRequests, insert: model.insert, label: "Message",
                              placeholder: placeholder, replace: model.replace, onKey: { model.key($0) }, onCaret: { model.caretMoved($0, $1) },
                              onSubmit: { model.send() }, onFiles: { model.attach(urls: $0) }, onPasteAttachments: { model.pasteFromClipboard() }, onFocus: { _ in })
@@ -1376,10 +1356,9 @@ private struct RoomWriter: View {
                 .disabled(!model.canSend)
                 .help(ClassicWords.help("Send ↩", in: look))
             }
-            if model.taskFilter == nil, model.draftTask != nil || room.room.paused {
+            if room.room.paused {
                 HStack(spacing: 12) {
-                    if model.draftTask != nil { taskPicker }
-                    if room.room.paused { Text("Paused") }
+                    Text("Paused")
                 }
                 .font(.system(size: 11.5))
                 .foregroundStyle(Look.faint)
@@ -1411,25 +1390,6 @@ private struct RoomWriter: View {
         LookGlyph(glyph: "+", symbol: "plus", size: 15).foregroundStyle(Look.ink2).frame(width: 30, height: look.isClassic ? 30 : 34).contentShape(Rectangle())
     }
 
-    @ViewBuilder private var taskChoices: some View {
-        Button("No Task") { model.draftTask = nil }
-        Divider()
-        ForEach(room.tasks.filter { $0.state != .done || $0.n == model.draftTask }) { task in
-            Button(RoomTaskLabel.word(task.n, task.title)) { model.draftTask = task.n }
-        }
-    }
-
-    private var taskPicker: some View {
-        Menu { taskChoices } label: {
-            Text(model.draftTask.map { n in "Task: " + RoomTaskLabel.word(n, room.tasks.first { $0.n == n }?.title) } ?? "Task: —")
-                .mono(11.5).foregroundStyle(model.draftTask == nil ? Look.faint : Look.ink2)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .tint(model.draftTask == nil ? Look.faint : Look.ink2)
-        .fixedSize()
-        .help("这条消息属于哪个任务。回复时沿用原消息的任务。")
-    }
 
     @ViewBuilder
     private var sendGround: some View {
