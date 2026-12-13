@@ -158,10 +158,15 @@ export type TopicState = {
 export type TopicReply = { readonly seq: number; readonly from: string; readonly text: string; readonly at: number; readonly files: number; readonly deleted?: true };
 /** A topic as the screens show it: its state and its replies; `following`: the user follows it — said so, or began it
  *  or spoke in it and has not said otherwise (user #782). */
-export type TopicSummary = TopicState & Omit<TopicRow, "recent"> & { readonly recent: readonly TopicReply[]; readonly following: boolean };
-/** A topic the user follows, wherever it is (the rooms list's 话题, user #782). */
+export type TopicSummary = TopicState & Omit<TopicRow, "recent"> & { readonly recent: readonly TopicReply[]; readonly following: boolean;
+  /** Its first message in a line (user #833: a channel's topics listed by it, as one may not be on the page). */
+  readonly title: string };
+/** The task a topic is the talk of, as a list shows it. */
+export type TopicTask = { readonly n: number; readonly title: string; readonly state: string; readonly owner: string | null };
+/** A topic the user follows, wherever it is (the rooms list's Topics, user #782; its page of them, #833). */
 export type FollowedTopic = { readonly room: string; readonly roomName: string; readonly n: number; readonly title: string; readonly replies: number;
-  readonly last: { readonly seq: number; readonly from: string; readonly at: number; readonly text: string }; readonly unseen: boolean; readonly closed: boolean };
+  readonly last: { readonly seq: number; readonly from: string; readonly at: number; readonly text: string }; readonly unseen: boolean; readonly closed: boolean;
+  readonly recent: readonly TopicReply[]; readonly task: TopicTask | null };
 
 /** One thing on the room's stage (user #366-#368: 直接做成通用舞台): what a member, or the user, put up for everyone to
  *  look at beside the talk — a browser tab of a member's (its live picture), a member's terminal (its screen), a file of
@@ -1262,7 +1267,13 @@ export class RoomStore {
     const room = this.get(id);
     const rows = this.db.topics(id);
     const following = this.followed(id, [...rows.keys()], rows);
-    return Object.fromEntries([...rows].map(([n, row]) => [String(n), { ...row, ...(room.topics[n] ?? {}), recent: parsed(row.recent).map(topicReply), following: following.has(n) }]));
+    const roots = this.roots(id, [...rows.keys()]);
+    return Object.fromEntries([...rows].map(([n, row]) => [String(n), { ...row, ...(room.topics[n] ?? {}), recent: parsed(row.recent).map(topicReply), following: following.has(n), title: titleOf(roots.get(n), n) }]));
+  }
+
+  /** The messages topics hang from, by number. */
+  private roots(id: string, topics: readonly number[]): Map<number, Message> {
+    return new Map(parsed(this.db.bodies(id, topics)).map((m) => [m.seq, m]));
   }
 
   /** The topics the user follows in every room, those with what the user has not seen first, then the latest. */
@@ -1273,15 +1284,18 @@ export class RoomStore {
       if (!rows.size) continue;
       const followed = this.followed(room.id, [...rows.keys()], rows);
       if (!followed.size) continue;
+      const roots = this.roots(room.id, [...followed]);
       for (const n of followed) {
         const row = rows.get(n)!, state = room.topics[n] ?? {};
-        const root = this.messages(room.id, { after: n - 1, limit: 1 })[0];
-        const last = parsed(row.recent).at(-1);
+        const root = roots.get(n);
+        const recent = parsed(row.recent).map(topicReply);
+        const task = room.tasks.find((t) => t.topic === n) ?? (root?.task === undefined ? undefined : room.tasks.find((t) => t.n === root.task));
         out.push({
-          room: room.id, roomName: room.name, n, title: root && root.seq === n ? (root.deleted ? "（已删除）" : oneLine(root.text, 80) || (root.files?.length ? "[文件]" : "")) : `#${n}`,
+          room: room.id, roomName: room.name, n, title: titleOf(root, n),
           replies: row.replies + row.answers,
-          last: { seq: row.last.seq, from: row.last.from, at: row.last.at, text: last ? topicReply(last).text : "" },
+          last: { seq: row.last.seq, from: row.last.from, at: row.last.at, text: recent.at(-1)?.text ?? "" },
           unseen: row.last.from !== YOU && row.last.seq > (state.seen ?? 0), closed: state.closed !== undefined,
+          recent, task: task ? { n: task.n, title: task.title, state: task.state, owner: task.owner ?? null } : null,
         });
       }
     }
@@ -1621,6 +1635,13 @@ function withoutUnfollowed(t: TopicState, who: string | null): TopicState {
   const { unfollowed, ...rest } = t;
   const left = unfollowed.filter((h) => h !== who);
   return left.length ? { ...rest, unfollowed: left } : rest;
+}
+
+/** A topic's title: its first message in a line. */
+function titleOf(root: Message | undefined, n: number): string {
+  if (!root) return `#${n}`;
+  if (root.deleted) return "（已删除）";
+  return oneLine(root.text, 80) || (root.files?.length ? "[文件]" : `#${n}`);
 }
 
 /** A message in one line, at most `n` characters. */

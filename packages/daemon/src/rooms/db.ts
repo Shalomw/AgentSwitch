@@ -186,6 +186,11 @@ export class RoomDb {
   topicOf(room: string, topic: number): StoredMessage[] { return this.q.topicOf!.all(room, topic) as StoredMessage[]; }
   /** The topics another than the user said something in after `seq`. */
   unreadTopics(room: string, after: number): number[] { return (this.q.unreadTopics!.all(room, after) as { topic: number }[]).map((r) => r.topic); }
+  /** These messages, by number (those there are). */
+  bodies(room: string, seqs: readonly number[]): StoredMessage[] {
+    if (!seqs.length) return [];
+    return this.db.prepare(`SELECT seq, body FROM messages WHERE room = ? AND seq IN (${seqs.map(() => "?").join(",")}) ORDER BY seq`).all(room, ...seqs) as StoredMessage[];
+  }
   /** The senders of these messages, by number. */
   senders(room: string, seqs: readonly number[]): Map<number, string> {
     if (!seqs.length) return new Map();

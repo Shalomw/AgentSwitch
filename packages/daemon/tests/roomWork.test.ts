@@ -1120,13 +1120,15 @@ describe("topics for the screens (user #568)", () => {
     const topics = (await call("GET", `/rooms/${room.id}?main=1`)).body.topics;
     // Its last two replies, its answers in the room; the user began #1, not #5.
     expect(topics["1"]).toMatchObject({ replies: 2, answers: 1, following: true, recent: [{ seq: 2, from: "api", text: "第一个问题是 **登录**" }, { seq: 4, text: "第二个问题" }] });
-    expect(topics["5"]).toMatchObject({ replies: 1, following: false });
+    expect(topics["5"]).toMatchObject({ replies: 1, following: false, title: "api 自己的事" });
+    expect(topics["1"].title).toBe("@api 看一下");
     // A reply in a topic the user follows is for them: the rooms list says so, and the island's last line.
     expect(store.unread(room.id).forYou).toBe(true);
     expect(store.forYou(room.id, store.messages(room.id).find((m) => m.seq === 4)!)).toBe(true);
     expect(store.forYou(room.id, store.messages(room.id).find((m) => m.seq === 6)!)).toBe(false);
     const mine = (await call("GET", "/rooms/topics")).body.topics;
-    expect(mine).toEqual([expect.objectContaining({ room: room.id, n: 1, title: "@api 看一下", replies: 3, unseen: true, closed: false, last: expect.objectContaining({ seq: 4, from: "api", text: "第二个问题" }) })]);
+    expect(mine).toEqual([expect.objectContaining({ room: room.id, n: 1, title: "@api 看一下", replies: 3, unseen: true, closed: false, last: expect.objectContaining({ seq: 4, from: "api", text: "第二个问题" }),
+      recent: [expect.objectContaining({ seq: 2, from: "api" }), expect.objectContaining({ seq: 4, text: "第二个问题" })], task: null })]);
     // Not followed, said so: out of the list, not for the user.
     expect((await call("POST", `/rooms/${room.id}/topics/1`, { follow: false })).body.topics["1"]).toMatchObject({ following: false, unfollowed: ["you"] });
     expect((await call("GET", "/rooms/topics")).body.topics).toEqual([]);
@@ -1139,5 +1141,10 @@ describe("topics for the screens (user #568)", () => {
     // Followed by hand, though never spoken in.
     expect((await call("POST", `/rooms/${room.id}/topics/5`, { follow: true })).body.topics["5"].following).toBe(true);
     expect((await call("GET", "/rooms/topics")).body.topics.map((t: { n: number }) => t.n)).toEqual([5, 1]);
+    // A task's talk is a topic: the list says which task, and how it stands (user #833).
+    const task = store.addTask(room.id, "you", { title: "做登录页", owner: "ui" });
+    store.post(room.id, { from: "ui", text: "开始做了", topic: task.topic! });
+    const listed = (await call("GET", "/rooms/topics")).body.topics.find((t: { n: number }) => t.n === task.topic);
+    expect(listed).toMatchObject({ task: { n: task.n, title: "做登录页", state: "todo", owner: "ui" } });
   });
 });
