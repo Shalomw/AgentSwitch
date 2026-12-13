@@ -172,7 +172,9 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
   };
 
   const seatsOf = (room: Room): SeatView[] => { const unread = rooms.unreadCounts(room.id); return room.seats.map((seat) => {
-    const view = { ...seatView(seat, host(), hasKit, room.stats[seat.handle], seat.kind === "session" && seat.left === undefined ? unread.get(seat.handle) ?? 0 : 0), avatar: rooms.avatarOf(seat), ...(seat.kind === "user" ? { name: rooms.userName() } : {}) };
+    const view = { ...seatView(seat, host(), hasKit, room.stats[seat.handle], seat.kind === "session" && seat.left === undefined ? unread.get(seat.handle) ?? 0 : 0), avatar: rooms.avatarOf(seat), ...(seat.kind === "user" ? { name: rooms.userName() } : {}),
+      // Working, for another room's message or the user's word in its terminal (user #636): not typing here.
+      ...(seat.kind === "session" && seat.terminal && deps.roomDelivery && !deps.roomDelivery.workingFor(seat.terminal, room.id) ? { elsewhere: true } : {}) };
     // What it is called now is kept for the day its terminal is gone.
     if (seat.terminal && view.card && seat.left === undefined && host()?.get(seat.terminal)) {
       const { mode: _mode, node: _node, ...was } = view.card;
@@ -225,7 +227,8 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       last: last ? { seq: last.seq, from: last.from, text: last.deleted ? "（已删除）" : last.text.slice(0, 200), at: last.at } : null,
       unread: unread.count, forYou: unread.forYou,
       // Its sessions at work right now: the list marks the room (user #269).
-      working: seats.filter((s) => s.kind === "session" && s.terminal && host()?.get(s.terminal)?.status === "working").length,
+      // At work for this room (user #636): a member woken by another room's message is that room's.
+      working: seats.filter((s) => s.kind === "session" && s.terminal && host()?.get(s.terminal)?.status === "working" && (deps.roomDelivery?.workingFor(s.terminal, room.id) ?? true)).length,
       // Sessions have been talking among themselves for this many messages with no word from the user (§7); null
       // under the room's limit.
       rounds: roundsOf(room),

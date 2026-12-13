@@ -58,7 +58,7 @@ describe("a room carried to another node", () => {
     const entries = unzip(new Uint8Array(await res.arrayBuffer()));
     const carried = JSON.parse(entries.get("room.json")!.toString()) as { node: string; room: { seats: { terminal?: string; imported?: { avatar?: unknown } }[]; receipts: object }; messages: unknown[] };
     expect(carried.node).toBe("Studio");
-    expect(carried.messages).toHaveLength(3);
+    expect(carried.messages).toHaveLength(4);   // the task's own first message (its topic) and three
     // Which terminal and which conversation a seat is stay on the node it sat on.
     expect(JSON.stringify(carried.room)).not.toContain("conversation-1");
     expect(carried.room.seats.every((s) => s.terminal === undefined)).toBe(true);
@@ -85,8 +85,9 @@ describe("a room carried to another node", () => {
       seats: { handle: string; terminal: string | null; from: string | null; state: string | null; card: { node: string | null } | null; avatar: { classic: { emoji: string } | null } | null; canAdd: boolean }[];
       messages: { seq: number; replyTo?: number; task?: number; files?: string[]; text: string }[]; notes: { text: string }; tasks: { title: string }[]; room: { lastSeq: number };
     };
-    expect(whole.messages.map((m) => m.seq)).toEqual([1, 2, 3]);
-    expect(whole.messages[1]).toMatchObject({ replyTo: 1, task: 1 });
+    expect(whole.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(whole.messages[0]).toMatchObject({ task: 1 });
+    expect(whole.messages[2]).toMatchObject({ replyTo: 1, task: 1 });
     expect(whole.notes.text).toBe("agreed: ship friday");
     expect(whole.tasks.map((t) => t.title)).toEqual(["write the plan"]);
     const member = whole.seats.find((s) => s.handle === handle)!;
@@ -95,10 +96,10 @@ describe("a room carried to another node", () => {
     expect(member.avatar?.classic?.emoji).toBe("🦊");
     // A message's files point at where they are on this node now, in the new room's shared folder.
     const folder = to.store.folder(made.room.id);
-    const plan = whole.messages[1]!.files![0]!;
+    const plan = whole.messages[2]!.files![0]!;
     expect(plan).toBe(join(folder, "docs", "plan.md"));
     expect(readFileSync(plan, "utf8")).toBe("the plan");
-    const shot = whole.messages[2]!.files![0]!;
+    const shot = whole.messages[3]!.files![0]!;
     expect(shot.startsWith(join(folder, "attachments"))).toBe(true);
     expect(readFileSync(shot, "utf8")).toBe("png bytes");
     expect(existsSync(join(folder, ".hidden"))).toBe(false);

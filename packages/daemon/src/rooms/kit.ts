@@ -741,7 +741,7 @@ export class RoomKit {
     const need = (): number => { if (n === undefined) throw new RoomError(400, `room_tasks ${action} needs \`n\`, the task's number.`); return n; };
     const line = (t: Task, all: readonly Task[]): string => {
       const waits = (t.after ?? []).filter((a) => all.some((o) => o.n === a && o.state !== "done"));
-      return `T${t.n} [${t.state === "todo" ? "to do" : t.state === "blocked" ? "BLOCKED" : t.state}${t.owner ? ` · @${t.owner}${t.owner === seat.handle ? " (you)" : ""}` : ""}] ${t.title}${waits.length ? ` — waits for ${waits.map((a) => `T${a}`).join(", ")}` : ""}${t.detail ? `\n    ${t.detail.replace(/\n/g, "\n    ")}` : ""}${t.note ? `\n    → ${t.note.replace(/\n/g, "\n    ")}` : ""}`;
+      return `T${t.n} [${t.state === "todo" ? "to do" : t.state === "blocked" ? "BLOCKED" : t.state}${t.owner ? ` · @${t.owner}${t.owner === seat.handle ? " (you)" : ""}` : ""}] ${t.title}${waits.length ? ` — waits for ${waits.map((a) => `T${a}`).join(", ")}` : ""}${t.topic === undefined ? "" : ` (its talk: topic #${t.topic})`}${t.detail ? `\n    ${t.detail.replace(/\n/g, "\n    ")}` : ""}${t.note ? `\n    → ${t.note.replace(/\n/g, "\n    ")}` : ""}`;
     };
     const told = (text: string): string => { this.o.changed?.(room.id); return text; };
     switch (action) {
@@ -749,7 +749,7 @@ export class RoomKit {
         const owner = str(args.owner), detail = str(args.detail);
         const after = Array.isArray(args.after) ? args.after.flatMap((v) => { const i = int(v); return i === undefined ? [] : [i]; }) : [];
         const task = store.addTask(room.id, seat.handle, { title: typeof args.title === "string" ? args.title : "", ...(detail ? { detail } : {}), ...(after.length ? { after } : {}), ...(owner ? { owner } : {}) });
-        return told(`Added: ${line(task, store.get(room.id).tasks)}${task.owner && task.owner !== seat.handle ? `\n@${task.owner} was told in the room.` : ""}`);
+        return told(`Added: ${line(task, store.get(room.id).tasks)}${task.owner && task.owner !== seat.handle ? `\n@${task.owner} was told in its topic.` : ""}${task.topic === undefined ? "" : `\nTalk about it in its topic: room_post { topic: ${task.topic} }. Its changes are noted there; done, it closes with your note.`}`);
       }
       case "take": {
         const before = store.get(room.id).tasks;

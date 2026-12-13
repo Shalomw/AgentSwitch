@@ -128,9 +128,10 @@ describe("a room's task list", () => {
     const { store, room, say, changed } = made();
     expect((await say("api", "room_tasks")).text).toContain("no tasks yet");
     expect((await say("api", "room_tasks", { action: "add", title: "Define the login interface", detail: "POST /login" })).text).toContain("T1 [to do]");
-    expect((await say("api", "room_tasks", { action: "add", title: "Build the form", after: [1], owner: "@ui" })).text).toContain("@ui was told in the room");
-    // The list said it itself: a message from the one that gave it, to the one it was given to.
-    expect(store.last(room.id)).toMatchObject({ from: "api", to: ["ui"], text: "〔任务表〕@ui T2 给你：Build the form" });
+    expect((await say("api", "room_tasks", { action: "add", title: "Build the form", after: [1], owner: "@ui" })).text).toContain("@ui was told in its topic");
+    // The list said it itself: the task's first message, its topic, from the one that gave it to the one it was given to.
+    expect(store.last(room.id)).toMatchObject({ from: "api", to: ["ui"], task: 2, text: "〔任务〕@ui T2 Build the form（在 T1 之后）" });
+    expect(store.get(room.id).tasks[1]!.topic).toBe(store.last(room.id)!.seq);
     expect(changed).toContain(room.id);
     expect((await say("api", "room_tasks", { action: "take", n: 1 })).text).toContain("T1 is yours now");
     const refused = await say("ui", "room_tasks", { action: "take", n: 1 });
@@ -406,7 +407,7 @@ describe("the task list speaks for itself", () => {
     const { store, room } = made();
     store.addTask(room.id, "api", { title: "Interface" });                                   // T1, asked for by api
     store.addTask(room.id, "you", { title: "Form", owner: "ui", after: [1] });               // T2 waits for T1
-    expect(store.last(room.id)).toMatchObject({ from: "you", to: ["ui"], text: "〔任务表〕@ui T2 给你：Form" });
+    expect(store.last(room.id)).toMatchObject({ from: "you", to: ["ui"], text: "〔任务〕@ui T2 Form（在 T1 之后）" });
     store.setTask(room.id, "ui", 1, { state: "done", note: "interface.md" });
     expect(store.messages(room.id).map((m) => m.text)).toContain("〔任务表〕@api T1 做完了（interface.md）：Interface");
     // ui did T1 and T2 is ui's own: it is not told of its own work.
@@ -620,7 +621,7 @@ describe("a seat's name", () => {
     expect(renamed).toEqual(["ui=Login form work"]);
     const now = store.get(room.id);
     expect(now.seats.map((s) => s.handle)).toEqual(["you", "api", "frontend-form"]);
-    expect(store.messages(room.id).map((m) => [m.from, m.to])).toEqual([["you", ["api", "frontend-form"]], ["frontend-form", ["api"]]]);
+    expect(store.messages(room.id).map((m) => [m.from, m.to])).toEqual([["you", ["api", "frontend-form"]], ["frontend-form", ["api"]], ["frontend-form", []], ["frontend-form", []]]);   // and T1's own two lines
     expect(now.receipts).toEqual({ 1: { api: "sent", "frontend-form": "sent" }, 2: { api: "sent" } });
     expect(now.tasks[0]).toMatchObject({ owner: "frontend-form", by: "frontend-form" });
     expect(now.claims[0]!.handle).toBe("frontend-form");
@@ -718,7 +719,7 @@ describe("the room's record in its shared folder", () => {
     expect(read("README.md")).toContain("Taking work over from another member");
     // The next message is added to the log, not the log written anew.
     store.post(room.id, { from: "api", text: "@ui the interface is done" });
-    expect(read("log.md").match(/^## #/gm)).toHaveLength(2);
+    expect(read("log.md").match(/^## #/gm)).toHaveLength(3);   // with the task's own first message
     const told = await say("api", "room_handoff", { text: "Interface done and tested. Next: the form needs expiresAt. Watch out: the old field name is still in web/." });
     expect(told.text).toContain(join(dir, "handoff-api.md"));
     expect(read("handoff-api.md")).toContain("Watch out: the old field name");

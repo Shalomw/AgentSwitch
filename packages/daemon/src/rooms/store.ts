@@ -196,6 +196,9 @@ export type Task = {
   readonly after?: readonly number[];
   /** How it ended, in a line: the result, or the file that holds it. */
   readonly note?: string;
+  /** The message its talk hangs from (user #568, 任务即话题): posted when it was added, its changes said in it, and
+   *  closed with it when it is done. Absent: a task of before, or one whose first message could not be posted. */
+  readonly topic?: number;
 };
 
 /** A member saying which files it is changing (§9): a word to the others, not a lock, and gone by itself at `until`. */
@@ -884,9 +887,18 @@ export class RoomStore {
     const detail = (o.detail ?? "").replace(/\r\n?/g, "\n").trim().slice(0, MAX_DETAIL);
     const after = [...new Set(o.after ?? [])].filter((n) => room.tasks.some((t) => t.n === n));
     const owner = o.owner === undefined ? undefined : this.member(room, o.owner.replace(/^@/, "").toLowerCase()).handle;
-    const task: Task = { n: room.lastTask + 1, title, ...(detail ? { detail } : {}), state: "todo", ...(owner ? { owner } : {}), by: seat.handle, createdAt: this.now(), updatedAt: this.now(), ...(after.length ? { after } : {}) };
-    this.save({ ...room, tasks: [...room.tasks, task], lastTask: task.n });
-    if (owner && owner !== seat.handle) this.tell(id, seat.handle, [owner], `T${task.n} 给你：${title}`, task.n);
+    const made: Task = { n: room.lastTask + 1, title, ...(detail ? { detail } : {}), state: "todo", ...(owner ? { owner } : {}), by: seat.handle, createdAt: this.now(), updatedAt: this.now(), ...(after.length ? { after } : {}) };
+    this.save({ ...room, tasks: [...room.tasks, made], lastTask: made.n });
+    // Its first message, which its talk hangs from (user #568, 任务即话题): what it is, and to whom it is given.
+    const whom = owner && owner !== seat.handle ? [owner] : [];
+    let root: Message | null = null;
+    try {
+      root = this.post(id, { from: seat.handle, text: `〔任务〕${whom.map((h) => `@${h} `).join("")}T${made.n} ${title}${after.length ? `（在 ${after.map((a) => `T${a}`).join("、")} 之后）` : ""}${detail ? `\n\n${detail}` : ""}`, to: whom, expects: "none", task: made.n, quiet: true });
+    } catch { /* muted, or too long for a message: the list itself says it */ }
+    if (!root) return made;
+    const task: Task = { ...made, topic: root.seq };
+    const now = this.get(id);
+    this.save({ ...now, tasks: now.tasks.map((t) => (t.n === task.n ? task : t)) });
     return task;
   }
 
@@ -897,7 +909,15 @@ export class RoomStore {
     const here = new Set(this.get(id).seats.filter((s) => s.left === undefined && s.kind === "session").map((s) => s.handle));
     const whom = [...new Set(to)].filter((h) => h !== from && here.has(h));
     if (!whom.length) return;
-    try { this.post(id, { from, text: `〔任务表〕${whom.map((h) => `@${h}`).join(" ")} ${text}`, to: whom, expects: "none", ...(task === undefined ? {} : { task }) }); } catch { /* muted, or the room is full of words: the list itself still says it */ }
+    const topic = task === undefined ? undefined : this.get(id).tasks.find((t) => t.n === task)?.topic;
+    try { this.post(id, { from, text: `〔任务表〕${whom.map((h) => `@${h}`).join(" ")} ${text}`, to: whom, expects: "none", ...(task === undefined ? {} : { task }), ...(topic === undefined ? {} : { topic }) }); } catch { /* muted, or the room is full of words: the list itself still says it */ }
+  }
+
+  /** A change of a task said in its topic, in a line that wakes nobody (user #568: 改状态、换负责人…都以一行记在话题里):
+   *  a name in it is written without its `@`, which would call it. */
+  private noteInTopic(id: string, from: string, task: Task, text: string): void {
+    if (task.topic === undefined) return;
+    try { this.post(id, { from, text: `〔任务〕T${task.n} ${text}`, expects: "none", task: task.n, topic: task.topic, quiet: true }); } catch { /* muted: the list itself says it */ }
   }
 
   /** A member changes a task. Taking it (`state: "doing"`) makes it that member's; one another member is doing is not
@@ -924,15 +944,21 @@ export class RoomStore {
     const detail = o.detail === undefined ? task.detail : o.detail.replace(/\r\n?/g, "\n").trim().slice(0, MAX_DETAIL) || undefined;
     const note = o.note === undefined ? task.note : o.note.replace(/\r\n?/g, "\n").trim().slice(0, MAX_NOTE) || undefined;
     if (state === "blocked" && task.state !== "blocked" && !note) throw new RoomError(400, `Say why T${n} is blocked: give a note (what it waits for).`);
-    const next: Task = { n: task.n, title, ...(detail ? { detail } : {}), state, ...(owner ? { owner } : {}), by: task.by, createdAt: task.createdAt, updatedAt: this.now(), ...(task.after ? { after: task.after } : {}), ...(note ? { note } : {}) };
+    const next: Task = { n: task.n, title, ...(detail ? { detail } : {}), state, ...(owner ? { owner } : {}), by: task.by, createdAt: task.createdAt, updatedAt: this.now(), ...(task.after ? { after: task.after } : {}), ...(note ? { note } : {}), ...(task.topic === undefined ? {} : { topic: task.topic }) };
     const tasks = room.tasks.map((t) => (t === task ? next : t));
     this.save({ ...room, tasks });
+    const given = next.owner !== undefined && next.owner !== task.owner && next.owner !== seat.handle;
     if (next.owner && next.owner !== task.owner) this.tell(id, seat.handle, [next.owner], `T${next.n} 给你：${next.title}`, next.n);
+    // What else changed, in its topic: who took it or gave it up, its state (blocked and done say more below).
+    const STATE: Record<TaskState, string> = { todo: "待办", doing: "进行中", blocked: "卡住", done: "完成" };
+    const toldDone = next.state === "done" && next.by !== seat.handle && next.by !== YOU;
+    if (next.state !== task.state && next.state !== "blocked" && !given && !toldDone) this.noteInTopic(id, seat.handle, next, `→ ${STATE[next.state]}${next.owner ? ` · ${next.owner}` : ""}${next.state === "done" && next.note ? `：${next.note}` : ""}`);
+    else if (next.owner !== task.owner && !next.owner) this.noteInTopic(id, seat.handle, next, "没人负责了");
     // Stuck: the one that asked for it hears why, and so does the user (in the room) — someone has to unblock it.
     if (next.state === "blocked" && task.state !== "blocked") {
       const here = new Set(this.get(id).seats.filter((x) => x.left === undefined && x.kind === "session").map((x) => x.handle));
       const whom = [...new Set([next.by, YOU])].filter((h) => h !== seat.handle && (h === YOU || here.has(h)));
-      try { this.post(id, { from: seat.handle, text: `〔任务表〕${whom.map((h) => `@${h}`).join(" ")} T${next.n} 卡住了：${next.note}`, to: whom, expects: "none", task: next.n }); } catch { /* muted: the list itself says it */ }
+      try { this.post(id, { from: seat.handle, text: `〔任务表〕${whom.map((h) => `@${h}`).join(" ")} T${next.n} 卡住了：${next.note}`, to: whom, expects: "none", task: next.n, ...(next.topic === undefined ? {} : { topic: next.topic }), quiet: true }); } catch { /* muted: the list itself says it */ }
     }
     if (next.state === "done" && task.state !== "done") {
       // Those whose task waited for this one and waits for nothing now, and the member that asked for it.
@@ -940,6 +966,10 @@ export class RoomStore {
       const result = next.note ? `（${next.note}）` : "";
       for (const t of freed) this.tell(id, seat.handle, [t.owner!], `T${next.n} 做完了${result}，T${t.n} 可以开始：${t.title}`, t.n);
       if (!freed.some((t) => t.owner === next.by)) this.tell(id, seat.handle, [next.by], `T${next.n} 做完了${result}：${next.title}`, next.n);
+    }
+    // Done, its topic is closed with what it came to; done no more, open again.
+    if (next.topic !== undefined && next.state !== task.state && (next.state === "done" || task.state === "done")) {
+      try { this.closeTopic(id, next.topic, seat.handle, next.state === "done" ? (next.note ?? `T${next.n} 完成`) : null); } catch { /* its first message is gone */ }
     }
     return next;
   }
@@ -1089,7 +1119,7 @@ export class RoomStore {
     return this.save({ ...room, notes: clean ? { text: clean, at: this.now(), by: seat.handle } : null });
   }
 
-  post(id: string, o: { readonly from: string; readonly text: string; readonly to?: readonly string[]; readonly replyTo?: number; readonly files?: readonly string[]; readonly expects?: "none" | "answer"; readonly task?: number; readonly aside?: true; readonly topic?: number; readonly alsoRoom?: boolean; readonly relayed?: true }): Message {
+  post(id: string, o: { readonly from: string; readonly text: string; readonly to?: readonly string[]; readonly replyTo?: number; readonly files?: readonly string[]; readonly expects?: "none" | "answer"; readonly task?: number; readonly aside?: true; readonly topic?: number; readonly alsoRoom?: boolean; readonly relayed?: true; readonly quiet?: true }): Message {
     const room = this.get(id);
     const from = this.seatOf(room, o.from);
     if (from.left !== undefined) throw new RoomError(403, "这个席位已经离开房间");
@@ -1139,7 +1169,9 @@ export class RoomStore {
     // In a topic what the user says naming nobody is for the topic's people (user #568: 只有参与的人会收到); what a
     // session says there naming nobody, as in the room, calls nobody.
     const people = topic === undefined ? null : this.topicPeople(id, topic);
-    const to = (named.includes(ALL) || (room.desk && named.length === 0)) && from.kind === "user"
+    // `quiet`: a line of the task list's own, for whoever reads it, waking nobody it does not name.
+    const to = o.quiet && named.length === 0 ? []
+      : (named.includes(ALL) || (room.desk && named.length === 0)) && from.kind === "user"
       ? here.filter((s) => s.kind === "session").map((s) => s.handle)
       : (named.length === 0 || ownAnswer) && from.kind === "user"
         ? here.filter((s) => s.kind === "session" && (people ? people.has(s.handle) : s.canAdd) || named.includes(s.handle)).map((s) => s.handle)
@@ -1147,7 +1179,8 @@ export class RoomStore {
     // The file of messages is written first: after a crash between the two it may be one ahead of the room's count.
     const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}), ...(topic === undefined ? {} : { topic, ...(o.alsoRoom ? { alsoRoom: true as const } : {}) }), ...(o.relayed ? { relayed: true as const } : {}) };
     const waiting = to.filter((h) => h !== YOU);
-    this.count(id, from.handle, { posts: 1 }, message.task);
+    // The task list's own lines are not what a member said.
+    if (!o.quiet) this.count(id, from.handle, { posts: 1 }, message.task);
     this.db.add(id, message, JSON.stringify(message));
     this.save({
       ...room, lastSeq: message.seq,
@@ -1472,7 +1505,7 @@ export function roomFrom(v: unknown): Room | null {
     const t = v as Record<string, unknown> | null;
     if (!t || typeof t !== "object" || !num(t.n) || !str(t.title) || (t.state !== "todo" && t.state !== "doing" && t.state !== "blocked" && t.state !== "done")) return [];
     const after = Array.isArray(t.after) ? t.after.filter(num) : [];
-    return [{ n: t.n, title: t.title, ...(str(t.detail) ? { detail: t.detail } : {}), state: t.state, ...(str(t.owner) ? { owner: t.owner } : {}), by: str(t.by) ? t.by : YOU, createdAt: num(t.createdAt) ? t.createdAt : 0, updatedAt: num(t.updatedAt) ? t.updatedAt : 0, ...(after.length ? { after } : {}), ...(str(t.note) ? { note: t.note } : {}) }];
+    return [{ n: t.n, title: t.title, ...(str(t.detail) ? { detail: t.detail } : {}), state: t.state, ...(str(t.owner) ? { owner: t.owner } : {}), by: str(t.by) ? t.by : YOU, createdAt: num(t.createdAt) ? t.createdAt : 0, updatedAt: num(t.updatedAt) ? t.updatedAt : 0, ...(after.length ? { after } : {}), ...(str(t.note) ? { note: t.note } : {}), ...(num(t.topic) ? { topic: t.topic } : {}) }];
   });
   const stats: Record<string, SeatStats> = {};
   for (const [handle, v] of Object.entries((o.stats ?? {}) as Record<string, unknown>)) {

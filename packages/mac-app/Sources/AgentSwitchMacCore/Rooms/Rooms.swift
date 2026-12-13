@@ -234,6 +234,8 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
     public let avatar: RoomAvatar?
     /// The user's seat: the name the user goes by, the same in every room (user #591); nil: "You".
     public let name: String?
+    /// Its work now is for another room, or for the user in its terminal (user #636): not answering here.
+    public let elsewhere: Bool
     /// Brought with its room from another node (user #328): that node's name. No session runs for it here until one
     /// of this node's takes the seat (`takeSeat`); nil: it sat down here.
     public let from: String?
@@ -265,12 +267,13 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
     public var here: Bool { left == nil }
     public var state: SeatState? { stateWord.map { SeatState(rawValue: $0) ?? .error } }
 
-    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, card, kit, muted, mutedBy, rewound, stats, asks, unread, avatar, name, from, compacting, failed, retrying, stateWord = "state" }
+    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, card, kit, muted, mutedBy, rewound, stats, asks, unread, avatar, name, elsewhere, from, compacting, failed, retrying, stateWord = "state" }
 
     public init(handle: String, kind: String = "session", terminal: String? = nil, face: RoomFace? = nil, joinedAt: Int64 = 0, addedBy: String = Room.you,
                 canAdd: Bool = false, byAgent: Bool = false, left: Int64? = nil, muted: Bool = false, mutedBy: String? = nil,
-                state: SeatState? = nil, card: SeatCard? = nil, kit: Bool? = nil, rewound: Rewound? = nil, from: String? = nil, avatar: RoomAvatar? = nil, name: String? = nil) {
+                state: SeatState? = nil, card: SeatCard? = nil, kit: Bool? = nil, rewound: Rewound? = nil, from: String? = nil, avatar: RoomAvatar? = nil, name: String? = nil, elsewhere: Bool = false) {
         self.name = name
+        self.elsewhere = elsewhere
         self.kit = kit
         self.from = from
         self.compacting = false
@@ -302,6 +305,7 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
         kind = (try? c.decode(String.self, forKey: .kind)) ?? "session"
         terminal = try? c.decodeIfPresent(String.self, forKey: .terminal)
         name = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0.isEmpty ? nil : $0 }
+        elsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .elsewhere)) ?? false
         face = try? c.decodeIfPresent(RoomFace.self, forKey: .face)
         joinedAt = RoomJSON.int(c, .joinedAt) ?? 0
         addedBy = (try? c.decodeIfPresent(String.self, forKey: .addedBy)) ?? Room.you

@@ -92,6 +92,9 @@ export class RoomDelivery {
   /** What each terminal was last given, while its turn runs: the message it answers, and how far each of its rooms
    *  had gone then — what it posts after that is its answer (user #586: 默认全在群里回复). */
   private readonly lastGiven = new Map<string, { readonly room: string; readonly seat: string; readonly message: Message; readonly upTo: ReadonlyMap<string, number> }>();
+  /** The room whose message started each terminal's turn; null: the user's word in its terminal. A room shows a member
+   *  at work only for the work it gave it (user #636: 不同成员在好几个群里…把对应的群标记成工作中). */
+  private readonly turnRoom = new Map<string, string | null>();
   /** Terminals whose own `aside` is being asked now: one at a time (§13). */
   private readonly asides = new Set<string>();
   private now(): number { return (this.o.now ?? Date.now)(); }
@@ -135,6 +138,7 @@ export class RoomDelivery {
     if (this.now() - (this.pokedAt.get(terminal) ?? -Infinity) < POKED_MS && prompt.includes("[Room ")) return null;
     this.startedBy.set(terminal, "user");
     this.lastGiven.delete(terminal);
+    this.turnRoom.set(terminal, null);
     const sits = this.o.store.roomsOf(terminal);
     if (!sits.length) return null;
     const now = this.now();
@@ -301,6 +305,12 @@ export class RoomDelivery {
     return this.given(terminal, waiting);
   }
 
+  /** Whether terminal's work now is room `room`'s: its turn was started by a message of that room. Not known (none
+   *  given since the service started): as before, every room it sits in. */
+  workingFor(terminal: string, room: string): boolean {
+    return this.turnRoom.has(terminal) ? this.turnRoom.get(terminal) === room : true;
+  }
+
   /** The text a session is given, counted for its seat (§9 花费: how often a seat was woken and with how much), and
    *  with what stays out of the room said the first time it is given anything. */
   /** The terminal's last turn was started by the room (a message given to it), not by the user in its terminal. */
@@ -344,6 +354,7 @@ export class RoomDelivery {
   private given(terminal: string, waiting: readonly { room: Room; seat: Seat; message: Message }[], taken = true): string {
     this.startedBy.set(terminal, "room");
     const newest = waiting[waiting.length - 1]!;
+    this.turnRoom.set(terminal, newest.room.id);
     this.lastGiven.set(terminal, { room: newest.room.id, seat: newest.seat.handle, message: newest.message, upTo: new Map(this.o.store.roomsOf(terminal).map(({ room }) => [room.id, room.lastSeq])) });
     let text = this.textOf(waiting);
     if (!this.told.has(terminal)) {
@@ -426,7 +437,12 @@ export class RoomDelivery {
     // The room does not see the terminal (user #586: 它自己在终端里回复了): answers and progress go where it was asked.
     const room = last.message.expects === "none" ? "" : " Answer in the room, not the terminal: the room does not see what you write there. On long work, room_post a line of progress at each step.";
     const there = last.message.topic === undefined ? "" : ` Answer in its topic: room_post { topic: ${last.message.topic} }; its earlier replies: room_read { topic: ${last.message.topic} }.`;
-    const how = `${whose} ${read} ${answer}${room}${there}`;
+    // A task given to it (user #568: 任务派给某个成员时…先拆成几步，互不依赖的派 subagent 并行做，做完在任务话题里发结论).
+    const task = last.message.task === undefined ? undefined : last.room.tasks.find((t) => t.n === last.message.task);
+    const given = task && task.topic !== undefined && (task.topic === last.message.seq || (last.message.topic === task.topic && last.message.text.includes("给你"))) && task.owner === last.seat.handle && task.state !== "done"
+      ? ` T${task.n} is yours: break it into steps, hand the steps that do not depend on each other to subagents in parallel, then post the result in its topic (room_post { topic: ${task.topic} }) and mark it done (room_tasks done).`
+      : "";
+    const how = `${whose} ${read} ${answer}${room}${there}${given}`;
     return `${this.envelope(last.room, last.message, last.seat)}${before}\n\n---\n\n${how}`;
   }
 

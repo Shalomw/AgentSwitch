@@ -100,7 +100,8 @@ export type LiveSnapshot = {
 
 export function mountLive(app: Hono, deps: ApiDeps): void {
   app.get("/live", (c) => {
-    const own = liveSnapshot(deps.terminals?.host, Date.now(), deps.rooms, (t) => deps.roomDelivery?.turnByRoom(t) ?? false);
+    const own = liveSnapshot(deps.terminals?.host, Date.now(), deps.rooms, (t) => deps.roomDelivery?.turnByRoom(t) ?? false,
+      (t, room) => deps.roomDelivery?.workingFor(t, room) ?? true);
     // For this node's own screens: what waits on the nodes it uses, and what ended there, beside its own (user,
     // 2026-10-11: 我用其他mac的时候没有实时通知). A paired device gets this node's own alone: no node passes another's on.
     const snapshot = remoteCaller(c.env) ? own : withNodes(own, deps.liveElsewhere?.() ?? []);
@@ -202,14 +203,15 @@ const HARNESS: Readonly<Record<string, string>> = { "claude-code": "Claude Code"
 
 /** `byRoom`: the terminal's last turn was started by a room's message — its end is told by the room's reply, not as a
  *  result of its own (user #340); a failure is told all the same. */
-export function liveSnapshot(terminals: TerminalHost | undefined, now: number, rooms?: RoomStore, byRoom: (terminal: string) => boolean = () => false): LiveSnapshot {
+export function liveSnapshot(terminals: TerminalHost | undefined, now: number, rooms?: RoomStore, byRoom: (terminal: string) => boolean = () => false,
+  workingFor: (terminal: string, room: string) => boolean = () => true): LiveSnapshot {
   // A terminal at work is a row; an idle or ended one is not.
   const all = terminals?.list() ?? [];
   const rows = all.filter((t) => waitsForYou(t) || t.status === "working").map(terminalRow).map((r) => seated(r, rooms)).sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.startedAt - a.startedAt);
   const waiting = rows.filter((r) => r.needsYou).length;
   const ends = terminalEnds(terminals, now).filter((e) => !e.ok || !byRoom(e.id)).sort((a, b) => b.at - a.at).slice(0, 10);
   const open = all.filter((t) => t.status !== "exited").length;
-  return { rows, running: rows.length - waiting, waiting, ended: ends, open, now, ...(rooms ? { rooms: liveRooms(rooms, terminals) } : {}) };
+  return { rows, running: rows.length - waiting, waiting, ended: ends, open, now, ...(rooms ? { rooms: liveRooms(rooms, terminals, workingFor) } : {}) };
 }
 
 /** The most rooms the island lists. */
@@ -223,11 +225,12 @@ function seated(row: LiveRow, rooms: RoomStore | undefined): LiveRow {
 }
 
 /** The rooms with something going on: a question for the user, a message for the user, members at work, or unread. */
-export function liveRooms(rooms: RoomStore, terminals: TerminalHost | undefined): LiveRoom[] {
+/** `workingFor`: a member at work is the room's whose message started its turn (user #636). */
+export function liveRooms(rooms: RoomStore, terminals: TerminalHost | undefined, workingFor: (terminal: string, room: string) => boolean = () => true): LiveRoom[] {
   const out: LiveRoom[] = [];
   for (const room of rooms.list()) {
     const here = room.seats.filter((s) => s.left === undefined);
-    const busy = (s: Seat): boolean => s.kind === "session" && !!s.terminal && terminals?.get(s.terminal)?.status === "working";
+    const busy = (s: Seat): boolean => s.kind === "session" && !!s.terminal && terminals?.get(s.terminal)?.status === "working" && workingFor(s.terminal, room.id);
     const working = here.filter(busy).length;
     const unread = rooms.unread(room.id);
     const questions = rooms.questionsForYou(room.id).length;

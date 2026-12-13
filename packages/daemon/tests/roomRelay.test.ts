@@ -74,3 +74,20 @@ describe("what a session said in its terminal after the room woke it (user #586:
     expect(readFileSync(m.files![0]!, "utf8").trim()).toBe(long);
   });
 });
+
+describe("the room a session works for (user #636: 把对应的群标记成工作中)", () => {
+  it("is the room whose message started its turn; none after the user's word in its terminal; every room before it is known", () => {
+    const { store, room, delivery } = made();
+    const other = store.create({ name: "o" });
+    store.seat(other.id, { terminal: "t1", was: was("web") });
+    expect(delivery.workingFor("t1", room.id)).toBe(true);
+    expect(delivery.workingFor("t1", other.id)).toBe(true);
+    store.post(other.id, { from: "you", text: "@web 看下" });
+    delivery.atTurnEnd("t1");
+    expect(delivery.workingFor("t1", other.id)).toBe(true);
+    expect(delivery.workingFor("t1", room.id)).toBe(false);
+    delivery.userTyped("t1", "帮我改个 bug");
+    expect(delivery.workingFor("t1", other.id)).toBe(false);
+    expect(delivery.workingFor("t1", room.id)).toBe(false);
+  });
+});

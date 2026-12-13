@@ -408,7 +408,7 @@ final class RoomsModel {
     /// The members answering now (user #543): seated here, their session working, not stuck retrying or failed.
     var typing: [RoomSeat] {
         guard let room, !room.room.paused else { return [] }
-        return room.seats.filter { !$0.isUser && $0.here && $0.state == .busy && $0.retrying == nil && $0.failed == nil && !$0.compacting }
+        return room.seats.filter { !$0.isUser && $0.here && $0.state == .busy && !$0.elsewhere && $0.retrying == nil && $0.failed == nil && !$0.compacting }
     }
     /// The names offered for the `@…` being typed, and the one the keys are on.
     private(set) var offered: [String] = []

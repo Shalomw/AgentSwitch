@@ -32,6 +32,17 @@ describe("rooms on the island", () => {
     expect(snap.rows[0]!.seat).toMatchObject({ room: busy.id, roomName: "Busy", handle: a.handle });
   });
 
+  it("marks a member at work only in the room whose message started its turn (user #636)", () => {
+    const store = new RoomStore(mkdtempSync(join(tmpdir(), "as-liverooms-")));
+    const one = store.create({ name: "One" });
+    const two = store.create({ name: "Two" });
+    const was = { agent: "codex", name: "alpha", cwd: "/w", model: null, profile: null };
+    store.seat(one.id, { terminal: "t1", was });
+    store.seat(two.id, { terminal: "t1", was });
+    const snap = liveSnapshot(host([info("t1", "working")]), 10, store, () => true, (_t, room) => room === two.id);
+    expect(snap.rooms!.map((r) => [r.name, r.working])).toEqual([["Two", 1]]);
+  });
+
   it("takes another node's rooms, marked with the node, read field by field", () => {
     const own = liveSnapshot(host([]), 10, new RoomStore(mkdtempSync(join(tmpdir(), "as-liverooms-"))));
     const merged = withNodes(own, [{ id: "n1", name: "Studio", body: { rows: [], ended: [], rooms: [{ id: "r1", name: "Launch", unread: 2, forYou: true, questions: 0, working: 1, last: { seq: 3, from: "alpha", text: "done", at: 5 }, faces: [{ handle: "alpha", working: true }] }, { id: "r2", node: { id: "x" } }] } }]);
