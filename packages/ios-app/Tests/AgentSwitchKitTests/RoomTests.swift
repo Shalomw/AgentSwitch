@@ -158,7 +158,8 @@ final class RoomTests: XCTestCase {
     }
 
     /// A message's replies and its topic, one foot (user #724): answers said in the room count with the topic's
-    /// replies, unless all of them stand straight under it; a closed topic is its own line.
+    /// replies, all of them (user #765); with no topic, not when all stand straight under it; a closed topic is its
+    /// own line.
     func testAMessagesThreadCountsItsTopicAndItsAnswersInTheRoom() {
         let m = { (seq: Int, from: String, replyTo: Int?) in RoomMessage(seq: seq, from: from, replyTo: replyTo, text: "x", at: Int64(seq)) }
         let talk = [m(1, "you", nil), m(2, "web", 1), m(3, "daemon", nil), m(4, "web", 3), m(5, "you", nil), m(6, "daemon", 1), m(7, "web", nil)]
@@ -167,9 +168,10 @@ final class RoomTests: XCTestCase {
         let threads = RoomThread.of(talk, topics: topics, readSeq: 5)
         // #1: an answer straight under it and one further down: both counted, the later one another's and new.
         XCTAssertEqual(threads[1], RoomThread(replies: 2, people: ["web", "daemon"], last: .init(seq: 6, from: "daemon", at: 6), unseen: true))
-        // #3: its topic's two; the answer straight under it says so itself (as on the Mac); read up to #5.
-        XCTAssertEqual(threads[3]?.replies, 2)
-        XCTAssertEqual(threads[3]?.people, ["you", "daemon"])
+        // #3: its topic's two and the answer straight under it — with a topic, every answer counts, as its page holds
+        // them (user #765); read up to #5.
+        XCTAssertEqual(threads[3]?.replies, 3)
+        XCTAssertEqual(threads[3]?.people, ["you", "daemon", "web"])
         XCTAssertEqual(threads[3]?.last?.seq, 9)
         XCTAssertEqual(threads[3]?.unseen, false)
         // Answers all straight under it say so themselves; a closed topic is its own line.

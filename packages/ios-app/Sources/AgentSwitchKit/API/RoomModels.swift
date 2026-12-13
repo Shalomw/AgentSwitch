@@ -740,13 +740,15 @@ public struct RoomThread: Sendable, Hashable {
         self.replies = replies; self.people = people; self.last = last; self.unseen = unseen
     }
 
-    /// The threads of the room's talk by the message each hangs from: an open topic answered, or answers said in the
-    /// room — those not all straight under what they answer, which say so themselves (the Mac's rule, user #669).
-    /// A closed topic is its own line. `readSeq`: an answer after it, another's, is new.
+    /// The threads of the room's talk by the message each hangs from: an open topic answered, with every answer to it
+    /// said in the room (user #765: as many as its page holds); or answers alone, not all straight under what they
+    /// answer, which say so themselves (the Mac's rule, user #669). A closed topic is its own line. `readSeq`: an answer
+    /// after it, another's, is new.
     public static func of(_ messages: [RoomMessage], topics: [Int: RoomTopicInfo], readSeq: Int) -> [Int: RoomThread] {
         var answers: [Int: [RoomMessage]] = [:]
         for m in messages { if let n = m.replyTo, m.topic != n { answers[n, default: []].append(m) } }
-        for (i, m) in messages.enumerated() {
+        let open = { (n: Int) in topics[n].map { $0.closed == nil && $0.replies > 0 } ?? false }
+        for (i, m) in messages.enumerated() where !open(m.seq) {
             guard let of = answers[m.seq] else { continue }
             var next = i + 1, adjacent = 0
             while next < messages.count, messages[next].replyTo == m.seq { adjacent += 1; next += 1 }
