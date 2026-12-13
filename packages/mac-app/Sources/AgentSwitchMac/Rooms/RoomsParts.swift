@@ -306,12 +306,9 @@ struct RoomMessageRow: View {
                     RoomTopicFooter(peek: topic, room: room) { actions.openTopic?(message.seq) }
                 } else if row.answers > 0, let replies = actions.replies {
                     // Who answered it (user #554: 看某个消息被谁引用回复过).
-                    Button { replies(message.seq) } label: {
-                        Text("\(row.answers) 条回复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.signal)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 1)
-                    .help("只看回复 #\(message.seq) 的消息")
+                    RoomAnswersLink(count: row.answers) { replies(message.seq) }
+                        .padding(.top, 1)
+                        .help("只看回复 #\(message.seq) 的消息")
                 }
                 failures
             }
@@ -1144,5 +1141,25 @@ struct RoomTaskLabel: View {
     static func word(_ n: Int, _ title: String?) -> String {
         guard let title, !title.isEmpty else { return "T\(n)" }
         return "T\(n) " + (title.count > 20 ? String(title.prefix(19)) + "…" : title)
+    }
+}
+
+/// `↩ N 条回复` under a message answered further down (user #554, #669: 好难看): as quiet as its read count beside it,
+/// the accent only under the pointer.
+struct RoomAnswersLink: View {
+    let count: Int
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrowshape.turn.up.left").font(.system(size: 9.5, weight: .semibold))
+                Text("\(count) 条回复").mono(11)
+            }
+            .foregroundStyle(hovering ? Color.signal : Look.faint)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }

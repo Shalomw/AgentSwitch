@@ -46,6 +46,17 @@ final class RoomsTests: XCTestCase {
     }
 
     /// Topics (user #568), a message relayed from a terminal (#586) and the user's own name (#591), as the service writes them.
+    func testAnswersRightUnderWhatTheyAnswerAreNotCountedUnderIt() throws {
+        // #1 answered at once by #2 and #3; #4 answered by #5 at once and by #7 further down (user #669).
+        let m = { (seq: Int, reply: Int?) in "{\"seq\":\(seq),\"from\":\"web\",\"to\":[],\"text\":\"t\",\"at\":\(seq * 1000)\(reply.map { ",\"replyTo\":\($0)" } ?? "")}" }
+        let messages = [m(1, nil), m(2, 1), m(3, 1), m(4, nil), m(5, 4), m(6, nil), m(7, 4)].joined(separator: ",")
+        let json = """
+        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":7,"readSeq":7},"seats":[],"messages":[\(messages)]}
+        """
+        let room = try JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        XCTAssertEqual(RoomRow.rows(room).map(\.answers), [0, 0, 0, 2, 0, 0, 0])
+    }
+
     func testTopicsRelayedAndTheUsersNameAreRead() throws {
         let json = """
         {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":5,"readSeq":5},

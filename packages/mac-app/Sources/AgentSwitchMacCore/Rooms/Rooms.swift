@@ -1156,7 +1156,15 @@ public struct RoomRow: Equatable, Sendable, Identifiable {
             let kb = room.topics[b.element.seq].flatMap { $0.replies > 0 ? $0.last?.at : nil } ?? b.element.at
             return ka == kb ? a.offset < b.offset : ka < kb
         }.map(\.element)
-        for message in ordered where task == nil || message.task == task {
+        // Answers that come straight after what they answer say so themselves (`↩ #n` on each): no `N 条回复` for
+        // those (user #669: 好难看). Counted only when one of them stands further down.
+        let shown = ordered.filter { task == nil || $0.task == task }
+        for (i, message) in shown.enumerated() where (answers[message.seq] ?? 0) > 0 {
+            var next = i + 1, adjacent = 0
+            while next < shown.count, shown[next].replyTo == message.seq { adjacent += 1; next += 1 }
+            if adjacent == answers[message.seq] { answers[message.seq] = 0 }
+        }
+        for message in shown {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             let continues = !newDay && previous?.from == message.from && message.replyTo == nil && previous?.task == message.task && message.at - (previous?.at ?? 0) <= together
             out.append(RoomRow(message: message, continues: continues, day: newDay ? TimeText.day(message.date, now: now, calendar: calendar) : nil,
