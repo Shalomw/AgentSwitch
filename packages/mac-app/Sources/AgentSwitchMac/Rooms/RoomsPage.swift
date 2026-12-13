@@ -607,7 +607,8 @@ private struct RoomView: View {
     @State private var unseen = false
     /// Which timeline draws the room (user #561): the stack, its last rows only — measured as quick to open a room
     /// as the table, 200 messages or 1000 — or the table, every row reused, all the room's past scrolled through.
-    @AppStorage("rooms.timeline") private var timelineWord = "stack"
+    @AppStorage(RoomTimeline.key) private var timelineWord = "stack"
+    @AppStorage(RoomTypingStyle.key) private var typingWord = RoomTypingStyle.hop.rawValue
     /// What is asked of the table: to the end, to a message.
     @State private var ask = RoomTableAsk()
     /// The message gone to, lit a moment.
@@ -621,6 +622,13 @@ private struct RoomView: View {
             let stage = !room.stage.isEmpty && model.stageShown ? min(max(geo.size.width * 0.5, 340), max(geo.size.width - 460, 340)) : 0
             HStack(spacing: 0) {
                 talk.frame(maxWidth: .infinity)
+                #if DEBUG
+                // A topic open at the side (user #568, the design).
+                if RoomTopicDesign.on, let open = RoomTopicDesign.open, let (thread, peek, title) = RoomTopicDesign.thread(open) {
+                    Rectangle().fill(Look.line).frame(width: 1)
+                    RoomTopicPanel(room: room, thread: thread, peek: peek, title: title).frame(width: min(440, geo.size.width * 0.45))
+                }
+                #endif
                 // The stage beside the talk (user #368), when something is on it and it is out.
                 if stage > 0 {
                     Rectangle().fill(Look.line).frame(width: 1)
@@ -657,6 +665,9 @@ private struct RoomView: View {
         } isTargeted: { dropping = $0 }
         .overlay { if dropping { Rectangle().strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false) } }
         .overlay(alignment: .topLeading) { if model.drawer { RoomTaskDrawer(model: model, room: room).padding(.top, 40) } }
+        #if DEBUG
+        .overlay { if RoomTopicDesign.on, RoomTopicDesign.board { ZStack { Color.black.opacity(0.18); RoomTaskBoard(room: room, cards: RoomTopicDesign.cards) } } }
+        #endif
         // A picture, large, paged with ‹ › (user #554).
         .overlay { if let set = model.viewing { RoomPictureViewer(model: model, set: set) } }
         .overlay(alignment: .topTrailing) {
@@ -854,10 +865,8 @@ private struct RoomView: View {
                 Picker("Layout", selection: $layoutWord) {
                     ForEach(RoomLayout.allCases, id: \.rawValue) { layout in Text(layout.title).tag(layout.rawValue) }
                 }
-                Picker("Timeline", selection: $timelineWord) {
-                    Text("Stack").tag("stack")
-                    Text("Table (Beta)").tag("table")
-                }
+                // How this Mac shows every room (user #595: 加个群组设置).
+                Button("Channel Settings…") { SettingsOpener.show(.channels) }
                 Divider()
                 if room.room.desk != true, let summary = model.summary {
                     Button(summary.pinned ? "Unpin Channel" : "Pin Channel to Top") { model.setPinned(!summary.pinned, room: summary.id) }
@@ -917,7 +926,7 @@ private struct RoomView: View {
             out.append(RoomLine(id: "outgoing\(outgoing.message.at)", kind: .outgoing(outgoing), shape: shape(outgoing, tight: tight, scale: scale)))
         }
         if model.taskFilter == nil {
-            let handles = model.typing.map(\.handle)
+            let handles = typingWord == RoomTypingStyle.off.rawValue ? [] : model.typing.map(\.handle)
             out.append(RoomLine(id: "typing", kind: .typing(handles), shape: handles.hashValue))
         }
         return out
@@ -935,11 +944,22 @@ private struct RoomView: View {
         return h.finalize()
     }
 
+    /// The design's topics on a row (user #568), in the preview only.
+    private func dressed(_ row: RoomRow, _ a: RoomRowActions) -> RoomRowActions {
+        #if DEBUG
+        var a = a
+        RoomTopicDesign.dress(&a, row)
+        return a
+        #else
+        return a
+        #endif
+    }
+
     private func actions(_ row: RoomRow) -> RoomRowActions {
         let key = "\(room.room.id)#\(row.id)"
-        return RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
+        return dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
                               jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) },
-                              opened: model.openedMessages.contains(key), setOpened: { open in if open { model.openedMessages.insert(key) } else { model.openedMessages.remove(key) } })
+                              opened: model.openedMessages.contains(key), setOpened: { open in if open { model.openedMessages.insert(key) } else { model.openedMessages.remove(key) } }))
     }
 
     /// One line as the table draws it.
@@ -1020,8 +1040,8 @@ private struct RoomView: View {
                         } else if room.messages.first?.seq == 1 { opening }
                         ForEach(shown) { row in
                             if let day = row.day { RoomDayLine(day: day) }
-                            RoomMessageRow(row: row, room: room, actions: RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
-                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) }))
+                            RoomMessageRow(row: row, room: room, actions: dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
+                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) })))
                                 .id(row.id)
                         }
                         if let outgoing = model.outgoingRow, model.taskFilter == nil || model.taskFilter == outgoing.message.task {

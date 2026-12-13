@@ -10,6 +10,8 @@ import SwiftUI
 struct TypingDots: View {
     var dot: CGFloat = 6
     var color: Color = Look.ink2
+    /// Lit one after another in place, not hopping (RoomTypingStyle.glow).
+    var glow = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.onScreen) private var onScreen
     @Environment(\.interfaceLook) private var look
@@ -31,8 +33,8 @@ struct TypingDots: View {
                     if look.isClassic { Circle().fill(color) } else { Rectangle().fill(color) }
                 }
                 .frame(width: dot, height: dot)
-                .opacity(0.4 + 0.6 * lift)
-                .offset(y: -dot * 0.8 * lift)
+                .opacity(glow ? 0.25 + 0.75 * lift : 0.4 + 0.6 * lift)
+                .offset(y: glow ? 0 : -dot * 0.8 * lift)
             }
         }
         .frame(height: dot * 2)
@@ -50,14 +52,17 @@ struct TypingDots: View {
 struct RoomTypingRows: View {
     let seats: [RoomSeat]
     @Environment(\.interfaceLook) private var look
+    @AppStorage(RoomTypingStyle.key) private var styleWord = RoomTypingStyle.hop.rawValue
 
     var body: some View {
         let classic = look.isClassic
+        let style = RoomTypingStyle.load(styleWord)
+        let seats = style == .off ? [] : seats
         VStack(alignment: .leading, spacing: classic ? 6 : 4) {
             ForEach(seats) { seat in
                 HStack(alignment: .center, spacing: 12) {
                     RoomFaceView(seat: seat, side: classic ? 30 : 26, cell: classic ? 5 : 4)
-                    TypingDots()
+                    TypingMark(style: style)
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: classic ? Look.cardRadius : 0, style: .continuous).fill(Look.panel))
                         .help("@\(seat.handle) 正在输入…")
@@ -76,12 +81,17 @@ struct RoomTypingRows: View {
 /// The line over the box: who is typing.
 struct RoomTypingLine: View {
     let handles: [String]
+    @AppStorage(RoomTypingStyle.key) private var styleWord = RoomTypingStyle.hop.rawValue
 
     var body: some View {
-        if let line = RoomTyping.line(handles) {
+        let style = RoomTypingStyle.load(styleWord)
+        if style != .off, let line = RoomTyping.line(handles) {
             HStack(spacing: 6) {
-                TypingDots(dot: 3.5, color: Look.faint)
-                Text(line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.middle)
+                // The words say it already: the shimmer is the line's own, the dots a mark before it.
+                if style != .shimmer { TypingDots(dot: 3.5, color: Look.faint, glow: style == .glow) }
+                if style == .shimmer { ShimmerText(text: line, size: 11.5).lineLimit(1) } else {
+                    Text(line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.middle)
+                }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16).padding(.vertical, 4)

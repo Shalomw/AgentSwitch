@@ -206,6 +206,11 @@ struct RoomRowActions {
     /// nil: kept by the row itself.
     var opened: Bool?
     var setOpened: ((Bool) -> Void)?
+    /// The topic hanging from this message (user #568, the design): its foot drawn in place of the replies' count.
+    var topic: RoomTopicPeek?
+    /// Said in a topic and sent to the room as well: the topic's title.
+    var fromTopic: String?
+    var openTopic: ((Int) -> Void)?
 }
 
 /// One message (§10): the speaker's face, name and the time on the first of a run; the quoted one above a reply; the
@@ -232,7 +237,18 @@ struct RoomMessageRow: View {
     private var digest: (lead: String, more: Int)? { layout == .digest && !message.deleted ? RoomLayout.digest(message.text) : nil }
     private var long: Bool { digest != nil || RoomText.isLong(message.text, lines: foldLines) }
 
+    @ViewBuilder
     var body: some View {
+        // A topic closed (user #573: 折叠): one line in the talk, its conclusion; the rest a click away.
+        if let topic = actions.topic, let conclusion = topic.closed {
+            RoomTopicClosedRow(message: message, room: room, peek: topic, conclusion: conclusion) { actions.openTopic?(message.seq) }
+        } else {
+            full
+        }
+    }
+
+    @ViewBuilder
+    private var full: some View {
         let seat = room.seat(message.from)
         let classic = look.isClassic
         // Classic (user #467, beside a Discord channel): a larger round face level with the name, the quoted line
@@ -251,6 +267,7 @@ struct RoomMessageRow: View {
             VStack(alignment: .leading, spacing: classic ? 3 : 2) {
                 if let quoted, !tight { quote(quoted).padding(.bottom, classic ? 3 : 0) }
                 if !row.continues { head(seat, answers: tight ? quoted : nil) }
+                if let from = actions.fromTopic { RoomFromTopicLine(title: from) }
                 // Classic (user #487: 每个人的消息分界区分度太低): what a message says, with its files, on a round block of
                 // its own, as wide as it is — the user's own on the accent's tint.
                 VStack(alignment: .leading, spacing: classic ? 3 : 2) {
@@ -285,7 +302,9 @@ struct RoomMessageRow: View {
                 .background(RoundedRectangle(cornerRadius: classic ? Look.cardRadius : 0, style: .continuous)
                     .fill(seat?.isUser == true ? (classic ? Color.signal.opacity(0.07) : Look.raised) : Look.panel))
                 .padding(.top, classic && !row.continues ? 2 : 0)
-                if row.answers > 0, let replies = actions.replies {
+                if let topic = actions.topic {
+                    RoomTopicFooter(peek: topic, room: room) { actions.openTopic?(message.seq) }
+                } else if row.answers > 0, let replies = actions.replies {
                     // Who answered it (user #554: 看某个消息被谁引用回复过).
                     Button { replies(message.seq) } label: {
                         Text("\(row.answers) 条回复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Color.signal)
@@ -353,6 +372,7 @@ struct RoomMessageRow: View {
                 .help(quoted.deleted ? "跳到 #\(quoted.seq)" : "跳到 #\(quoted.seq)：" + RoomText.quoteHead(quoted.text, handles: handles))
             }
             if message.aside { RoomAsideLabel() }
+            if message.relayed { RoomAsideLabel(word: "转自终端", help: "它这一轮没在群里回，这是它在终端里最后说的话，替它发到群里") }
             if let n = message.task, !actions.inTask { RoomTaskLabel(n: n, title: room.tasks.first { $0.n == n }?.title) { actions.task(n) } }
         }
         .lineLimit(1)
@@ -472,8 +492,10 @@ struct RoomMessageRow: View {
 
     private func readHelp(_ who: (read: [String], unread: [String])) -> String {
         let open = Dictionary(room.receipts(of: message.seq).map { ($0.handle, $0.receipt) }, uniquingKeysWith: { a, _ in a })
+        // 已读: it had the message whole. Given, but only a line of it (with another one it was woken for): said so, not
+        // the bare 未读 of one it never got (user #583).
         let lines = who.read.map { "✓ \($0) 已读" } + who.unread.map { handle in
-            open[handle].map { RoomText.receipt($0, to: room.seat(handle), handle: handle, classic: true) } ?? "○ \(handle) 未读"
+            open[handle].map { RoomText.receipt($0, to: room.seat(handle), handle: handle, classic: true) } ?? "○ \(handle) 已送到，还没读全文"
         }
         return lines.joined(separator: "\n")
     }
@@ -1071,14 +1093,16 @@ struct RoomField: View {
 /// A member at work's quick answer, asked through its own `/btw` while the user's message waits for its main line
 /// (docs/chatroom-v0.md §13, 2026-11-26, user #529): a word beside its name, drawn as a task's label is.
 struct RoomAsideLabel: View {
+    var word = "Aside"
+    var help = "忙碌中的快速回答；原消息仍在排队，这一轮结束后它会看到"
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
-        Text("Aside").mono(11).foregroundStyle(Look.ink2).lineLimit(1)
+        Text(word).mono(11).foregroundStyle(Look.ink2).lineLimit(1)
             .padding(.horizontal, 5).padding(.vertical, 1)
             .grounded(look.isClassic ? Look.raised : Color.clear, radius: 4)
             .framed(Look.line, radius: look.isClassic ? 4 : 0)
-            .help("忙碌中的快速回答；原消息仍在排队，这一轮结束后它会看到")
+            .help(help)
     }
 }
 

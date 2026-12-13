@@ -339,13 +339,17 @@ public struct RoomMessage: Decodable, Equatable, Sendable, Identifiable {
     /// A member at work answering at once through its own `/btw`, the message it answers still in its queue (§13,
     /// 2026-11-26, user #529): drawn with an `Aside` beside its name.
     public let aside: Bool
+    /// Not posted by its sender: what it said last in its terminal at the end of a turn the room started, posted for it
+    /// because it posted nothing (user #586): 「转自终端」.
+    public let relayed: Bool
 
     public var id: Int { seq }
     public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
-    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, deleted, rewound, aside }
+    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, deleted, rewound, aside, relayed }
 
-    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, deleted: Bool = false, rewound: Bool = false, aside: Bool = false) {
+    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, deleted: Bool = false, rewound: Bool = false, aside: Bool = false, relayed: Bool = false) {
+        self.relayed = relayed
         self.deleted = deleted
         self.rewound = rewound
         self.aside = aside
@@ -372,6 +376,7 @@ public struct RoomMessage: Decodable, Equatable, Sendable, Identifiable {
         deleted = (try? c.contains(.deleted) && !c.decodeNil(forKey: .deleted)) ?? false
         rewound = (try? c.contains(.rewound) && !c.decodeNil(forKey: .rewound)) ?? false
         aside = (try? c.contains(.aside) && !c.decodeNil(forKey: .aside)) ?? false
+        relayed = (try? c.contains(.relayed) && !c.decodeNil(forKey: .relayed)) ?? false
     }
 }
 

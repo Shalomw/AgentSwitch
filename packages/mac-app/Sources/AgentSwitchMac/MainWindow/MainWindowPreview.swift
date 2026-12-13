@@ -118,6 +118,27 @@ enum MainWindowPreview {
         try await shot(model: model, page: .rooms, system: light, size: showcaseSize, to: directory.appendingPathComponent("showcase-rooms-\(look)\(shade).png"))
     }
 
+    /// `-designPreviewOnly topics` (user #568): the topics' design on a made-up room — the talk with the topics'
+    /// feet, a topic open at the side, a task's topic, the task board; in light and dark.
+    static func renderTopics(model: AppModel, into directory: URL) async throws {
+        RoomTopicDesign.on = true
+        defer { RoomTopicDesign.on = false; RoomTopicDesign.open = nil; RoomTopicDesign.board = false; RoomsDemo.instead = nil }
+        RoomsDemo.instead = RoomsDemo(rooms: RoomsDemo.demo.rooms, room: RoomTopicDesign.main)
+        let size = NSSize(width: 1440, height: 900)
+        for (tail, system) in [("", NSAppearance(named: .aqua)), ("-dark", NSAppearance(named: .darkAqua))] {
+            RoomTopicDesign.open = nil
+            try await shot(model: model, page: .rooms, system: system, size: size, to: directory.appendingPathComponent("1-talk\(tail).png"))
+            RoomTopicDesign.open = 14
+            try await shot(model: model, page: .rooms, system: system, size: size, to: directory.appendingPathComponent("2-topic\(tail).png"))
+            RoomTopicDesign.open = 8
+            try await shot(model: model, page: .rooms, system: system, size: size, to: directory.appendingPathComponent("3-task-topic\(tail).png"))
+            RoomTopicDesign.open = nil
+            RoomTopicDesign.board = true
+            try await shot(model: model, page: .rooms, system: system, size: size, to: directory.appendingPathComponent("4-board\(tail).png"))
+            RoomTopicDesign.board = false
+        }
+    }
+
     /// `main-rooms`: the Chat Room page (docs/chatroom-v0.md §10) over a made-up room — its list, the timeline with a
     /// reply, a message for the user and receipts still open, and the members in their states; in the look in force
     /// (`-appearance classic` for the other).

@@ -266,6 +266,18 @@ enum DesignPreview {
                     FileHandle.standardError.write(Data("design preview (the README's windows) written to \(directory.path)\n".utf8))
                     exit(0)
                 }
+                if UserDefaults.standard.string(forKey: "designPreviewOnly") == "channelsettings" {
+                    for style in RoomTypingStyle.allCases {
+                        UserDefaults.standard.set(style.rawValue, forKey: RoomTypingStyle.key)
+                        try await renderSheet(RoomSettingsView().frame(width: 640, height: 720), model: model, appearance: NSAppearance(named: .darkAqua), to: directory.appendingPathComponent("channel-settings-\(style.rawValue).png"))
+                    }
+                    try await renderSheet(RoomSettingsView().frame(width: 640, height: 720), model: model, appearance: NSAppearance(named: .aqua), to: directory.appendingPathComponent("channel-settings-light.png"))
+                    exit(0)
+                }
+                if UserDefaults.standard.string(forKey: "designPreviewOnly") == "topics" {
+                    try await MainWindowPreview.renderTopics(model: model, into: directory)
+                    exit(0)
+                }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "rooms" {
                     try await MainWindowPreview.renderRooms(model: model, into: directory)
                     FileHandle.standardError.write(Data("design preview (Chat Room) written to \(directory.path)\n".utf8))

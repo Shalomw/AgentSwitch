@@ -10,6 +10,8 @@ import SwiftUI
 /// The settings window's pages; the raw value is what `-openSettings <page>` takes.
 enum SettingsTab: String, CaseIterable, Identifiable {
     case pairing, nodes, redaction, agents, profiles, addons, environment, general
+    /// How this Mac shows the rooms (user #595: 加个群组设置).
+    case channels
     /// The dispatch (2026-11-24): a session at the 调度台 room (DispatchDeskView).
     case desk
 
@@ -26,6 +28,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .environment: return "Environment"
         case .general: return "General"
         case .desk: return "Dispatch"
+        case .channels: return "Channels"
         }
     }
 
@@ -40,6 +43,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .environment: return "checklist"
         case .general: return "gearshape"
         case .desk: return "person.crop.circle.badge.checkmark"
+        case .channels: return "bubble.left.and.bubble.right"
         }
     }
 }
@@ -264,6 +268,7 @@ struct SettingsView: View {
         case .addons: AddonsView()
         case .environment: EnvironmentView()
         case .desk: DispatchDeskView()
+        case .channels: RoomSettingsView()
         case .general: GeneralView()
         }
     }
