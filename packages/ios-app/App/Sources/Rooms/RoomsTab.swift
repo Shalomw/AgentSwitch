@@ -11,6 +11,8 @@ struct RoomsTab: View {
     @Environment(AppModel.self) private var model
     @Environment(\.interfaceLook) private var look
     @State private var path: [RoomRoute] = []
+    /// The row tapped: lit until its page is gone again, then faded (user #620, as a system list does).
+    @State private var held: RoomRoute?
     @State private var creating = false
     @State private var importing = false
     /// nil: no import; "": one on its way; else what it came to.
@@ -86,6 +88,13 @@ struct RoomsTab: View {
                 #endif
             }
             .onChange(of: model.openRoomRequest) { openRequested() }
+            .onChange(of: path) { _, now in
+                // Faded once the list is back in view (the page slides off it first).
+                guard let gone = held, !now.contains(gone) else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    if held == gone, !path.contains(gone) { withAnimation(.easeOut(duration: 0.4)) { held = nil } }
+                }
+            }
             // Another Mac: its rooms, from the list.
             .onChange(of: model.profile?.fingerprint) { path = [] }
         }
@@ -103,7 +112,8 @@ struct RoomsTab: View {
             if !mentionsFolded {
                 card(VStack(spacing: 0) {
                     ForEach(Array(mentions.enumerated()), id: \.element.id) { i, item in
-                        Button { path.append(item.route) } label: { RoomMentionRow(item: item, last: i == mentions.count - 1) }.buttonStyle(.plain)
+                        Button { open(item.route) } label: { RoomMentionRow(item: item, last: i == mentions.count - 1) }
+                            .buttonStyle(RowPressStyle(held: held == item.route))
                     }
                 })
             }
@@ -121,8 +131,8 @@ struct RoomsTab: View {
     private func rows(_ rooms: [RoomSummary]) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(rooms.enumerated()), id: \.element.id) { index, room in
-                NavigationLink(value: RoomRoute.room(room.id)) { RoomListRow(room: room, index: index, last: index == rooms.count - 1) }
-                    .buttonStyle(.plain)
+                Button { open(.room(room.id)) } label: { RoomListRow(room: room, index: index, last: index == rooms.count - 1) }
+                    .buttonStyle(RowPressStyle(held: held == .room(room.id)))
                     // Pinned to the top for every device (the service keeps it and the order); not the desk, first anyway.
                     .contextMenu {
                         if !room.desk {
@@ -135,7 +145,16 @@ struct RoomsTab: View {
 
     /// A group's rows on a card that floats on the page: a grouped list's card in the classic look, a deck with a
     /// frame and a hard shadow in the pixel look (docs/ui-v0.md §9.2, user #644).
-    private func card(_ rows: some View) -> some View { rows.deck() }
+    private func card(_ rows: some View) -> some View {
+        // The classic card's round corners keep a lit first or last row in.
+        rows.clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 12 : 0, style: .continuous)).deck()
+    }
+
+    /// A row's page, the row kept lit until it is gone again.
+    private func open(_ route: RoomRoute) {
+        held = route
+        path.append(route)
+    }
 
     /// What waits on the user's hand, a row each, then the rooms with a message for the user and nothing else waiting
     /// in them (as the Mac's `Mentions`).
@@ -241,6 +260,20 @@ private struct RoomGroupHead: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(title)\(count > 0 ? " \(count)" : "")")
         .accessibilityHint(folded ? "Expand" : "Collapse")
+    }
+}
+
+/// A row of the list pressed (user #620: 点群聊卡片没有明显的反馈): lit the moment a finger is down, as a system
+/// list's row is; let go of when the finger slides off; kept lit while `held` — tapped, until its page is gone again.
+private struct RowPressStyle: ButtonStyle {
+    let held: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let lit = configuration.isPressed || held
+        configuration.label
+            .background { if lit { Color(uiColor: .systemFill) } }
+            // On at once; off slowly, as a system list's.
+            .animation(lit ? nil : .easeOut(duration: 0.25), value: lit)
     }
 }
 
