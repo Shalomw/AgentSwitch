@@ -808,7 +808,7 @@ public struct Room: Decodable, Equatable, Sendable {
     public let folder: String?
     public let room: Head
     public let seats: [RoomSeat]
-    public let messages: [RoomMessage]
+    public private(set) var messages: [RoomMessage]
     /// Message number → handle → where it is.
     public let receipts: [String: [String: String]]
 
@@ -876,6 +876,13 @@ public struct Room: Decodable, Equatable, Sendable {
     }
 
     public func seat(_ handle: String) -> RoomSeat? { seats.first { $0.handle == handle } }
+
+    /// The same room with other messages (a topic's thread): who read what, its receipts and folder kept.
+    public func with(messages: [RoomMessage]) -> Room {
+        var copy = self
+        copy.messages = messages
+        return copy
+    }
 
     /// The sessions seated now, in the order they sat down.
     public var sessions: [RoomSeat] { seats.filter { !$0.isUser && $0.here } }

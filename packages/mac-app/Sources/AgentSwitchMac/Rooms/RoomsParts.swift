@@ -308,7 +308,9 @@ struct RoomMessageRow: View {
                     .fill(seat?.isUser == true ? (classic ? Color.signal.opacity(0.07) : Look.raised) : Look.panel))
                 // Who has read it, at its box's foot beside it (user #697: 已读…放在这里有点太奇怪了), not at the
                 // row's far edge.
-                readCount.padding(.bottom, 1)
+                // Its own width first (user #707: in the topic's narrow panel it lay over the words): the box wraps
+                // in what is left.
+                readCount.fixedSize().padding(.bottom, 1).layoutPriority(1)
                 }
                 .padding(.top, classic && !row.continues ? 2 : 0)
                 if let topic = actions.topic {

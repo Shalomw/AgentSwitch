@@ -117,6 +117,7 @@ final class RoomsModel {
             guard openTopic != oldValue else { return }
             topicThread = []
             topicDraft = ""
+            topicFiles = []
             topicAlso = false
             closingTopic = false
             if openTopic != nil, !demo { Task { await loadTopic() } }
@@ -125,6 +126,11 @@ final class RoomsModel {
     /// The open topic whole: the message it hangs from, then its replies.
     private(set) var topicThread: [RoomMessage] = []
     var topicDraft = ""
+    /// Files and pictures going with the reply in the topic (user #707: 话题里不能粘贴图片).
+    private(set) var topicFiles: [String] = []
+    var canSendInTopic: Bool {
+        !topicSending && uploading == 0 && (!topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !topicFiles.isEmpty)
+    }
     /// The reply goes to the room's own talk as well (「同时发到群」; user #573: 默认不勾).
     var topicAlso = false
     /// Its conclusion is being written, to close it.
@@ -151,15 +157,15 @@ final class RoomsModel {
 
     /// A reply in the open topic.
     func sendInTopic() {
-        guard let id = selected, let n = openTopic, !topicSending else { return }
+        guard let id = selected, let n = openTopic, canSendInTopic else { return }
         let text = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let also = topicAlso
+        let also = topicAlso, sent = topicFiles
         topicSending = true
         Task {
             do {
-                try await client().say(text, topic: n, alsoRoom: also, in: id)
+                try await client().say(text, files: sent, topic: n, alsoRoom: also, in: id)
                 if topicDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { topicDraft = "" }
+                if topicFiles == sent { topicFiles = [] }
                 problem = nil
             } catch {
                 problem = Self.say(error)
@@ -598,30 +604,33 @@ final class RoomsModel {
         focusRequests += 1
     }
 
+    /// Where files attached go: the room's box, or the open topic's.
+    enum AttachTo { case room, topic }
+
     /// Files dropped on the box or picked: added once each, ten at most (the service's limit).
-    func attach(urls: [URL]) {
-        guard onThisMac else { upload(urls: urls); return }
-        attach(paths: urls.filter(\.isFileURL).map(\.path))
+    func attach(urls: [URL], to target: AttachTo = .room) {
+        guard onThisMac else { upload(urls: urls, to: target); return }
+        attach(paths: urls.filter(\.isFileURL).map(\.path), to: target)
     }
 
     /// A room on another node: what is attached is put into its shared folder first, and comes along from there.
-    private func upload(urls: [URL]) {
+    private func upload(urls: [URL], to target: AttachTo) {
         let picked = urls.filter { url in url.isFileURL && !((try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false) }
         if picked.count < urls.count { problem = "文件夹不能发到别的机器上的房间，只能发文件。" }
         for url in picked {
             guard let data = try? Data(contentsOf: url) else { problem = "读不了 \(url.lastPathComponent)"; continue }
-            upload(data, name: url.lastPathComponent)
+            upload(data, name: url.lastPathComponent, to: target)
         }
     }
 
-    private func upload(_ data: Data, name: String) {
+    private func upload(_ data: Data, name: String, to target: AttachTo) {
         guard let id = selected else { return }
         guard data.count <= 25 * 1024 * 1024 else { problem = "\(name) 太大（最多 25 MB）"; return }
         uploading += 1
         Task {
             do {
                 let path = try await client().putRoomFile(data, name: name, in: id)
-                if selected == id { attach(paths: [path]) }
+                if selected == id { attach(paths: [path], to: target) }
             } catch {
                 problem = "\(name) 没传上去：\(Self.say(error))"
             }
@@ -632,7 +641,11 @@ final class RoomsModel {
     /// Files being put into a room on another node.
     private(set) var uploading = 0
 
-    private func attach(paths: [String]) {
+    private func attach(paths: [String], to target: AttachTo) {
+        if target == .topic {
+            for path in paths where !topicFiles.contains(path) && topicFiles.count < 10 { topicFiles.append(path) }
+            return
+        }
         var put: [String] = []
         for path in paths where !files.contains(path) && files.count < 10 {
             files.append(path)
@@ -659,14 +672,14 @@ final class RoomsModel {
 
     /// ⌘V with files or a picture on the clipboard: files come along by their paths; a picture (a screenshot, a copy
     /// from Preview) has no path, so it is written into the room's shared folder and comes along from there.
-    func pasteFromClipboard() {
+    func pasteFromClipboard(to target: AttachTo = .room) {
         let board = NSPasteboard.general
         if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
-            attach(urls: urls)
+            attach(urls: urls, to: target)
             return
         }
         guard let image = DispatchModel.pastedImage(board) else { return }
-        guard onThisMac else { upload(image.data, name: image.name); return }
+        guard onThisMac else { upload(image.data, name: image.name, to: target); return }
         let folder = room?.folder.map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory.appendingPathComponent("agentswitch-attach")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -677,19 +690,22 @@ final class RoomsModel {
                 n += 1
             }
             try image.data.write(to: url)
-            attach(urls: [url])
+            attach(urls: [url], to: target)
         } catch {
             problem = "图片没能存下来：\(error.localizedDescription)"
         }
     }
 
-    func pickFiles() {
+    /// A file taken off the topic's reply.
+    func detachFromTopic(_ path: String) { topicFiles.removeAll { $0 == path } }
+
+    func pickFiles(to target: AttachTo = .room) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = onThisMac
         panel.canChooseFiles = true
         panel.prompt = "Attach"
-        if panel.runModal() == .OK { attach(urls: panel.urls) }
+        if panel.runModal() == .OK { attach(urls: panel.urls, to: target) }
     }
 
     /// A file a message came with, in a preview (Quick Look); one that is gone is said so.

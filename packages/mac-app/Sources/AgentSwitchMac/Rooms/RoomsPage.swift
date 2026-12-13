@@ -966,6 +966,18 @@ private struct RoomView: View {
         h.combine(model.openedMessages.contains("\(room.room.id)#\(m.seq)"))
         h.combine(room.receipts(of: m.seq).filter { RoomText.failed($0.receipt) }.count)
         if !model.onThisMac { h.combine(m.files.filter { model.picture($0) != nil }.count) }
+        // Its topic's foot, come or gone, and the one line it is once closed (user #707: the foot was cut off and the
+        // row over it drawn on top, the height kept from before the topic began).
+        if m.topic == nil, let info = room.topics[m.seq], info.replies > 0 || info.closed != nil {
+            h.combine(true); h.combine(info.closed?.text); h.combine(RoomTopicPeek.taskOf(m, room: room) != nil)
+        }
+        h.combine(m.alsoRoom && m.topic != nil)
+        // The read count beside the box takes its width first: the words wrap in what is left.
+        if m.from == Room.you {
+            let who = room.readers(of: m)
+            h.combine(who.read.count); h.combine(who.unread.count)
+            h.combine(room.receipts(of: m.seq).contains { $0.receipt == .sent || $0.receipt == .queued })
+        }
         return h.finalize()
     }
 

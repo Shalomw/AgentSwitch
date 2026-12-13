@@ -181,11 +181,14 @@ struct RoomTopicPanel: View {
     let room: Room
     let n: Int
     @State private var conclusion = ""
+    @State private var draftHeight: CGFloat = ComposeField.minHeight
     @Environment(\.interfaceLook) private var look
+    private static var boxHeight: CGFloat { ComposeField.minHeight + 12 }
 
     private var info: RoomTopicInfo? { room.topics[n] }
     private var root: RoomMessage? { model.topicThread.first { $0.seq == n } ?? room.messages.first { $0.seq == n } }
-    private var thread: Room { Room(room: room.room, seats: room.seats, messages: model.topicThread, receipts: room.receipts, tasks: room.tasks) }
+    /// The room with the topic's messages: its reads kept (user #707: 0/1 已读 on what had been read).
+    private var thread: Room { room.with(messages: model.topicThread) }
     private var peek: RoomTopicPeek? { info.flatMap { i in root.map { RoomTopicPeek.of(i, root: $0, room: room) } } }
 
     var body: some View {
@@ -296,13 +299,44 @@ struct RoomTopicPanel: View {
 
     private var writer: some View {
         VStack(alignment: .leading, spacing: 7) {
+            // What goes with the reply (user #707: 话题里不能粘贴图片): pasted, dropped or picked, as in the room's box.
+            if !model.topicFiles.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(model.topicFiles, id: \.self) { path in
+                        HStack(spacing: 6) {
+                            if let image = RoomPictures.thumb(path) {
+                                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 28, height: 28).clipped()
+                                    .framed(Look.line, radius: 0).onTapGesture { model.preview(file: path) }
+                            } else {
+                                LookGlyph(glyph: "⎘", symbol: "paperclip", size: 12)
+                            }
+                            Text((path as NSString).lastPathComponent).mono(12).lineLimit(1).truncationMode(.middle).help(path)
+                            Button { model.detachFromTopic(path) } label: { LookGlyph(glyph: "×", symbol: "xmark", size: 12) }.buttonStyle(.plain).help("Remove")
+                        }
+                        .foregroundStyle(Look.ink2)
+                    }
+                }
+            }
             HStack(alignment: .bottom, spacing: 8) {
-                RoomField(prompt: "回复话题…", text: $model.topicDraft, submit: { model.sendInTopic() })
+                Button { model.pickFiles(to: .topic) } label: {
+                    LookGlyph(glyph: "+", symbol: "plus", size: 14).foregroundStyle(Look.ink2).frame(width: 22, height: Self.boxHeight).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(model.uploading > 0 ? "正在上传…" : "Attach Files")
+                ComposeField(text: $model.topicDraft, height: $draftHeight, focusRequests: 0, insert: nil, label: "Topic Reply", placeholder: "回复话题…",
+                             onSubmit: { model.sendInTopic() }, onFiles: { model.attach(urls: $0, to: .topic) },
+                             onPasteAttachments: { model.pasteFromClipboard(to: .topic) }, onFocus: { _ in })
+                    .frame(height: min(max(draftHeight, ComposeField.minHeight), ComposeField.maxHeight))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .grounded(Look.raised, radius: Look.controlRadius)
+                    .framed(Look.line, radius: Look.controlRadius)
                 Button { model.sendInTopic() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
-                        .foregroundStyle(model.topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.topicSending ? Look.faint : Color.signal)
+                        .foregroundStyle(model.canSendInTopic ? Color.signal : Look.faint)
+                        .frame(height: Self.boxHeight)
                 }
-                .buttonStyle(.plain).disabled(model.topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.topicSending)
+                .buttonStyle(.plain).disabled(!model.canSendInTopic)
             }
             Toggle(isOn: $model.topicAlso) {
                 HStack(spacing: 6) {
@@ -338,11 +372,11 @@ enum RoomTopicDesign {
         """.utf8))
     }
 
-    static func room(id: String, messages: [String], tasks: String = "[]", topics: String = "{}") -> Room {
+    static func room(id: String, messages: [String], tasks: String = "[]", topics: String = "{}", receipts: String = "{}", reads: String = "{}") -> Room {
         let seatsJSON = String(data: try! JSONSerialization.data(withJSONObject: seatsRaw), encoding: .utf8)!
         let json = """
         {"room":{"id":"\(id)","name":"重构登录模块","topic":"接口先定，三端跟着改","paused":false,"lastSeq":40,"readSeq":40},
-         "seats":\(seatsJSON),"messages":[\(messages.joined(separator: ","))],"receipts":{},"reads":{},"notes":null,
+         "seats":\(seatsJSON),"messages":[\(messages.joined(separator: ","))],"receipts":\(receipts),"reads":\(reads),"notes":null,
          "folder":"/Users/you/Library/Application Support/AgentSwitch/room-files/login","tasks":\(tasks),"claims":[],"topics":\(topics)}
         """
         return try! JSONDecoder().decode(Room.self, from: Data(json.utf8))
@@ -389,7 +423,7 @@ enum RoomTopicDesign {
          "8":\(t(5, last: (30, "mac-app", 3), people: ["daemon", "mac-app"], seen: 13)),
          "9":\(t(3, last: (20, "ios-app", 12), people: ["daemon", "ios-app"], seen: 20)),
          "14":\(t(5, last: (27, "daemon", 14), people: ["web", "daemon"], follow: false, seen: 16))}
-        """)
+        """, receipts: #"{"26":{"web":"queued"}}"#, reads: #"{"26":["daemon"]}"#)
     }
 
     static let peeks: [Int: RoomTopicPeek] = [
@@ -422,6 +456,7 @@ enum RoomTopicDesign {
                 m(16, "web", "还是 `auth.old.example.test`，迁移后没改。", 38),
                 m(18, "daemon", "我只改这一项，其他字段不动。改完你复测。", 33),
                 m(25, "web", "复测通过：设置页、订单页、首页都跳回原页面了。", 15),
+                m(26, "you", "@web @daemon 好，那我先合进去。回调地址迁移的事记得也写进交接文档里，下次换域名的时候别再漏了。", 14, to: ["web", "daemon"]),
                 m(27, "daemon", "好，这个话题可以结了。结论我写到 `notes` 里。", 14),
             ]), peek, "首页登录后跳回原页面")
         default: return nil
