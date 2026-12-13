@@ -571,6 +571,19 @@ enum RoomRich {
     /// A message's text as it is drawn: code in fixed-width letters on a wash, an `@name` bold in the pixel look and in
     /// the accent in the classic one — never a status colour — and the user's own name alone on a ground.
     static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size base: CGFloat = 13.5, tinted: Bool = true, bold: Bool = false) -> AttributedString {
+        // Made once for each message as it is drawn (user #561: 每条消息解析好的富文本缓存起来): a room opened again,
+        // or read again every few seconds, parses nothing it parsed before.
+        let key = "\(look.rawValue)|\(base)|\(Look.scaled(base))|\(tinted)|\(bold)|\(handles.sorted().joined(separator: ","))|\(text)" as NSString
+        if let kept = made.object(forKey: key) { return kept.value }
+        let out = make(text, handles: handles, look: look, size: base, tinted: tinted, bold: bold)
+        made.setObject(Made(out), forKey: key, cost: text.utf16.count)
+        return out
+    }
+
+    private final class Made { let value: AttributedString; init(_ value: AttributedString) { self.value = value } }
+    private nonisolated(unsafe) static let made: NSCache<NSString, Made> = { let c = NSCache<NSString, Made>(); c.totalCostLimit = 8_000_000; return c }()
+
+    private static func make(_ text: String, handles: Set<String>, look: InterfaceLook, size base: CGFloat, tinted: Bool, bold: Bool) -> AttributedString {
         var out = AttributedString()
         let size = Look.scaled(base)
         var lineStart = true
