@@ -406,8 +406,18 @@ private struct RoomsList: View {
                         RoomGroupHead(title: "Dispatch", count: desks.reduce(0) { $0 + $1.unread }, hot: desks.contains { $0.forYou }, folded: $dispatchFolded)
                         if !dispatchFolded { rows(desks) }
                     }
+                    // The topics the user follows, in every channel (user #782: 左边栏加「话题」一组): one with news first.
+                    if !model.followed.isEmpty {
+                        RoomGroupHead(title: "Topics", count: model.followed.filter(\.unseen).count, hot: model.followed.contains(where: \.unseen), folded: $followedFolded)
+                        if !followedFolded {
+                            ForEach(model.followed) { topic in
+                                RoomFollowedRow(topic: topic, current: model.selected == topic.room && model.openTopic == topic.n) { model.open(followed: topic) }
+                            }
+                        }
+                    }
+                    // The channels themselves (user #782: 「Topics」改名叫「Channels」 — it is the topics' list now).
                     let topics = model.rooms.filter { !$0.desk && !$0.byDesk }
-                    RoomGroupHead(title: "Topics", count: topics.reduce(0) { $0 + $1.unread }, hot: topics.contains { $0.forYou }, folded: $topicsFolded)
+                    RoomGroupHead(title: "Channels", count: topics.reduce(0) { $0 + $1.unread }, hot: topics.contains { $0.forYou }, folded: $topicsFolded)
                     if !topicsFolded { rows(topics) }
                 }
                 .padding(.bottom, 8)
@@ -420,6 +430,7 @@ private struct RoomsList: View {
     @AppStorage("rooms.fold.mentions") private var mentionsFolded = false
     @AppStorage("rooms.fold.dispatch") private var dispatchFolded = false
     @AppStorage("rooms.fold.topics") private var topicsFolded = false
+    @AppStorage("rooms.fold.followed") private var followedFolded = false
 
     private func rows(_ rooms: [RoomSummary]) -> some View {
         ForEach(rooms) { room in
@@ -514,6 +525,44 @@ private struct RoomMentionRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(item.line)
+    }
+}
+
+/// A topic the user follows, in the list (user #782): its first words, its channel, who said what last; a dot while
+/// there is something in it they have not read.
+private struct RoomFollowedRow: View {
+    let topic: FollowedTopic
+    let current: Bool
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.interfaceLook) private var look
+
+    private var line: String {
+        let who = topic.last.from == Room.you ? Room.youWord : "@" + topic.last.from
+        return "# \(topic.roomName) · \(who)：\(topic.last.text)"
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                LookGlyph(glyph: "≡", symbol: "bubble.left.and.text.bubble.right", size: 11).foregroundStyle(current ? Color.signal : Look.ink2).frame(width: 14)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(topic.title).font(.system(size: 13, weight: topic.unseen ? .semibold : .regular)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
+                    Text(line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
+                if topic.unseen { Circle().fill(Color.signal).frame(width: 7, height: 7) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, look.isClassic ? 10 : 12)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0).fill(current ? (look.isClassic ? Color.signal.opacity(0.2) : Look.raised) : hovering ? Look.hover : Color.clear))
+            .padding(.horizontal, look.isClassic ? 8 : 0)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("\(topic.title)\n\(line)")
     }
 }
 
@@ -649,7 +698,10 @@ private struct RoomView: View {
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
         .onChange(of: topicOrderWord) { model.relayout() }
         #if DEBUG
-        .onAppear { if RoomTopicDesign.on, let n = RoomTopicDesign.open, let t = RoomTopicDesign.thread(n) { model.showTopic(demo: n, thread: t.0.messages) } }
+        .onAppear {
+            if RoomTopicDesign.on { model.show(demoFollowed: RoomTopicDesign.followed) }
+            if RoomTopicDesign.on, let n = RoomTopicDesign.open, let t = RoomTopicDesign.thread(n) { model.showTopic(demo: n, thread: t.0.messages) }
+        }
         #endif
     }
 
@@ -1018,6 +1070,8 @@ private struct RoomView: View {
         // row over it drawn on top, the height kept from before the topic began).
         if m.topic == nil, let info = room.topics[m.seq], info.replies > 0 || info.closed != nil {
             h.combine(true); h.combine(info.closed?.text); h.combine(RoomTopicPeek.taskOf(m, room: room) != nil)
+            // Its last replies over the foot, a line each (user #782).
+            h.combine(info.recent.count)
         }
         h.combine(m.alsoRoom && m.topic != nil)
         // The read count beside the box takes its width first: the words wrap in what is left.
@@ -1041,7 +1095,7 @@ private struct RoomView: View {
             a.topic?.replies += room.messages.lazy.filter { $0.replyTo == m.seq && $0.topic != m.seq }.count
         }
         if m.alsoRoom, let n = m.topic { a.fromTopic = RoomTopicPeek.title(room.messages.first { $0.seq == n }, n: n, room: room) }
-        a.openTopic = { model.openTopic = $0 }
+        a.openTopic = { model.openTopic = model.topicFor($0) }
         if model.openTopic == m.seq { a.lit = true }
         return a
     }

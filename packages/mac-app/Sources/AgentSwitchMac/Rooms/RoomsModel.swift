@@ -188,6 +188,31 @@ final class RoomsModel {
         act { try await $0.markTopic(n, follow: on, in: id) }
     }
 
+    // the topics the user follows, in every channel (user #782: 左边栏加「话题」一组)
+    private(set) var followed: [FollowedTopic] = []
+    @ObservationIgnored private var followedVersion: String?
+
+    func loadFollowed() async {
+        guard !demo else { return }
+        if let answer = try? await client().followedTopics(version: followedVersion) {
+            followedVersion = answer.version
+            if answer.value != followed { followed = answer.value }
+        }
+    }
+
+    /// A followed topic taken from the list: its channel, the topic open at the side.
+    func open(followed topic: FollowedTopic) {
+        if selected != topic.room { selected = topic.room }
+        openTopic = topic.n
+    }
+
+    /// The topic a message's talk is in (user #773: 回复 A 和 B 各开一个话题不对): its own when it has one, the one it
+    /// is in, else the one of the message it answers — up the answers to the first, as far as the page has them.
+    func topicFor(_ seq: Int) -> Int {
+        guard let room else { return seq }
+        return room.threadRoot(of: seq)
+    }
+
     // the task drawer (2026-11-24, user #191: 任务栏收进抽屉)
     /// The drawer of the room's tasks is out.
     var drawer = false
@@ -220,6 +245,8 @@ final class RoomsModel {
 
     /// The design preview: what a search found and what waits on the user, as they are, the service never asked.
     func show(demoFound: [RoomMessage], attention items: [RoomAttention]) { found = demoFound; attention = items }
+    /// The design preview's followed topics.
+    func show(demoFollowed items: [FollowedTopic]) { followed = items }
 
     /// The search narrowed (user #554): one member's words, a time, the answers to one message.
     var searchFrom: String? { didSet { if searching { Task { await runSearch() } } } }
@@ -499,6 +526,7 @@ final class RoomsModel {
                 listVersion = answer.version
                 if answer.value != rooms { rooms = answer.value }
             }
+            await loadFollowed()
             loaded = true
             if error != nil { error = nil }
             if let pinned {

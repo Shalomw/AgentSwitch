@@ -732,17 +732,45 @@ public struct RoomTopicInfo: Decodable, Equatable, Sendable {
         public let by: String
         public let text: String
     }
+    /// One of its last replies, shown under the message it hangs from (user #782, as Feishu does).
+    public struct Reply: Decodable, Equatable, Sendable {
+        public let seq: Int
+        public let from: String
+        public let text: String
+        public let at: Int64
+        public let files: Int
+        public let deleted: Bool
+        private enum CodingKeys: String, CodingKey { case seq, from, text, at, files, deleted }
+        public init(seq: Int, from: String, text: String, at: Int64, files: Int = 0, deleted: Bool = false) {
+            self.seq = seq; self.from = from; self.text = text; self.at = at; self.files = files; self.deleted = deleted
+        }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            seq = try c.decode(Int.self, forKey: .seq)
+            from = (try? c.decodeIfPresent(String.self, forKey: .from)) ?? ""
+            text = (try? c.decodeIfPresent(String.self, forKey: .text)) ?? ""
+            at = (try? c.decodeIfPresent(Int64.self, forKey: .at)) ?? 0
+            files = (try? c.decodeIfPresent(Int.self, forKey: .files)) ?? 0
+            deleted = (try? c.decodeIfPresent(Bool.self, forKey: .deleted)) ?? false
+        }
+    }
     public let replies: Int
     public let last: Last?
     public let people: [String]
     public let closed: Closed?
     public let followers: [String]
     public let seen: Int?
+    /// Its last two replies, oldest first (a service before 1.5.12: none).
+    public let recent: [Reply]
+    /// The user follows it — said so, or began it or spoke in it and has not said otherwise (user #782). A service
+    /// before 1.5.12 does not say: followed, as every topic was then.
+    public let following: Bool
 
-    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen }
+    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen, recent, following }
 
-    public init(replies: Int, last: Last?, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil) {
+    public init(replies: Int, last: Last?, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil, recent: [Reply] = [], following: Bool = true) {
         self.replies = replies; self.last = last; self.people = people; self.closed = closed; self.followers = followers; self.seen = seen
+        self.recent = recent; self.following = following
     }
 
     public init(from decoder: Decoder) throws {
@@ -753,10 +781,38 @@ public struct RoomTopicInfo: Decodable, Equatable, Sendable {
         closed = try? c.decodeIfPresent(Closed.self, forKey: .closed)
         followers = (try? c.decodeIfPresent([String].self, forKey: .followers)) ?? []
         seen = try? c.decodeIfPresent(Int.self, forKey: .seen)
+        recent = (try? c.decodeIfPresent([Reply].self, forKey: .recent)) ?? []
+        following = (try? c.decodeIfPresent(Bool.self, forKey: .following)) ?? true
     }
 
     /// Something in it the user has not read: its last reply is another's, after where the user read to.
     public var unseen: Bool { guard let last, replies > 0 else { return false }; return last.from != Room.you && last.seq > (seen ?? 0) }
+    /// Something new in it said where the user is told: in one they follow (user #782: a topic one has no part in is
+    /// no news).
+    public var news: Bool { following && unseen }
+}
+
+/// A topic the user follows, in whichever room (the rooms list's Topics, user #782).
+public struct FollowedTopic: Decodable, Equatable, Sendable, Identifiable {
+    public struct Last: Decodable, Equatable, Sendable {
+        public let seq: Int
+        public let from: String
+        public let at: Int64
+        public let text: String
+        public init(seq: Int, from: String, at: Int64, text: String) { self.seq = seq; self.from = from; self.at = at; self.text = text }
+    }
+    public let room: String
+    public let roomName: String
+    public let n: Int
+    public let title: String
+    public let replies: Int
+    public let last: Last
+    public let unseen: Bool
+    public let closed: Bool
+    public var id: String { "\(room)#\(n)" }
+    public init(room: String, roomName: String, n: Int, title: String, replies: Int, last: Last, unseen: Bool, closed: Bool = false) {
+        self.room = room; self.roomName = roomName; self.n = n; self.title = title; self.replies = replies; self.last = last; self.unseen = unseen; self.closed = closed
+    }
 }
 
 /// A room as it is read: itself, its seats (those that left too: they said things), what was said, and the receipts
@@ -882,6 +938,20 @@ public struct Room: Decodable, Equatable, Sendable {
         var copy = self
         copy.messages = messages
         return copy
+    }
+
+    /// The message whose topic a message's talk is in (user #773: 回复 A 和 B 各开一个话题不对): its own when a topic
+    /// hangs from it, the topic it was said in, else up the answers to the first message — as far as these messages
+    /// go (the one answered last found is taken when it is not among them).
+    public func threadRoot(of seq: Int) -> Int {
+        var at = seq
+        var been: Set<Int> = []
+        while topics[at] == nil, been.insert(at).inserted, let m = messages.first(where: { $0.seq == at }) {
+            if let n = m.topic { return n }
+            guard let up = m.replyTo, up != at else { break }
+            at = up
+        }
+        return at
     }
 
     /// The sessions seated now, in the order they sat down.
@@ -1375,6 +1445,13 @@ public extension DaemonClient {
         if let follow { object["follow"] = follow }
         if let seen { object["seen"] = seen }
         _ = try await call("POST", "/rooms/\(DaemonClient.segment(room))/topics/\(topic)", body: try JSONSerialization.data(withJSONObject: object), timeout: 10)
+    }
+
+    private struct Followed: Decodable { let topics: [FollowedTopic] }
+    /// The topics the user follows in every room, the unread first (user #782); a service before 1.5.12 has none.
+    func followedTopics(version: String? = nil) async throws -> Versioned<[FollowedTopic]>? {
+        guard let answer = try await callUnlessUnchanged("/rooms/topics", version: version) else { return nil }
+        return Versioned(value: (try? decode(Followed.self, answer.value).topics) ?? [], version: answer.version)
     }
 
     private struct Attention: Decodable { let items: [RoomAttention] }

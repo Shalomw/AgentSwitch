@@ -85,6 +85,38 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(RoomRow.rows(room, byLatestReply: true).map(\.message.seq), [4, 1, 3])
     }
 
+    func testATopicsLastRepliesAndWhetherTheUserFollowsItAreRead() throws {
+        // user #782: its last two replies under its first message; news only in one the user follows.
+        let json = """
+        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":9,"readSeq":9},"seats":[],
+         "messages":[{"seq":1,"from":"you","to":[],"text":"a","at":1},{"seq":2,"from":"web","to":[],"text":"b","at":2,"replyTo":1},
+                     {"seq":3,"from":"web","to":[],"text":"c","at":3,"replyTo":2},{"seq":5,"from":"web","to":[],"text":"d","at":5,"replyTo":4},
+                     {"seq":6,"from":"web","to":[],"text":"e","at":6,"topic":1},{"seq":7,"from":"web","to":[],"text":"f","at":7,"replyTo":7}],
+         "topics":{"1":{"replies":2,"last":{"seq":6,"from":"web","at":6},"following":false,
+                        "recent":[{"seq":4,"from":"web","text":"**改好了**","at":4,"files":0},{"seq":6,"from":"you","text":"","at":6,"files":2,"deleted":true}]},
+                   "2":{"replies":1,"last":{"seq":8,"from":"web","at":8}}}}
+        """
+        let room = try JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        let one = try XCTUnwrap(room.topics[1]), two = try XCTUnwrap(room.topics[2])
+        XCTAssertEqual(one.recent.map(\.seq), [4, 6])
+        XCTAssertEqual(one.recent[1].files, 2)
+        XCTAssertTrue(one.recent[1].deleted)
+        XCTAssertTrue(one.unseen)
+        XCTAssertFalse(one.news, "not followed: no news")
+        XCTAssertTrue(two.following, "a service that does not say: followed, as before")
+        XCTAssertTrue(two.news)
+        XCTAssertTrue(two.recent.isEmpty)
+        // user #773: the topic a message's talk is in.
+        XCTAssertEqual(room.threadRoot(of: 3), 2, "up the answers to one a topic hangs from")
+        XCTAssertEqual(room.threadRoot(of: 2), 2, "one a topic hangs from: its own")
+        XCTAssertEqual(room.threadRoot(of: 6), 1, "said in a topic: that one")
+        XCTAssertEqual(room.threadRoot(of: 5), 4, "the one it answers, not on the page")
+        XCTAssertEqual(room.threadRoot(of: 7), 7, "answering itself")
+        XCTAssertEqual(room.threadRoot(of: 1), 1)
+        let followed = try JSONDecoder().decode(FollowedTopic.self, from: Data(#"{"room":"r","roomName":"设计","n":3,"title":"t","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"x"},"unseen":true,"closed":false}"#.utf8))
+        XCTAssertEqual(followed.id, "r#3")
+    }
+
     func testWhatWaitsOnTheUserIsReadAndSaid() throws {
         let items = try JSONDecoder().decode([RoomAttention].self, from: Data("""
         [{"room":"r1","roomName":"设计","kind":"blocked","task":4,"handle":"ios","text":"iOS 表单：等字段名","at":1},

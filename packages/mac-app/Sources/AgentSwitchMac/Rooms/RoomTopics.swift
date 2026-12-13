@@ -18,6 +18,8 @@ struct RoomTopicPeek {
     var following = true
     /// Closed, with its conclusion: one line in the talk.
     var closed: String?
+    /// Its last replies, shown above the foot (user #782: 消息下面直接露出最近 2 条回复, as Feishu does).
+    var recent: [RoomTopicInfo.Reply] = []
 }
 
 /// A closed topic in the talk: who began it, what it was, what it came to, how many replies — one line.
@@ -101,6 +103,19 @@ struct RoomTopicFooter: View {
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if !peek.recent.isEmpty {
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(peek.recent, id: \.seq) { reply in RoomTopicReplyLine(reply: reply, room: room, open: open) }
+                }
+                .padding(.leading, 2)
+            }
+            pill
+        }
+        .padding(.top, 3)
+    }
+
+    private var pill: some View {
         Button(action: open) {
             HStack(spacing: 8) {
                 if let task = peek.task {
@@ -130,7 +145,41 @@ struct RoomTopicFooter: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.top, 3)
+    }
+}
+
+/// One of a topic's last replies under the message it hangs from: who, and their words in a line; a click opens the
+/// topic.
+struct RoomTopicReplyLine: View {
+    let reply: RoomTopicInfo.Reply
+    let room: Room
+    var open: () -> Void = {}
+    @State private var hovering = false
+    @Environment(\.interfaceLook) private var look
+
+    private var words: String {
+        if reply.deleted { return "（已删除）" }
+        if !reply.text.isEmpty { return RoomText.quoteHead(reply.text, handles: Set(room.seats.map(\.handle)), limit: 160) }
+        return reply.files > 0 ? "[文件]" : ""
+    }
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 6) {
+                RoomFaceView(seat: room.seat(reply.from), side: 16, cell: 2.4)
+                Text(reply.from == Room.you ? Room.youWord : reply.from).font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
+                // Its Markdown as it reads (`code`, **bold**), not its marks.
+                Text((try? AttributedString(markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words))
+                    .font(.system(size: 12.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.horizontal, 6).padding(.vertical, 2.5)
+            .background(RoundedRectangle(cornerRadius: look.isClassic ? 6 : 0, style: .continuous).fill(hovering ? Look.hover : Color.clear))
+            .frame(maxWidth: 760, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("打开话题")
     }
 }
 
@@ -156,8 +205,8 @@ extension RoomTopicPeek {
     static func of(_ info: RoomTopicInfo, root: RoomMessage, room: Room) -> RoomTopicPeek {
         let lastAt = info.last.map { TimeText.at(Date(timeIntervalSince1970: Double($0.at) / 1000)) } ?? ""
         return RoomTopicPeek(replies: info.replies, faces: info.people.filter { $0 != Room.you || info.people.count == 1 }, last: info.last.map { $0.from == Room.you ? Room.youWord : $0.from } ?? "", lastAt: lastAt,
-                             unread: info.unseen ? 1 : 0, task: taskOf(root, room: room),
-                             following: info.followers.contains(Room.you), closed: info.closed?.text)
+                             unread: info.news ? 1 : 0, task: taskOf(root, room: room),
+                             following: info.following, closed: info.closed?.text, recent: info.recent)
     }
 
     /// The task a topic is the talk of: the one it was added with (user #633), or the one its first message is about.
@@ -400,8 +449,12 @@ enum RoomTopicDesign {
         "{\(replyTo.map { "\"replyTo\":\($0)," } ?? "")\"seq\":\(seq),\"from\":\"\(from)\",\"to\":[\(to.map { "\"\($0)\"" }.joined(separator: ","))],\(task.map { "\"task\":\($0)," } ?? "")\(topic.map { "\"topic\":\($0)," } ?? "")\(also ? "\"alsoRoom\":true," : "")\"text\":\(j(text)),\"at\":\(at(minutes))}"
     }
 
-    static func t(_ replies: Int, last: (Int, String, Int64), people: [String], closed: String? = nil, follow: Bool = true, seen: Int = 0) -> String {
-        "{\"replies\":\(replies),\"last\":{\"seq\":\(last.0),\"from\":\"\(last.1)\",\"at\":\(at(last.2))},\"people\":[\(people.map { "\"\($0)\"" }.joined(separator: ","))],\(closed.map { "\"closed\":{\"at\":\(at(60)),\"by\":\"daemon\",\"text\":\(j($0))}," } ?? "")\"followers\":\(follow ? "[\"you\"]" : "[]"),\"seen\":\(seen)}"
+    static func r(_ seq: Int, _ from: String, _ text: String, _ minutes: Int64) -> String {
+        "{\"seq\":\(seq),\"from\":\"\(from)\",\"text\":\(j(text)),\"at\":\(at(minutes)),\"files\":0}"
+    }
+
+    static func t(_ replies: Int, last: (Int, String, Int64), people: [String], closed: String? = nil, follow: Bool = true, seen: Int = 0, recent: [String] = []) -> String {
+        "{\"recent\":[\(recent.joined(separator: ","))],\"following\":\(follow),\"replies\":\(replies),\"last\":{\"seq\":\(last.0),\"from\":\"\(last.1)\",\"at\":\(at(last.2))},\"people\":[\(people.map { "\"\($0)\"" }.joined(separator: ","))],\(closed.map { "\"closed\":{\"at\":\(at(60)),\"by\":\"daemon\",\"text\":\(j($0))}," } ?? "")\"followers\":\(follow ? "[\"you\"]" : "[]"),\"seen\":\(seen)}"
     }
 
     static let tasksJSON = """
@@ -423,9 +476,9 @@ enum RoomTopicDesign {
             m(30, "mac-app", "@you 模型加好了，测试都过了。要不要现在就发一版？", 3, task: 2, to: ["you"], topic: 8, also: true),
         ], tasks: tasksJSON, topics: """
         {"1":\(t(6, last: (7, "daemon", 62), people: ["you", "daemon", "mac-app", "ios-app"], closed: "/login 返回加 expiresAt（Unix 毫秒），见 interface.md", seen: 7)),
-         "8":\(t(5, last: (30, "mac-app", 3), people: ["daemon", "mac-app"], seen: 13)),
-         "9":\(t(3, last: (20, "ios-app", 12), people: ["daemon", "ios-app"], seen: 20)),
-         "14":\(t(6, last: (27, "daemon", 14), people: ["web", "daemon"], follow: false, seen: 16))}
+         "8":\(t(5, last: (30, "mac-app", 3), people: ["daemon", "mac-app"], seen: 13, recent: [r(22, "mac-app", "改完了：`Session.swift` 加字段，`LoginTests` 新增 3 个用例，全过。", 12), r(30, "mac-app", "@you 模型加好了，测试都过了。要不要现在就发一版？", 3)])),
+         "9":\(t(3, last: (20, "ios-app", 12), people: ["daemon", "ios-app"], seen: 20, recent: [r(17, "daemon", "旧缓存没有这个字段时，按 0 处理，下次登录会刷新。", 30), r(20, "ios-app", "要先信任 iOS 那个文件夹我才能改。", 12)])),
+         "14":\(t(6, last: (27, "daemon", 14), people: ["web", "daemon", "you"], seen: 16, recent: [r(26, "you", "@web @daemon 好，那我先合进去。回调地址迁移的事记得也写进交接文档里，下次换域名的时候别再漏了。", 14), r(27, "daemon", "好，这个话题可以结了。结论我写到 `notes` 里。", 14)]))}
         """, receipts: #"{"26":{"web":"queued"}}"#, reads: #"{"26":["daemon"]}"#)
     }
 
@@ -433,11 +486,21 @@ enum RoomTopicDesign {
         1: RoomTopicPeek(replies: 6, faces: ["daemon", "mac-app", "ios-app"], last: "daemon", lastAt: hm(62), task: task(1, "定登录接口", "done", owner: "daemon"), closed: "/login 返回加 expiresAt（Unix 毫秒），见 interface.md"),
         8: RoomTopicPeek(replies: 5, faces: ["mac-app", "daemon"], last: "mac-app", lastAt: hm(3), unread: 2, task: task(2, "Mac 的模型跟着改", "doing", owner: "mac-app", after: [1])),
         9: RoomTopicPeek(replies: 3, faces: ["ios-app", "daemon"], last: "ios-app", lastAt: hm(12), task: task(3, "iPhone 的模型跟着改", "blocked", owner: "ios-app", after: [1], note: "等你信任文件夹")),
-        14: RoomTopicPeek(replies: 5, faces: ["web", "daemon"], last: "daemon", lastAt: hm(14), unread: 2, following: false),
+        14: RoomTopicPeek(replies: 5, faces: ["web", "daemon"], last: "daemon", lastAt: hm(14), unread: 2),
     ]
 
     /// Replies given in a topic and sent to the room as well.
     static let fromTopic: [Int: String] = [30: "T2 Mac 的模型跟着改"]
+
+    /// The topics the user follows, in this room and another.
+    static var followed: [FollowedTopic] {
+        [FollowedTopic(room: "login", roomName: "重构登录模块", n: 8, title: "接口定了，Mac 和 iPhone 两边的模型要跟着加 expiresAt（毫秒）。", replies: 5,
+                       last: .init(seq: 30, from: "mac-app", at: at(3), text: "@you 模型加好了，测试都过了。要不要现在就发一版？"), unseen: true),
+         FollowedTopic(room: "release", roomName: "发布检查", n: 4, title: "1.6 的发布清单", replies: 9,
+                       last: .init(seq: 31, from: "daemon", at: at(25), text: "签名和公证都过了，等你点头。"), unseen: true),
+         FollowedTopic(room: "login", roomName: "重构登录模块", n: 14, title: "首页登录后跳回原页面的问题，根因在回调地址，我开个话题单独说，免得刷屏。", replies: 7,
+                       last: .init(seq: 27, from: "daemon", at: at(14), text: "好，这个话题可以结了。结论我写到 notes 里。"), unseen: false)]
+    }
 
     /// The topic open at the side: its first message and the replies.
     static func thread(_ root: Int) -> (Room, RoomTopicPeek, String)? {
