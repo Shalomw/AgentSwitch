@@ -24,7 +24,7 @@ enum RoomTopicWords {
 /// A topic's foot under its first message: who has spoken, how many replies, a mark for what is new, the last. A tap
 /// opens it.
 struct RoomTopicFoot: View {
-    let info: RoomTopicInfo
+    let info: RoomThread
     let detail: RoomDetail
     let open: () -> Void
     @Environment(\.interfaceLook) private var look
@@ -233,7 +233,7 @@ struct RoomTopicPage: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(RoomTopicWords.title(root, n: model.n, detail: detail)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text("话题 · " + RoomTopicWords.replies(info?.replies ?? max(model.thread.count - 1, 0))).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
+                    Text("话题 · " + RoomTopicWords.replies(model.loaded ? max(model.thread.count - 1, 0) : info?.replies ?? 0)).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -315,7 +315,10 @@ struct RoomTopicPage: View {
                        openTask: { _ in },
                        jump: { _ in },
                        poke: { handles in Task { await room.poke(handles, api: app.api) } },
-                       delete: nil)
+                       delete: nil,
+                       threadRoot: model.n,
+                       // An answer said in the room, or a reply sent there as well (user #725).
+                       inRoom: row.message.seq != model.n && (row.message.topic == nil || row.message.alsoRoom))
     }
 
     /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.

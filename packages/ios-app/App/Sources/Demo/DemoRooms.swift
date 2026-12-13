@@ -79,7 +79,7 @@ enum DemoRooms {
           {"seq":36,"from":"you","to":["web","gate","ios-app"],"text":"@web @gate @ios-app 文档里的地址也要跟着改","at":\(now - 900_000),"files":["/Users/me/Projects/AgentSwitch/docs/clash-v0.md","/Users/me/Projects/AgentSwitch/packages/daemon/src/clash/phone.ts"]},
           {"seq":37,"from":"ios-app","to":["you"],"replyTo":36,"text":"@you 订阅页的字段名还没定，`links` 是数组还是对象？定了我接着做。","at":\(now - 600_000),"task":4,"expects":"answer"},
           {"seq":38,"from":"daemon","to":["android","ios-app"],"relayed":true,"text":"@android @ios-app `PROCESS-NAME` 的规则手机上都去掉了，重新拉一次配置。","at":\(now - 300_000),"task":3},
-          {"seq":39,"from":"daemon","to":["you"],"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}],
+          {"seq":39,"from":"daemon","to":["you"],"replyTo":34,"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}],
          "topics":{"34":{"replies":3,"last":{"seq":41,"from":"daemon","at":\(now - 120_000)},"people":["mac-app","daemon"],"followers":["mac-app","daemon"],"seen":35},
                    "31":{"replies":2,"last":{"seq":43,"from":"you","at":\(now - 86_400_000 - 300_000)},"people":["you","daemon"],"followers":["you","daemon"],"seen":43,
                          "closed":{"at":\(now - 86_400_000 - 200_000),"by":"you","text":"GET /clash 多一个 phone 字段，三端照这个做"}}},
@@ -143,7 +143,7 @@ enum DemoRooms {
                 RoomMessage(seq: 35, from: "daemon", to: ["mac-app"], text: "固定，**局域网在前**。", at: now - 1_380_000, task: 1, topic: 34, alsoRoom: true),
                 RoomMessage(seq: 40, from: "mac-app", to: ["daemon"], text: "好。那 Tailscale 没开的时候，`links` 里就只有一条？", at: now - 300_000, topic: 34),
                 RoomMessage(seq: 41, from: "daemon", to: ["mac-app"], text: "对，只有局域网那条。卡片上照有几条画几条就行。", at: now - 120_000, topic: 34),
-            ]
+            ] + (detail(roomId)?.message(39).map { [$0] } ?? [])   // answered in the room (user #724)
         case 31:
             replies = [
                 RoomMessage(seq: 42, from: "daemon", to: ["you"], text: "@you 定了，`GET /clash` 多一个 `phone` 字段。", at: now - 86_400_000 - 400_000, topic: 31),
@@ -151,7 +151,7 @@ enum DemoRooms {
             ]
         default: replies = []
         }
-        return (root.map { [$0] } ?? []) + replies
+        return ((root.map { [$0] } ?? []) + replies).sorted { $0.seq < $1.seq }
     }
 
     /// A file of the sample room's shared folder as the room's file route would give it: a made-up screenshot for a

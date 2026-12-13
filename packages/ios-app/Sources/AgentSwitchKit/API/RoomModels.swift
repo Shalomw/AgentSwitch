@@ -727,6 +727,47 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
     }
 }
 
+/// What the timeline says under a message of the talk about it (user #724: 回复和话题用同一个面板): its topic's
+/// replies and the answers to it said in the room, together — how many, who, the last, whether something is new.
+public struct RoomThread: Sendable, Hashable {
+    public let replies: Int
+    /// Who has spoken in it, first to last.
+    public let people: [String]
+    public let last: RoomTopicInfo.Last?
+    public let unseen: Bool
+
+    public init(replies: Int, people: [String] = [], last: RoomTopicInfo.Last? = nil, unseen: Bool = false) {
+        self.replies = replies; self.people = people; self.last = last; self.unseen = unseen
+    }
+
+    /// The threads of the room's talk by the message each hangs from: an open topic answered, or answers said in the
+    /// room — those not all straight under what they answer, which say so themselves (the Mac's rule, user #669).
+    /// A closed topic is its own line. `readSeq`: an answer after it, another's, is new.
+    public static func of(_ messages: [RoomMessage], topics: [Int: RoomTopicInfo], readSeq: Int) -> [Int: RoomThread] {
+        var answers: [Int: [RoomMessage]] = [:]
+        for m in messages { if let n = m.replyTo, m.topic != n { answers[n, default: []].append(m) } }
+        for (i, m) in messages.enumerated() {
+            guard let of = answers[m.seq] else { continue }
+            var next = i + 1, adjacent = 0
+            while next < messages.count, messages[next].replyTo == m.seq { adjacent += 1; next += 1 }
+            if adjacent == of.count { answers[m.seq] = nil }
+        }
+        var out: [Int: RoomThread] = [:]
+        for m in messages where m.topic == nil {
+            let topic = topics[m.seq].flatMap { $0.closed == nil && $0.replies > 0 ? $0 : nil }
+            let said = answers[m.seq] ?? []
+            guard topic != nil || !said.isEmpty else { continue }
+            var people = topic?.people ?? []
+            for a in said where !people.contains(a.from) { people.append(a.from) }
+            let answered = said.last.map { RoomTopicInfo.Last(seq: $0.seq, from: $0.from, at: $0.at) }
+            let last = [topic?.last, answered].compactMap { $0 }.max { $0.seq < $1.seq }
+            let unseen = (topic?.unseen ?? false) || said.contains { $0.from != RoomSeat.you && $0.seq > readSeq }
+            out[m.seq] = RoomThread(replies: (topic?.replies ?? 0) + said.count, people: people, last: last, unseen: unseen)
+        }
+        return out
+    }
+}
+
 /// A room as its page has it: the seats as they are now, the last messages, and what has not arrived.
 public struct RoomDetail: Decodable, Sendable, Hashable {
     public let room: RoomInfo

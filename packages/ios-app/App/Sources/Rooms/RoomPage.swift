@@ -446,7 +446,9 @@ struct RoomPage: View {
         let messages = model.shown
         // A topic's foot, or its closed line, keeps the next message from running on under it.
         let topics = detail.topics.filter { $0.value.shows }
-        let all = RoomRow.rows(messages, apart: Set(topics.keys))
+        // A topic's replies and the answers said in the room, one foot under the message (user #724).
+        let threads = RoomThread.of(messages, topics: topics, readSeq: model.seenAtOpen ?? detail.room.readSeq)
+        let all = RoomRow.rows(messages, apart: Set(topics.keys).union(threads.keys))
         // The last rows only (user #617: 点开群聊要等 1 到 2 秒): laying out the 200 the Mac sends held the push up.
         let rows = Array(all.suffix(drawnRows))
         let hidden = all.count - rows.count
@@ -500,7 +502,7 @@ struct RoomPage: View {
                                        jump: { seq in Task { await model.reveal(seq, api: app.api) } },
                                        poke: { handles in Task { await model.poke(handles, api: app.api) } },
                                        delete: { deletingMessage = $0 },
-                                       topic: m.topic == nil ? topics[m.seq] : nil,
+                                       topic: threads[m.seq],
                                        fromTopic: m.alsoRoom ? m.topic.map { n in RoomTopicWords.title(model.message(n), n: n, detail: detail) } : nil,
                                        openTopic: { openTopic = $0 })
                             .id(row.id)
@@ -643,7 +645,11 @@ struct RoomMessageRow: View {
     let delete: ((RoomMessage) -> Void)?
     /// Its topic, under it when answered (the Mac's #568); a reply sent to the room as well names the topic it came
     /// from; `openTopic` opens one by the message it hangs from (nil: on a topic's own page).
-    var topic: RoomTopicInfo? = nil
+    var topic: RoomThread? = nil
+    /// On a topic's page, the message it hangs from: an answer to it is not quoted there (all of them are).
+    var threadRoot: Int? = nil
+    /// On a topic's page, said in the room too (an answer there, or a reply sent there as well): marked 群里.
+    var inRoom = false
     var fromTopic: String? = nil
     var openTopic: ((Int) -> Void)? = nil
     @Environment(\.interfaceLook) private var look
@@ -673,7 +679,8 @@ struct RoomMessageRow: View {
                     if row.continues, m.aside { asideTag }
                     if row.continues, m.relayed { relayedTag }
                     if let title = fromTopic, let n = m.topic, let openTopic { RoomFromTopicLine(title: title) { openTopic(n) } }
-                    if let n = m.replyTo { quote(n) }
+                    if row.continues, inRoom { roomTag }
+                    if let n = m.replyTo, n != threadRoot { quote(n) }
                     said(m, own: m.from == RoomSeat.you)
                     readers(m)
                     if let topic, let openTopic { RoomTopicFoot(info: topic, detail: detail) { openTopic(m.seq) } }
@@ -755,12 +762,16 @@ struct RoomMessageRow: View {
             if m.aside { asideTag }
             // Not posted by it: the last thing it said in its terminal, posted for it (user #586).
             if m.relayed { relayedTag }
+            if inRoom { roomTag }
             if tagTask, let n = m.task { taskTag(n) }
             Text(RoomWords.time(m.date)).mono(11.5).foregroundStyle(Theme.inkDim)
         }
     }
 
     private var asideTag: some View { tag("Aside") }
+
+    /// 「群里」 (user #725: 回复和话题如何区分): on a topic's page, this one is in the room's talk as well.
+    private var roomTag: some View { tag("群里") }
 
     /// 「转自终端」: its turn ended with nothing said in the room, and this is what it last said in its terminal (the Mac's).
     private var relayedTag: some View { tag("转自终端") }

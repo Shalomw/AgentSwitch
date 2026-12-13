@@ -278,8 +278,11 @@ extension AgentSwitchAPI {
     }
 
     /// A topic whole (the Mac's #568): the message it hangs from first, then its replies.
+    /// With the answers to it said in the room (user #724), each where it falls. A service before topics answers with
+    /// the room's last page: what is of this one only.
     public func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
         (try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(topic))]) as RoomMessagePage).messages
+            .filter { $0.seq == topic || $0.topic == topic || $0.replyTo == topic }
     }
 
     /// A topic closed with what it came to (`closed` "" opens it again), followed or not, read this far; the room's

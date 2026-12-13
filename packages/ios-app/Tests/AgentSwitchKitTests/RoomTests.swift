@@ -121,7 +121,8 @@ final class RoomTests: XCTestCase {
         let transport = FakeTransport { req, _ in
             switch (req.httpMethod ?? "", req.url?.path ?? "") {
             case ("GET", "/rooms/r1/messages"):
-                return (Data(#"{"messages":[{"seq":3,"from":"web","text":"根","at":1},{"seq":6,"from":"daemon","text":"答","at":2,"topic":3}],"byTask":{}}"#.utf8), httpResponse(req.url))
+                // A service before topics answers with the room's last page: only #3's are kept.
+                return (Data(#"{"messages":[{"seq":2,"from":"web","text":"别的","at":1},{"seq":3,"from":"web","text":"根","at":1},{"seq":5,"from":"ios-app","text":"群里答","at":2,"replyTo":3},{"seq":6,"from":"daemon","text":"答","at":2,"topic":3},{"seq":7,"from":"daemon","text":"别的","at":3,"topic":4}],"byTask":{}}"#.utf8), httpResponse(req.url))
             case ("POST", "/rooms/r1/topics/3"):
                 return (Data(#"{"topics":{"3":{"replies":1,"closed":{"at":1,"by":"you","text":"好"}}}}"#.utf8), httpResponse(req.url))
             case ("POST", "/rooms/r1/messages"):
@@ -137,7 +138,7 @@ final class RoomTests: XCTestCase {
         _ = try await api.room("r1", etag: nil)
         XCTAssertEqual(transport.requests[0].url?.query, "main=1")   // the room's own talk
         let thread = try await api.topicMessages(3, in: "r1")
-        XCTAssertEqual(thread.map(\.seq), [3, 6])
+        XCTAssertEqual(thread.map(\.seq), [3, 5, 6])
         XCTAssertEqual(transport.requests[1].url?.query, "topic=3")
         let after = try await api.markTopic(3, in: "r1", closed: "好")
         XCTAssertEqual(after[3]?.closed?.text, "好")
@@ -154,6 +155,27 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(try body(7), ["text": "好"] as NSDictionary)
         _ = try await api.roomMessages("r1", before: 3, limit: 50, main: true)
         XCTAssertTrue(transport.requests[8].url?.query?.contains("main=1") == true)
+    }
+
+    /// A message's replies and its topic, one foot (user #724): answers said in the room count with the topic's
+    /// replies, unless all of them stand straight under it; a closed topic is its own line.
+    func testAMessagesThreadCountsItsTopicAndItsAnswersInTheRoom() {
+        let m = { (seq: Int, from: String, replyTo: Int?) in RoomMessage(seq: seq, from: from, replyTo: replyTo, text: "x", at: Int64(seq)) }
+        let talk = [m(1, "you", nil), m(2, "web", 1), m(3, "daemon", nil), m(4, "web", 3), m(5, "you", nil), m(6, "daemon", 1), m(7, "web", nil)]
+        let topics = [3: RoomTopicInfo(replies: 2, last: .init(seq: 9, from: "you", at: 9), people: ["you", "daemon"], seen: 9),
+                      7: RoomTopicInfo(replies: 1, last: .init(seq: 8, from: "web", at: 8), people: ["web"], closed: .init(text: "好"))]
+        let threads = RoomThread.of(talk, topics: topics, readSeq: 5)
+        // #1: an answer straight under it and one further down: both counted, the later one another's and new.
+        XCTAssertEqual(threads[1], RoomThread(replies: 2, people: ["web", "daemon"], last: .init(seq: 6, from: "daemon", at: 6), unseen: true))
+        // #3: its topic's two; the answer straight under it says so itself (as on the Mac); read up to #5.
+        XCTAssertEqual(threads[3]?.replies, 2)
+        XCTAssertEqual(threads[3]?.people, ["you", "daemon"])
+        XCTAssertEqual(threads[3]?.last?.seq, 9)
+        XCTAssertEqual(threads[3]?.unseen, false)
+        // Answers all straight under it say so themselves; a closed topic is its own line.
+        XCTAssertNil(RoomThread.of([m(1, "you", nil), m(2, "web", 1)], topics: [:], readSeq: 0)[1])
+        XCTAssertNil(threads[7])
+        XCTAssertEqual(threads.keys.sorted(), [1, 3])
     }
 
     func testTheListIsReadAndSaysItsLastLine() throws {
