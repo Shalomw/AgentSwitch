@@ -69,8 +69,8 @@ struct MainStatusBar: View {
         .foregroundStyle(Look.ink2)
         .lineLimit(1)
         .padding(.leading, look.isClassic ? RailToggle.classicLeading : RailToggle.pixelLeading)
-        // Its last button ends where the bar's does.
-        .padding(.trailing, look.isClassic ? 6 : 8)
+        // Clear of the window's rounded corner (user #625: 右下角的文字和圆角配合的不和谐).
+        .padding(.trailing, look.isClassic ? 18 : 16)
     }
 
     /// `■ Service`: green while the service answers, red with the trouble while it does not.

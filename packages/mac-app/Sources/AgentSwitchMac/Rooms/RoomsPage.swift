@@ -323,7 +323,9 @@ private struct RoomsColumns: View {
 
     private var sheet: some View {
         ZStack {
-            Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture { model.sheet = nil }
+            // Its corners rounded as the page's cards are (user #623: 边角是直角不是圆角).
+            RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).fill(Color.black.opacity(0.45))
+                .contentShape(Rectangle()).onTapGesture { model.sheet = nil }
             switch model.sheet {
             case .notes: RoomNotesSheet(model: model)
             case .tasks: RoomTasksSheet(model: model)
