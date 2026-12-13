@@ -397,11 +397,11 @@ struct RoomMessageRow: View {
         Button { actions.jump(quoted.seq) } label: {
             HStack(spacing: 6) {
                 Rectangle().fill(Look.faint.opacity(0.6)).frame(width: 2)
-                Text((quoted.from == Room.you ? Room.youWord : quoted.from) + "：").font(.system(size: Look.scaled(10.5), weight: .medium)).foregroundStyle(Look.faint).fixedSize()
+                Text((quoted.from == Room.you ? Room.youWord : quoted.from) + "：").font(.system(size: Look.scaled(12), weight: .medium)).foregroundStyle(Look.faint).fixedSize()
                 if quoted.deleted {
-                    Text("已删除").font(.system(size: Look.scaled(10.5))).italic().foregroundStyle(Look.faint)
+                    Text("已删除").font(.system(size: Look.scaled(12))).italic().foregroundStyle(Look.faint)
                 } else {
-                    Text(RoomText.quoteHead(quoted.text, handles: handles)).font(.system(size: Look.scaled(10.5))).foregroundStyle(Look.faint).truncationMode(.tail)
+                    Text(RoomText.quoteHead(quoted.text, handles: handles)).font(.system(size: Look.scaled(12))).foregroundStyle(Look.faint).truncationMode(.tail)
                 }
             }
             .lineLimit(1)
