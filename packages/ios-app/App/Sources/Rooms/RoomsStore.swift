@@ -102,6 +102,25 @@ final class RoomsStore {
         topicsEtag = got.etag
     }
 
+    /// The followed topics read again: the Topics page shown or pulled.
+    func refreshTopics(_ api: AgentSwitchAPI?) async {
+        guard let api else { return }
+        await refreshTopics(api, asked: generation)
+    }
+
+    /// A reply to a followed topic from its card on the Topics page (user #833): to the topic only, not the room as
+    /// well; the list read again after it.
+    func reply(to topic: RoomFollowedTopic, _ text: String, api: AgentSwitchAPI?) async throws {
+        guard let api else {
+            #if DEBUG
+            if DemoRooms.isDemo { return }
+            #endif
+            throw APIError.transport("未连接 Mac。")
+        }
+        try await api.say(text, in: topic.room, topic: topic.n)
+        await refreshTopics(api, asked: generation)
+    }
+
     func reset() {
         generation += 1
         topics = []

@@ -705,13 +705,16 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
     public let recent: [RoomTopicReply]
     /// The answers to its message said in the room, not in it; nil from a service before.
     public let answers: Int?
+    /// Its first message in a line, as the service has it (user #833: a room's topics listed, their first message perhaps
+    /// not on the page); nil from a service before 1.5.12.
+    public let title: String?
 
-    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen, following, recent, answers }
+    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen, following, recent, answers, title }
 
     public init(replies: Int, last: Last? = nil, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil,
-                following: Bool = true, recent: [RoomTopicReply] = [], answers: Int? = nil) {
+                following: Bool = true, recent: [RoomTopicReply] = [], answers: Int? = nil, title: String? = nil) {
         self.replies = replies; self.last = last; self.people = people; self.closed = closed; self.followers = followers; self.seen = seen
-        self.following = following; self.recent = recent; self.answers = answers
+        self.following = following; self.recent = recent; self.answers = answers; self.title = title
     }
 
     public init(from decoder: Decoder) throws {
@@ -725,12 +728,15 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
         following = (try? c.decodeIfPresent(Bool.self, forKey: .following)).flatMap { $0 } ?? true
         recent = ((try? c.decodeIfPresent([RoomTopicReply].self, forKey: .recent)).flatMap { $0 } ?? []).suffix(2)
         answers = (try? c.decodeIfPresent(Int.self, forKey: .answers)).flatMap { $0 }
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)).flatMap { $0 }
     }
 
     /// Something in it the user has not read: its last reply is another's, after where the user read to.
     public var unseen: Bool { guard let last, replies > 0 else { return false }; return last.from != RoomSeat.you && last.seq > (seen ?? 0) }
     /// Followed, as the service says (user #782).
     public var followed: Bool { following }
+    /// Something unread in one the user follows: the room's topic list marks it (user #833).
+    public var news: Bool { following && unseen }
     /// Shown under the message it hangs from: answered, or closed.
     public var shows: Bool { replies > 0 || closed != nil }
 
@@ -747,7 +753,8 @@ public struct RoomTopicReply: Decodable, Sendable, Hashable, Identifiable {
     public let from: String
     public let text: String
     public let at: Int64
-    public let files: [String]
+    /// How many files it came with: the service says a count (a message read here, its files counted).
+    public let files: Int
     public let deleted: Bool
 
     public var id: Int { seq }
@@ -755,7 +762,7 @@ public struct RoomTopicReply: Decodable, Sendable, Hashable, Identifiable {
 
     private enum CodingKeys: String, CodingKey { case seq, from, text, at, files, deleted }
 
-    public init(seq: Int, from: String, text: String, at: Int64 = 0, files: [String] = [], deleted: Bool = false) {
+    public init(seq: Int, from: String, text: String, at: Int64 = 0, files: Int = 0, deleted: Bool = false) {
         self.seq = seq; self.from = from; self.text = text; self.at = at; self.files = files; self.deleted = deleted
     }
 
@@ -765,20 +772,20 @@ public struct RoomTopicReply: Decodable, Sendable, Hashable, Identifiable {
         from = (try? c.decode(String.self, forKey: .from)) ?? ""
         text = (try? c.decodeIfPresent(String.self, forKey: .text)).flatMap { $0 } ?? ""
         at = (try? c.decode(Int64.self, forKey: .at)) ?? 0
-        files = (try? c.decodeIfPresent([String].self, forKey: .files)).flatMap { $0 } ?? []
+        files = (try? c.decodeIfPresent(Int.self, forKey: .files)).flatMap { $0 } ?? (try? c.decodeIfPresent([String].self, forKey: .files)).flatMap { $0 }?.count ?? 0
         deleted = (try? c.decodeIfPresent(Bool.self, forKey: .deleted)).flatMap { $0 } ?? false
     }
 
     /// A message of the room as such a line: its words in one.
     public init(_ m: RoomMessage) {
-        self.init(seq: m.seq, from: m.from, text: RoomRow.quote(m.text), at: m.at, files: m.files, deleted: m.deleted)
+        self.init(seq: m.seq, from: m.from, text: RoomRow.quote(m.text), at: m.at, files: m.files.count, deleted: m.deleted)
     }
 
     /// What the line says.
     public var line: String {
         if deleted { return "（已删除）" }
         let words = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        return words.isEmpty && !files.isEmpty ? "[文件]" : words
+        return words.isEmpty && files > 0 ? "[文件]" : words
     }
 }
 
@@ -809,13 +816,19 @@ public struct RoomFollowedTopic: Decodable, Sendable, Hashable, Identifiable {
     public let last: Last?
     public let unseen: Bool
     public let closed: Bool
+    /// Its last two replies, the older first (user #833: the Topics page shows them); none from a service before 1.5.12.
+    public let recent: [RoomTopicReply]
+    /// The task it is the talk of, as the service says; read through `RoomTopicTask` only.
+    public let task: RoomTopicTask?
 
     public var id: String { "\(room)#\(n)" }
 
-    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed }
+    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed, recent, task }
 
-    public init(room: String, roomName: String, n: Int, title: String, replies: Int = 0, last: Last? = nil, unseen: Bool = false, closed: Bool = false) {
+    public init(room: String, roomName: String, n: Int, title: String, replies: Int = 0, last: Last? = nil, unseen: Bool = false, closed: Bool = false,
+                recent: [RoomTopicReply] = [], task: RoomTopicTask? = nil) {
         self.room = room; self.roomName = roomName; self.n = n; self.title = title; self.replies = replies; self.last = last; self.unseen = unseen; self.closed = closed
+        self.recent = recent; self.task = task
     }
 
     public init(from decoder: Decoder) throws {
@@ -829,6 +842,8 @@ public struct RoomFollowedTopic: Decodable, Sendable, Hashable, Identifiable {
         unseen = (try? c.decode(Bool.self, forKey: .unseen)) ?? false
         // `closed` as the service says it: a flag, or what it came to.
         closed = (try? c.decode(Bool.self, forKey: .closed)) ?? ((try? c.decodeNil(forKey: .closed)) == false && c.contains(.closed))
+        recent = ((try? c.decodeIfPresent([Lenient<RoomTopicReply>].self, forKey: .recent)).flatMap { $0 } ?? []).compactMap(\.value).suffix(2)
+        task = (try? c.decodeIfPresent(RoomTopicTask.self, forKey: .task)).flatMap { $0 }
     }
 }
 

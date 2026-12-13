@@ -83,7 +83,9 @@ enum DemoRooms {
          "topics":{"34":{"replies":3,"last":{"seq":41,"from":"daemon","at":\(now - 120_000)},"people":["mac-app","daemon"],"followers":["mac-app","daemon"],"seen":35,"following":true,"answers":1,
                          "recent":[{"seq":40,"from":"mac-app","text":"好。那 Tailscale 没开的时候，links 里就只有一条？","at":\(now - 300_000)},{"seq":41,"from":"daemon","text":"对，只有局域网那条。卡片上照有几条画几条就行。","at":\(now - 120_000)}]},
                    "31":{"replies":2,"last":{"seq":43,"from":"you","at":\(now - 86_400_000 - 300_000)},"people":["you","daemon"],"followers":["you","daemon"],"seen":43,
-                         "closed":{"at":\(now - 86_400_000 - 200_000),"by":"you","text":"GET /clash 多一个 phone 字段，三端照这个做"}}},
+                         "closed":{"at":\(now - 86_400_000 - 200_000),"by":"you","text":"GET /clash 多一个 phone 字段，三端照这个做"}},
+                   "37":{"replies":1,"last":{"seq":42,"from":"ios-app","at":\(now - 240_000)},"people":["ios-app"],"followers":["ios-app"],"seen":35,"following":false,"title":"@you 订阅页的字段名还没定"},
+                   "12":{"replies":3,"last":{"seq":20,"from":"web","at":\(now - 80_000_000)},"people":["web","you"],"followers":["you","web"],"seen":20,"following":true,"title":"订阅地址要不要带上 token？"}},
          "receipts":{"36":{"web":"ended","gate":"queued"},"38":{"android":"queued","ios-app":"delivered"}},
          "reads":{"31":["daemon"],"36":["ios-app"],"38":["ios-app"]},
          "taskStats":{"1":{"wakes":4,"chars":8210,"posts":6,"calls":19},"2":{"wakes":3,"chars":5120,"posts":4,"calls":12},"4":{"wakes":5,"chars":23400,"posts":7,"calls":41}},
@@ -137,10 +139,19 @@ enum DemoRooms {
     static var followedTopics: [RoomFollowedTopic] {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         return [
-            RoomFollowedTopic(room: roomId, roomName: "接口联调", n: 34, title: "@daemon links 里局域网和 Tailscale 的顺序固定吗？", replies: 4,
-                              last: .init(seq: 41, from: "daemon", at: now - 120_000, text: "对，只有局域网那条。卡片上照有几条画几条就行。"), unseen: true),
+            RoomFollowedTopic(room: roomId, roomName: "接口联调", n: 34, title: "@daemon `links` 里局域网和 Tailscale 的顺序固定吗？", replies: 4,
+                              last: .init(seq: 41, from: "daemon", at: now - 120_000, text: "对，只有局域网那条。卡片上照有几条画几条就行。"), unseen: true,
+                              recent: [.init(seq: 40, from: "mac-app", text: "好。那 Tailscale 没开的时候，`links` 里就只有一条？", at: now - 300_000),
+                                       .init(seq: 41, from: "daemon", text: "对，只有局域网那条。卡片上照有几条画几条就行。", at: now - 120_000)],
+                              task: RoomTopicTask(n: 2, title: "Mac 上的订阅卡片", state: .doing, owner: "mac-app")),
             RoomFollowedTopic(room: "b1b2c3d4e5", roomName: "demo-app 发布", n: 9, title: "迁移脚本先在测试库跑一遍", replies: 2,
-                              last: .init(seq: 11, from: "you", at: now - 3_900_000, text: "好，跑完我再看。")),
+                              last: .init(seq: 11, from: "you", at: now - 3_900_000, text: "好，跑完我再看。"),
+                              recent: [.init(seq: 10, from: "daemon", text: "测试库跑完了，**没有报错**。", at: now - 4_000_000),
+                                       .init(seq: 11, from: "you", text: "好，跑完我再看。", at: now - 3_900_000)]),
+            RoomFollowedTopic(room: roomId, roomName: "接口联调", n: 31, title: "@daemon 手机的订阅接口定了吗？", replies: 2,
+                              last: .init(seq: 43, from: "you", at: now - 86_400_000 - 300_000, text: "好，就这么定。"), closed: true,
+                              recent: [.init(seq: 42, from: "daemon", text: "定了，`phone` 里四个字段。", at: now - 86_400_000 - 400_000),
+                                       .init(seq: 43, from: "you", text: "好，就这么定。", at: now - 86_400_000 - 300_000)]),
         ]
     }
 

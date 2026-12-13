@@ -6,7 +6,8 @@ import SwiftUI
 /// when one of them names the user) — and from each its page. `New` makes one. The list is read by the tabs' root
 /// (MainTabs), often while this tab is on screen. In three groups that fold, as on the Mac (user #488, #492, #625):
 /// `Mentions` (what waits on the user's hand, a row each — the 等你处理 entry that was in the bar —, then the rooms
-/// with a message for the user and nothing else waiting in them), `Dispatch` (the desk), `Topics`.
+/// with a message for the user and nothing else waiting in them), `Dispatch` (the desk), `Channels`; over them the
+/// Topics entry, to the page of the topics the user follows (user #833).
 struct RoomsTab: View {
     @Environment(AppModel.self) private var model
     @Environment(\.interfaceLook) private var look
@@ -20,7 +21,7 @@ struct RoomsTab: View {
     @AppStorage("rooms.fold.mentions") private var mentionsFolded = false
     @AppStorage("rooms.fold.dispatch") private var dispatchFolded = false
     @AppStorage("rooms.fold.topics") private var topicsFolded = false
-    @AppStorage("rooms.fold.followed") private var followedFolded = false
+    @AppStorage(RoomTopicEntry.key) private var topicEntry = RoomTopicEntry.both.rawValue
 
     var body: some View {
         let store = model.rooms
@@ -78,6 +79,7 @@ struct RoomsTab: View {
                 switch route {
                 case .room(let id, let open): RoomPage(id: id, detail: Self.sample(id), open: open)
                 case .attention: RoomAttentionPage { path.append($0) }
+                case .topics: RoomTopicsPage { route in open(route) }.followsLook()
                 }
             }
             .refreshable { await store.refresh(model.api) }
@@ -86,6 +88,7 @@ struct RoomsTab: View {
                 #if DEBUG
                 if DemoRooms.isDemo, DemoRooms.screen == "roomnew" { creating = true }
                 if DemoRooms.isDemo, DemoRooms.screen == "roomattention" { path = [.attention] }
+                if DemoRooms.isDemo, ["topics", "topicsclosed"].contains(DemoRooms.screen) { path = [.topics] }
                 #endif
             }
             .onChange(of: model.openRoomRequest) { openRequested() }
@@ -108,6 +111,13 @@ struct RoomsTab: View {
     private func groups(_ store: RoomsStore) -> some View {
         let mentions = Self.mentions(store)
         let desks = store.rooms.filter(\.desk), topics = store.rooms.filter { !$0.desk }
+        // The topics the user follows in every room, on a page of their own (user #833), unless Settings say only the
+        // room bar's button.
+        if store.list != nil, !store.unsupported, RoomTopicEntry.load(topicEntry).list {
+            card(Button { open(.topics) } label: { RoomTopicsEntryRow(count: store.topics.filter(\.hasNews).count) }
+                .buttonStyle(RowPressStyle(held: held == .topics)))
+                .padding(.bottom, Theme.Space.s)
+        }
         if !mentions.isEmpty {
             RoomGroupHead(title: "Mentions", count: mentions.count, hot: true, folded: $mentionsFolded)
             if !mentionsFolded {
@@ -122,21 +132,6 @@ struct RoomsTab: View {
         if !desks.isEmpty {
             RoomGroupHead(title: "Dispatch", count: desks.reduce(0) { $0 + $1.unread }, hot: desks.contains(where: \.forYou), folded: $dispatchFolded)
             if !dispatchFolded { card(rows(desks)) }
-        }
-        // The topics the user follows in every room (user #782), the unread first; none, no group.
-        let followed = store.topics
-        if !followed.isEmpty {
-            let fresh = followed.filter(\.unseen).count
-            RoomGroupHead(title: "Topics", count: fresh, hot: fresh > 0, folded: $followedFolded)
-            if !followedFolded {
-                card(VStack(spacing: 0) {
-                    ForEach(Array(followed.enumerated()), id: \.element.id) { i, topic in
-                        let route = RoomRoute.room(topic.room, .init(topic: topic.n))
-                        Button { open(route) } label: { RoomFollowedTopicRow(topic: topic, last: i == followed.count - 1) }
-                            .buttonStyle(RowPressStyle(held: held == route))
-                    }
-                })
-            }
         }
         // The rooms themselves (user #782: 原来的 Topics 组改名 Channels).
         if !topics.isEmpty {
@@ -282,7 +277,7 @@ private struct RoomGroupHead: View {
 
 /// A row of the list pressed (user #620: 点群聊卡片没有明显的反馈): lit the moment a finger is down, as a system
 /// list's row is; let go of when the finger slides off; kept lit while `held` — tapped, until its page is gone again.
-private struct RowPressStyle: ButtonStyle {
+struct RowPressStyle: ButtonStyle {
     let held: Bool
 
     func makeBody(configuration: Configuration) -> some View {
@@ -291,40 +286,6 @@ private struct RowPressStyle: ButtonStyle {
             .background { if lit { Color(uiColor: .systemFill) } }
             // On at once; off slowly, as a system list's.
             .animation(lit ? nil : .easeOut(duration: 0.25), value: lit)
-    }
-}
-
-/// A topic the user follows, in the list's 「话题」 (user #782): what began it, its room, who said what last and when; a
-/// dot while something in it is unread.
-private struct RoomFollowedTopicRow: View {
-    let topic: RoomFollowedTopic
-    let last: Bool
-    @Environment(\.interfaceLook) private var look
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Circle().fill(topic.unseen ? Theme.failed : Color.clear).frame(width: 8, height: 8).padding(.top, 6)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(topic.title).font(.system(size: 15.5, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Spacer(minLength: 6)
-                    if let at = topic.last?.date { Text(RoomWords.time(at)).mono(11).foregroundStyle(Theme.inkDim).fixedSize() }
-                }
-                Text(look.isClassic ? topic.roomName : "#" + topic.roomName).font(.system(size: 12.5)).foregroundStyle(Theme.secondaryInk).lineLimit(1)
-                if let line = topic.last, !line.text.isEmpty {
-                    Text(RoomWords.who(line.from) + "：" + line.text).font(.system(size: 13.5)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            LookGlyph.onward().foregroundStyle(Theme.inkDim).padding(.top, 3)
-        }
-        .padding(.horizontal, Theme.Space.l)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { if !(look.isClassic && last) { HairRule().padding(.leading, look.isClassic ? Theme.Space.l : 0) } }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(topic.unseen ? "有新回复" : "")
     }
 }
 

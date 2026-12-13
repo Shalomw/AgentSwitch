@@ -1079,4 +1079,67 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(named.items.last?.seq, 0)
         XCTAssertEqual(named.start, 3)
     }
+
+    /// Topics v3 (user #833): the new fields read or not there, the Topics page's tabs, a room's list in its parts.
+    func testTopicsAreListedOnTheirPageAndInTheirRoom() throws {
+        let followed = { (json: String) in try JSONDecoder().decode(RoomFollowedTopic.self, from: Data(json.utf8)) }
+        let old = try followed(#"{"room":"r","roomName":"设计","n":3,"title":"t","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"x"},"unseen":true,"closed":false}"#)
+        XCTAssertTrue(old.recent.isEmpty, "a service before 1.5.12: no replies, no task")
+        XCTAssertNil(old.task)
+        XCTAssertEqual(old.heading, "t")
+        let carded = try followed(#"""
+        {"room":"r","roomName":"设计","n":3,"title":"t","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"x"},"unseen":true,"closed":false,
+         "recent":[{"seq":7,"from":"web","text":"","at":7,"files":2},{"seq":8,"from":"daemon","text":"**好**","at":8}],
+         "task":{"n":2,"title":"做","state":"blocked","owner":null}}
+        """#)
+        XCTAssertEqual(carded.recent.map(\.seq), [7, 8])
+        XCTAssertEqual(carded.recent.map(\.line), ["[文件]", "**好**"])   // the service counts a reply's files
+        XCTAssertEqual(carded.task, RoomTopicTask(n: 2, title: "做", state: .blocked))
+        XCTAssertEqual(carded.heading, "T2 做")
+        XCTAssertEqual(carded.earlier, 2)
+        XCTAssertEqual(try followed(#"{"room":"r","n":1,"last":{"seq":1,"from":"w","at":1},"task":{"n":4,"title":"x","state":"weird"}}"#).task?.state, .todo)
+        let titled = try JSONDecoder().decode(RoomTopicInfo.self, from: Data(#"{"replies":1,"last":{"seq":2,"from":"web","at":2},"title":"首页跳转"}"#.utf8))
+        XCTAssertEqual(titled.title, "首页跳转")
+        XCTAssertNil(try JSONDecoder().decode(RoomTopicInfo.self, from: Data(#"{"replies":1}"#.utf8)).title)
+
+        // The page's tabs: news is unread and going on; all is going on; closed.
+        let t = { (n: Int, unseen: Bool, closed: Bool) in RoomFollowedTopic(room: "r", roomName: "设计", n: n, title: "\(n)", unseen: unseen, closed: closed) }
+        let page = [t(1, true, false), t(2, false, false), t(3, true, true), t(4, false, true)]
+        XCTAssertEqual(page.filter(RoomFollowedFilter.news.passes).map(\.n), [1])
+        XCTAssertEqual(page.filter(RoomFollowedFilter.all.passes).map(\.n), [1, 2])
+        XCTAssertEqual(page.filter(RoomFollowedFilter.closed.passes).map(\.n), [3, 4])
+        XCTAssertEqual(RoomFollowedFilter.allCases.map { $0.count(page) }, [1, 2, 2])
+        XCTAssertEqual(page.filter(\.hasNews).count, 1)                     // the entry's count
+
+        // A room's list: titled by task, its first message on the page, the service's title, its number.
+        let detail = try JSONDecoder().decode(RoomDetail.self, from: Data(#"""
+        {"room":{"id":"r1","name":"登录","topic":"","paused":false,"createdAt":1,"createdBy":"you","lastSeq":30,"readSeq":30},"seats":[],
+         "messages":[{"seq":3,"from":"web","text":"根因在**回调**地址\n第二行","at":1000},{"seq":5,"from":"web","text":"T1 的事","at":1100,"task":1}],
+         "tasks":[{"n":1,"title":"定接口","state":"done","owner":"daemon"},{"n":2,"title":"模型","state":"doing","owner":"mac-app","topic":20}],
+         "topics":{"3":{"replies":5,"last":{"seq":9,"from":"daemon","at":3000},"following":true,"seen":2},
+                   "5":{"replies":2,"last":{"seq":8,"from":"you","at":2500},"following":false,"closed":{"at":2600,"by":"you","text":"不改了"}},
+                   "11":{"replies":1,"last":{"seq":12,"from":"web","at":4000},"following":false,"title":"老的一条"},
+                   "14":{"replies":1,"last":{"seq":15,"from":"web","at":2000},"following":false},
+                   "20":{"replies":3,"last":{"seq":21,"from":"mac-app","at":5000},"following":true,"seen":21}}}
+        """#.utf8))
+        let items = RoomTopicList.items(detail)
+        XCTAssertEqual(items.map(\.n), [20, 11, 3, 5, 14])                  // the last answered first
+        XCTAssertEqual(items.map(\.title), ["T2 模型", "老的一条", "根因在**回调**地址 第二行", "T1 定接口", "#14"])
+        XCTAssertEqual(detail.topicTask(20), RoomTopicTask(n: 2, title: "模型", state: .doing, owner: "mac-app"))
+        XCTAssertEqual(detail.topicTask(5)?.n, 1)                           // by what its first message is about
+        XCTAssertNil(detail.topicTask(3))
+        let all = RoomTopicList.sections(items, .all)
+        XCTAssertEqual(all.open.map(\.n), [20, 11, 3, 14])
+        XCTAssertEqual(all.closed.map(\.n), [5])
+        XCTAssertEqual(RoomTopicList.sections(items, .following).open.map(\.n), [20, 3])
+        XCTAssertEqual(RoomTopicList.sections(items, .tasks).open.map(\.n), [20])
+        XCTAssertEqual(RoomTopicList.sections(items, .tasks).closed.map(\.n), [5])
+        XCTAssertEqual(RoomTopicList.sections(items, .closed).open.map(\.n), [])
+        XCTAssertEqual(RoomTopicList.sections(items, .closed).closed.map(\.n), [5])
+        let badge = RoomTopicList.badge(detail)
+        XCTAssertEqual(badge.open, 4)
+        XCTAssertTrue(badge.news)                                            // #3: followed, another's after what was read
+        XCTAssertTrue(try XCTUnwrap(detail.topics[3]).news)
+        XCTAssertFalse(try XCTUnwrap(detail.topics[11]).news)               // unread, not followed
+    }
 }

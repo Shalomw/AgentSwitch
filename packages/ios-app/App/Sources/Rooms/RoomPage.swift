@@ -35,6 +35,9 @@ struct RoomPage: View {
     @State private var atEnd = true
     /// The topic open on its page, by the message it hangs from (the Mac's #568).
     @State private var openTopic: Int?
+    /// The room's topics listed, from the 话题 button on its bar (user #833).
+    @State private var topicList = false
+    @AppStorage(RoomTopicEntry.key) private var topicEntry = RoomTopicEntry.both.rawValue
     /// The pictures being looked at (user #813): the room's, from the one tapped.
     @State private var viewing: RoomPictureSet?
     /// How many of the timeline's last rows are drawn: `firstRows` at first, `moreRows` more each time the top comes near.
@@ -109,11 +112,15 @@ struct RoomPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarWhenPushed(tabTitle == nil)
         .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n).followsLook() }
+        .navigationDestination(isPresented: $topicList) { RoomTopicListPage(model: model).followsLook() }
         .fullScreenCover(item: $viewing) { set in
             if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder).followsLook() }
         }
         .toolbar {
             ToolbarItem(placement: .principal) { titleButton(detail) }
+            if RoomTopicEntry.load(topicEntry).bar, let detail {
+                ToolbarItem(placement: .primaryAction) { topicsButton(detail) }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { searching = true } label: {
                     if look.isClassic { Image(systemName: "magnifyingglass") } else { PixelSprite(rows: RoomArt.search, pixel: 2, color: Theme.ink) }
@@ -246,6 +253,8 @@ struct RoomPage: View {
                 // A topic on its page (the Mac's #568): an open one, and a closed one.
                 case "roomtopic": openTopic = 34
                 case "roomtopicclosed": openTopic = 31
+                // The room's topics listed (user #833); narrowed to the tasks'; one opened from it.
+                case "roomtopiclist", "roomtopiclisttask", "roomtopiclistopen": topicList = true
                 // The pictures large, paged through (user #813): on the first; on the second; zoomed.
                 case "roompicture", "roompicturepage", "roompicturezoom":
                     if let first = model.roomMessages.flatMap(\.files).first(where: RoomMessage.isPicture) { viewing = RoomPictureSet.of(model.roomMessages, tapped: first) }
@@ -579,6 +588,22 @@ struct RoomPage: View {
 
     /// The topic a message's talk is in (user #782): the one it is said in, or its own, or up its quotes to the first
     /// message there is on the page — as far as the page goes.
+    /// 话题 N on the bar (user #833): the topics going on; a dot when one the user follows has news.
+    private func topicsButton(_ detail: RoomDetail) -> some View {
+        let badge = RoomTopicList.badge(detail)
+        return Button { topicList = true } label: {
+            HStack(spacing: 3) {
+                if look.isClassic { Image(systemName: "bubble.left.and.text.bubble.right") } else { Text("话题").mono(14, weight: .medium) }
+                if badge.open > 0 { Text("\(badge.open)").font(.system(size: 13, weight: .semibold).monospacedDigit()) }
+            }
+            .overlay(alignment: .topTrailing) {
+                if badge.news { Circle().fill(Theme.signal).frame(width: 7, height: 7).offset(x: 5, y: -2) }
+            }
+        }
+        .accessibilityLabel("话题 \(badge.open)")
+        .accessibilityValue(badge.news ? "有新回复" : "")
+    }
+
     private func topicRoot(of m: RoomMessage, detail: RoomDetail) -> Int {
         if let n = m.topic { return n }
         var at = m

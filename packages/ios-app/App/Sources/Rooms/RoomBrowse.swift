@@ -18,6 +18,8 @@ enum RoomRoute: Hashable {
 
     case room(String, Open? = nil)
     case attention
+    /// The topics the user follows in every room (user #833).
+    case topics
 }
 
 /// The task drawer (user #191: 任务栏收进抽屉): `# 全部` on top, then the tasks not done — stuck ones first, each with

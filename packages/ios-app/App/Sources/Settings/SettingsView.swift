@@ -65,6 +65,7 @@ struct SettingsView: View {
                 }
                 if connected, !proxies.isEmpty { ProxiesSection(overview: proxies).id("proxies") }
                 FeedbackSection()
+                TopicsSection().id("topics")
                 if connected { MacAppSection() }
                 Section {
                     Toggle("Unlock with \(lock.biometryName)", isOn: Binding(get: { lock.enabled },
@@ -78,6 +79,11 @@ struct SettingsView: View {
                 }
             }
             #if DEBUG
+            .onAppear {
+                if UserDefaults.standard.string(forKey: "uiDemoScreen") == "settingstopics" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { reader.scrollTo("topics", anchor: .center) }
+                }
+            }
             .onChange(of: proxies) {
                 if UserDefaults.standard.string(forKey: "uiDemoScreen") == "proxies" { reader.scrollTo("proxies", anchor: .center) }
             }
@@ -158,6 +164,24 @@ private struct AppearanceSection: View {
             }
         } header: {
             SectionLabel("Appearance")
+        }
+    }
+}
+
+/// Where the rooms' topics are found (user #833: 同时开放到设置里): the Topics entry over the rooms list, the 话题
+/// button on a room's bar, or both. Kept on this phone.
+private struct TopicsSection: View {
+    @AppStorage(RoomTopicEntry.key) private var entry = RoomTopicEntry.both.rawValue
+
+    var body: some View {
+        Section {
+            Picker("Find Topics In", selection: $entry) {
+                ForEach(RoomTopicEntry.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+        } header: {
+            SectionLabel("Topics")
+        } footer: {
+            Text("Topics 入口：群列表最上面，一页看完所有群里你关注的话题，能直接回复。群顶部按钮：群的顶栏「话题」，列出这个群的全部话题。")
         }
     }
 }

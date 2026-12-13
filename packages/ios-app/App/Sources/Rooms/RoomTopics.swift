@@ -10,7 +10,7 @@ import SwiftUI
 /// What the timeline and the topic page call a topic: its task's, or the first words of the message it hangs from.
 enum RoomTopicWords {
     static func title(_ root: RoomMessage?, n: Int, detail: RoomDetail?) -> String {
-        if let task = root?.task.flatMap({ t in detail?.tasks.first { $0.n == t } }) { return "T\(task.n) \(task.title)" }
+        if let task = detail?.topicTask(n, root: root) { return task.label }
         guard let root, !root.deleted else { return "#\(n)" }
         let head = RoomRow.quote(root.text)
         guard !head.isEmpty else { return "#\(n)" }

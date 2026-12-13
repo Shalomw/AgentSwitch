@@ -31,7 +31,7 @@ struct AgentSwitchApp: App {
             let screen = UserDefaults.standard.string(forKey: "uiDemoScreen")
             let model = AppModel.demo(offline: screen == "offline" || screen == "offlinemac")
             switch screen {
-            case "settings", "mac", "offlinemac", "sessions", "transcript", "transcriptfiles",
+            case "settings", "settingstopics", "mac", "offlinemac", "sessions", "transcript", "transcriptfiles",
                  "proxies", "clash", "clashservice", "clashrules", "clashcheck", "clashnodes", "clashtext", "clashsource", "clashsubscription", "clashallnodes", "proxybrowser", "proxyprofile", "profiles", "profile", "keyprofile",
                  "passwords", "passwordimport", "password", "passwordshown", "passwordedit": model.tab = .settings
             case "terminals", "terminalsconnecting", "terminalmenu", "terminalmenuprofile", "terminaldelete", "terminalselect", "terminaldeletemany", "terminalsearch", "terminalprofiles": model.tab = .terminals
@@ -57,8 +57,8 @@ struct AgentSwitchApp: App {
                 model.files.handoff = .init(terminal: "a1b2c3d4", picks: [MacPick(path: "\(DemoFiles.project)/src/app.ts", isFolder: false),
                                                                           MacPick(path: "\(DemoFiles.project)/.env", isFolder: false, sensitive: true)])
             // Chat Room (docs/chatroom-v0.md): the list, a room, its members, a member's card, a new room.
-            case "rooms", "roomnew", "roomattention": model.tab = .rooms
-            case "room", "roompaused", "roomended", "roomcarried", "roomcarriedcard", "roomrounds", "roomnotes", "roomtasks", "roomtaskadd", "roomfiles", "roommembers", "roomcard", "roomavatar", "roomavatarclassic", "roomname", "roomtopic", "roomtopicclosed", "roompicture", "roompicturepage", "roompicturezoom", "roomtopics", "roomadd", "roomdrawer", "roomsearch", "roomtask", "roomattach", "roomtextfiles": model.tab = .rooms; model.openRoomRequest = DemoRooms.roomId
+            case "rooms", "roomnew", "roomattention", "topics", "topicsclosed": model.tab = .rooms
+            case "room", "roompaused", "roomended", "roomcarried", "roomcarriedcard", "roomrounds", "roomnotes", "roomtasks", "roomtaskadd", "roomfiles", "roommembers", "roomcard", "roomavatar", "roomavatarclassic", "roomname", "roomtopic", "roomtopicclosed", "roompicture", "roompicturepage", "roompicturezoom", "roomtopiclist", "roomtopiclisttask", "roomtopiclistopen", "roomtopics", "roomadd", "roomdrawer", "roomsearch", "roomtask", "roomattach", "roomtextfiles": model.tab = .rooms; model.openRoomRequest = DemoRooms.roomId
             case let s? where s.hasPrefix("browser"): model.tab = .browser; model.openBrowserRequest = DemoBrowser.openRequest(s)
             // A link tapped on a terminal's screen: its page over the terminal, `Done` back to it.
             case "linkedpage":
