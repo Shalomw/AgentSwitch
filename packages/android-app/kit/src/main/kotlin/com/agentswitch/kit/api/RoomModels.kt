@@ -688,8 +688,16 @@ data class RoomRow(
         /** [task]: only the messages about that task of the list (its label tapped); null: all of them. */
         fun rows(messages: List<RoomMessage>, zone: ZoneId = ZoneId.systemDefault(), task: Int? = null): List<RoomRow> {
             val rows = ArrayList<RoomRow>(messages.size)
+            // Answers said in the room (a topic's own replies are counted by the topic), but not when they all sit straight
+            // under what they answer: those say so themselves (the Mac's rule, user #669; iOS RoomThread.of).
             val answers = HashMap<Int, Int>()
-            for (m in messages) m.replyTo?.let { answers[it] = (answers[it] ?: 0) + 1 }
+            for (m in messages) m.replyTo?.let { if (m.topic != it) answers[it] = (answers[it] ?: 0) + 1 }
+            messages.forEachIndexed { i, m ->
+                val of = answers[m.seq] ?: return@forEachIndexed
+                var adjacent = 0
+                while (i + 1 + adjacent < messages.size && messages[i + 1 + adjacent].replyTo == m.seq) adjacent++
+                if (adjacent == of) answers.remove(m.seq)
+            }
             var before: RoomMessage? = null
             for (m in messages) {
                 if (task != null && m.task != task) continue

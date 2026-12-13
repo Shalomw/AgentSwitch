@@ -57,6 +57,21 @@ class RoomTopicTests {
     }
 
     @Test
+    fun answersAllStraightUnderWhatTheyAnswerAreNotCounted() {
+        // user #669 (the Mac's rule): "1 条回复" under a message its answer sits right beneath says nothing.
+        fun msg(seq: Int, replyTo: Int? = null, topic: Int? = null) = RoomMessage(seq = seq, from = "web", text = "x", at = seq.toLong(), replyTo = replyTo, topic = topic)
+        val rows = { ms: List<RoomMessage> -> com.agentswitch.kit.api.RoomRow.rows(ms).associate { it.message.seq to it.answers } }
+        // Two answers straight under 1: none counted.
+        assertEquals(0, rows(listOf(msg(1), msg(2, replyTo = 1), msg(3, replyTo = 1), msg(4)))[1])
+        // One straight under, one after something else: both counted.
+        assertEquals(2, rows(listOf(msg(1), msg(2, replyTo = 1), msg(3), msg(4, replyTo = 1)))[1])
+        // Only one, further down: counted.
+        assertEquals(1, rows(listOf(msg(1), msg(2), msg(3, replyTo = 1)))[1])
+        // A topic's own reply that quotes its root is the topic's count, not an answer.
+        assertEquals(0, rows(listOf(msg(1), msg(2), msg(3, replyTo = 1, topic = 1)))[1])
+    }
+
+    @Test
     fun aTasksTalkIsItsTopic() {
         // c3827f79: a task keeps the message its topic hangs from; a Mac before says none.
         assertEquals(33, KitJson.decodeFromString(com.agentswitch.kit.api.RoomTask.serializer(), """{"n":2,"title":"卡片","state":"doing","topic":33}""").topic)

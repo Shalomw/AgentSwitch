@@ -883,7 +883,7 @@ internal fun MessageRow(
                         // Its topic's foot (phones.md §1): who is in it, how many replies, new ones, the last; a tap opens it.
                         // With the answers to it said in the room, counted together (user #724); a tap opens them all.
                         if (!inTopic && (row.answers > 0 || (topic?.replies ?: 0) > 0)) {
-                            val answers = remember(model.allMessages, m.seq) { model.allMessages.filter { it.replyTo == m.seq } }
+                            val answers = remember(model.allMessages, m.seq, row.answers) { if (row.answers == 0) emptyList() else model.allMessages.filter { it.replyTo == m.seq && it.topic != m.seq } }
                             RoomTopicWords.foot(topic, answers)?.let { TopicFoot(it, detail, new = topic?.unseen == true) { openTopic(m.seq) } }
                         }
                         val readers = detail.readers(m)
