@@ -68,7 +68,7 @@ struct RoomFaceView: View {
             .foregroundStyle(look.isClassic ? Color.white : Theme.base)
             .frame(width: side, height: side)
             .background(look.isClassic ? Theme.signal : Theme.ink, in: RoundedRectangle(cornerRadius: look.isClassic ? side * 0.3 : 0, style: .continuous))
-            .accessibilityLabel("You")
+            .accessibilityLabel(RoomSeat.youWord)
     }
 
     private func emoji(_ classic: RoomClassicAvatar) -> some View {
@@ -222,7 +222,8 @@ enum RoomWords {
         return (parts.year == thisYear ? "" : "\(parts.year ?? 0)年") + "\(parts.month ?? 0)月\(parts.day ?? 0)日"
     }
 
-    static func who(_ handle: String) -> String { handle == RoomSeat.you ? "You" : handle }
+    /// The user by the name they go by (user #591), "You" without one.
+    static func who(_ handle: String) -> String { handle == RoomSeat.you ? RoomSeat.youWord : handle }
 
     /// A message's text as it is drawn: `@names` of seats firm (the classic look: in the accent), the user's own on a
     /// ground, `code` in the code font; the plain words' Markdown as it reads (RoomMarkdown).

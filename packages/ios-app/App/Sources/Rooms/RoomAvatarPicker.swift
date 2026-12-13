@@ -4,7 +4,7 @@ import SwiftUI
 /// A member's avatars picked by the user (2026-11-24): two tabs, one for each look — Pixel (the library's faces and
 /// characters), Classic (its emoji, and the colour of the ground under one). Each shows the avatar as that look draws
 /// it; `Reset` in a tab puts that look back to the seat's own. `Save` sends what changed; the session keeps it in
-/// every room.
+/// every room. The user's own also has their name (user #591): the same in every room, "You" when blank.
 struct RoomAvatarPicker: View {
     let model: RoomPageModel
     let handle: String
@@ -29,8 +29,17 @@ struct RoomAvatarPicker: View {
     @State private var bg: Int?
     @State private var saving = false
     @State private var error: String?
+    /// The user's name as typed; nil: not touched.
+    @State private var name: String?
 
     private var seat: RoomSeat? { model.detail?.seat(handle) }
+    private var isYou: Bool { handle == RoomSeat.you }
+    /// The name typed, where it differs from the one the user goes by now.
+    private var newName: String? {
+        guard isYou, let name else { return nil }
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return clean == (seat?.name ?? "") ? nil : clean
+    }
 
     var body: some View {
         NavigationStack {
@@ -42,6 +51,7 @@ struct RoomAvatarPicker: View {
                     }
                     .pickerStyle(.segmented)
                     preview
+                    if isYou { nameField }
                     if let error { Text(error).font(.footnote).foregroundStyle(Theme.failed) }
                     if let library {
                         if tab == .pixel { pixelTab(library) } else { classicTab(library) }
@@ -54,7 +64,7 @@ struct RoomAvatarPicker: View {
             .background { Theme.base.ignoresSafeArea() }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { Text("Avatar").font(.headline) }
+                ToolbarItem(placement: .principal) { Text(isYou ? "Name & Avatar" : "Avatar").font(.headline) }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { if look.isClassic { Text("Cancel") } else { Text("Cancel").mono(15) } }
                         .tint(look.isClassic ? Theme.signal : Theme.ink)
@@ -72,7 +82,20 @@ struct RoomAvatarPicker: View {
         .task { await load() }
     }
 
-    private var changed: Bool { pixel != .kept || emoji != .kept || bg != nil }
+    private var changed: Bool { pixel != .kept || emoji != .kept || bg != nil || newName != nil }
+
+    /// The name the user goes by in every room; @you reaches them whatever it is.
+    private var nameField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionLabel("Name")
+            TextField("You", text: Binding(get: { name ?? seat?.name ?? "" }, set: { name = $0 }))
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
+                .font(.system(size: 16, design: look.isClassic ? .default : .monospaced))
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(Theme.panel, in: RoundedRectangle(cornerRadius: look.isClassic ? 10 : 0, style: .continuous))
+            Text("所有房间里都显示这个名字，留空就是 You。成员照样用 @you 叫你，@ 这个名字也行。").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
 
     // MARK: - what it will look like
 
@@ -105,7 +128,7 @@ struct RoomAvatarPicker: View {
             RoomFaceView(face: seat?.face, side: 64, avatar: shown, handle: handle)
                 .environment(\.interfaceLook, tab == .pixel ? .pixel : .classic)
             VStack(alignment: .leading, spacing: 4) {
-                Text("@\(handle)").font(.system(size: 17, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink)
+                Text(isYou ? ((name ?? seat?.name).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "You") : "@\(handle)").font(.system(size: 17, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink)
                 Text(tab == .pixel ? "像素风格下显示" : "Classic 风格下显示").font(.footnote).foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
@@ -210,14 +233,20 @@ struct RoomAvatarPicker: View {
             // Only the ground changed: the same emoji sent again on it.
             if let bg, let c = seat?.avatar?.classic { classicChoice = c.id.map { .emoji(id: $0, bg: bg) } ?? .emojiText(c.emoji, bg: bg) }
         }
-        guard pixelChoice != nil || classicChoice != nil else { dismiss(); return }
+        let rename = newName
+        guard pixelChoice != nil || classicChoice != nil || rename != nil else { dismiss(); return }
         #if DEBUG
         if DemoRooms.isDemo { dismiss(); return }
         #endif
         saving = true
         defer { saving = false }
         error = nil
-        let done = await model.run(app.api) { try await $0.setAvatar(handle, in: model.id, pixel: pixelChoice, classic: classicChoice) }
+        // The name first: what the service refuses there (too long, a character it does not take, a reserved word) it
+        // says, and is shown as it says it, before any avatar is changed.
+        let done = await model.run(app.api) { api in
+            if let rename { RoomSeat.youName = try await api.setYourName(rename, in: model.id).name }
+            if pixelChoice != nil || classicChoice != nil { try await api.setAvatar(handle, in: model.id, pixel: pixelChoice, classic: classicChoice) }
+        }
         if done { dismiss() } else { error = model.error ?? "没能保存。" }
     }
 }

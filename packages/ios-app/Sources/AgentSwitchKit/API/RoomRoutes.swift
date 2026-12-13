@@ -18,6 +18,7 @@ private struct NoEndBody: Encodable {
 private struct AddSeatBody: Encodable { let terminal: String; let canAdd: Bool? }
 private struct SetSeatBody: Encodable { let canAdd: Bool }
 private struct MuteSeatBody: Encodable { let muted: Bool }
+private struct NameSeatBody: Encodable { let name: String }
 private struct RewindSeenBody: Encodable { let rewindSeen = true }
 private struct ForceBody: Encodable { let force: Bool }
 private struct RewindFilesReply: Decodable { let files: [RewindFile] }
@@ -162,6 +163,14 @@ extension AgentSwitchAPI {
     @discardableResult
     public func seat(_ terminal: String, in room: String, canAdd: Bool? = nil) async throws -> RoomSeat {
         (try await post(["rooms", room, "seats"], body: AddSeatBody(terminal: terminal, canAdd: canAdd)) as SeatReply).seat
+    }
+
+    /// The name the user goes by in every room (user #591); blank: "You" again (sent as one space, which the service
+    /// takes as none). What the service refuses — too long, a character it does not take, a reserved word — it says.
+    @discardableResult
+    public func setYourName(_ name: String, in room: String) async throws -> RoomSeat {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (try await send("PATCH", ["rooms", room, "seats", RoomSeat.you], body: NameSeatBody(name: clean.isEmpty ? " " : clean)) as SeatReply).seat
     }
 
     /// `Can Add Sessions` for one seat.

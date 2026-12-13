@@ -81,7 +81,7 @@ private struct RoomMemberRow: View {
                         .offset(x: 5, y: 5)
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text("@\(seat.handle)").font(.system(size: 15, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(seat.isUser ? RoomSeat.youWord : "@\(seat.handle)").font(.system(size: 15, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink).lineLimit(1)
                 HStack(spacing: 0) {
                     Text(seat.state?.word(in: look) ?? "—").foregroundStyle(seat.state?.wordColor ?? Theme.secondaryInk)
                     if seat.canAdd { Text(" · Admin").foregroundStyle(.secondary) }
@@ -132,7 +132,7 @@ private struct SeatCardPage: View {
                 Section {
                     HStack(spacing: 12) {
                         RoomFaceView(seat: seat, handle: seat.handle, side: 36)
-                        Text("@\(seat.handle)").font(.system(size: 17, weight: .semibold, design: look.isClassic ? .default : .monospaced))
+                        Text(seat.isUser ? RoomSeat.youWord : "@\(seat.handle)").font(.system(size: 17, weight: .semibold, design: look.isClassic ? .default : .monospaced))
                         Spacer(minLength: 6)
                         SeatStateMark(state: seat.state)
                         if let color = seat.card?.color { ProfileDot(color: color) }

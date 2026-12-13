@@ -165,6 +165,12 @@ final class RoomPageModel {
         self.id = id
         self.detail = detail
         seenAtOpen = detail?.room.readSeq
+        Self.noteYourName(detail)
+    }
+
+    /// The name the user goes by (user #591) is the same in every room: whichever is read says it.
+    private static func noteYourName(_ detail: RoomDetail?) {
+        if let you = detail?.seat(RoomSeat.you) { RoomSeat.youName = you.name }
     }
 
     /// Words, or pictures alone.
@@ -315,6 +321,7 @@ final class RoomPageModel {
 
     private func take(_ fresh: RoomDetail) {
         if seenAtOpen == nil { seenAtOpen = fresh.room.readSeq }
+        Self.noteYourName(fresh)
         detail = fresh
     }
 

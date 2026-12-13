@@ -132,6 +132,11 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
     public static let you = "you"
     /// Everyone in the room; only the user may write it.
     public static let all = "all"
+    /// The name the user goes by, the same in every room (user #591; the Mac's `Room.youName`): taken from whichever
+    /// room was read last. nil: none, "You".
+    nonisolated(unsafe) public static var youName: String?
+    /// What the user is called where "You" was written.
+    public static var youWord: String { youName ?? "You" }
 
     /// What others write after `@`; never changes.
     public let handle: String
@@ -164,6 +169,8 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
     /// The node it sat on before the room was moved here (chatroom-v0 §13.5, user #328); nil: it sits on this node.
     /// Until a session of this node takes its seat it has none here.
     public let from: String?
+    /// The user's seat: the name the user goes by (user #591), the same in every room; nil: "You".
+    public let name: String?
 
     /// How a member was taken back (the Mac's `RoomSeat.Rewound`).
     public struct Rewound: Decodable, Sendable, Hashable {
@@ -191,11 +198,12 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
     /// What the user has to do for a seat without the Kit.
     public static let noKitSays = "这个会话在 Chat Room 上线之前就已开着，身上没有 Chatroom Kit：它不能在房间里发言，也不会被消息唤醒。请将它恢复一次（记录不丢）。"
 
-    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, state, card, kit, muted, mutedBy, avatar, rewound, from }
+    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, state, card, kit, muted, mutedBy, avatar, rewound, from, name }
 
     public init(handle: String, isUser: Bool = false, terminal: String? = nil, face: RoomFace? = nil, joinedAt: Int64 = 0, addedBy: String = RoomSeat.you,
                 canAdd: Bool = false, byAgent: Bool = false, left: Int64? = nil, state: SeatState? = nil, card: SeatCard? = nil, kit: Bool? = nil, muted: Bool = false, mutedBy: String? = nil, avatar: RoomAvatar? = nil,
-                rewound: Rewound? = nil, from: String? = nil) {
+                rewound: Rewound? = nil, from: String? = nil, name: String? = nil) {
+        self.name = name
         self.from = from
         self.rewound = rewound
         self.avatar = avatar
@@ -234,6 +242,7 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
         avatar = (try? c.decodeIfPresent(RoomAvatar.self, forKey: .avatar)).flatMap { $0 }
         rewound = (try? c.decodeIfPresent(Rewound.self, forKey: .rewound)).flatMap { $0 }
         from = (try? c.decodeIfPresent(String.self, forKey: .from)).flatMap { $0 }
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -271,6 +280,9 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
     public let aside: Bool
     /// Said by a member that was taken back to before it (user #288): it no longer remembers saying it.
     public let rewound: Bool
+    /// Not posted by the member: its turn ended with nothing said in the room, and the service posted the last thing it
+    /// said in its terminal for it (user #586) — marked 「转自终端」 by its name.
+    public let relayed: Bool
 
     public var id: Int { seq }
     public var date: Date { Date(timeIntervalSince1970: TimeInterval(at) / 1000) }
@@ -289,9 +301,10 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         ["png", "jpg", "jpeg", "gif", "heic", "webp"].contains((fileName(path) as NSString).pathExtension.lowercased())
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, expects, deleted, aside, rewound }
+    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, expects, deleted, aside, rewound, relayed }
 
-    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, expects: String? = nil, deleted: Bool = false, aside: Bool = false, rewound: Bool = false) {
+    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, expects: String? = nil, deleted: Bool = false, aside: Bool = false, rewound: Bool = false, relayed: Bool = false) {
+        self.relayed = relayed
         self.rewound = rewound
         self.aside = aside
         self.expects = expects
@@ -320,6 +333,7 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         deleted = c.contains(.deleted) && !((try? c.decodeNil(forKey: .deleted)) ?? true)
         aside = (try? c.decodeIfPresent(Bool.self, forKey: .aside)) == true
         rewound = c.contains(.rewound) && !((try? c.decodeNil(forKey: .rewound)) ?? true)
+        relayed = (try? c.decodeIfPresent(Bool.self, forKey: .relayed)) == true
     }
 
     /// Who may be taken back by recalling it (the Mac's rule): its sender if a member, or the members it was for.
@@ -839,7 +853,7 @@ public struct RoomSummary: Decodable, Sendable, Hashable, Identifiable {
     public var lastLine: String {
         guard let last else { return topic.isEmpty ? "还没有消息" : topic }
         let text = last.text.replacingOccurrences(of: "\n", with: " ")
-        return "\(last.from == RoomSeat.you ? "You" : last.from): \(text)"
+        return "\(last.from == RoomSeat.you ? RoomSeat.youWord : last.from): \(text)"
     }
 }
 

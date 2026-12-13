@@ -64,6 +64,27 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(room.receipts, [2: ["mac-app": .queued], 4: ["web": .ended, "mac-app": .sent]])
     }
 
+    /// The user's name (user #591) on their seat, blank read as none; a message posted for a member that said nothing
+    /// in the room (user #586) is `relayed`.
+    func testTheUsersNameAndARelayedMessageAreRead() throws {
+        let seat = { (json: String) in try JSONDecoder().decode(RoomSeat.self, from: Data(json.utf8)) }
+        XCTAssertEqual(try seat(#"{"handle":"you","kind":"user","name":"小林"}"#).name, "小林")
+        XCTAssertNil(try seat(#"{"handle":"you","kind":"user","name":null}"#).name)
+        XCTAssertNil(try seat(#"{"handle":"you","kind":"user","name":""}"#).name)
+        XCTAssertNil(try seat(#"{"handle":"you","kind":"user"}"#).name)
+        let message = { (json: String) in try JSONDecoder().decode(RoomMessage.self, from: Data(json.utf8)) }
+        XCTAssertTrue(try message(#"{"seq":5,"from":"daemon","text":"改好了","relayed":true}"#).relayed)
+        XCTAssertFalse(try message(#"{"seq":5,"from":"daemon","text":"改好了"}"#).relayed)
+        XCTAssertFalse(try message(#"{"seq":5,"from":"daemon","text":"改好了","relayed":null}"#).relayed)
+
+        let was = RoomSeat.youName
+        defer { RoomSeat.youName = was }
+        RoomSeat.youName = nil
+        XCTAssertEqual(RoomSeat.youWord, "You")
+        RoomSeat.youName = "小林"
+        XCTAssertEqual(RoomSeat.youWord, "小林")
+    }
+
     func testTheListIsReadAndSaysItsLastLine() throws {
         let list = try JSONDecoder().decode(RoomList.self, from: Data(Self.list.utf8))
         XCTAssertEqual(list.rooms.map(\.id), ["a1b2c3d4e5", "ffffffffff"])

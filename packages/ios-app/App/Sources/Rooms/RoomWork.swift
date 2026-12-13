@@ -131,7 +131,7 @@ private struct RoomTaskRow<Actions: View>: View {
                     HStack(spacing: 6) {
                         if let owner = task.owner {
                             RoomFaceView(seat: detail.seat(owner), handle: owner, side: 16)
-                            Text(owner == RoomSeat.you ? "You" : "@\(owner)").foregroundStyle(Theme.secondaryInk)
+                            Text(owner == RoomSeat.you ? RoomSeat.youWord : "@\(owner)").foregroundStyle(Theme.secondaryInk)
                         }
                         if let waits {
                             if task.owner != nil { Text("·").foregroundStyle(Theme.inkDim) }

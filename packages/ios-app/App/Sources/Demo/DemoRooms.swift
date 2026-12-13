@@ -63,7 +63,7 @@ enum DemoRooms {
         return decode("""
         {"room":{"id":"\(roomId)","name":"接口联调","topic":"让手机上的 Stash 和 Clash 拉到适配的配置","paused":\(paused),"createdAt":1,"createdBy":"you","lastSeq":39,"readSeq":35,"rounds":\(rounds),"roundsLimit":6\(ends)},
          "seats":[
-          {"handle":"you","kind":"user","terminal":null,"face":null,"joinedAt":1,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":null,"card":null},
+          {"handle":"you","kind":"user","terminal":null,"face":null,"joinedAt":1,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":null,"card":null,"name":"小林"},
           \(seat("daemon", "#.#.# .###. ##.## .###. #.#.#", 0, "busy", agent: "claude-code", model: "claude-fable-5-2", profile: "Work", dot: "violet", canAdd: true)),
           \(seat("mac-app", "##.## #...# ..#.. #.#.# .###.", 2, ended || carried != nil ? "exited" : "idle", agent: "claude-code", model: "claude-opus-5-5", profile: "Work", dot: "violet", from: carried)),
           \(seat("ios-app", ".###. #.#.# ##### ..#.. ##.##", 6, "waiting", agent: "codex", model: "gpt-6-sol", profile: nil, dot: nil)),
@@ -78,7 +78,7 @@ enum DemoRooms {
           {"seq":35,"from":"daemon","to":["mac-app"],"replyTo":32,"text":"固定，**局域网在前**。","at":\(now - 1_380_000),"task":1},
           {"seq":36,"from":"you","to":["web","gate","ios-app"],"text":"@web @gate @ios-app 文档里的地址也要跟着改","at":\(now - 900_000),"files":["/Users/me/Projects/AgentSwitch/docs/clash-v0.md","/Users/me/Projects/AgentSwitch/packages/daemon/src/clash/phone.ts"]},
           {"seq":37,"from":"ios-app","to":["you"],"replyTo":36,"text":"@you 订阅页的字段名还没定，`links` 是数组还是对象？定了我接着做。","at":\(now - 600_000),"task":4,"expects":"answer"},
-          {"seq":38,"from":"daemon","to":["android","ios-app"],"text":"@android @ios-app `PROCESS-NAME` 的规则手机上都去掉了，重新拉一次配置。","at":\(now - 300_000),"task":3},
+          {"seq":38,"from":"daemon","to":["android","ios-app"],"relayed":true,"text":"@android @ios-app `PROCESS-NAME` 的规则手机上都去掉了，重新拉一次配置。","at":\(now - 300_000),"task":3},
           {"seq":39,"from":"daemon","to":["you"],"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}],
          "receipts":{"36":{"web":"ended","gate":"queued"},"38":{"android":"queued","ios-app":"delivered"}},
          "reads":{"31":["daemon"],"36":["ios-app"],"38":["ios-app"]},

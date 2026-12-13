@@ -219,6 +219,8 @@ struct RoomPage: View {
                 case "roomcard": members = MembersRequest(card: "android")
                 case "roomcarriedcard": members = MembersRequest(card: "mac-app")
                 case "roomavatar", "roomavatarclassic": members = MembersRequest(card: "daemon")
+                // The user's own name and avatar (user #591).
+                case "roomname": ownAvatar = true
                 case "roomadd": adding = true
                 case "roomnotes": notes = true
                 case "roomtasks", "roomtaskadd": tasks = true
@@ -590,6 +592,7 @@ private struct RoomMessageRow: View {
                     if !row.continues { head(m, seat) }
                     // Under the same name as the message before it: its `Aside` stands on a line of its own.
                     if row.continues, m.aside { asideTag }
+                    if row.continues, m.relayed { relayedTag }
                     if let n = m.replyTo { quote(n) }
                     said(m, own: m.from == RoomSeat.you)
                     readers(m)
@@ -674,21 +677,30 @@ private struct RoomMessageRow: View {
             if let agent = seat?.card?.agent, !agent.isEmpty { RoomAgentMark(agent: agent) }
             // Its answer beside its turn (`/btw`, docs/chatroom-v0.md §13).
             if m.aside { asideTag }
+            // Not posted by it: the last thing it said in its terminal, posted for it (user #586).
+            if m.relayed { relayedTag }
             if tagTask, let n = m.task { taskTag(n) }
             Text(RoomWords.time(m.date)).mono(11.5).foregroundStyle(Theme.inkDim)
         }
     }
 
-    private var asideTag: some View {
+    private var asideTag: some View { tag("Aside") }
+
+    /// 「转自终端」: its turn ended with nothing said in the room, and this is what it last said in its terminal (the Mac's).
+    private var relayedTag: some View { tag("转自终端") }
+
+    /// A word beside a name, in the look of `Aside`.
+    private func tag(_ word: String) -> some View {
         Group {
             if look.isClassic {
-                Text("Aside").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondaryInk)
+                Text(word).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondaryInk)
                     .padding(.horizontal, 6).padding(.vertical, 1.5).background(Theme.panel, in: Capsule())
             } else {
-                Text("[Aside]").mono(10.5, weight: .medium).foregroundStyle(Theme.secondaryInk)
+                Text("[\(word)]").mono(10.5, weight: .medium).foregroundStyle(Theme.secondaryInk)
             }
         }
-        .accessibilityLabel("Aside")
+        .fixedSize()
+        .accessibilityLabel(word)
     }
 
     /// The name in the face's colour in the classic look (as a chat's names are); ink in the pixel one.
