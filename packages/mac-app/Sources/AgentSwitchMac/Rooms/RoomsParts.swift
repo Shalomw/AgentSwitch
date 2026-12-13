@@ -267,13 +267,14 @@ struct RoomMessageRow: View {
             VStack(alignment: .leading, spacing: classic ? 3 : 2) {
                 if let quoted, !tight { quote(quoted).padding(.bottom, classic ? 3 : 0) }
                 if !row.continues { head(seat) }
-                // The tighter layouts (user #671: 回复的哪个消息一眼看不出来): what it answers on a slim bar of its own
-                // under the name, its writer and first words, not only `↩ who #n` in the head's line.
-                if let quoted, tight { slimQuote(quoted).padding(.bottom, 1) }
                 if let from = actions.fromTopic { RoomFromTopicLine(title: from) { actions.openTopic?(message.topic ?? message.seq) } }
                 // Classic (user #487: 每个人的消息分界区分度太低): what a message says, with its files, on a round block of
                 // its own, as wide as it is — the user's own on the accent's tint.
+                HStack(alignment: .bottom, spacing: 8) {
                 VStack(alignment: .leading, spacing: classic ? 3 : 2) {
+                // The tighter layouts (user #671: 回复的哪个消息一眼看不出来; #697: 包在气泡内): what it answers at the
+                // top of its box, a bar and its writer's first words, as the chat programs show it.
+                if let quoted, tight { slimQuote(quoted).padding(.bottom, 2) }
                 if message.deleted {
                     Text("这条消息已删除").font(.system(size: Look.scaled(13))).italic().foregroundStyle(Look.faint)
                 } else {
@@ -305,6 +306,10 @@ struct RoomMessageRow: View {
                 .padding(.horizontal, classic ? 11 : 10).padding(.vertical, classic ? 7 : 6)
                 .background(RoundedRectangle(cornerRadius: classic ? Look.cardRadius : 0, style: .continuous)
                     .fill(seat?.isUser == true ? (classic ? Color.signal.opacity(0.07) : Look.raised) : Look.panel))
+                // Who has read it, at its box's foot beside it (user #697: 已读…放在这里有点太奇怪了), not at the
+                // row's far edge.
+                readCount.padding(.bottom, 1)
+                }
                 .padding(.top, classic && !row.continues ? 2 : 0)
                 if let topic = actions.topic {
                     RoomTopicFooter(peek: topic, room: room) { actions.openTopic?(message.seq) }
@@ -325,7 +330,6 @@ struct RoomMessageRow: View {
         .padding(.top, !row.continues && classic && !tight ? 4 : 0)
         // For the user and not yet seen: amber, the colour of what waits for you.
         .overlay(alignment: .leading) { if row.forYou { Rectangle().fill(Color.waiting).frame(width: 3) } }
-        .overlay(alignment: .bottomTrailing) { readCount.padding(.trailing, 14).padding(.bottom, 3) }
         .overlay(alignment: .topTrailing) {
             if hovering {
                 HStack(spacing: 8) {
@@ -390,20 +394,16 @@ struct RoomMessageRow: View {
     private func slimQuote(_ quoted: RoomMessage) -> some View {
         Button { actions.jump(quoted.seq) } label: {
             HStack(spacing: 6) {
-                Rectangle().fill(Color.signal.opacity(0.55)).frame(width: 2)
-                Text(quoted.from == Room.you ? Room.youWord : quoted.from).font(.system(size: Look.scaled(10.5), weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
+                Rectangle().fill(Look.faint.opacity(0.6)).frame(width: 2)
+                Text((quoted.from == Room.you ? Room.youWord : quoted.from) + "：").font(.system(size: Look.scaled(10.5), weight: .medium)).foregroundStyle(Look.faint).fixedSize()
                 if quoted.deleted {
                     Text("已删除").font(.system(size: Look.scaled(10.5))).italic().foregroundStyle(Look.faint)
                 } else {
-                    Text(RoomRich.text(RoomText.quoteHead(quoted.text, handles: handles), handles: handles, look: look, size: 10.5, tinted: false)).foregroundStyle(Look.faint).truncationMode(.tail)
+                    Text(RoomText.quoteHead(quoted.text, handles: handles)).font(.system(size: Look.scaled(10.5))).foregroundStyle(Look.faint).truncationMode(.tail)
                 }
             }
             .lineLimit(1)
-            .padding(.trailing, 7)
-            .padding(.vertical, 1.5)
             .fixedSize(horizontal: false, vertical: true)
-            .background(Look.raised.opacity(0.7))
-            .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 4 : 0, style: .continuous))
             .frame(maxWidth: 560, alignment: .leading)
             .contentShape(Rectangle())
         }
