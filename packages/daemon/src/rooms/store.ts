@@ -7,7 +7,7 @@
  *  the receipt goes: a room shows only what has not arrived. */
 
 import { randomBytes } from "node:crypto";
-import { importFiles, RoomDb, type MessageFilter, type StoredMessage } from "./db.js";
+import { importFiles, RoomDb, type MessageFilter, type StoredMessage, type TopicRow } from "./db.js";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, join, sep } from "node:path";
@@ -130,7 +130,22 @@ export type Message = {
   /** A quick answer from a member at work, put to it through its own `/btw` while the message it answers waits for
    *  its main line (§13, 2026-11-26): the original is still queued. */
   readonly aside?: true;
+  /** Said in a topic (user #568: 类似飞书的 topic 机制): the number of the message the topic hangs from. Read and
+   *  answered at the side; it goes to the topic's people, not the room. */
+  readonly topic?: number;
+  /** Said in a topic and sent to the room as well (「同时发到群」): in the room's own talk too. */
+  readonly alsoRoom?: true;
 };
+
+/** What a topic is beside its replies: closed with what it came to (one line in the room's talk), who follows it, and
+ *  how far the user has read it. By the number of the message it hangs from. */
+export type TopicState = {
+  readonly closed?: { readonly at: number; readonly by: string; readonly text: string };
+  readonly followers?: readonly string[];
+  readonly seen?: number;
+};
+/** A topic as the screens show it: its state and its replies. */
+export type TopicSummary = TopicState & TopicRow;
 
 /** One thing on the room's stage (user #366-#368: 直接做成通用舞台): what a member, or the user, put up for everyone to
  *  look at beside the talk — a browser tab of a member's (its live picture), a member's terminal (its screen), a file of
@@ -245,6 +260,8 @@ export type Room = {
   readonly readsFrom: number;
   /** Names seats went by before they were renamed, each with the name it is now: an `@old` still finds its seat. */
   readonly renames: Readonly<Record<string, string>>;
+  /** The topics' states (closed, followers, read), by the number of the message each hangs from. */
+  readonly topics: Readonly<Record<string, TopicState>>;
   /** What has not arrived: message number → handle → where it is. */
   readonly receipts: Readonly<Record<string, Readonly<Record<string, Receipt>>>>;
 };
@@ -495,7 +512,7 @@ export class RoomStore {
     while (this.all().has(id)) id = randomBytes(5).toString("hex");
     const at = this.now();
     const you: Seat = { handle: YOU, kind: "user", face: null, joinedAt: at, addedBy: YOU, canAdd: true, byAgent: false };
-    const room: Room = { id, name, topic: clean(o.topic ?? "", MAX_TOPIC), createdAt: at, createdBy: o.by ?? YOU, paused: false, ...(o.desk ? { desk: true as const } : {}), ...(o.byDesk ? { byDesk: true as const } : {}), ...(o.endsAt !== undefined && !o.desk ? { endsAt: o.endsAt } : {}), seats: [you], lastSeq: 0, readSeq: 0, roundsLimit: ROUNDS_LIMIT, roundsFrom: 0, notes: null, tasks: [], lastTask: 0, claims: [], stats: {}, taskStats: {}, reads: {}, readsFrom: 0, renames: {}, receipts: {} };
+    const room: Room = { id, name, topic: clean(o.topic ?? "", MAX_TOPIC), createdAt: at, createdBy: o.by ?? YOU, paused: false, ...(o.desk ? { desk: true as const } : {}), ...(o.byDesk ? { byDesk: true as const } : {}), ...(o.endsAt !== undefined && !o.desk ? { endsAt: o.endsAt } : {}), seats: [you], lastSeq: 0, readSeq: 0, roundsLimit: ROUNDS_LIMIT, roundsFrom: 0, notes: null, tasks: [], lastTask: 0, claims: [], stats: {}, taskStats: {}, reads: {}, readsFrom: 0, renames: {}, topics: {}, receipts: {} };
     this.save(room);
     return room;
   }
@@ -652,7 +669,20 @@ export class RoomStore {
     const seat = room.seats.find((s) => s.handle === handle);
     if (!seat) return [];
     const floor = room.lastSeq - MAX_READS;
-    return this.messages(id, { after: Math.max(floor, room.readsFrom, 0) }).filter((m) => m.seq > floor && m.seq > room.readsFrom && m.at >= seat.joinedAt && m.from !== handle && !(room.reads[String(m.seq)]?.includes(handle)));
+    const mine = this.inTopics(id);
+    return this.messages(id, { after: Math.max(floor, room.readsFrom, 0) }).filter((m) => m.seq > floor && m.seq > room.readsFrom && m.at >= seat.joinedAt && m.from !== handle && !(room.reads[String(m.seq)]?.includes(handle)) && mine(m, handle));
+  }
+
+  /** Whether a message is a member's to read: the room's own talk is everyone's; what is said in a topic, its
+   *  people's (user #568: a topic one has no part in is not one's unread). */
+  private inTopics(id: string): (m: Message, handle: string) => boolean {
+    const people = new Map<number, Set<string>>();
+    return (m, handle) => {
+      if (m.topic === undefined || m.alsoRoom || m.to.includes(handle)) return true;
+      let p = people.get(m.topic);
+      if (!p) { p = this.topicPeople(id, m.topic); people.set(m.topic, p); }
+      return p.has(handle);
+    };
   }
 
   /** How many each seat has not read (`unreadOf`'s count for every seat at once): the messages are read from the
@@ -663,8 +693,9 @@ export class RoomStore {
     const floor = room.lastSeq - MAX_READS;
     const recent = this.messages(id, { after: Math.max(floor, room.readsFrom, 0) }).filter((m) => m.seq > floor && m.seq > room.readsFrom);
     const out = new Map<string, number>();
+    const mine = this.inTopics(id);
     for (const seat of room.seats) {
-      out.set(seat.handle, recent.reduce((n, m) => n + (m.at >= seat.joinedAt && m.from !== seat.handle && !(room.reads[String(m.seq)]?.includes(seat.handle)) ? 1 : 0), 0));
+      out.set(seat.handle, recent.reduce((n, m) => n + (m.at >= seat.joinedAt && m.from !== seat.handle && !(room.reads[String(m.seq)]?.includes(seat.handle)) && mine(m, seat.handle) ? 1 : 0), 0));
     }
     return out;
   }
@@ -1026,7 +1057,7 @@ export class RoomStore {
     return this.save({ ...room, notes: clean ? { text: clean, at: this.now(), by: seat.handle } : null });
   }
 
-  post(id: string, o: { readonly from: string; readonly text: string; readonly to?: readonly string[]; readonly replyTo?: number; readonly files?: readonly string[]; readonly expects?: "none" | "answer"; readonly task?: number; readonly aside?: true }): Message {
+  post(id: string, o: { readonly from: string; readonly text: string; readonly to?: readonly string[]; readonly replyTo?: number; readonly files?: readonly string[]; readonly expects?: "none" | "answer"; readonly task?: number; readonly aside?: true; readonly topic?: number; readonly alsoRoom?: boolean }): Message {
     const room = this.get(id);
     const from = this.seatOf(room, o.from);
     if (from.left !== undefined) throw new RoomError(403, "这个席位已经离开房间");
@@ -1046,7 +1077,17 @@ export class RoomStore {
     // session's message and then had to write a second one that was nothing but its name).
     const answered = o.replyTo === undefined ? undefined : this.messages(id, { after: o.replyTo - 1, limit: 1 })[0];
     if (o.task !== undefined && !room.tasks.some((t) => t.n === o.task)) throw new RoomError(400, `任务表里没有 T${o.task}`);
-    const task = o.task ?? (answered && answered.seq === o.replyTo ? answered.task : undefined);
+    // In a topic (user #568): the one asked for — a reply in it stands for its topic — or the topic of the reply
+    // answered. The message it hangs from is its first.
+    let topic: number | undefined;
+    if (o.topic !== undefined) {
+      const at = Number.isInteger(o.topic) && o.topic >= 1 && o.topic <= room.lastSeq ? this.messages(id, { after: o.topic - 1, limit: 1 })[0] : undefined;
+      if (!at || at.seq !== o.topic) throw new RoomError(400, `There is no #${o.topic} to make a topic of.`);
+      topic = at.topic ?? at.seq;
+    } else if (answered && answered.seq === o.replyTo && answered.topic !== undefined) topic = answered.topic;
+    const root = topic === undefined ? undefined : topic === answered?.seq ? answered : this.messages(id, { after: topic - 1, limit: 1 })[0];
+    if (topic !== undefined && (!root || root.deleted)) throw new RoomError(400, `#${topic} was deleted: no topic can hang from it.`);
+    const task = o.task ?? (answered && answered.seq === o.replyTo ? answered.task : undefined) ?? root?.task;
     // Only when it names nobody else (user #260: a session answered the user's message while asking another
     // session, and the question went to the user's 等你处理 too).
     const named = [...mentions(text), ...(o.to ?? []).map((n) => n.replace(/^@/, "").toLowerCase())];
@@ -1062,13 +1103,16 @@ export class RoomStore {
     // At the dispatch desk what the user says is for the dispatch, named or not (2026-11-24).
     // Elsewhere what the user says naming nobody is for the room's admins (user #363: 默认管理员能收到消息，不用我@);
     // a room with no admin is as before: it calls nobody.
+    // In a topic what the user says naming nobody is for the topic's people (user #568: 只有参与的人会收到); what a
+    // session says there naming nobody, as in the room, calls nobody.
+    const people = topic === undefined ? null : this.topicPeople(id, topic);
     const to = (named.includes(ALL) || (room.desk && named.length === 0)) && from.kind === "user"
       ? here.filter((s) => s.kind === "session").map((s) => s.handle)
       : (named.length === 0 || ownAnswer) && from.kind === "user"
-        ? here.filter((s) => s.kind === "session" && (s.canAdd || named.includes(s.handle))).map((s) => s.handle)
+        ? here.filter((s) => s.kind === "session" && (people ? people.has(s.handle) : s.canAdd) || named.includes(s.handle)).map((s) => s.handle)
         : here.filter((s) => named.includes(s.handle)).map((s) => s.handle);
     // The file of messages is written first: after a crash between the two it may be one ahead of the room's count.
-    const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}) };
+    const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}), ...(topic === undefined ? {} : { topic, ...(o.alsoRoom ? { alsoRoom: true as const } : {}) }) };
     const waiting = to.filter((h) => h !== YOU);
     this.count(id, from.handle, { posts: 1 }, message.task);
     this.db.add(id, message, JSON.stringify(message));
@@ -1077,9 +1121,57 @@ export class RoomStore {
       // What the user says, the user has seen.
       readSeq: from.kind === "user" ? message.seq : room.readSeq,
       receipts: waiting.length ? { ...room.receipts, [message.seq]: Object.fromEntries(waiting.map((h) => [h, "sent" as Receipt])) } : room.receipts,
+      // Said in a closed topic: it is open again.
+      ...(topic !== undefined && room.topics[topic]?.closed ? { topics: { ...room.topics, [topic]: withoutClosed(room.topics[topic]!) } } : {}),
     });
     this.writeRecord(this.get(id), message);
     return message;
+  }
+
+  /** Who a topic is for (user #568): who began it and whom that was for, whoever spoke in it or was named in it, and
+   *  who follows it. */
+  topicPeople(id: string, topic: number): Set<string> {
+    const room = this.get(id);
+    const root = this.messages(id, { after: topic - 1, limit: 1 })[0];
+    const people = new Set<string>(room.topics[topic]?.followers ?? []);
+    for (const m of [...(root && root.seq === topic ? [root] : []), ...parsed(this.db.topicOf(id, topic))]) { people.add(m.from); for (const h of m.to) people.add(h); }
+    return people;
+  }
+
+  /** A topic's replies, oldest first, its first message before them. */
+  topicMessages(id: string, topic: number): Message[] {
+    this.get(id);
+    const root = this.messages(id, { after: topic - 1, limit: 1 })[0];
+    return [...(root && root.seq === topic && root.topic === undefined ? [root] : []), ...parsed(this.db.topicOf(id, topic))];
+  }
+
+  /** Every topic of the room with its replies and its state. */
+  topicsOf(id: string): Record<string, TopicSummary> {
+    const room = this.get(id);
+    return Object.fromEntries([...this.db.topics(id)].map(([n, row]) => [String(n), { ...row, ...(room.topics[n] ?? {}) }]));
+  }
+
+  /** A topic closed with what it came to, or open again (`text` null): one line in the room's talk while closed. */
+  closeTopic(id: string, topic: number, by: string, text: string | null): Room {
+    const room = this.get(id);
+    const root = this.messages(id, { after: topic - 1, limit: 1 })[0];
+    if (!root || root.seq !== topic || root.topic !== undefined) throw new RoomError(404, `#${topic} is not where a topic hangs from.`);
+    const was = room.topics[topic] ?? {};
+    const clean = text?.replace(/\s+/g, " ").trim().slice(0, 300) ?? null;
+    if (clean !== null && !clean) throw new RoomError(400, "Say what the topic came to, in a line.");
+    const next: TopicState = clean === null ? withoutClosed(was) : { ...was, closed: { at: this.now(), by, text: clean } };
+    return this.save({ ...room, topics: { ...room.topics, [topic]: next } });
+  }
+
+  /** The user follows a topic or not, or has read it this far. */
+  topicMark(id: string, topic: number, o: { readonly follow?: boolean; readonly seen?: number; readonly handle?: string }): Room {
+    const room = this.get(id);
+    const was = room.topics[topic] ?? {};
+    const who = o.handle ?? YOU;
+    const followers = o.follow === undefined ? was.followers : o.follow ? [...new Set([...(was.followers ?? []), who])] : (was.followers ?? []).filter((h) => h !== who);
+    const next: TopicState = { ...was, ...(followers?.length ? { followers } : {}), ...(o.seen !== undefined ? { seen: Math.max(o.seen, was.seen ?? 0) } : {}) };
+    if (!followers?.length) delete (next as { followers?: readonly string[] }).followers;
+    return this.save({ ...room, topics: { ...room.topics, [topic]: next } });
   }
 
   /** A message deleted (user #278): its words, files and search entry go; its number, sender, time and whom it was
@@ -1093,7 +1185,7 @@ export class RoomStore {
     const of = room.receipts[seq] ?? {};
     const withdrawn = Object.entries(of).filter(([, r]) => r === "sent" || r === "queued").map(([h]) => h);
     const reached = message.to.filter((h) => h !== YOU && !withdrawn.includes(h));
-    const gone: Message = { seq, from: message.from, to: message.to, ...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }), text: "", at: message.at, ...(message.task === undefined ? {} : { task: message.task }), deleted: { at: this.now(), by } };
+    const gone: Message = { seq, from: message.from, to: message.to, ...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }), text: "", at: message.at, ...(message.task === undefined ? {} : { task: message.task }), ...(message.topic === undefined ? {} : { topic: message.topic, ...(message.alsoRoom ? { alsoRoom: true as const } : {}) }), deleted: { at: this.now(), by } };
     this.db.add(id, gone, JSON.stringify(gone));
     const { [seq]: _was, ...receipts } = room.receipts;
     this.rewriteLog(this.save({ ...room, receipts }));
@@ -1378,7 +1470,26 @@ export function roomFrom(v: unknown): Room | null {
     roundsLimit: num(o.roundsLimit) ? o.roundsLimit : ROUNDS_LIMIT, roundsFrom: num(o.roundsFrom) ? o.roundsFrom : 0, receipts,
     notes: n && str(n.text) && num(n.at) ? { text: n.text, at: n.at, by: str(n.by) ? n.by : YOU } : null,
     tasks, lastTask: Math.max(num(o.lastTask) ? o.lastTask : 0, ...tasks.map((t) => t.n)), claims, stats, taskStats: statsFrom(o.taskStats), readsFrom: num(o.readsFrom) ? o.readsFrom : (num(o.lastSeq) ? o.lastSeq : 0), reads: Object.fromEntries(Object.entries((o.reads ?? {}) as Record<string, unknown>).filter(([seq, v]) => /^\d+$/.test(seq) && Array.isArray(v)).map(([seq, v]) => [seq, (v as unknown[]).filter(str)])), renames: Object.fromEntries(Object.entries((o.renames ?? {}) as Record<string, unknown>).filter((e): e is [string, string] => str(e[1]))),
+    topics: topicsFrom(o.topics),
   };
+}
+
+function withoutClosed(t: TopicState): TopicState { const { closed: _closed, ...rest } = t; return rest; }
+
+function topicsFrom(v: unknown): Record<string, TopicState> {
+  if (!v || typeof v !== "object") return {};
+  const out: Record<string, TopicState> = {};
+  for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (!/^\d+$/.test(k) || !raw || typeof raw !== "object") continue;
+    const t = raw as Record<string, unknown>, c = t.closed as Record<string, unknown> | undefined;
+    const state: TopicState = {
+      ...(c && typeof c === "object" && num(c.at) && str(c.by) && typeof c.text === "string" ? { closed: { at: c.at, by: c.by, text: c.text } } : {}),
+      ...(Array.isArray(t.followers) && t.followers.some(str) ? { followers: t.followers.filter(str) } : {}),
+      ...(num(t.seen) ? { seen: t.seen } : {}),
+    };
+    if (Object.keys(state).length) out[k] = state;
+  }
+  return out;
 }
 
 export function messageFrom(v: unknown): Message | null {
@@ -1386,5 +1497,5 @@ export function messageFrom(v: unknown): Message | null {
   const o = v as Record<string, unknown>;
   // A message of files alone has no words: it is kept all the same.
   if (!num(o.seq) || !str(o.from) || typeof o.text !== "string" || !num(o.at)) return null;
-  return { seq: o.seq, from: o.from, to: Array.isArray(o.to) ? o.to.filter(str) : [], ...(num(o.replyTo) ? { replyTo: o.replyTo } : {}), text: o.text, at: o.at, ...(Array.isArray(o.files) && o.files.some(str) ? { files: o.files.filter(str) } : {}), ...(o.expects === "none" || o.expects === "answer" ? { expects: o.expects } : {}), ...(num(o.task) ? { task: o.task } : {}), ...(o.deleted && typeof o.deleted === "object" && num((o.deleted as Record<string, unknown>).at) ? { deleted: { at: (o.deleted as { at: number }).at, by: str((o.deleted as Record<string, unknown>).by) ? (o.deleted as { by: string }).by : YOU } } : {}), ...(o.rewound && typeof o.rewound === "object" && num((o.rewound as Record<string, unknown>).at) ? { rewound: { at: (o.rewound as { at: number }).at } } : {}), ...(o.aside === true ? { aside: true as const } : {}) };
+  return { seq: o.seq, from: o.from, to: Array.isArray(o.to) ? o.to.filter(str) : [], ...(num(o.replyTo) ? { replyTo: o.replyTo } : {}), text: o.text, at: o.at, ...(Array.isArray(o.files) && o.files.some(str) ? { files: o.files.filter(str) } : {}), ...(o.expects === "none" || o.expects === "answer" ? { expects: o.expects } : {}), ...(num(o.task) ? { task: o.task } : {}), ...(o.deleted && typeof o.deleted === "object" && num((o.deleted as Record<string, unknown>).at) ? { deleted: { at: (o.deleted as { at: number }).at, by: str((o.deleted as Record<string, unknown>).by) ? (o.deleted as { by: string }).by : YOU } } : {}), ...(o.rewound && typeof o.rewound === "object" && num((o.rewound as Record<string, unknown>).at) ? { rewound: { at: (o.rewound as { at: number }).at } } : {}), ...(o.aside === true ? { aside: true as const } : {}), ...(num(o.topic) ? { topic: o.topic, ...(o.alsoRoom === true ? { alsoRoom: true as const } : {}) } : {}) };
 }

@@ -27,7 +27,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_words USING fts5(words, room UNINDEX
 /** One message as the store has it; `body` is its JSON. */
 export type StoredMessage = { readonly seq: number; readonly body: string };
 /** What a search of a room's messages may narrow by; each given one must hold. `since`/`until`: ms since 1970. */
-export type MessageFilter = { readonly words?: string | undefined; readonly from?: string | undefined; readonly since?: number | undefined; readonly until?: number | undefined; readonly task?: number | undefined; readonly replyTo?: number | undefined; readonly beforeSeq?: number | undefined; readonly afterSeq?: number | undefined };
+export type MessageFilter = { readonly words?: string | undefined; readonly from?: string | undefined; readonly since?: number | undefined; readonly until?: number | undefined; readonly task?: number | undefined; readonly replyTo?: number | undefined; readonly beforeSeq?: number | undefined; readonly afterSeq?: number | undefined;
+  /** One topic's replies (by its first message's number); `main`: the room's own talk — what is not said in a topic, or
+   *  was sent to the room as well (user #568). */
+  readonly topic?: number | undefined; readonly main?: boolean | undefined };
+/** A topic as its replies make it: how many, the last, who spoke in it first to last. */
+export type TopicRow = { readonly replies: number; readonly last: { readonly seq: number; readonly from: string; readonly at: number }; readonly people: readonly string[] };
 
 export class RoomDb {
   private readonly db: DatabaseSync;
@@ -37,6 +42,12 @@ export class RoomDb {
     if (path !== ":memory:") mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
+    // Topics (user #568): which topic a message is said in, a column of its own to be found by (added to a file of before).
+    if (!(this.db.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).some((c) => c.name === "topic")) {
+      this.db.exec("ALTER TABLE messages ADD COLUMN topic INTEGER");
+      this.db.exec("UPDATE messages SET topic = json_extract(body, '$.topic') WHERE json_extract(body, '$.topic') IS NOT NULL");
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS messages_topic ON messages (room, topic, seq)");
     const p = (sql: string): StatementSync => this.db.prepare(sql);
     this.q = {
       rooms: p("SELECT state FROM rooms"),
@@ -44,7 +55,7 @@ export class RoomDb {
       dropRoom: p("DELETE FROM rooms WHERE id = ?"),
       dropMessages: p("DELETE FROM messages WHERE room = ?"),
       dropWords: p("DELETE FROM messages_words WHERE room = ?"),
-      add: p("INSERT OR REPLACE INTO messages (room, seq, at, sender, task, to_you, to_others, body, words) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+      add: p("INSERT OR REPLACE INTO messages (room, seq, at, sender, task, to_you, to_others, body, words, topic) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
       addWords: p("INSERT INTO messages_words (words, room, seq) VALUES (?, ?, ?)"),
       dropWordsOf: p("DELETE FROM messages_words WHERE room = ? AND seq = ?"),
       last: p("SELECT seq, body FROM messages WHERE room = ? ORDER BY seq DESC LIMIT 1"),
@@ -63,6 +74,9 @@ export class RoomDb {
       avatar: p("SELECT value FROM avatars WHERE key = ?"),
       putAvatar: p("INSERT INTO avatars (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
       byTask: p("SELECT task, COUNT(*) AS n FROM messages WHERE room = ? AND seq > ? AND task IS NOT NULL GROUP BY task"),
+      topics: p("SELECT topic, COUNT(*) AS n, MAX(seq) AS last FROM messages WHERE room = ? AND topic IS NOT NULL GROUP BY topic"),
+      topicPeople: p("SELECT topic, sender, MIN(seq) AS first FROM messages WHERE room = ? AND topic IS NOT NULL GROUP BY topic, sender ORDER BY topic, first"),
+      topicOf: p("SELECT seq, body FROM messages WHERE room = ? AND topic = ? ORDER BY seq"),
     };
   }
 
@@ -76,8 +90,8 @@ export class RoomDb {
   putRoom(id: string, state: string): void { this.q.putRoom!.run(id, state); }
   dropRoom(id: string): void { this.tx(() => { this.q.dropRoom!.run(id); this.q.dropMessages!.run(id); this.q.dropWords!.run(id); this.q.dropSecrets!.run(id); }); }
 
-  add(room: string, m: { readonly seq: number; readonly at: number; readonly from: string; readonly task?: number; readonly to: readonly string[]; readonly text: string }, body: string): void {
-    this.q.add!.run(room, m.seq, m.at, m.from, m.task ?? null, m.to.includes("you") ? 1 : 0, m.to.some((h) => h !== "you") ? 1 : 0, body, m.text);
+  add(room: string, m: { readonly seq: number; readonly at: number; readonly from: string; readonly task?: number; readonly to: readonly string[]; readonly text: string; readonly topic?: number }, body: string): void {
+    this.q.add!.run(room, m.seq, m.at, m.from, m.task ?? null, m.to.includes("you") ? 1 : 0, m.to.some((h) => h !== "you") ? 1 : 0, body, m.text, m.topic ?? null);
     this.q.dropWordsOf!.run(room, m.seq);
     if (m.text) this.q.addWords!.run(m.text, room, m.seq);
   }
@@ -143,8 +157,23 @@ export class RoomDb {
     if (f.replyTo !== undefined) { where.push("json_extract(m.body, '$.replyTo') = ?"); args.push(f.replyTo); }
     if (f.beforeSeq !== undefined) { where.push("m.seq < ?"); args.push(f.beforeSeq); }
     if (f.afterSeq !== undefined) { where.push("m.seq > ?"); args.push(f.afterSeq); }
+    if (f.topic !== undefined) { where.push("m.topic = ?"); args.push(f.topic); }
+    if (f.main) where.push("(m.topic IS NULL OR json_extract(m.body, '$.alsoRoom') = 1)");
     return [where.join(" AND "), args];
   }
+
+  /** Every topic of a room by its first message's number: its replies, the last, who spoke in it. */
+  topics(room: string): Map<number, TopicRow> {
+    const rows = this.q.topics!.all(room) as { topic: number; n: number; last: number }[];
+    if (!rows.length) return new Map();
+    const lasts = new Map((this.db.prepare(`SELECT seq, sender, at FROM messages WHERE room = ? AND seq IN (${rows.map(() => "?").join(",")})`).all(room, ...rows.map((r) => r.last)) as { seq: number; sender: string; at: number }[]).map((r) => [r.seq, r]));
+    const people = new Map<number, string[]>();
+    for (const r of this.q.topicPeople!.all(room) as { topic: number; sender: string }[]) people.set(r.topic, [...(people.get(r.topic) ?? []), r.sender]);
+    return new Map(rows.map((r) => { const l = lasts.get(r.last)!; return [r.topic, { replies: r.n, last: { seq: l.seq, from: l.sender, at: l.at }, people: people.get(r.topic) ?? [] }]; }));
+  }
+
+  /** A topic's replies, oldest first. */
+  topicOf(room: string, topic: number): StoredMessage[] { return this.q.topicOf!.all(room, topic) as StoredMessage[]; }
 
   /** How many messages answer each of these. */
   replies(room: string, seqs: readonly number[]): Map<number, number> {

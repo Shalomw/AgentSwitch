@@ -377,7 +377,8 @@ export class RoomDelivery {
       : last.message.expects === "answer"
         ? "Its sender waits for an answer: room_post it (@ whoever it is for)."
         : "If an answer is needed, room_post it (@ whoever it is for); else go on with your work.";
-    const how = `${whose} ${read} ${answer}`;
+    const there = last.message.topic === undefined ? "" : ` Answer in its topic: room_post { topic: ${last.message.topic} }; its earlier replies: room_read { topic: ${last.message.topic} }.`;
+    const how = `${whose} ${read} ${answer}${there}`;
     return `${this.envelope(last.room, last.message, last.seat)}${before}\n\n---\n\n${how}`;
   }
 
@@ -399,6 +400,8 @@ export class RoomDelivery {
       `From: ${who(message.from)}`,
       `To: ${message.to.map((h) => (h === to.handle ? `@${h} (you)` : `@${h}`)).join(", ")}`,
       ...(message.replyTo === undefined ? [] : [`Reply to: #${message.replyTo}`]),
+      // Said in a topic (user #568): answered there, read there.
+      ...(message.topic === undefined ? [] : [`Topic: #${message.topic}${message.alsoRoom ? " (sent to the room as well)" : ""}`]),
       ...(message.task === undefined ? [] : [`Task: T${message.task}${((t) => (t ? ` ${t.title}${t.owner ? ` (@${t.owner})` : ""}` : ""))(room.tasks.find((t) => t.n === message.task))}`]),
       hm(message.at),
       ...(message.files?.length ? [`Files: ${message.files.join(", ")}`] : []),

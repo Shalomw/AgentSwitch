@@ -12,7 +12,7 @@ import { agentName, STATE_MEETS, type SeatLookup } from "./state.js";
 import { classicFrom, defaultBg, LIBRARY_SAYS, pixelFrom, type ClassicAvatar, type PixelAvatar } from "./avatars.js";
 import { stageItemFor, type StageSources } from "./stage.js";
 import { when } from "./when.js";
-import { MAX_SESSION_TEXT, MAX_STARTED, RoomError, handleIn, type Claim, type Message, type Room, type RoomStore, type Seat, type SeatWas, type Task } from "./store.js";
+import { MAX_SESSION_TEXT, MAX_STARTED, RoomError, handleIn, type Claim, type Message, type Room, type RoomStore, type Seat, type SeatWas, type Task, type TopicSummary } from "./store.js";
 
 /** What bringing sessions in needs of the rest of AgentSwitch (§6 开了“拉会话”才有的): the lists, a check, and
  *  starting a session. Given by the composition root; nothing here carries a credential or an account. */
@@ -48,7 +48,7 @@ const ROOM_ARG = { type: "string", description: "Room name or id; only if you si
 const TOOLS: readonly KitTool[] = [
   {
     name: "room_post",
-    description: `Post in an AgentSwitch Chat Room; the user reads it too. @name (or \`to\`) wakes those members; no @ wakes nobody. At most ${MAX_SESSION_TEXT} chars: the conclusion, what you need, paths; longer goes in a shared-folder file (room_info files). No credentials or the user's private matters.`,
+    description: `Post in an AgentSwitch Chat Room; the user reads it too. @name (or \`to\`) wakes those members; no @ wakes nobody. At most ${MAX_SESSION_TEXT} chars: the conclusion, what you need, paths; longer goes in a shared-folder file (room_info files). \`topic\` n: in #n's topic (its people only; \`also_room\`: the room too). No credentials or the user's private matters.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -58,6 +58,8 @@ const TOOLS: readonly KitTool[] = [
         reply_to: { type: "integer", description: "The #n this answers (its author gets it if you name nobody)." },
         expects: { type: "string", enum: ["none", "answer"], description: "none: a report; answer: you need a reply." },
         task: { type: "integer", description: "Task number (3 for T3); a reply keeps its parent's." },
+        topic: { type: "integer" },
+        also_room: { type: "boolean" },
         room: ROOM_ARG,
       },
       required: ["text"],
@@ -65,7 +67,7 @@ const TOOLS: readonly KitTool[] = [
   },
   {
     name: "room_read",
-    description: "Read a room. No arguments: your unread. `seq`: one message whole (`part` of a long one). `search`, `from`, `since`/`until`, `replies`, `task`, `before`: an index, combinable; then read by `seq`. Much history: have a subagent read and sum it up.",
+    description: "Read a room. No arguments: your unread. `seq`: one message whole (`part` of a long one). `topic` n: #n's topic. `search`, `from`, `since`/`until`, `replies`, `task`, `before`: an index, combinable; then read by `seq`. Much history: have a subagent read and sum it up.",
     inputSchema: {
       type: "object",
       properties: {
@@ -77,6 +79,7 @@ const TOOLS: readonly KitTool[] = [
         since: { type: "string", description: "HH:MM, MM-DD HH:MM, ISO, or 2h." },
         until: { type: "string" },
         replies: { type: "integer", description: "Messages answering #n." },
+        topic: { type: "integer" },
         before: { type: "integer", description: "The page before #n." },
         room: ROOM_ARG,
       },
@@ -106,11 +109,12 @@ const TOOLS: readonly KitTool[] = [
   },
   {
     name: "room_update",
-    description: "Change something of yours. `notes` + text: replaces all pinned notes (read them first; keep what stays). `changing` + paths: files you are about to change (absolute; [] when done; lapse after `minutes`). `handoff` + text: what you did, how far, what next, where the files are. `rename` + name: your @name here (an admin may give `handle`). `session_rename` + name. `avatar`: `pixel` or `classic` id from room_info avatars (or `emoji`+`bg`, `rows`+`color`). `stage` + `kind` (tab, terminal, file, off; `text`: words, path or id): shown to all.",
+    description: "Change something of yours. `notes` + text: replaces all pinned notes (read them first; keep what stays). `changing` + paths: files you are about to change (absolute; [] when done; lapse after `minutes`). `handoff` + text: what you did, how far, what next, where the files are. `rename` + name: your @name here (an admin may give `handle`). `session_rename` + name. `close_topic` + topic + text: closed with what it came to. `avatar`: `pixel` or `classic` id from room_info avatars (or `emoji`+`bg`, `rows`+`color`). `stage` + `kind` (tab, terminal, file, off; `text`: words, path or id): shown to all.",
     inputSchema: {
       type: "object",
       properties: {
-        what: { type: "string", enum: ["notes", "changing", "handoff", "rename", "session_rename", "avatar", "stage"] },
+        what: { type: "string", enum: ["notes", "changing", "handoff", "rename", "session_rename", "close_topic", "avatar", "stage"] },
+        topic: { type: "integer" },
         kind: { type: "string", enum: ["tab", "terminal", "file", "off"] },
         pixel: { type: "string" }, rows: { type: "array", items: { type: "string" } }, color: { type: "integer" },
         classic: { type: "string" }, emoji: { type: "string" }, bg: { type: "integer" },
@@ -167,6 +171,14 @@ const ALIASES: Readonly<Record<string, (args: Record<string, unknown>) => [strin
 };
 /** What a message says to a reader: a deleted one says so (user #278). */
 const said = (m: Message): string => (m.deleted ? "(deleted by the user)" : m.text);
+/** Where a message stands among the topics (user #568): said in one, or one hangs from it — how many replies, or
+ *  what it came to once closed. */
+const topicTag = (m: Message, topics?: Readonly<Record<string, TopicSummary>>): string => {
+  if (m.topic !== undefined) return ` [in topic #${m.topic}${m.alsoRoom ? ", also to the room" : ""}]`;
+  const t = topics?.[m.seq];
+  if (!t) return "";
+  return t.closed ? ` [topic closed, ${t.replies} repl${t.replies === 1 ? "y" : "ies"}: ${t.closed.text}]` : ` [topic: ${t.replies} repl${t.replies === 1 ? "y" : "ies"}, last @${t.last.from}: room_read { topic: ${m.seq} }]`;
+};
 
 
 /** How much one answer of room_read may be: what is past it is given as one line a message. */
@@ -434,6 +446,15 @@ export class RoomKit {
         this.o.changed?.(room.id);
         const who = target === seat ? "You are" : `@${was} is`;
         return now.handle === was ? `${who} @${was} already.` : `${who} @${now.handle} in "${room.name}" now (was @${was}; that name still reaches ${target === seat ? "you" : "it"}). A room's nickname only: ${target === seat ? "your session's own name in AgentSwitch is unchanged (room_update session_rename changes that)" : "its session's own name is unchanged"}.`;
+      }
+      case "close_topic": {
+        const topic = int(args.topic);
+        if (topic === undefined) throw new RoomError(400, "close_topic needs `topic`, the number of the message it hangs from.");
+        const root = this.o.store.find(room.id, { afterSeq: topic - 1 }, 1).messages.find((m) => m.seq === topic);
+        if (root && root.from !== seat.handle && !seat.canAdd) throw new RoomError(403, `Only @${root.from}, who began it, an admin or the user closes topic #${topic}.`);
+        this.o.store.closeTopic(room.id, topic, seat.handle, typeof args.text === "string" ? args.text : "");
+        this.o.changed?.(room.id);
+        return `Topic #${topic} is closed: the room shows it as one line with what it came to. A reply in it opens it again.`;
       }
       case "session_rename": {
         const wanted = (typeof args.name === "string" ? args.name : "").replace(/\s+/g, " ").trim().slice(0, 80);
@@ -817,19 +838,20 @@ export class RoomKit {
     const replyTo = int(args.reply_to);
     const files = Array.isArray(args.files) ? args.files.filter((v): v is string => typeof v === "string") : [];
     const expects = args.expects === "none" || args.expects === "answer" ? args.expects : undefined;
-    const task = int(args.task);
-    const message = this.o.store.post(room.id, { from: seat.handle, text, to, files, ...(replyTo === undefined ? {} : { replyTo }), ...(expects ? { expects } : {}), ...(task === undefined ? {} : { task }) });
+    const task = int(args.task), topic = int(args.topic);
+    const message = this.o.store.post(room.id, { from: seat.handle, text, to, files, ...(replyTo === undefined ? {} : { replyTo }), ...(expects ? { expects } : {}), ...(task === undefined ? {} : { task }), ...(topic === undefined ? {} : { topic, alsoRoom: args.also_room === true }) });
     this.o.changed?.(room.id);
     this.o.delivery.look();
     const now = this.o.store.get(room.id);
-    if (!message.to.length) return `#${message.seq} written into "${room.name}". It is addressed to nobody, so nobody is woken; @name a member to send it to them.`;
+    const where = message.topic === undefined ? `"${room.name}"` : `topic #${message.topic} of "${room.name}"${message.alsoRoom ? " (and the room)" : ""}`;
+    if (!message.to.length) return `#${message.seq} written into ${where}. It is addressed to nobody, so nobody is woken; @name a member to send it to them.`;
     const lines = message.to.map((handle) => {
       if (handle === YOU) return "@you: the user sees it in the room";
       const target = now.seats.find((s) => s.handle === handle);
       const live = target?.terminal ? this.o.seat(target.terminal) : null;
       return `@${handle}: ${STATE_MEETS[live?.state ?? "exited"]}${target?.muted ? ` (muted by @${target.muted.by}: it can read, but can not answer until unmuted)` : ""}`;
     });
-    return [`#${message.seq} sent in "${room.name}"${now.paused ? " (the user has paused this room: nothing is given until they resume it)" : ""}.`, ...lines, "Do not wait for a reply: one arrives as a room message when it is written."].join("\n");
+    return [`#${message.seq} sent in ${where}${now.paused ? " (the user has paused this room: nothing is given until they resume it)" : ""}.`, ...lines, "Do not wait for a reply: one arrives as a room message when it is written."].join("\n");
   }
 
   private notes(room: Room, seat: Seat, args: Record<string, unknown>): string {
@@ -844,20 +866,26 @@ export class RoomKit {
   private read(room: Room, seat: Seat, args: Record<string, unknown>): string {
     const seq = int(args.seq);
     if (seq !== undefined) return this.one(room, seat, seq, int(args.part) ?? 1);
-    const search = str(args.search), task = int(args.task), before = int(args.before), after = int(args.after), replies = int(args.replies);
+    const search = str(args.search), task = int(args.task), before = int(args.before), after = int(args.after), replies = int(args.replies), topic = int(args.topic);
     const from = str(args.from)?.replace(/^@/, "").toLowerCase();
     const now = Date.now();
     const since = args.since === undefined ? undefined : when(args.since, now), until = args.until === undefined ? undefined : when(args.until, now, true);
     if (args.since !== undefined && since === undefined) throw new RoomError(400, `"since": ${JSON.stringify(args.since)} is not a time. Write HH:MM, MM-DD HH:MM, 2026-12-13, an ISO time, or 30m / 2h / 3d back from now.`);
     if (args.until !== undefined && until === undefined) throw new RoomError(400, `"until": ${JSON.stringify(args.until)} is not a time. Write it as since.`);
-    if (!search && task === undefined && before === undefined && after === undefined && !from && since === undefined && until === undefined && replies === undefined && args.all !== true) return this.unread(room, seat);
+    if (!search && task === undefined && before === undefined && after === undefined && !from && since === undefined && until === undefined && replies === undefined && topic === undefined && args.all !== true) return this.unread(room, seat);
     // An index: one line a message, newest last; the ones it needs it asks for by number.
     const store = this.o.store;
     const limit = Math.min(Math.max(int(args.limit) ?? INDEX_LINES, 1), 100);
-    const { messages: shown, total } = store.find(room.id, { words: search, from, since, until, task, replyTo: replies, beforeSeq: before, afterSeq: after }, limit);
+    // The room's pages are its own talk; the topics' replies are read in their topics (user #568), or found by words,
+    // member, time.
+    const main = topic === undefined && !search && !from && since === undefined && until === undefined && replies === undefined && task === undefined;
+    const { messages: shown, total } = store.find(room.id, { words: search, from, since, until, task, replyTo: replies, beforeSeq: before, afterSeq: after, topic, main }, limit);
+    const topics = store.topicsOf(room.id);
+    const root = topic === undefined ? undefined : store.find(room.id, { afterSeq: topic - 1 }, 1).messages.find((m) => m.seq === topic && m.topic === undefined);
+    if (topic !== undefined && !root) throw new RoomError(404, `#${topic} is not where a topic hangs from.`);
     const span = since !== undefined || until !== undefined ? `${since === undefined ? "" : `from ${hm(since)}`}${since !== undefined && until !== undefined ? " " : ""}${until === undefined ? "" : `until ${hm(until)}`}` : "";
-    const what = [search ? `containing "${search}"` : "", task === undefined ? "" : `about T${task}`, from ? `from @${from}` : "", span, replies === undefined ? "" : `answering #${replies}`, before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
-    if (!total) return `No messages in "${room.name}"${what ? ` ${what}` : ""}.`;
+    const what = [topic === undefined ? "" : `in topic #${topic}`, search ? `containing "${search}"` : "", task === undefined ? "" : `about T${task}`, from ? `from @${from}` : "", span, replies === undefined ? "" : `answering #${replies}`, before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
+    if (!total && !root) return `No messages in "${room.name}"${what ? ` ${what}` : ""}.`;
     const more = total > shown.length ? ` (${total - shown.length} more${after !== undefined ? ` after #${shown.at(-1)!.seq}: after: ${shown.at(-1)!.seq}` : `: before: ${shown[0]!.seq}`})` : "";
     const reads = store.get(room.id).reads;
     const answered = store.replyCounts(room.id, shown.map((m) => m.seq));
@@ -865,11 +893,13 @@ export class RoomKit {
     const head = `"${room.name}": ${shown.length} of ${total} message${total === 1 ? "" : "s"}${what ? ` ${what}` : ""}${more}. Whole: room_read { seq }.`;
     // Past a few pages, reading it all here fills the context (user #554): narrow it, or let a small model summarize.
     const big = total > 3 * limit ? `\n${total} is a lot to read here: narrow it (from, since/until, search, task), or have a small, cheap subagent read them with these filters and summarize.` : "";
-    return [head + big, ...quoted.map((m) => `Answered: ${this.line(m)}`), ...shown.map((m) => `${this.line(m, search, answered.get(m.seq))}${readBy(m, seat.handle, reads, " ")}`)].join("\n");
+    const closed = topic === undefined ? undefined : topics[topic]?.closed;
+    const first = root ? [`Topic #${topic}${closed ? ` (closed by @${closed.by}: ${closed.text})` : ""}, from: ${this.line(root)}`, `Reply in it: room_post { topic: ${topic} }.`] : [];
+    return [head + big, ...first, ...quoted.map((m) => `Answered: ${this.line(m)}`), ...shown.map((m) => `${this.line(m, search, answered.get(m.seq), topics)}${readBy(m, seat.handle, reads, " ")}`)].join("\n");
   }
 
   /** One message as a line of an index: who, when, which task, the start of it (or the words around `hit`). */
-  private line(m: Message, hit?: string, answers?: number): string {
+  private line(m: Message, hit?: string, answers?: number, topics?: Readonly<Record<string, TopicSummary>>): string {
     const words = said(m).replace(/\s+/g, " ").trim();
     let shown = [...words].slice(0, 80).join("");
     if (hit) {
@@ -877,7 +907,7 @@ export class RoomKit {
       if (at > 40) shown = `…${[...words.slice(at - 30)].slice(0, 80).join("")}`;
     }
     const long = [...words].length > [...shown.replace(/^…/, "")].length;
-    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}: ${shown}${long ? "…" : ""}${long ? ` (${[...words].length} chars)` : ""}${m.files?.length ? ` [${m.files.length} file${m.files.length === 1 ? "" : "s"}]` : ""}${answers ? ` [${answers} repl${answers === 1 ? "y" : "ies"}: room_read { replies: ${m.seq} }]` : ""}`;
+    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}: ${shown}${long ? "…" : ""}${long ? ` (${[...words].length} chars)` : ""}${m.files?.length ? ` [${m.files.length} file${m.files.length === 1 ? "" : "s"}]` : ""}${answers ? ` [${answers} repl${answers === 1 ? "y" : "ies"}: room_read { replies: ${m.seq} }]` : ""}${topicTag(m, topics)}`;
   }
 
   /** What it has not read: the short ones whole while they fit, the rest a line each (read them by number). */
@@ -890,16 +920,17 @@ export class RoomKit {
     const forMe = fresh.filter((m) => m.to.includes(seat.handle)).length;
     const head = `Room "${room.name}"${room.topic ? ` — ${room.topic}` : ""}. Unread by you: ${fresh.length}${forMe ? ` (${forMe} for you)` : ""}${byTask.size ? ` — ${[...byTask].map(([t, n]) => `T${t}: ${n}`).join(", ")}` : ""}.`;
     const reads = store.get(room.id).reads;
+    const topics = store.topicsOf(room.id);
     let used = head.length;
     const blocks: string[] = [], lines: string[] = [], read: number[] = [];
     let later = 0, mine = 0;
     for (const m of fresh) {
-      const whole = `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}\n${said(m)}${m.files?.length ? `\nFiles: ${m.files.join(", ")}` : ""}${readBy(m, seat.handle, reads, "\n")}`;
+      const whole = `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${topicTag(m, topics)}\n${said(m)}${m.files?.length ? `\nFiles: ${m.files.join(", ")}` : ""}${readBy(m, seat.handle, reads, "\n")}`;
       if ([...m.text].length <= WHOLE_UP_TO && used + whole.length <= READ_BUDGET) { blocks.push(whole); used += whole.length + 2; read.push(m.seq); continue; }
       // Too long to give whole: a line now. One for it stays unread until it reads it by its number — its sender is
       // not told "read" of what it saw a line of (user #583: 已读策略是否合理); the room's other talk counts as read.
       // Past what fits: a line, and it stays unread for the next read.
-      if ([...m.text].length > WHOLE_UP_TO) { lines.push(this.line(m)); if (m.to.includes(seat.handle)) mine++; else read.push(m.seq); } else { lines.push(this.line(m)); later++; }
+      if ([...m.text].length > WHOLE_UP_TO) { lines.push(this.line(m, undefined, undefined, topics)); if (m.to.includes(seat.handle)) mine++; else read.push(m.seq); } else { lines.push(this.line(m, undefined, undefined, topics)); later++; }
       if (lines.length >= INDEX_LINES) break;
     }
     store.markRead(room.id, seat.handle, read.filter((n) => fresh.find((m) => m.seq === n)!.from !== seat.handle));

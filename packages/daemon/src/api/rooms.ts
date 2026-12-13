@@ -140,7 +140,9 @@ const Update = z.object({ name: z.string().max(MAX_NAME * 4).optional(), topic: 
 const AddSeat = z.object({ terminal: z.string().min(1).max(100), canAdd: z.boolean().optional() }).strict();
 const SetSeat = z.object({ canAdd: z.boolean().optional(), muted: z.boolean().optional(), name: z.string().min(1).max(100).optional(), rewindSeen: z.literal(true).optional() }).strict()
   .refine((o) => o.canAdd !== undefined || o.muted !== undefined || o.name !== undefined || o.rewindSeen !== undefined, "nothing to change");
-const Say = z.object({ text: z.string().max(MAX_TEXT * 2), replyTo: z.number().int().positive().optional(), files: z.array(z.string().min(1).max(4096)).max(10).optional(), expects: z.enum(["none", "answer"]).optional(), task: z.number().int().positive().optional() }).strict();
+const Say = z.object({ text: z.string().max(MAX_TEXT * 2), replyTo: z.number().int().positive().optional(), files: z.array(z.string().min(1).max(4096)).max(10).optional(), expects: z.enum(["none", "answer"]).optional(), task: z.number().int().positive().optional(), topic: z.number().int().positive().optional(), alsoRoom: z.boolean().optional() }).strict();
+/** A topic closed (`closed`: what it came to; null: open again), followed or not, read this far (user #568). */
+const TopicMark = z.object({ closed: z.string().max(1000).nullable().optional(), follow: z.boolean().optional(), seen: z.number().int().nonnegative().optional() }).strict();
 const WriteNotes = z.object({ text: z.string().max(100_000) }).strict();
 const Read = z.object({ seq: z.number().int().nonnegative() }).strict();
 const TakeSeat = z.object({ terminal: z.string().min(1).max(100) }).strict();
@@ -235,7 +237,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
 
   const whole = (room: Room, messages: readonly Message[]) => ({
     room: { id: room.id, name: room.name, topic: room.topic, paused: room.paused, ...(room.desk ? { desk: true } : {}), ...(room.endsAt === undefined ? {} : { endsAt: room.endsAt }), createdAt: room.createdAt, createdBy: room.createdBy, lastSeq: room.lastSeq, readSeq: room.readSeq, rounds: roundsOf(room), roundsLimit: room.roundsLimit },
-    seats: seatsOf(room), messages, receipts: room.receipts, stage: room.stage ?? [], notes: room.notes, folder: rooms.folder(room.id), tasks: room.tasks, taskStats: room.taskStats, claims: rooms.claims(room.id), reads: room.reads,
+    seats: seatsOf(room), messages, topics: rooms.topicsOf(room.id), receipts: room.receipts, stage: room.stage ?? [], notes: room.notes, folder: rooms.folder(room.id), tasks: room.tasks, taskStats: room.taskStats, claims: rooms.claims(room.id), reads: room.reads,
   });
 
   const seat = (roomId: string, terminal: string, canAdd: boolean | undefined): Seat => {
@@ -319,7 +321,11 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     try {
       const room = rooms.get(c.req.param("id"));
       const after = Number(c.req.query("after"));
-      const messages = Number.isInteger(after) && after >= 0 ? rooms.messages(room.id, { after, limit: PAGE * 5 }) : rooms.messages(room.id, { limit: PAGE });
+      // `main`: the room's own talk, the topics' replies left to their topics (user #568); screens of before get all.
+      const main = c.req.query("main") === "1";
+      const messages = main
+        ? rooms.find(room.id, { main: true, ...(Number.isInteger(after) && after >= 0 ? { afterSeq: after } : {}) }, Number.isInteger(after) && after >= 0 ? PAGE * 5 : PAGE).messages
+        : Number.isInteger(after) && after >= 0 ? rooms.messages(room.id, { after, limit: PAGE * 5 }) : rooms.messages(room.id, { limit: PAGE });
       return versionedJson(c, whole(room, messages));
     } catch (err) { return refused(c, err); }
   });
@@ -339,7 +345,11 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const since = after === undefined ? undefined : when(after), till = until === undefined ? undefined : when(until, Date.now(), true);
       if ((after !== undefined && since === undefined) || (until !== undefined && till === undefined)) throw new RoomError(400, "时间写法不对");
       const narrowed = from !== undefined || replies !== undefined || since !== undefined || till !== undefined;
-      const messages = narrowed ? rooms.find(room.id, { words: q || undefined, from, since, until: till, task, replyTo: replies, beforeSeq: before }, limit).messages.reverse()
+      // One topic, its first message before its replies (user #568); `main`: the room's own talk, page by page.
+      const topic = int("topic"), main = c.req.query("main") === "1";
+      const messages = topic !== undefined ? rooms.topicMessages(room.id, topic)
+        : main && !q && !narrowed && task === undefined ? rooms.find(room.id, { main: true, beforeSeq: before }, limit).messages
+        : narrowed ? rooms.find(room.id, { words: q || undefined, from, since, until: till, task, replyTo: replies, beforeSeq: before }, limit).messages.reverse()
         : q ? rooms.search(room.id, q, limit).filter((m) => task === undefined || m.task === task)
         : task !== undefined ? rooms.messagesOfTask(room.id, task, limit)
         : before !== undefined ? rooms.messagesBefore(room.id, before, limit)
@@ -677,7 +687,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       // A file is named by where it is on this node; one that is not there is not sent.
       const gone = (body.data.files ?? []).find((f) => !existsSync(f));
       if (gone) return c.json({ error: `文件不存在：${gone}` }, 400);
-      const message = rooms.post(id, { from: YOU, text: body.data.text, ...(body.data.files ? { files: body.data.files } : {}), ...(body.data.replyTo === undefined ? {} : { replyTo: body.data.replyTo }), ...(body.data.expects ? { expects: body.data.expects } : {}), ...(body.data.task === undefined ? {} : { task: body.data.task }) });
+      const message = rooms.post(id, { from: YOU, text: body.data.text, ...(body.data.files ? { files: body.data.files } : {}), ...(body.data.replyTo === undefined ? {} : { replyTo: body.data.replyTo }), ...(body.data.expects ? { expects: body.data.expects } : {}), ...(body.data.task === undefined ? {} : { task: body.data.task }), ...(body.data.topic === undefined ? {} : { topic: body.data.topic, alsoRoom: body.data.alsoRoom === true }) });
       deps.roomsChanged?.(id);
       // A member at work is asked beside its turn through its own /btw, and says that answer here (§13). The message
       // keeps its place in the queue: what it is told reaches it when the turn ends.
@@ -791,6 +801,20 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       for (const handle of handles) results.push({ handle, ...(await delivery.poke(room.id, handle)) });
       deps.roomsChanged?.(room.id);
       return c.json({ results });
+    } catch (err) { return refused(c, err); }
+  });
+
+  // A topic (user #568): closed with what it came to or open again, followed or not, read this far.
+  app.post("/rooms/:id/topics/:n", async (c) => {
+    const body = await parseBody(c, TopicMark);
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    try {
+      const id = c.req.param("id"), n = Number(c.req.param("n"));
+      if (!Number.isInteger(n) || n < 1) throw new RoomError(400, "话题编号不对");
+      if (body.data.closed !== undefined) rooms.closeTopic(id, n, YOU, body.data.closed);
+      if (body.data.follow !== undefined || body.data.seen !== undefined) rooms.topicMark(id, n, { ...(body.data.follow === undefined ? {} : { follow: body.data.follow }), ...(body.data.seen === undefined ? {} : { seen: body.data.seen }) });
+      deps.roomsChanged?.(id);
+      return c.json({ topics: rooms.topicsOf(id) });
     } catch (err) { return refused(c, err); }
   });
 

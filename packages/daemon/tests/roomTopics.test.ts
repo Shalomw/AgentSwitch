@@ -1,0 +1,96 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { RoomDelivery } from "../src/rooms/delivery.js";
+import { RoomKit } from "../src/rooms/kit.js";
+import type { SeatLive } from "../src/rooms/state.js";
+import { RoomStore } from "../src/rooms/store.js";
+
+const was = (name: string) => ({ agent: "claude-code", name, cwd: `/work/${name}`, model: "fable", profile: null });
+
+/** A room of three sessions (lead is an admin). */
+function made() {
+  const store = new RoomStore(mkdtempSync(join(tmpdir(), "as-roomt-")), () => Date.now());
+  const room = store.create({ name: "r" });
+  store.seat(room.id, { terminal: "t1", was: was("lead"), canAdd: true });
+  store.seat(room.id, { terminal: "t2", was: was("web") });
+  store.seat(room.id, { terminal: "t3", was: was("mac") });
+  const seat = (terminal: string): SeatLive | null => ({ state: "busy", card: { agent: "claude-code", name: terminal, cwd: "/w", model: null, profile: null, mode: "default", node: null } });
+  const delivery = new RoomDelivery({ store, seat });
+  const kit = new RoomKit({ store, seat, delivery });
+  return { store, room, kit, delivery };
+}
+
+describe("topics (user #568: 类似飞书的 topic 机制)", () => {
+  it("go to their people: the user's to all of them, a session's naming nobody to nobody, a name brings one in", () => {
+    const { store, room } = made();
+    store.post(room.id, { from: "you", text: "@web 登录后跳回首页了" });                                  // #1
+    expect(store.post(room.id, { from: "web", text: "回调地址的问题", topic: 1 }).to).toEqual([]);        // #2 names nobody: nobody woken
+    const mine = store.post(room.id, { from: "you", text: "改哪里？", topic: 1 });                         // #3
+    expect(mine.topic).toBe(1);
+    expect(mine.to).toEqual(["web"]);                                                                    // its people, not the admin
+    expect(store.post(room.id, { from: "web", text: "@mac 网关你看下", topic: 1 }).to).toEqual(["mac"]); // #4 brings mac in
+    expect([...store.topicPeople(room.id, 1)].sort()).toEqual(["mac", "web", "you"]);
+    // A reply to a reply in a topic is in the topic; asking for a reply's topic is asking for its topic.
+    expect(store.post(room.id, { from: "mac", text: "看了", replyTo: 4 }).topic).toBe(1);
+    expect(store.post(room.id, { from: "mac", text: "没问题", topic: 4 }).topic).toBe(1);
+    // A quote of the first message in the room's talk stays in the room's talk.
+    expect(store.post(room.id, { from: "you", text: "@lead 你也看看", replyTo: 1 }).topic).toBeUndefined();
+    expect(() => store.post(room.id, { from: "you", text: "x", topic: 99 })).toThrow(/no #99/);
+  });
+
+  it("are not the unread of who has no part in them, unless sent to the room as well", () => {
+    const { store, room } = made();
+    store.post(room.id, { from: "you", text: "@web 看一下" });
+    store.post(room.id, { from: "web", text: "细节一", topic: 1 });
+    store.post(room.id, { from: "web", text: "细节二", topic: 1 });
+    expect(store.unreadOf(room.id, "mac").map((m) => m.seq)).toEqual([1]);
+    expect(store.unreadCounts(room.id).get("mac")).toBe(1);
+    store.post(room.id, { from: "web", text: "结论：改回调", topic: 1, alsoRoom: true });
+    expect(store.unreadOf(room.id, "mac").map((m) => m.seq)).toEqual([1, 4]);
+  });
+
+  it("close with what they came to, open again with a reply, and are counted for the screens", () => {
+    const { store, room } = made();
+    store.post(room.id, { from: "you", text: "@web 看一下" });
+    store.post(room.id, { from: "web", text: "一", topic: 1 });
+    store.post(room.id, { from: "lead", text: "二", topic: 1 });
+    expect(store.topicsOf(room.id)["1"]).toMatchObject({ replies: 2, last: { seq: 3, from: "lead" }, people: ["web", "lead"] });
+    store.closeTopic(room.id, 1, "web", "回调改到新域名");
+    expect(store.topicsOf(room.id)["1"]!.closed).toMatchObject({ by: "web", text: "回调改到新域名" });
+    expect(() => store.closeTopic(room.id, 2, "web", "x")).toThrow(/not where a topic hangs/);
+    expect(() => store.closeTopic(room.id, 1, "web", "  ")).toThrow(/Say what/);
+    store.post(room.id, { from: "web", text: "又出现了", topic: 1 });
+    expect(store.topicsOf(room.id)["1"]!.closed).toBeUndefined();
+    store.topicMark(room.id, 1, { follow: true, seen: 4 });
+    expect(store.topicsOf(room.id)["1"]).toMatchObject({ followers: ["you"], seen: 4 });
+    // A follower is one of its people.
+    expect(store.topicPeople(room.id, 1).has("you")).toBe(true);
+  });
+
+  it("are read in their topic by a session, and the room's pages show their first message with how far they went", async () => {
+    const { store, room, kit, delivery } = made();
+    store.post(room.id, { from: "you", text: "@web 登录后跳回首页了" });
+    await kit.call("t2", "room_post", { text: "我开个话题说", topic: 1 });
+    await kit.call("t2", "room_post", { text: "@lead 回调地址谁管？", topic: 1 });
+    // Who it was given to is told it is in a topic and where to answer.
+    const woken = delivery.atTurnEnd("t1")!;
+    expect(woken).toContain("Topic: #1");
+    expect(woken).toContain("Answer in its topic: room_post { topic: 1 }");
+    store.post(room.id, { from: "you", text: "今晚别动 main" });
+    const page = (await kit.call("t1", "room_read", { before: 99 })).text;
+    expect(page).toContain("[topic: 2 replies, last @web: room_read { topic: 1 }]");
+    expect(page).not.toContain("我开个话题说");                               // the topics' replies are read in them
+    const topic = (await kit.call("t1", "room_read", { topic: 1 })).text;
+    expect(topic).toContain("Topic #1, from: #1");
+    expect(topic).toContain("Reply in it: room_post { topic: 1 }");
+    expect(topic).toContain("我开个话题说");
+    // Closed by who began it or an admin; the room's pages show it as what it came to.
+    expect((await kit.call("t3", "room_update", { what: "close_topic", topic: 1, text: "x" })).isError).toBe(true);
+    expect((await kit.call("t1", "room_update", { what: "close_topic", topic: 1, text: "回调改到新域名" })).text).toContain("closed");
+    expect((await kit.call("t3", "room_read", { before: 99 })).text).toContain("[topic closed, 2 replies: 回调改到新域名]");
+    // A reply in it says where it went.
+    expect((await kit.call("t2", "room_post", { text: "补充", topic: 1, also_room: true })).text).toContain("topic #1 of \"r\" (and the room)");
+  });
+});

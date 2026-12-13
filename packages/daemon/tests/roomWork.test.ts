@@ -981,8 +981,8 @@ describe("a Kit that does not fill a session's context (2026-11-24)", () => {
     const { kitOf, store, room } = made();
     store.setCanAdd(room.id, "api", true);
     const size = (t: string): number => JSON.stringify(kitOf().tools(t)).length;
-    expect(size("ui")).toBeLessThan(4700);      // was 10 381 characters for a member, then 5 857 (user #581: 审查一下现在群组相关的提示词能不能精简一些)
-    expect(size("api")).toBeLessThan(6300);     // and 15 362 for an admin, then 7 842
+    expect(size("ui")).toBeLessThan(4900);      // was 10 381 characters for a member, then 5 857 (user #581: 审查一下现在群组相关的提示词能不能精简一些), 4 552 before topics (user #568)
+    expect(size("api")).toBeLessThan(6500);     // and 15 362 for an admin, then 7 842
   });
 });
 
@@ -1070,3 +1070,22 @@ describe("a session's avatar, its own in every room (2026-11-24)", () => {
   });
 });
 
+
+describe("topics for the screens (user #568)", () => {
+  it("are posted in, left out of the room's own talk, given whole, closed and followed", async () => {
+    const { room, call } = made();
+    await call("POST", `/rooms/${room.id}/messages`, { text: "@api 看一下" });
+    expect((await call("POST", `/rooms/${room.id}/messages`, { text: "细节", topic: 1 })).body.message).toMatchObject({ seq: 2, topic: 1, to: ["api"] });
+    await call("POST", `/rooms/${room.id}/messages`, { text: "结论", topic: 1, alsoRoom: true });
+    const main = (await call("GET", `/rooms/${room.id}?main=1`)).body;
+    expect(main.messages.map((m: any) => m.seq)).toEqual([1, 3]);
+    expect(main.topics["1"]).toMatchObject({ replies: 2, last: { seq: 3, from: "you" } });
+    expect((await call("GET", `/rooms/${room.id}`)).body.messages.length).toBe(3);          // the screens of before: all
+    expect((await call("GET", `/rooms/${room.id}/messages?topic=1`)).body.messages.map((m: any) => m.seq)).toEqual([1, 2, 3]);
+    expect((await call("GET", `/rooms/${room.id}/messages?main=1&before=4`)).body.messages.map((m: any) => m.seq)).toEqual([1, 3]);
+    const closed = await call("POST", `/rooms/${room.id}/topics/1`, { closed: "改好了", follow: true, seen: 3 });
+    expect(closed.body.topics["1"]).toMatchObject({ closed: { by: "you", text: "改好了" }, followers: ["you"], seen: 3 });
+    expect((await call("POST", `/rooms/${room.id}/topics/1`, { closed: null })).body.topics["1"].closed).toBeUndefined();
+    expect((await call("POST", `/rooms/${room.id}/topics/2`, { closed: "x" })).status).toBe(404);
+  });
+});
