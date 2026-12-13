@@ -156,26 +156,10 @@ final class RoomPageModel {
     var draft = "" { didSet { if draft != oldValue { tokensChanged() } } }
     /// The `[Image #1]` tokens standing in the box for the pictures (RoomAttachTokens), by each one's id.
     @ObservationIgnored private var attachTokens = RoomAttachTokens()
-    /// The message being answered; the Mac makes the reply about the task of what it answers.
+    /// The message being answered.
     var replyTo: Int?
-    /// The timeline narrowed to one task's messages (the task drawer, a task's tag); nil: `# 全部`. What is written
-    /// while it is narrowed is about that task.
-    var taskFilter: Int? {
-        didSet {
-            guard taskFilter != oldValue else { return }
-            taskMessages = nil
-            if let taskFilter { taskSeen[taskFilter] = byTask[taskFilter] ?? 0 }
-        }
-    }
-    /// The task's own last messages, as the Mac gave them (`GET /rooms/:id/messages?task=`); nil until read — the
-    /// ones the page has are shown meanwhile.
-    private(set) var taskMessages: [RoomMessage]?
     /// Messages above the room's last page, read to reach one further up (a search's hit, a quote's original).
     private(set) var older: [RoomMessage] = []
-    /// How many messages since the user last saw the room are about each task (`byTask`), and of those how many there
-    /// were when the user last looked at that task: the drawer's counts are the difference.
-    private(set) var byTask: [Int: Int] = [:]
-    @ObservationIgnored private var taskSeen: [Int: Int] = [:]
     /// A message to bring into view and mark for a moment (a search's hit, a quote tapped, 等你处理).
     var focus: Int?
     private(set) var sending = false
@@ -263,12 +247,7 @@ final class RoomPageModel {
     }
 
     func refresh(_ api: AgentSwitchAPI?) async {
-        guard let api, !gone else {
-            #if DEBUG
-            if api == nil, let detail { byTask = RoomMessagePage.byTask(detail.messages, since: seenAtOpen ?? detail.room.readSeq) }
-            #endif
-            return
-        }
+        guard let api, !gone else { return }
         // The room as it was last time, while this read is on its way (ResponseCache).
         let first = detail == nil
         if first {
@@ -278,13 +257,10 @@ final class RoomPageModel {
             if let kept { take(kept.value) }
         }
         do {
-            let before = detail?.room.lastSeq
             let asking = CACurrentMediaTime()
             if let fresh = try await api.room(id, etag: etag) { take(fresh.room); etag = fresh.etag }
             if first { OpenClock.mark("room read from the Mac in \(OpenClock.ms(since: asking))ms") }
             error = nil
-            if before != detail?.room.lastSeq || (taskFilter != nil && taskMessages == nil) || byTaskRead == nil { await readTasks(api) }
-            if first { OpenClock.mark("tasks read") }
             await markRead(api)
             if first { OpenClock.mark("marked read") }
         } catch APIError.http(let status, _) where status == 404 {
@@ -294,61 +270,24 @@ final class RoomPageModel {
         }
     }
 
-    /// The last page `byTask` was read at.
-    @ObservationIgnored private var byTaskRead: Int?
-
-    /// The narrowed task's own messages and the counts per task since the user last saw the room.
-    private func readTasks(_ api: AgentSwitchAPI) async {
-        let since = seenAtOpen ?? detail?.room.readSeq ?? 0
-        let task = taskFilter
-        do {
-            let page = try await api.roomMessages(id, task: task, since: since, limit: task == nil ? 1 : 200)
-            byTask = page.byTask
-            byTaskRead = detail?.room.lastSeq
-            if let task, task == taskFilter { taskMessages = page.messages; taskSeen[task] = byTask[task] ?? 0 }
-        } catch {
-            // A Mac from before the route: what the page has.
-            if let detail {
-                byTask = RoomMessagePage.byTask(detail.messages, since: since)
-                byTaskRead = detail.room.lastSeq
-                if let task, task == taskFilter { taskMessages = detail.messages.filter { $0.task == task } }
-            }
-        }
-    }
-
-    /// New messages about a task since the user last looked at it.
-    func unread(task n: Int) -> Int { max(0, (byTask[n] ?? 0) - (taskSeen[n] ?? 0)) }
-
-    /// The messages the timeline shows: the narrowed task's, or the room's with what was read above them.
+    /// The messages the timeline shows: the room's, with what was read above them.
     var shown: [RoomMessage] {
         guard let detail else { return [] }
-        if let task = taskFilter {
-            let have = taskMessages ?? (older + detail.messages).filter { $0.task == task }
-            // What came since its page was read is added from the room's own.
-            let last = have.last?.seq ?? 0
-            return have + detail.messages.filter { $0.task == task && $0.seq > last }
-        }
         guard let first = detail.messages.first?.seq else { return older }
         return older.filter { $0.seq < first } + detail.messages
     }
 
-    /// The room's messages as far as they are read, the task narrowing aside: those the picture viewer pages through.
-    var roomMessages: [RoomMessage] {
-        guard let detail else { return [] }
-        guard let first = detail.messages.first?.seq else { return older }
-        return older.filter { $0.seq < first } + detail.messages
-    }
+    /// The room's messages as far as they are read: those the picture viewer pages through.
+    var roomMessages: [RoomMessage] { shown }
 
     /// The message by number, wherever the page has it.
     func message(_ seq: Int) -> RoomMessage? {
-        detail?.message(seq) ?? older.first { $0.seq == seq } ?? taskMessages?.first { $0.seq == seq }
+        detail?.message(seq) ?? older.first { $0.seq == seq }
     }
 
-    /// Bring a message into view: the task narrowed away when it is not about it, and the pages above read until it
-    /// is there (a few at most).
+    /// Bring a message into view: the pages above read until it is there (a few at most).
     func reveal(_ seq: Int, api: AgentSwitchAPI?) async {
-        if let task = taskFilter, message(seq)?.task != task { taskFilter = nil }
-        if taskFilter == nil, !(shown.contains { $0.seq == seq }), let api {
+        if !(shown.contains { $0.seq == seq }), let api {
             var tries = 0
             while tries < 10, let top = shown.first?.seq, top > seq {
                 tries += 1
@@ -359,7 +298,7 @@ final class RoomPageModel {
         focus = seq
     }
 
-    /// The words found, newest first: in the task the timeline is narrowed to, or in the whole room.
+    /// The words found in the room, newest first.
     func search(_ query: String, api: AgentSwitchAPI?) async throws -> [RoomMessage] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
@@ -367,7 +306,7 @@ final class RoomPageModel {
             // The sample screens: what the page has.
             return shown.filter { $0.text.range(of: q, options: [.caseInsensitive]) != nil }.reversed()
         }
-        return try await api.roomMessages(id, task: taskFilter, query: q, limit: 100).messages
+        return try await api.roomMessages(id, query: q, limit: 100).messages
     }
 
     private func take(_ fresh: RoomDetail) {
@@ -404,10 +343,7 @@ final class RoomPageModel {
                 paths.append(put.path)
             }
             uploading = nil
-            // In a task, about it; in `# 全部`, about the task its first word names (`T3 …`), else none — a reply is
-            // about what it answers, which the Mac knows.
-            let task = taskFilter ?? (replyTo == nil ? RoomMessage.taskNamed(at: text, tasks: detail?.tasks ?? []) : nil)
-            try await api.say(text, in: id, replyTo: replyTo, files: paths, task: task)
+            try await api.say(text, in: id, replyTo: replyTo, files: paths)
             draft = ""
             attachments = []
             attachTokens.clear()

@@ -17,7 +17,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     var opened: (@MainActor (String) -> Void)?
     static let roomKey = "room"
     /// A room's notification was tapped (等你处理): the room, and where in it — a task, a message, a member's card.
-    var openedRoom: (@MainActor (_ room: String, _ task: Int?, _ seq: Int?, _ card: String?) -> Void)?
+    var openedRoom: (@MainActor (_ room: String, _ topic: Int?, _ seq: Int?, _ card: String?) -> Void)?
     private let center: UNUserNotificationCenter?
 
     override init() {
@@ -61,7 +61,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
 
     /// Something in a room newly waits on the user (等你处理): `id` its identity — one notification for each, kept
     /// until another of the same takes its place.
-    func post(room: String, id: String, title: String, body: String, task: Int?, seq: Int?, card: String?) {
+    func post(room: String, id: String, title: String, body: String, topic: Int?, seq: Int?, card: String?) {
         Task {
             guard await allowed(), let center else { return }
             let content = UNMutableNotificationContent()
@@ -69,7 +69,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
             content.body = body
             content.sound = .default
             var info: [String: Any] = [Self.roomKey: room]
-            if let task { info["task"] = task }
+            if let topic { info["topic"] = topic }
             if let seq { info["seq"] = seq }
             if let card { info["card"] = card }
             content.userInfo = info
@@ -90,8 +90,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         if let room = info[Self.roomKey] as? String {
-            let task = info["task"] as? Int, seq = info["seq"] as? Int, card = info["card"] as? String
-            await MainActor.run { openedRoom?(room, task, seq, card) }
+            let topic = info["topic"] as? Int, seq = info["seq"] as? Int, card = info["card"] as? String
+            await MainActor.run { openedRoom?(room, topic, seq, card) }
             return
         }
         guard let id = info[Self.terminalKey] as? String else { return }

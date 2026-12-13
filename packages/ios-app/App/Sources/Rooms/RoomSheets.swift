@@ -309,7 +309,7 @@ private struct SeatCardPage: View {
             Button("结束", role: .destructive) { Task { await end(now: false) } }
             Button("立即结束（不写交接）", role: .destructive) { Task { await end(now: true) } }
         } message: {
-            Text("移出房间并关掉它的终端，对话记录留着，之后还能恢复。手上有没做完的任务时，它会先写交接，最多两分钟。")
+            Text("移出房间并关掉它的终端，对话记录留着，之后还能恢复。手上有没做完的话题时，它会先写交接，最多两分钟。")
         }
     }
 

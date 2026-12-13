@@ -92,13 +92,13 @@ enum DemoRooms {
          "notes":{"text":"接口\\n- GET /clash 多一个 phone：on、listening、links、problem\\n- links 里局域网在前，Tailscale 在后\\n\\n待办\\n- [ ] 文档里的地址跟着改（@web）\\n- [x] 手机上去掉 PROCESS-NAME 规则","at":\(now - 1_300_000),"by":"daemon"},
          "folder":"\(folder)",
          "tasks":[
-          {"n":1,"title":"定下订阅接口","state":"done","owner":"daemon","by":"you","createdAt":\(now - 90_000_000),"updatedAt":\(now - 86_000_000),"note":"GET /clash 多一个 phone，写进置顶笔记了"},
-          {"n":2,"title":"Mac 上的订阅卡片","detail":"局域网和 Tailscale 两个地址，局域网在前","state":"doing","owner":"mac-app","by":"daemon","createdAt":\(now - 86_000_000),"updatedAt":\(now - 1_500_000),"after":[1]},
-          {"n":3,"title":"手机上去掉 PROCESS-NAME 规则","state":"done","owner":"daemon","by":"daemon","createdAt":\(now - 80_000_000),"updatedAt":\(now - 300_000)},
-          {"n":4,"title":"iPhone 的订阅页","state":"blocked","owner":"ios-app","by":"you","createdAt":\(now - 70_000_000),"updatedAt":\(now - 600_000),"after":[1],"note":"等字段名：links 是数组还是对象"},
-          {"n":5,"title":"文档里的地址跟着改","detail":"docs/clash-v0.md 的 §4 和 README","state":"todo","owner":"web","by":"you","createdAt":\(now - 900_000),"updatedAt":\(now - 900_000)},
+          {"n":1,"topic":31,"title":"定下订阅接口","state":"done","owner":"daemon","by":"you","createdAt":\(now - 90_000_000),"updatedAt":\(now - 86_000_000),"note":"GET /clash 多一个 phone，写进置顶笔记了"},
+          {"n":2,"topic":34,"title":"Mac 上的订阅卡片","detail":"局域网和 Tailscale 两个地址，局域网在前","state":"doing","owner":"mac-app","by":"daemon","createdAt":\(now - 86_000_000),"updatedAt":\(now - 1_500_000),"after":[1]},
+          {"n":3,"topic":38,"title":"手机上去掉 PROCESS-NAME 规则","state":"done","owner":"daemon","by":"daemon","createdAt":\(now - 80_000_000),"updatedAt":\(now - 300_000)},
+          {"n":4,"topic":37,"title":"iPhone 的订阅页","state":"blocked","owner":"ios-app","by":"you","createdAt":\(now - 70_000_000),"updatedAt":\(now - 600_000),"after":[1],"note":"等字段名：links 是数组还是对象"},
+          {"n":5,"topic":25,"title":"文档里的地址跟着改","detail":"docs/clash-v0.md 的 §4 和 README","state":"todo","owner":"web","by":"you","createdAt":\(now - 900_000),"updatedAt":\(now - 900_000)},
           {"n":6,"title":"用真的 Stash 和 Clash 各拉一次配置","state":"todo","by":"daemon","createdAt":\(now - 600_000),"updatedAt":\(now - 600_000),"after":[2,4]},
-          {"n":7,"title":"安卓的订阅页","state":"todo","owner":"android","by":"you","createdAt":\(now - 500_000),"updatedAt":\(now - 500_000),"after":[1,4]}],
+          {"n":7,"topic":28,"title":"安卓的订阅页","state":"todo","owner":"android","by":"you","createdAt":\(now - 500_000),"updatedAt":\(now - 500_000),"after":[1,4]}],
          "claims":[
           {"handle":"daemon","paths":["packages/daemon/src/clash/phone.ts","packages/daemon/tests/clashPhone.test.ts","docs/clash-v0.md"],"why":"给 phone 加 problem 字段","at":\(now - 600_000),"until":\(now + 1_500_000)},
           {"handle":"mac-app","paths":["packages/mac-app/Sources/Settings/ClashCard.swift"],"at":\(now - 300_000),"until":\(now + 2_400_000)}]}
@@ -112,7 +112,7 @@ enum DemoRooms {
         {"items":[
           {"room":"\(roomId)","roomName":"接口联调","kind":"permission","handle":"ios-app","terminal":"t-ios-app","text":"","at":\(now - 60_000)},
           {"room":"\(roomId)","roomName":"接口联调","kind":"question","handle":"ios-app","seq":37,"task":4,"text":"@you 订阅页的字段名还没定，links 是数组还是对象？定了我接着做。","at":\(now - 600_000)},
-          {"room":"\(roomId)","roomName":"接口联调","kind":"blocked","handle":"ios-app","task":4,"text":"iPhone 的订阅页：等字段名：links 是数组还是对象","at":\(now - 610_000)},
+          {"room":"\(roomId)","roomName":"接口联调","kind":"blocked","handle":"ios-app","task":4,"topic":37,"text":"iPhone 的订阅页：等字段名：links 是数组还是对象","at":\(now - 610_000)},
           {"room":"c1b2c3d4e5","roomName":"文档整理","kind":"rounds","text":"7","at":\(now - 1_800_000)}]}
         """)
         return made.items
@@ -143,7 +143,7 @@ enum DemoRooms {
                               last: .init(seq: 41, from: "daemon", at: now - 120_000, text: "对，只有局域网那条。卡片上照有几条画几条就行。"), unseen: true,
                               recent: [.init(seq: 40, from: "mac-app", text: "好。那 Tailscale 没开的时候，`links` 里就只有一条？", at: now - 300_000),
                                        .init(seq: 41, from: "daemon", text: "对，只有局域网那条。卡片上照有几条画几条就行。", at: now - 120_000)],
-                              task: RoomTopicTask(n: 2, title: "Mac 上的订阅卡片", state: .doing, owner: "mac-app")),
+                              status: RoomTopicStatus(n: 2, title: "Mac 上的订阅卡片", state: .doing, owner: "mac-app")),
             RoomFollowedTopic(room: "b1b2c3d4e5", roomName: "demo-app 发布", n: 9, title: "迁移脚本先在测试库跑一遍", replies: 2,
                               last: .init(seq: 11, from: "you", at: now - 3_900_000, text: "好，跑完我再看。"),
                               recent: [.init(seq: 10, from: "daemon", text: "测试库跑完了，**没有报错**。", at: now - 4_000_000),

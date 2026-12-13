@@ -1,15 +1,13 @@
 import AgentSwitchKit
 import SwiftUI
 
-// A room's second version (design-room-ui-v2): its tasks as channels in a drawer, a task's card at the top of its
-// messages and the room's beginning at the top of the room's, the search, and 等你处理 — what waits on the user in every
-// room.
+// A room's second version (design-room-ui-v2): the room's beginning at the top of its messages, the search, and
+// 等你处理 — what waits on the user in every room.
 
-/// Where the Rooms tab goes: a room — opened at a task, a message or a member's card when 等你处理 asks — or the list
-/// of what waits on the user.
+/// Where the Rooms tab goes: a room — opened at a message, a topic or a member's card when 等你处理 asks — the list of
+/// what waits on the user, or the topics the user follows.
 enum RoomRoute: Hashable {
     struct Open: Hashable {
-        var task: Int?
         var seq: Int?
         var card: String?
         /// A topic's page, by the message it hangs from (the list's 「话题」, user #782).
@@ -20,135 +18,6 @@ enum RoomRoute: Hashable {
     case attention
     /// The topics the user follows in every room (user #833).
     case topics
-}
-
-/// The task drawer (user #191: 任务栏收进抽屉): `# 全部` on top, then the tasks not done — stuck ones first, each with
-/// its number, title, owner's face and how many new messages are about it — those done folded under 已完成, and
-/// `+ 新任务` at the foot. A task picked narrows the timeline to it and the drawer goes.
-struct RoomTaskDrawer: View {
-    let model: RoomPageModel
-    let close: () -> Void
-    let newTask: () -> Void
-    @Environment(\.interfaceLook) private var look
-    @State private var showDone = false
-
-    var body: some View {
-        let detail = model.detail
-        let open = (detail?.tasks(.blocked) ?? []) + (detail?.tasks(.doing) ?? []) + (detail?.tasks(.todo) ?? [])
-        let done = detail?.tasks(.done) ?? []
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Color.black.opacity(look.isClassic ? 0.25 : 0.45).ignoresSafeArea().onTapGesture(perform: close)
-                VStack(alignment: .leading, spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            allRow
-                            HairRule().padding(.vertical, 4)
-                            if open.isEmpty && done.isEmpty {
-                                Text("还没有任务。任务像频道：点进去只看它的消息。").font(.system(size: 12.5)).foregroundStyle(.secondary).padding(.horizontal, 14).padding(.vertical, 10)
-                            }
-                            ForEach(open) { task in row(task, detail) }
-                            if !done.isEmpty {
-                                Button { withAnimation(.easeOut(duration: 0.15)) { showDone.toggle() } } label: {
-                                    HStack(spacing: 6) {
-                                        LookGlyph.fold(open: showDone, size: 10).foregroundStyle(Theme.inkDim)
-                                        Text("已完成").mono(11.5).foregroundStyle(Theme.secondaryInk)
-                                        Text("\(done.count)").mono(11).foregroundStyle(Theme.inkDim)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 6)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                if showDone || done.contains(where: { $0.n == model.taskFilter }) {
-                                    ForEach(done) { task in row(task, detail) }
-                                }
-                            }
-                        }
-                        .padding(.vertical, 6)
-                    }
-                    HairRule()
-                    Button(action: newTask) {
-                        HStack(spacing: 8) {
-                            LookGlyph(glyph: "+", symbol: "plus", size: 15)
-                            Text("新任务").font(.system(size: 15, weight: .medium))
-                            Spacer(minLength: 0)
-                        }
-                        .foregroundStyle(look.isClassic ? Theme.signal : Theme.ink)
-                        .padding(.horizontal, 14).padding(.vertical, 13)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .frame(width: min(320, g.size.width * 0.84))
-                .frame(maxHeight: .infinity)
-                .background { Theme.base.ignoresSafeArea(edges: .bottom) }
-                .overlay(alignment: .trailing) { Theme.line.frame(width: 1) }
-                .gesture(DragGesture(minimumDistance: 20).onEnded { if $0.translation.width < -60 { close() } })
-            }
-        }
-    }
-
-    /// `# 全部`: the whole room.
-    private var allRow: some View {
-        let on = model.taskFilter == nil
-        return Button { model.taskFilter = nil; close() } label: {
-            HStack(spacing: 10) {
-                Text("#").font(.system(size: 17, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.secondaryInk).frame(width: 22)
-                Text("全部").font(.system(size: 15, weight: on ? .semibold : .regular)).foregroundStyle(Theme.ink)
-                Spacer(minLength: 0)
-                if let name = model.detail?.room.name { Text(name).font(.system(size: 12)).foregroundStyle(Theme.inkDim).lineLimit(1) }
-            }
-            .modifier(DrawerRow(on: on))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func row(_ task: RoomTask, _ detail: RoomDetail?) -> some View {
-        let on = model.taskFilter == task.n
-        let unread = model.unread(task: task.n)
-        return Button { model.taskFilter = task.n; close() } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(task.name).mono(12, weight: .medium).foregroundStyle(Theme.secondaryInk).frame(width: 22, alignment: .leading)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(task.title).font(.system(size: 15, weight: on || unread > 0 ? .semibold : .regular))
-                            .foregroundStyle(task.state == .done ? Theme.secondaryInk : Theme.ink).lineLimit(1)
-                        if task.state == .blocked { Text("⚠ 卡住").mono(11, weight: .medium).foregroundStyle(Theme.waiting).fixedSize() }
-                        if task.state == .done { Text("✓").mono(12).foregroundStyle(Theme.done) }
-                    }
-                    if task.state == .blocked, let note = task.note, !note.isEmpty {
-                        Text(note).font(.system(size: 12)).foregroundStyle(Theme.waiting).lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 4)
-                if let owner = task.owner {
-                    RoomFaceView(seat: detail?.seat(owner), handle: owner, side: 18).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
-                }
-                if unread > 0 { RoomCount(n: unread) }
-            }
-            .modifier(DrawerRow(on: on))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(task.name) \(task.title)，\(task.state.says)\(unread > 0 ? "，\(unread) 条新消息" : "")")
-    }
-}
-
-/// A drawer row: the one shown marked — a ground in the classic look, a bar at its left in the pixel one.
-private struct DrawerRow: ViewModifier {
-    let on: Bool
-    @Environment(\.interfaceLook) private var look
-
-    func body(content: Content) -> some View {
-        content
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background {
-                if on { if look.isClassic { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.panel) } else { Theme.line.opacity(0.5) } }
-            }
-            .overlay(alignment: .leading) { if on && !look.isClassic { Theme.ink.frame(width: 2) } }
-            .padding(.horizontal, look.isClassic ? 6 : 0)
-            .contentShape(Rectangle())
-    }
 }
 
 /// How many new: a small count, quiet.
@@ -191,57 +60,6 @@ struct RoomOpening: View {
         .padding(.horizontal, 14)
         .padding(.top, 18)
         .padding(.bottom, 6)
-    }
-}
-
-/// A task's card, above its messages: its number and title, whose it is and how it stands — a stuck one in amber with
-/// what it waits for — what more was said of it, what it waits for, and what it has cost.
-struct RoomTaskCard: View {
-    let task: RoomTask
-    let detail: RoomDetail
-    @Environment(\.interfaceLook) private var look
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(task.name).mono(15, weight: .semibold).foregroundStyle(Theme.secondaryInk)
-                Text(task.title).font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(spacing: 6) {
-                if let owner = task.owner {
-                    RoomFaceView(seat: detail.seat(owner), handle: owner, side: 18)
-                    Text(owner == RoomSeat.you ? "你" : "@" + owner).foregroundStyle(Theme.secondaryInk)
-                    Text("·").foregroundStyle(Theme.inkDim)
-                } else {
-                    Text("没人认领 ·").foregroundStyle(Theme.inkDim)
-                }
-                Text(task.state == .blocked ? "⚠ 卡住" : task.state.says).foregroundStyle(task.state == .blocked ? Theme.waiting : task.state == .done ? Theme.done : Theme.secondaryInk)
-                if let waits = detail.waitsWord(task) { Text("· " + waits).foregroundStyle(Theme.waiting) }
-            }
-            .mono(12).lineLimit(1)
-            if task.state == .blocked, let note = task.note, !note.isEmpty {
-                Text("卡在：" + note).font(.system(size: 13.5)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.waiting.opacity(0.14))
-                    .overlay(alignment: .leading) { Theme.waiting.frame(width: 3) }
-            } else if let note = task.note, !note.isEmpty {
-                Text(note).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 8).overlay(alignment: .leading) { Theme.line.frame(width: 2) }
-            }
-            if let more = task.detail, !more.isEmpty {
-                Text(more).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if let stats = detail.taskStats[task.n], !stats.isEmpty {
-                Text(stats.line).mono(11).foregroundStyle(Theme.inkDim)
-            }
-            Text("这是 \(task.name) 的消息；在这里发的都属于它。").font(.system(size: 12)).foregroundStyle(Theme.inkDim).padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.top, 16)
-        .padding(.bottom, 8)
-        .overlay(alignment: .bottom) { HairRule().padding(.horizontal, 14) }
     }
 }
 
@@ -316,8 +134,7 @@ struct RoomSearchPage: View {
 
     /// Where it searches.
     private var scope: String {
-        if let n = model.taskFilter { return "在 " + RoomMessage.taskWord(n, model.detail?.tasks.first { $0.n == n }?.title) + " 里搜" }
-        return "在整个房间里搜"
+        "在整个房间里搜"
     }
 
     private var field: some View {
@@ -347,10 +164,6 @@ struct RoomSearchPage: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text(RoomWords.who(m.from)).font(.system(size: 14, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink).lineLimit(1)
-                    if let n = m.task, model.taskFilter == nil {
-                        Text("T\(n)").mono(10.5, weight: .medium).foregroundStyle(Theme.secondaryInk)
-                            .padding(.horizontal, 4).framed(Theme.line, radius: look.isClassic ? 4 : 0)
-                    }
                     Text(RoomWords.day(m.date) + " " + RoomWords.time(m.date)).mono(11).foregroundStyle(Theme.inkDim)
                 }
                 (Text(snippet.before) + Text(snippet.hit).bold().foregroundColor(Theme.ink).underline(color: Theme.waiting) + Text(snippet.after))
@@ -379,7 +192,7 @@ struct RoomAttentionPage: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if items.isEmpty {
-                    Text("没有等你处理的事。会话要你确认权限、信任文件夹，任务卡住，或有人问你问题时，会列在这里。")
+                    Text("没有等你处理的事。会话要你确认权限、信任文件夹，话题卡住，或有人问你问题时，会列在这里。")
                         .font(.subheadline).foregroundStyle(.secondary).padding(Theme.Space.l)
                 }
                 ForEach(items) { item in
@@ -401,11 +214,11 @@ struct RoomAttentionPage: View {
         }
     }
 
-    /// Where in the room an item is: the task, the question, or the member whose screen asks.
+    /// Where in the room an item is: the topic that is stuck (user #837), the question, or the member whose screen asks.
     static func `where`(_ item: RoomAttentionItem) -> RoomRoute.Open {
         switch item.kind {
         case .trust, .asks, .permission: return .init(card: item.handle)
-        case .blocked: return .init(task: item.task)
+        case .blocked: return .init(topic: item.topic)
         case .question: return .init(seq: item.seq)
         case .rounds, .other: return .init()
         }

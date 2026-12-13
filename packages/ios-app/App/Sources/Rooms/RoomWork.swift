@@ -2,48 +2,65 @@ import AgentSwitchKit
 import QuickLook
 import SwiftUI
 
-// A room's work (docs/chatroom-v0.md §9), over its page as the pinned notes are: the task list every member reads and
-// takes from, the shared folder members hand each other files in, and — on a member's row and card — which files it
-// says it is changing.
+// A room's work (docs/chatroom-v0.md §9), over its page as the pinned notes are: the board of its topics with a status
+// (user #837: no tasks, only topics), the shared folder members hand each other files in, and — on a member's row and
+// card — which files it says it is changing.
 
-/// The room's task list: what is being done, what is to do, what is done. A row says the task's number, its title,
-/// whose it is, what it still waits for and what was last said of it. The user adds one, ticks one done or to do
-/// again, gives it to another member and takes it off the list.
-struct RoomTasksSheet: View {
+/// What a topic's status can be changed to, and to whom it can be given, as menus (the board's rows, a topic's page).
+enum RoomStatusMenus {
+    static let order: [RoomTaskState] = [.todo, .doing, .blocked, .done]
+
+    static func word(_ state: RoomTaskState) -> String { RoomTopicStatus(n: 0, title: "", state: state).says }
+
+    /// Who may be given one: nobody, the user, the sessions sitting in the room.
+    static func owners(_ detail: RoomDetail) -> [String] { [RoomSeat.you] + detail.sessions.map(\.handle) }
+
+    static func ownerWord(_ handle: String?) -> String {
+        guard let handle else { return "没人负责" }
+        return handle == RoomSeat.you ? RoomSeat.youWord : "@" + handle
+    }
+}
+
+/// The board (user #837): the room's topics with a status, by state — to do, doing, stuck, done — each with whose it
+/// is and what it is stuck on; one tapped opens its topic. A new one is begun at the top: its words, whose it is.
+struct RoomBoardSheet: View {
     let model: RoomPageModel
-    /// The sample screens: the new task's page first.
-    var addingAtOpen = false
-    /// A task's talk opened on its topic's page (the Mac's c3827f79), the sheet gone first.
+    /// A topic opened on its page, the sheet gone first.
     var openTopic: (Int) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
     @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var owner: String?
     @State private var adding = false
-    @State private var deleting: RoomTask?
+    @State private var dropping: RoomTask?
 
     var body: some View {
         let detail = model.detail
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let detail { add(detail) }
                     if let error = model.error {
-                        Text(error).font(.footnote).foregroundStyle(Theme.failed).padding(.horizontal, Theme.Space.l).padding(.top, Theme.Space.m)
+                        Text(error).font(.footnote).foregroundStyle(Theme.failed).padding(.horizontal, Theme.Space.l).padding(.top, Theme.Space.s)
                     }
                     if let detail {
                         if detail.tasks.isEmpty {
-                            Text("这个房间还没有任务。点 Add 加一个；成员也可以自己加、自己领。").font(.subheadline).foregroundStyle(.secondary).padding(Theme.Space.l)
+                            Text("还没有带状态的话题。在上面写一件要做的事；或者打开一个话题，点「设状态」。").font(.subheadline).foregroundStyle(.secondary).padding(Theme.Space.l)
                         }
-                        ForEach([RoomTaskState.blocked, .doing, .todo, .done], id: \.self) { state in
-                            let tasks = detail.tasks(state)
-                            if !tasks.isEmpty {
-                                HStack(alignment: .firstTextBaseline) {
-                                    SectionLabel(state.says)
+                        ForEach(RoomStatusMenus.order, id: \.self) { state in
+                            let items = detail.board(state)
+                            if !items.isEmpty {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Circle().fill(RoomStatusTag.colour(state)).frame(width: 7, height: 7)
+                                    SectionLabel(RoomStatusMenus.word(state))
                                     Spacer(minLength: 6)
-                                    Text("\(tasks.count)").mono(11.5).foregroundStyle(Theme.inkDim)
+                                    Text("\(items.count)").mono(11.5).foregroundStyle(Theme.inkDim)
                                 }
                                 .padding(.horizontal, Theme.Space.l).padding(.top, Theme.Space.l).padding(.bottom, 6)
-                                ForEach(tasks) { task in
-                                    RoomTaskRow(task: task, detail: detail, toggle: { toggle(task) }) { actions(task, in: detail) }
+                                ForEach(items) { task in
+                                    RoomBoardRow(task: task, detail: detail, toggle: { set(task, state: task.state == .done ? .todo : .done) },
+                                                 open: task.topic.map { n in { dismiss(); openTopic(n) } }) { actions(task, in: detail) }
                                 }
                             }
                         }
@@ -51,66 +68,112 @@ struct RoomTasksSheet: View {
                 }
                 .padding(.bottom, Theme.Space.l)
             }
+            .scrollDismissesKeyboard(.interactively)
             .background { Theme.base.ignoresSafeArea() }
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(isPresented: $adding) { RoomTaskAddPage(model: model) }
             .toolbar {
-                ToolbarItem(placement: .principal) { Text("Tasks").font(.headline) }
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text("Board").font(.headline)
+                        Text("带状态的话题，按状态排").font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { if look.isClassic { Text("Done") } else { Text("Done").mono(15) } }
                         .tint(look.isClassic ? Theme.signal : Theme.ink)
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { adding = true } label: { if look.isClassic { Image(systemName: "plus") } else { Text("Add").mono(15, weight: .medium) } }
-                        .tint(look.isClassic ? Theme.signal : Theme.ink)
-                        .accessibilityLabel("Add")
-                }
             }
-            .confirmationDialog("删除 \(deleting?.name ?? "")？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { task in
-                Button("Delete", role: .destructive) { Task { await model.run(app.api) { try await $0.deleteRoomTask(task.n, in: model.id) } } }
-            } message: { task in
-                Text("“\(task.title)”会从任务列表里移除，无法恢复。")
+            .confirmationDialog("去掉「\(dropping?.title ?? "")」的状态？", isPresented: Binding(get: { dropping != nil }, set: { if !$0 { dropping = nil } }), titleVisibility: .visible, presenting: dropping) { task in
+                Button("去掉状态", role: .destructive) { Task { await model.run(app.api) { try await $0.deleteRoomTask(task.n, in: model.id) } } }
+            } message: { _ in
+                Text("它会从看板上拿掉；话题本身和里面的消息都还在。")
             }
         }
         .presentationDetents([.medium, .large])
-        .onAppear { if addingAtOpen { adding = true } }
     }
 
-    /// The row's box: one not done is done, one done is to do again. Whose it is stays as it was.
-    private func toggle(_ task: RoomTask) {
-        Task { await model.run(app.api) { try await $0.setRoomTask(task.n, in: model.id, state: task.state == .done ? .todo : .done) } }
-    }
-
-    @ViewBuilder private func actions(_ task: RoomTask, in detail: RoomDetail) -> some View {
-        if let n = task.topic { Button("打开话题", systemImage: "bubble.left.and.text.bubble.right") { dismiss(); openTopic(n) } }
-        if task.state == .done {
-            Button("Mark To Do", systemImage: "arrow.uturn.backward") { toggle(task) }
-        } else {
-            Button("Mark Done", systemImage: "checkmark") { toggle(task) }
-        }
-        Menu {
-            ForEach(detail.sessions) { seat in
-                Button { owner(task, .seat(seat.handle)) } label: {
-                    if task.owner == seat.handle { Label("@\(seat.handle)", systemImage: "checkmark") } else { Text("@\(seat.handle)") }
+    /// A new topic with a status: what is to be done, and whose it is.
+    private func add(_ detail: RoomDetail) -> some View {
+        let empty = title.trimmingCharacters(in: .whitespaces).isEmpty
+        return HStack(spacing: 8) {
+            TextField("新话题：要做的事", text: $title)
+                .font(.system(size: 15))
+                .submitLabel(.done)
+                .onSubmit { Task { await add() } }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(Theme.raised.opacity(look.isClassic ? 0.8 : 1), in: RoundedRectangle(cornerRadius: look.isClassic ? 9 : 0, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 9 : 0, style: .continuous).strokeBorder(Theme.line, lineWidth: look.isClassic ? 0 : 1))
+            Menu {
+                Button("没人负责") { owner = nil }
+                ForEach(RoomStatusMenus.owners(detail), id: \.self) { h in Button(RoomStatusMenus.ownerWord(h)) { owner = h } }
+            } label: {
+                HStack(spacing: 2) {
+                    Text(RoomStatusMenus.ownerWord(owner)).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }
+                .font(.system(size: 13.5, design: look.isClassic ? .default : .monospaced))
+                .foregroundStyle(Theme.signal)
+                .fixedSize()
             }
-            if task.owner != nil { Section { Button("Nobody") { owner(task, .nobody) } } }
-        } label: { Label("Owner", systemImage: "person") }
-        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = "\(task.name) \(task.title)" }
-        Section { Button("Delete…", systemImage: "trash", role: .destructive) { deleting = task } }
+            Button { Task { await add() } } label: {
+                if adding { ProgressView().controlSize(.small) } else { Text("Add").font(.system(size: 14.5, weight: .semibold, design: look.isClassic ? .default : .monospaced)) }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(empty ? Theme.inkDim : Theme.signal)
+            .disabled(empty || adding)
+        }
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.top, Theme.Space.m)
+    }
+
+    private func add() async {
+        let words = title.trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty, !adding else { return }
+        adding = true
+        defer { adding = false }
+        if await model.run(app.api, { try await $0.addRoomTask(model.id, title: words, owner: owner) }) { title = "" }
+    }
+
+    private func set(_ task: RoomTask, state: RoomTaskState) {
+        guard state != task.state else { return }
+        Task { await model.run(app.api) { try await $0.setRoomTask(task.n, in: model.id, state: state) } }
     }
 
     private func owner(_ task: RoomTask, _ owner: RoomTaskOwner) {
         guard owner != task.owner.map(RoomTaskOwner.seat) else { return }
         Task { await model.run(app.api) { try await $0.setRoomTask(task.n, in: model.id, owner: owner) } }
     }
+
+    @ViewBuilder private func actions(_ task: RoomTask, in detail: RoomDetail) -> some View {
+        if let n = task.topic { Button("打开话题", systemImage: "bubble.left.and.text.bubble.right") { dismiss(); openTopic(n) } }
+        Menu {
+            ForEach(RoomStatusMenus.order, id: \.self) { state in
+                Button { set(task, state: state) } label: {
+                    if task.state == state { Label(RoomStatusMenus.word(state), systemImage: "checkmark") } else { Text(RoomStatusMenus.word(state)) }
+                }
+            }
+        } label: { Label("状态", systemImage: "circle.lefthalf.filled") }
+        Menu {
+            Button { owner(task, .nobody) } label: { if task.owner == nil { Label("没人负责", systemImage: "checkmark") } else { Text("没人负责") } }
+            ForEach(RoomStatusMenus.owners(detail), id: \.self) { h in
+                Button { owner(task, .seat(h)) } label: {
+                    if task.owner == h { Label(RoomStatusMenus.ownerWord(h), systemImage: "checkmark") } else { Text(RoomStatusMenus.ownerWord(h)) }
+                }
+            }
+        } label: { Label("负责", systemImage: "person") }
+        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = task.title }
+        Section { Button("去掉状态…", systemImage: "minus.circle", role: .destructive) { dropping = task } }
+    }
 }
 
-/// One task of the list.
-private struct RoomTaskRow<Actions: View>: View {
+/// One topic of the board: a box that ticks it done (or to do again), its title, whose it is, what it is stuck on, how
+/// many replies its topic has.
+private struct RoomBoardRow<Actions: View>: View {
     let task: RoomTask
     let detail: RoomDetail
     let toggle: () -> Void
+    /// Its topic opened; nil when it has none.
+    let open: (() -> Void)?
     @ViewBuilder let actions: () -> Actions
     @Environment(\.interfaceLook) private var look
 
@@ -119,40 +182,37 @@ private struct RoomTaskRow<Actions: View>: View {
         HStack(alignment: .top, spacing: 10) {
             Button(action: toggle) { box }
                 .buttonStyle(.plain)
-                .accessibilityLabel(done ? "Mark To Do" : "Mark Done")
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(task.name).mono(12, weight: .medium).foregroundStyle(.secondary).fixedSize()
+                .accessibilityLabel(done ? "标为待办" : "标为完成")
+            Button { open?() } label: {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(task.title).font(.system(size: 15)).foregroundStyle(done ? Theme.secondaryInk : Theme.ink)
+                        .strikethrough(done, color: Theme.inkDim)
                         .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                }
-                if let detail = task.detail, !done {
-                    Text(detail).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(3)
-                }
-                let waits = detail.waitsWord(task)
-                if task.owner != nil || waits != nil {
+                    if task.state == .blocked, let note = task.note, !note.isEmpty {
+                        Text(note).font(.system(size: 12.5)).foregroundStyle(Theme.waiting).lineLimit(3)
+                    } else if done, let note = task.note, !note.isEmpty {
+                        Text(note).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2)
+                    }
                     HStack(spacing: 6) {
                         if let owner = task.owner {
                             RoomFaceView(seat: detail.seat(owner), handle: owner, side: 16)
-                            Text(owner == RoomSeat.you ? RoomSeat.youWord : "@\(owner)").foregroundStyle(Theme.secondaryInk)
+                            Text(RoomStatusMenus.ownerWord(owner)).foregroundStyle(Theme.secondaryInk)
+                        } else {
+                            Text("没人负责").foregroundStyle(Theme.inkDim)
                         }
-                        if let waits {
-                            if task.owner != nil { Text("·").foregroundStyle(Theme.inkDim) }
-                            Text(waits).foregroundStyle(Theme.waiting)
+                        if let n = task.topic, let replies = detail.topics[n]?.replies, replies > 0 {
+                            Text("· \(RoomTopicWords.replies(replies))").foregroundStyle(Theme.inkDim)
+                            if detail.topics[n]?.news == true { Circle().fill(Theme.signal).frame(width: 6, height: 6) }
                         }
+                        Spacer(minLength: 0)
+                        Text(Date(timeIntervalSince1970: TimeInterval(task.updatedAt) / 1000).relative).foregroundStyle(Theme.inkDim)
                     }
                     .mono(11.5).lineLimit(1)
                 }
-                if let note = task.note {
-                    let stuck = task.state == .blocked
-                    Text(stuck ? "卡在：" + note : note).font(.system(size: 12.5)).foregroundStyle(stuck ? Theme.waiting : .secondary).lineLimit(4)
-                        .padding(.leading, 8)
-                        .overlay(alignment: .leading) { (stuck ? Theme.waiting : Theme.line).frame(width: 2) }
-                }
-                if let stats = detail.taskStats[task.n], !stats.isEmpty {
-                    Text(stats.line).mono(10.5).foregroundStyle(Theme.inkDim).lineLimit(1)
-                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(open == nil)
             Menu { actions() } label: {
                 LookGlyph(glyph: "⋯", symbol: "ellipsis", size: 17, weight: .regular, scale: 0.9)
                     .foregroundStyle(Theme.secondaryInk).frame(width: 30, height: 26).contentShape(Rectangle())
@@ -166,7 +226,7 @@ private struct RoomTaskRow<Actions: View>: View {
         .contextMenu { actions() }
     }
 
-    /// Empty while it is to do, half while it is being done, ticked when done.
+    /// Empty while it is to do, half while it is being done, a warning while stuck, ticked when done.
     @ViewBuilder private var box: some View {
         if look.isClassic {
             Image(systemName: task.state == .done ? "checkmark.circle.fill" : task.state == .blocked ? "exclamationmark.triangle.fill" : task.state == .doing ? "circle.lefthalf.filled" : "circle")
@@ -176,54 +236,6 @@ private struct RoomTaskRow<Actions: View>: View {
                 .font(.system(size: 14, design: .monospaced)).foregroundStyle(task.state == .todo ? Theme.inkDim : task.state == .blocked ? Theme.waiting : Theme.ink)
                 .padding(.top, 1)
         }
-    }
-}
-
-/// A new task: its title, what more there is to say of it, and whose it is — one of the sessions sitting in the room,
-/// or nobody's yet.
-private struct RoomTaskAddPage: View {
-    let model: RoomPageModel
-    @Environment(AppModel.self) private var app
-    @Environment(\.interfaceLook) private var look
-    @Environment(\.dismiss) private var dismiss
-    @State private var title = ""
-    @State private var detail = ""
-    @State private var owner: String?
-    @State private var working = false
-
-    var body: some View {
-        let seats = model.detail?.sessions ?? []
-        LookForm {
-            Section(label: "Task") {
-                TextField("Title", text: $title).autocorrectionDisabled()
-                TextField("Detail", text: $detail, prompt: Text("可不填：要做到什么程度、注意什么"), axis: .vertical).lineLimit(2...6).autocorrectionDisabled()
-            }
-            Section {
-                Picker("Owner", selection: $owner) {
-                    Text("Nobody").tag(String?.none)
-                    ForEach(seats) { seat in Text("@\(seat.handle)").tag(String?.some(seat.handle)) }
-                }
-            }
-            if let error = model.error { Section { Text(error).font(.footnote).foregroundStyle(Theme.failed) } }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) { Text("New Task").font(.headline) }
-            ToolbarItem(placement: .confirmationAction) {
-                Button { Task { await add() } } label: { if look.isClassic { Text("Add").fontWeight(.semibold) } else { Text("Add").mono(15, weight: .medium) } }
-                    .tint(look.isClassic ? Theme.signal : Theme.ink)
-                    .disabled(working || title.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-    }
-
-    private func add() async {
-        working = true
-        defer { working = false }
-        let done = await model.run(app.api) {
-            try await $0.addRoomTask(model.id, title: title.trimmingCharacters(in: .whitespaces), detail: detail.trimmingCharacters(in: .whitespacesAndNewlines), owner: owner)
-        }
-        if done { dismiss() }
     }
 }
 

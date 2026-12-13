@@ -368,7 +368,7 @@ final class AppModel {
         for item in items {
             let at = RoomAttentionPage.where(item)
             notifier.post(room: item.room, id: item.id, title: item.roomName.isEmpty ? "等你处理" : item.roomName,
-                          body: "等你处理：" + item.noticeLine, task: at.task, seq: at.seq, card: at.card)
+                          body: "等你处理：" + item.noticeLine, topic: at.topic, seq: at.seq, card: at.card)
         }
     }
 

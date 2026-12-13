@@ -62,6 +62,8 @@ public struct RoomAttentionItem: Decodable, Sendable, Hashable, Identifiable {
     public let handle: String?
     public let terminal: String?
     public let task: Int?
+    /// A stuck topic's number (user #837): it is opened on a tap.
+    public let topic: Int?
     public let seq: Int?
     public let text: String
     /// Milliseconds since 1970.
@@ -70,15 +72,16 @@ public struct RoomAttentionItem: Decodable, Sendable, Hashable, Identifiable {
     public var id: String { "\(room)/\(kind.rawValue)/\(handle ?? "")/\(task ?? 0)/\(seq ?? 0)" }
     public var date: Date { Date(timeIntervalSince1970: TimeInterval(at) / 1000) }
 
-    private enum CodingKeys: String, CodingKey { case room, roomName, kind, handle, terminal, task, seq, text, at }
+    private enum CodingKeys: String, CodingKey { case room, roomName, kind, handle, terminal, task, topic, seq, text, at }
 
-    public init(room: String, roomName: String, kind: Kind, handle: String? = nil, terminal: String? = nil, task: Int? = nil, seq: Int? = nil, text: String = "", at: Int64 = 0) {
+    public init(room: String, roomName: String, kind: Kind, handle: String? = nil, terminal: String? = nil, task: Int? = nil, topic: Int? = nil, seq: Int? = nil, text: String = "", at: Int64 = 0) {
         self.room = room
         self.roomName = roomName
         self.kind = kind
         self.handle = handle
         self.terminal = terminal
         self.task = task
+        self.topic = topic
         self.seq = seq
         self.text = text
         self.at = at
@@ -92,6 +95,7 @@ public struct RoomAttentionItem: Decodable, Sendable, Hashable, Identifiable {
         handle = (try? c.decodeIfPresent(String.self, forKey: .handle)).flatMap { $0 }
         terminal = (try? c.decodeIfPresent(String.self, forKey: .terminal)).flatMap { $0 }
         task = (try? c.decodeIfPresent(Int.self, forKey: .task)).flatMap { $0 }
+        topic = (try? c.decodeIfPresent(Int.self, forKey: .topic)).flatMap { $0 }
         seq = (try? c.decodeIfPresent(Int.self, forKey: .seq)).flatMap { $0 }
         text = (try? c.decode(String.self, forKey: .text)) ?? ""
         at = (try? c.decode(Int64.self, forKey: .at)) ?? 0
@@ -100,7 +104,8 @@ public struct RoomAttentionItem: Decodable, Sendable, Hashable, Identifiable {
     /// It is a thing to do with the user's hands now (amber), not only to read.
     public var urgent: Bool { kind == .trust || kind == .asks || kind == .permission || kind == .blocked }
 
-    /// Its line in the list, in the room's words: `⚠ ios 等你确认权限`, `T4 卡住：等字段名`, `api 问你：…`, `会话间已聊 7 条`.
+    /// Its line in the list, in the room's words: `⚠ ios 等你确认权限`, `⚠ 卡住：订阅页：等字段名`, `api 问你：…`, `会话间已聊 7 条`.
+    /// No task numbers (user #837: no tasks, only topics).
     public var line: String {
         let who = handle.map { $0 == RoomSeat.you ? "你" : $0 } ?? "成员"
         let said = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
@@ -108,8 +113,8 @@ public struct RoomAttentionItem: Decodable, Sendable, Hashable, Identifiable {
         case .trust: return "⚠ \(who) 等你信任文件夹"
         case .asks: return said.isEmpty ? "⚠ \(who) 的屏幕在等你选择" : "⚠ \(who) 在问：\(said)"
         case .permission: return "⚠ \(who) 等你确认权限"
-        case .blocked: return "⚠ T\(task ?? 0) 卡住：\(said)"
-        case .question: return "\(task.map { "T\($0) · " } ?? "")\(who) 问你：\(said)"
+        case .blocked: return "⚠ 卡住：\(said)"
+        case .question: return "\(who) 问你：\(said)"
         case .rounds: return "会话间已聊 \(Int(said) ?? 0) 条，没有你参与"
         case .other: return said.isEmpty ? "有事等你处理" : said
         }
@@ -250,19 +255,5 @@ public struct RoomSnippet: Sendable, Hashable {
         let before = head.count > around ? "…" + String(head.suffix(around)) : String(head)
         let after = tail.count > around ? String(tail.prefix(around)) + "…" : String(tail)
         return RoomSnippet(before: before, hit: String(flat[range]), after: after)
-    }
-}
-
-extension RoomMessage {
-    /// A message written in the room's whole timeline that begins with a task's name (`T3 …`): about that task, as
-    /// the design has it (要指定就在开头打 T3). nil when it does not, or there is no such task.
-    public static func taskNamed(at start: String, tasks: [RoomTask]) -> Int? {
-        let text = start.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.first == "T" || text.first == "t" else { return nil }
-        let digits = text.dropFirst().prefix { $0.isNumber }
-        guard !digits.isEmpty, let n = Int(digits) else { return nil }
-        let rest = text.dropFirst(1 + digits.count)
-        guard rest.isEmpty || rest.first!.isWhitespace || rest.first == ":" || rest.first == "：" else { return nil }
-        return tasks.contains { $0.n == n } ? n : nil
     }
 }

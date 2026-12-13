@@ -353,12 +353,6 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         for c in text where c == "\n" { n += 1; if n > lines { return true } }
         return text.count > lines * 60
     }
-
-    /// A task's label (2026-11-24): `T3 登录接口`, the title cut to what fits beside a name.
-    public static func taskWord(_ n: Int, _ title: String?) -> String {
-        guard let title, !title.isEmpty else { return "T\(n)" }
-        return "T\(n) " + (title.count > 20 ? String(title.prefix(19)) + "…" : title)
-    }
 }
 
 /// The room's pinned notes (§9): one text every member reads and replaces whole.
@@ -818,17 +812,17 @@ public struct RoomFollowedTopic: Decodable, Sendable, Hashable, Identifiable {
     public let closed: Bool
     /// Its last two replies, the older first (user #833: the Topics page shows them); none from a service before 1.5.12.
     public let recent: [RoomTopicReply]
-    /// The task it is the talk of, as the service says; read through `RoomTopicTask` only.
-    public let task: RoomTopicTask?
+    /// Its status, as the service says it (`task`; user #837).
+    public let status: RoomTopicStatus?
 
     public var id: String { "\(room)#\(n)" }
 
-    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed, recent, task }
+    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed, recent, status = "task" }
 
     public init(room: String, roomName: String, n: Int, title: String, replies: Int = 0, last: Last? = nil, unseen: Bool = false, closed: Bool = false,
-                recent: [RoomTopicReply] = [], task: RoomTopicTask? = nil) {
+                recent: [RoomTopicReply] = [], status: RoomTopicStatus? = nil) {
         self.room = room; self.roomName = roomName; self.n = n; self.title = title; self.replies = replies; self.last = last; self.unseen = unseen; self.closed = closed
-        self.recent = recent; self.task = task
+        self.recent = recent; self.status = status
     }
 
     public init(from decoder: Decoder) throws {
@@ -843,7 +837,7 @@ public struct RoomFollowedTopic: Decodable, Sendable, Hashable, Identifiable {
         // `closed` as the service says it: a flag, or what it came to.
         closed = (try? c.decode(Bool.self, forKey: .closed)) ?? ((try? c.decodeNil(forKey: .closed)) == false && c.contains(.closed))
         recent = ((try? c.decodeIfPresent([Lenient<RoomTopicReply>].self, forKey: .recent)).flatMap { $0 } ?? []).compactMap(\.value).suffix(2)
-        task = (try? c.decodeIfPresent(RoomTopicTask.self, forKey: .task)).flatMap { $0 }
+        status = (try? c.decodeIfPresent(RoomTopicStatus.self, forKey: .status)).flatMap { $0 }
     }
 }
 

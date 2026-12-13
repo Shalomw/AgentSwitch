@@ -27,9 +27,9 @@ enum RoomTopicEntry: String, CaseIterable {
     static func load(_ word: String) -> RoomTopicEntry { RoomTopicEntry(rawValue: word) ?? .both }
 }
 
-/// A task's state as the topic lists tag it: a dot and a word, in the colours the tasks have.
-struct RoomTaskStateTag: View {
-    let task: RoomTopicTask
+/// A topic's status as the lists tag it (user #837): a dot and a word, in the colours of its state.
+struct RoomStatusTag: View {
+    let status: RoomTopicStatus
     @Environment(\.interfaceLook) private var look
 
     static func colour(_ state: RoomTaskState) -> Color {
@@ -43,11 +43,11 @@ struct RoomTaskStateTag: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(Self.colour(task.state)).frame(width: 6, height: 6)
-            Text(task.says).font(.system(size: 11.5, weight: .medium, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink)
+            Circle().fill(Self.colour(status.state)).frame(width: 6, height: 6)
+            Text(status.says).font(.system(size: 11.5, weight: .medium, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink)
         }
         .padding(.horizontal, 7).padding(.vertical, 2)
-        .background(Self.colour(task.state).opacity(0.14), in: RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous))
+        .background(Self.colour(status.state).opacity(0.14), in: RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous))
         .fixedSize()
     }
 }
@@ -156,7 +156,7 @@ struct RoomTopicsPage: View {
     }
 }
 
-/// One followed topic on the page: its room, its task's state, its title, its last replies, a box to answer in.
+/// One followed topic on the page: its room, its status, its title, its last replies, a box to answer in.
 private struct RoomTopicCard: View {
     let topic: RoomFollowedTopic
     let open: () -> Void
@@ -173,9 +173,9 @@ private struct RoomTopicCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("# " + topic.roomName).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.secondaryInk).lineLimit(1)
-                if let task = topic.task {
-                    RoomTaskStateTag(task: task)
-                    if let owner = task.owner { Text("@" + owner).font(.system(size: 12)).foregroundStyle(Theme.secondaryInk).lineLimit(1) }
+                if let status = topic.status {
+                    RoomStatusTag(status: status)
+                    if let owner = status.owner { Text("@" + owner).font(.system(size: 12)).foregroundStyle(Theme.secondaryInk).lineLimit(1) }
                 }
                 if topic.closed {
                     HStack(spacing: 3) {
@@ -276,7 +276,7 @@ private struct RoomTopicCard: View {
 // MARK: - a room's topics
 
 /// The room's topics, from the 话题 button on its bar (user #833): going on, then the closed, the last answered first in
-/// each; narrowed to those the user follows, the tasks' or the closed. One tapped opens on its page; back from it, the
+/// each; narrowed to those the user follows, those with a status or the closed. One tapped opens on its page; back from it, the
 /// list is there again.
 struct RoomTopicListPage: View {
     let model: RoomPageModel
@@ -331,7 +331,7 @@ struct RoomTopicListPage: View {
         #if DEBUG
         .onAppear {
             guard DemoRooms.isDemo else { return }
-            if DemoRooms.screen == "roomtopiclisttask" { filter = .tasks }
+            if DemoRooms.screen == "roomtopicliststatus" { filter = .status }
             if DemoRooms.screen == "roomtopiclistopen" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { openTopic = 34 } }
         }
         #endif
@@ -358,8 +358,8 @@ struct RoomTopicListPage: View {
     }
 }
 
-/// One topic of a room's list: a dot when there is news in one followed, its title, then its task's state and owner
-/// (or a bell when it is followed), how many replies, the last and when; a closed one says what it came to.
+/// One topic of a room's list: a dot when there is news in one followed, its title, then its status and owner (or a
+/// bell when it is followed), how many replies, the last and when; a closed one says what it came to.
 private struct RoomTopicListRow: View {
     let item: RoomTopicListItem
     let last: Bool
@@ -382,9 +382,9 @@ private struct RoomTopicListRow: View {
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 6) {
-                    if let task = item.task {
-                        RoomTaskStateTag(task: task)
-                        if let owner = task.owner { Text("@" + owner).font(.system(size: 12)).foregroundStyle(Theme.secondaryInk).lineLimit(1).fixedSize() }
+                    if let status = item.status {
+                        RoomStatusTag(status: status)
+                        if let owner = status.owner { Text("@" + owner).font(.system(size: 12)).foregroundStyle(Theme.secondaryInk).lineLimit(1).fixedSize() }
                     } else if item.info.following {
                         Image(systemName: "bell.fill").font(.system(size: 10)).foregroundStyle(Theme.inkDim)
                     }

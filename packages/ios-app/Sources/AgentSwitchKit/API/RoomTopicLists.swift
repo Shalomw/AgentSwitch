@@ -1,24 +1,28 @@
 import Foundation
 
 // Topics found again (user #833, the Mac's 335fbcbc): the Topics page of the topics the user follows in every room,
-// and a room's own topics listed from its bar.
+// and a room's own topics listed from its bar. No tasks, only topics (user #837): a topic may have a status — to do,
+// doing, blocked, done — and an owner, kept by the service as the room's `tasks` were.
 
-/// The task a topic is the talk of. Tasks may go (#837: 取消任务，只留话题), so they are read for a topic here and
-/// nowhere else: from the service's followed topics, and from a room's tasks.
-public struct RoomTopicTask: Decodable, Sendable, Hashable {
+/// A topic's status (user #837): how far it is and whose it is. The service keeps it as an item of the room's `tasks`
+/// whose `topic` is the topic's number; it is read for a topic here and nowhere else.
+public struct RoomTopicStatus: Decodable, Sendable, Hashable {
+    /// The service's own number for it (`PATCH`/`DELETE /rooms/:id/tasks/:n`); never shown.
     public let n: Int
     public let title: String
     /// `todo`, `doing`, `blocked`, `done`; one this app does not know reads as to do.
     public let state: RoomTaskState
     public let owner: String?
+    /// Blocked: on what.
+    public let note: String?
 
-    private enum CodingKeys: String, CodingKey { case n, title, state, owner }
+    private enum CodingKeys: String, CodingKey { case n, title, state, owner, note }
 
-    public init(n: Int, title: String, state: RoomTaskState = .todo, owner: String? = nil) {
-        self.n = n; self.title = title; self.state = state; self.owner = owner
+    public init(n: Int, title: String, state: RoomTaskState = .todo, owner: String? = nil, note: String? = nil) {
+        self.n = n; self.title = title; self.state = state; self.owner = owner; self.note = note
     }
 
-    public init(_ task: RoomTask) { self.init(n: task.n, title: task.title, state: task.state, owner: task.owner) }
+    public init(_ task: RoomTask) { self.init(n: task.n, title: task.title, state: task.state, owner: task.owner, note: task.note) }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -26,10 +30,8 @@ public struct RoomTopicTask: Decodable, Sendable, Hashable {
         title = (try? c.decodeIfPresent(String.self, forKey: .title)).flatMap { $0 } ?? ""
         state = (try? c.decodeIfPresent(String.self, forKey: .state)).flatMap { $0 }.flatMap(RoomTaskState.init(rawValue:)) ?? .todo
         owner = (try? c.decodeIfPresent(String.self, forKey: .owner)).flatMap { $0 }
+        note = (try? c.decodeIfPresent(String.self, forKey: .note)).flatMap { $0 }
     }
-
-    /// `T2 Mac 的模型跟着改`: a topic of a task is called by it.
-    public var label: String { "T\(n) \(title)" }
 
     /// The state in a word, as the lists' tag says it.
     public var says: String {
@@ -43,12 +45,24 @@ public struct RoomTopicTask: Decodable, Sendable, Hashable {
 }
 
 extension RoomDetail {
-    /// The task topic `n` is the talk of: the task whose topic it is, or the one its first message is about (`root`,
-    /// where the page has it read above the room's last messages).
-    public func topicTask(_ n: Int, root: RoomMessage? = nil) -> RoomTopicTask? {
-        if let task = tasks.first(where: { $0.topic == n }) { return RoomTopicTask(task) }
-        guard let t = (root ?? message(n))?.task, let task = tasks.first(where: { $0.n == t }) else { return nil }
-        return RoomTopicTask(task)
+    /// Topic `n`'s status: the item of the room's `tasks` whose topic it is (user #837).
+    public func topicStatus(_ n: Int) -> RoomTopicStatus? {
+        tasks.first { $0.topic == n }.map(RoomTopicStatus.init)
+    }
+
+    /// The topics with a status, for the board: the state's own, the last changed first. One without a topic (a
+    /// service that could not give it one) is still on the board.
+    public func board(_ state: RoomTaskState) -> [RoomTask] {
+        tasks.filter { $0.state == state }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+}
+
+extension RoomDetail {
+    /// The topic with a status a message said in the room is about (user #837): it is tagged with it, `↗ 标题`, and a
+    /// tap opens it. Not one in a topic, nor the topic's own first message.
+    public func statusTopic(of m: RoomMessage) -> (n: Int, title: String)? {
+        guard m.topic == nil, let t = m.task, let task = tasks.first(where: { $0.n == t }), let n = task.topic, n != m.seq else { return nil }
+        return (n, task.title)
     }
 }
 
@@ -56,7 +70,7 @@ extension RoomFollowedTopic {
     /// It has replies the user has not read, and goes on: counted on the Topics entry.
     public var hasNews: Bool { unseen && !closed }
     /// What its card is called: its task's, or its first message's line.
-    public var heading: String { task?.label ?? title }
+    public var heading: String { status?.title ?? title }
     /// Replies before the last ones its card shows.
     public var earlier: Int { max(0, replies - recent.count) }
 }
@@ -89,24 +103,24 @@ public struct RoomTopicListItem: Sendable, Hashable, Identifiable {
     public let n: Int
     public let info: RoomTopicInfo
     public let title: String
-    public let task: RoomTopicTask?
+    public let status: RoomTopicStatus?
     public var id: Int { n }
     public var closed: Bool { info.closed != nil }
 
-    public init(n: Int, info: RoomTopicInfo, title: String, task: RoomTopicTask?) {
-        self.n = n; self.info = info; self.title = title; self.task = task
+    public init(n: Int, info: RoomTopicInfo, title: String, status: RoomTopicStatus?) {
+        self.n = n; self.info = info; self.title = title; self.status = status
     }
 }
 
 /// The room list's tabs.
 public enum RoomTopicListFilter: String, CaseIterable, Sendable {
-    case all, following, tasks, closed
+    case all, following, status, closed
 
     public var title: String {
         switch self {
         case .all: return "全部"
         case .following: return "我关注的"
-        case .tasks: return "任务"
+        case .status: return "有状态"
         case .closed: return "已结"
         }
     }
@@ -115,22 +129,22 @@ public enum RoomTopicListFilter: String, CaseIterable, Sendable {
         switch self {
         case .all: return true
         case .following: return item.info.following
-        case .tasks: return item.task != nil
+        case .status: return item.status != nil
         case .closed: return item.closed
         }
     }
 }
 
 public enum RoomTopicList {
-    /// Every topic of the room, the last answered first. Each is called by its task (`T2 …`); else by its first message
-    /// when the page has it, else as the service has it, else by its number.
+    /// Every topic of the room, the last answered first. Each is called by its status's title; else by its first
+    /// message when the page has it, else as the service has it, else by its number.
     public static func items(_ detail: RoomDetail, message: (Int) -> RoomMessage? = { _ in nil }) -> [RoomTopicListItem] {
         detail.topics.map { n, info in
             let root = message(n) ?? detail.message(n)
-            let task = detail.topicTask(n, root: root)
+            let status = detail.topicStatus(n)
             let head = root.flatMap { $0.deleted ? nil : RoomRow.quote($0.text) }.flatMap { $0.isEmpty ? nil : $0 }
-            let title = task?.label ?? head ?? info.title.flatMap { $0.isEmpty ? nil : $0 } ?? "#\(n)"
-            return RoomTopicListItem(n: n, info: info, title: title, task: task)
+            let title = status?.title ?? head ?? info.title.flatMap { $0.isEmpty ? nil : $0 } ?? "#\(n)"
+            return RoomTopicListItem(n: n, info: info, title: title, status: status)
         }
         .sorted { a, b in
             let x = a.info.last?.at ?? 0, y = b.info.last?.at ?? 0

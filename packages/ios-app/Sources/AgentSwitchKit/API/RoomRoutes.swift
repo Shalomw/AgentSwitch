@@ -57,6 +57,8 @@ private struct ReadBody: Encodable { let seq: Int }
 private struct NotesBody: Encodable { let text: String }
 private struct NotesReply: Decodable { let notes: RoomNotes? }
 private struct AddTaskBody: Encodable { let title: String; let detail: String?; let owner: String?; let after: [Int]? }
+/// A status given to a topic already there (user #837): by its number, no title — the service takes its first message's.
+private struct TrackTopicBody: Encodable { let topic: Int; let owner: String? }
 private struct TaskReply: Decodable { let task: RoomTask }
 /// Only what changes is sent; an owner taken away goes as `null`.
 private struct SetTaskBody: Encodable {
@@ -353,20 +355,28 @@ extension AgentSwitchAPI {
         (try await send("PUT", ["rooms", room, "notes"], body: NotesBody(text: text)) as NotesReply).notes
     }
 
-    /// The user adds a task to the room's list (§9); `owner`: whose it is from the start, `after`: the tasks that come first.
+    /// A new topic with a status (user #837: no tasks, only topics), begun by the service with its title; `owner`: whose
+    /// it is from the start.
     @discardableResult
     public func addRoomTask(_ room: String, title: String, detail: String? = nil, owner: String? = nil, after: [Int] = []) async throws -> RoomTask {
         let detail = detail.flatMap { $0.isEmpty ? nil : $0 }
         return (try await post(["rooms", room, "tasks"], body: AddTaskBody(title: title, detail: detail, owner: owner, after: after.isEmpty ? nil : after)) as TaskReply).task
     }
 
-    /// The user changes a task: only what is named. The user's change of state leaves whose it is alone; a task being
-    /// done whose owner is taken away is to do again.
+    /// The user changes a topic's status or owner: only what is named. The user's change of state leaves whose it is
+    /// alone; one being done whose owner is taken away is to do again.
     @discardableResult
     public func setRoomTask(_ n: Int, in room: String, state: RoomTaskState? = nil, owner: RoomTaskOwner? = nil, title: String? = nil, detail: String? = nil, note: String? = nil) async throws -> RoomTask {
         (try await send("PATCH", ["rooms", room, "tasks", String(n)], body: SetTaskBody(state: state, owner: owner, title: title, detail: detail, note: note)) as TaskReply).task
     }
 
+    /// A topic already there given a status, to do (user #837): one that has one already keeps it.
+    @discardableResult
+    public func trackTopic(_ n: Int, in room: String, owner: String? = nil) async throws -> RoomTask {
+        (try await post(["rooms", room, "tasks"], body: TrackTopicBody(topic: n, owner: owner)) as TaskReply).task
+    }
+
+    /// A topic's status taken off it (`去掉状态`); the topic stays.
     public func deleteRoomTask(_ n: Int, in room: String) async throws {
         let _: Done = try await perform("DELETE", ["rooms", room, "tasks", String(n)], query: [], body: nil)
     }

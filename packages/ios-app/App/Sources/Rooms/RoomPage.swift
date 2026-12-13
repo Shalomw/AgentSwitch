@@ -4,10 +4,9 @@ import SwiftUI
 
 /// One room (docs/chatroom-v0.md §10; its second version, design-room-ui-v2): its timeline and the box the user writes
 /// in. The timeline reads as a chat's: one head per speaker — face, name, agent, time — with what they say under it,
-/// no frames; a reply's quote in one line; on the user's own message for others, how many have read it. Each task of
-/// the room's list is like a channel: the title (`T3 登录接口 ▾`) pulls out the task drawer,
-/// and a task picked narrows the timeline to it. ⌕ searches, 👥 opens the members. The room is read again every few
-/// seconds while the page is on screen, and what is in it is then seen.
+/// no frames; a reply's quote in one line; on the user's own message for others, how many have read it. 话题 lists its
+/// topics, ⌕ searches, 👥 opens the members; ⋯ has the board of the topics with a status (user #837: no tasks, only
+/// topics). The room is read again every few seconds while the page is on screen, and what is in it is then seen.
 struct RoomPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
@@ -23,11 +22,9 @@ struct RoomPage: View {
     /// The message the user asked to delete, while its confirmation is open (user #278).
     @State private var deletingMessage: RoomMessage?
     @State private var notes = false
-    @State private var tasks = false
-    /// The tasks sheet opens on a new task (`+ 新任务` in the drawer).
-    @State private var newTask = false
+    /// The board: the topics with a status, by state (user #837).
+    @State private var board = false
     @State private var files = false
-    @State private var drawer = false
     @State private var searching = false
     /// A file of the shared folder's sheet asked for on the Files page (`Show in Files`): shown there once the sheet is gone.
     @State private var fileToShow: String?
@@ -102,13 +99,6 @@ struct RoomPage: View {
                 RoomWriter(model: model, seats: detail.seats, writing: $writing) { Task { await model.send(app.api) } }
             }
         }
-        .overlay {
-            if drawer {
-                RoomTaskDrawer(model: model, close: { withAnimation(.easeOut(duration: 0.2)) { drawer = false } },
-                               newTask: { withAnimation(.easeOut(duration: 0.2)) { drawer = false }; newTask = true; tasks = true })
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
-        }
         .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarWhenPushed(tabTitle == nil)
         .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n).followsLook() }
@@ -143,7 +133,7 @@ struct RoomPage: View {
                         Button("Pause", systemImage: "pause") { Task { await model.run(app.api) { try await $0.updateRoom(model.id, paused: true) } } }
                     }
                     Button(detail?.notes == nil ? "Notes" : "Notes ·", systemImage: "pin") { notes = true }
-                    Button(detail.map { $0.openTasks > 0 ? "Tasks · \($0.openTasks)" : "Tasks" } ?? "Tasks", systemImage: "checklist") { newTask = false; tasks = true }
+                    Button(detail.map { $0.openTasks > 0 ? "Board · \($0.openTasks)" : "Board" } ?? "Board", systemImage: "square.grid.3x1.below.line.grid.1x2") { board = true }
                     Button("Files", systemImage: "folder") { files = true }
                     Button("Add Sessions…", systemImage: "plus") { adding = true }
                     Button("Rename…", systemImage: "pencil") { editing = true }
@@ -175,7 +165,7 @@ struct RoomPage: View {
             Button("Move") { move(to: mac) }
             Button("Cancel", role: .cancel) {}
         } message: { mac in
-            Text("在 \(mac.name) 上新建一个同样的群：消息、任务、笔记和共享文件夹都带过去，成员保留名字和头像。这里的群保持原样。")
+            Text("在 \(mac.name) 上新建一个同样的群：消息、话题和状态、笔记和共享文件夹都带过去，成员保留名字和头像。这里的群保持原样。")
         }
         .alert("Moved", isPresented: Binding(get: { carried != nil }, set: { if !$0 { carried = nil } })) {
             Button("OK", role: .cancel) {}
@@ -222,8 +212,8 @@ struct RoomPage: View {
             }
             .followsLook()
         }
-        .sheet(isPresented: $tasks) {
-            RoomTasksSheet(model: model, addingAtOpen: newTask || Self.sampleScreen == "roomtaskadd") { n in
+        .sheet(isPresented: $board) {
+            RoomBoardSheet(model: model) { n in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openTopic = n }
             }
             .followsLook()
@@ -253,8 +243,10 @@ struct RoomPage: View {
                 // A topic on its page (the Mac's #568): an open one, and a closed one.
                 case "roomtopic": openTopic = 34
                 case "roomtopicclosed": openTopic = 31
+                // One without a status (user #837): 设状态.
+                case "roomtopicnostatus": openTopic = 36
                 // The room's topics listed (user #833); narrowed to the tasks'; one opened from it.
-                case "roomtopiclist", "roomtopiclisttask", "roomtopiclistopen": topicList = true
+                case "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen": topicList = true
                 // The pictures large, paged through (user #813): on the first; on the second; zoomed.
                 case "roompicture", "roompicturepage", "roompicturezoom":
                     if let first = model.roomMessages.flatMap(\.files).first(where: RoomMessage.isPicture) { viewing = RoomPictureSet.of(model.roomMessages, tapped: first) }
@@ -262,11 +254,9 @@ struct RoomPage: View {
                 case "roomtopics": model.focus = 33
                 case "roomadd": adding = true
                 case "roomnotes": notes = true
-                case "roomtasks", "roomtaskadd": tasks = true
+                case "roomboard": board = true
                 case "roomfiles": files = true
-                case "roomdrawer": withAnimation { drawer = true }
                 case "roomsearch": searching = true
-                case "roomtask": model.taskFilter = 4
                 // A picture named in a member's words, from its folder (§9.3), brought into view.
                 case "roomtextfiles": DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { model.focus = 39 }
                 // What the room's `+` picks, waiting above the box: a photo, a file of this phone's, the Mac's file and folder.
@@ -306,46 +296,30 @@ struct RoomPage: View {
         }
     }
 
-    /// What is being looked at — the task (`T3 登录接口 ▾`, its owner and state under it) or the room — and the way to
-    /// the drawer.
+    /// The room: its name, and under it how many sessions sit in it, whether it is paused, when it is dissolved.
     private func titleButton(_ detail: RoomDetail?) -> some View {
-        let task = model.taskFilter.flatMap { n in detail?.tasks.first { $0.n == n } }
-        return Button { withAnimation(.easeOut(duration: 0.2)) { drawer.toggle() } } label: {
-            VStack(spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(model.taskFilter.map { RoomMessage.taskWord($0, task?.title) } ?? tabTitle ?? detail?.room.name ?? "Room")
-                        .font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
-                    LookGlyph.fold(open: drawer, size: 11).foregroundStyle(Theme.secondaryInk)
-                }
-                if let task {
-                    HStack(spacing: 0) {
-                        Text((task.owner.map { $0 == RoomSeat.you ? "你" : "@" + $0 } ?? "没人认领") + " · ")
-                            .foregroundStyle(.secondary)
-                        Text(task.state.says).foregroundStyle(task.state == .blocked ? Theme.waiting : .secondary)
-                    }
-                    .mono(11).lineLimit(1)
-                } else if let detail {
-                    let n = detail.sessions.count
-                    let line = "\(n) \(n == 1 ? "Session" : "Sessions")\(detail.room.paused ? " · Paused" : "")"
-                    if let endsAt = detail.room.endsAt {
-                        // `23 分钟后解散`, said again every minute.
-                        TimelineView(.everyMinute) { tick in
-                            // The words of when keep their room; the count gives way first.
-                            HStack(spacing: 0) {
-                                Text("\(line) · ").lineLimit(1).truncationMode(.middle)
-                                Text(RoomLifetime.says(endsAt: endsAt, now: tick.date)).lineLimit(1).fixedSize().layoutPriority(1)
-                            }
-                            .mono(11).foregroundStyle(.secondary)
+        VStack(spacing: 1) {
+            Text(tabTitle ?? detail?.room.name ?? "Room")
+                .font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+            if let detail {
+                let n = detail.sessions.count
+                let line = "\(n) \(n == 1 ? "Session" : "Sessions")\(detail.room.paused ? " · Paused" : "")"
+                if let endsAt = detail.room.endsAt {
+                    // `23 分钟后解散`, said again every minute.
+                    TimelineView(.everyMinute) { tick in
+                        // The words of when keep their room; the count gives way first.
+                        HStack(spacing: 0) {
+                            Text("\(line) · ").lineLimit(1).truncationMode(.middle)
+                            Text(RoomLifetime.says(endsAt: endsAt, now: tick.date)).lineLimit(1).fixedSize().layoutPriority(1)
                         }
-                    } else {
-                        Text(line).mono(11).foregroundStyle(.secondary).lineLimit(1)
+                        .mono(11).foregroundStyle(.secondary)
                     }
+                } else {
+                    Text(line).mono(11).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("任务")
-        .accessibilityHint("拉出任务列表")
+        .accessibilityElement(children: .combine)
     }
 
     /// Messages are written and not handed over (§2 暂停).
@@ -471,9 +445,8 @@ struct RoomPage: View {
         let hidden = all.count - rows.count
         OpenClock.mark("timeline built, \(rows.count) of \(all.count) rows")
         let handles = RoomText.handles(of: detail.seats)
-        let task = model.taskFilter.flatMap { n in detail.tasks.first { $0.n == n } }
         // The room's beginning is on the page: its first message, or none yet.
-        let atStart = model.taskFilter == nil && (messages.first.map { $0.seq <= 1 } ?? true)
+        let atStart = messages.first.map { $0.seq <= 1 } ?? true
         return ScrollViewReader { proxy in
             ScrollView {
                 // Not lazy (2026-11-24, user: 白屏bug): a lazy stack guesses the heights of rows it has not drawn,
@@ -490,8 +463,6 @@ struct RoomPage: View {
                                 drawnRows += Self.moreRows
                                 DispatchQueue.main.async { proxy.scrollTo(top, anchor: .top) }
                             }
-                    } else if let task {
-                        RoomTaskCard(task: task, detail: detail)
                     } else if atStart {
                         RoomOpening(detail: detail)
                     }
@@ -509,13 +480,11 @@ struct RoomPage: View {
                         RoomMessageRow(row: row, detail: detail, handles: handles,
                                        quoted: row.message.replyTo.flatMap { model.message($0) },
                                        forMe: row.message.to.contains(RoomSeat.you) && row.message.seq > (model.seenAtOpen ?? .max),
-                                       tagTask: model.taskFilter == nil,
                                        flashing: flash == row.id,
                                        openCard: { if $0 == RoomSeat.you { ownAvatar = true } else { members = MembersRequest(card: $0) } },
                                        reply: { model.replyTo = row.message.seq; writing = true },
                                        mention: { mention($0) },
                                        openFile: { showFile($0) },
-                                       openTask: { n in withAnimation(.easeOut(duration: 0.15)) { model.taskFilter = n } },
                                        jump: { seq in Task { await model.reveal(seq, api: app.api) } },
                                        poke: { handles in Task { await model.poke(handles, api: app.api) } },
                                        delete: { deletingMessage = $0 },
@@ -544,11 +513,9 @@ struct RoomPage: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            // No swipe pulls out the task drawer: one from the left fought the swipe back (user #590); the title opens it.
             .onChange(of: messages.last?.seq) {
                 if atEnd || messages.last?.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
             }
-            .onChange(of: model.taskFilter) { drawnRows = Self.firstRows; DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) } }
             .onChange(of: model.focus) { _, seq in
                 guard let seq else { return }
                 // Drawn down from it, if it is above what is.
@@ -573,9 +540,7 @@ struct RoomPage: View {
     private func empty(_ detail: RoomDetail) -> some View {
         let first = detail.sessions.first?.handle
         return VStack(spacing: 10) {
-            if model.taskFilter != nil {
-                Text("这个任务里还没有消息。在这里发的消息都属于它。").font(.system(size: 13)).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center)
-            } else if let first {
+            if let first {
                 Text("写一句并用 @ 指定收件人，例如：\n@\(first) 现在在做什么").font(.system(size: 13)).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center)
             } else {
                 Text("房间里还没有会话。点右上角 ⋯ 里的 Add Sessions，把正在运行的会话拉进来。").font(.system(size: 13)).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center)
@@ -620,7 +585,6 @@ struct RoomPage: View {
     private func openAsked() {
         guard let open = opening else { return }
         opening = nil
-        if let task = open.task { model.taskFilter = task }
         if let seq = open.seq { Task { await model.reveal(seq, api: app.api) } }
         if let card = open.card { members = MembersRequest(card: card) }
         // Once the room has come in: a push during its own is lost.
@@ -676,8 +640,6 @@ struct RoomMessageRow: View {
     let quoted: RoomMessage?
     /// It names the user and came after what the user had seen: marked amber (amber is what waits for you).
     let forMe: Bool
-    /// `# 全部`: a message about a task says which (`T3`) after the name.
-    let tagTask: Bool
     /// Just brought into view (a search's hit, a quote tapped): marked for a moment.
     let flashing: Bool
     let openCard: (String) -> Void
@@ -686,8 +648,6 @@ struct RoomMessageRow: View {
     let mention: (String) -> Void
     /// A file a message came with, by where it is on the node.
     let openFile: (String) -> Void
-    /// The timeline narrowed to a task's messages (its tag tapped).
-    let openTask: (Int) -> Void
     /// The message a quote stands for, brought into view.
     let jump: (Int) -> Void
     /// 戳一下: what still waits for these busy members given to them now.
@@ -752,7 +712,6 @@ struct RoomMessageRow: View {
                 // Its talk on a page of its own (the Mac's #568): the topic it is in, or one hanging from it.
                 if !m.deleted, let openTopic { Button("在话题里回复", systemImage: "bubble.left.and.text.bubble.right") { openTopic(topicOf?(m) ?? m.topic ?? m.seq) } }
                 if m.from != RoomSeat.you, seat?.here == true { Button("Mention", systemImage: "at") { mention(m.from) } }
-                if tagTask, let n = m.task { Button("只看 T\(n)", systemImage: "number") { openTask(n) } }
                 if !m.deleted {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
                     if let delete {
@@ -818,7 +777,7 @@ struct RoomMessageRow: View {
             // Not posted by it: the last thing it said in its terminal, posted for it (user #586).
             if m.relayed { relayedTag }
             if inRoom { roomTag }
-            if tagTask, let n = m.task { taskTag(n) }
+            if let openTopic, let about = detail.statusTopic(of: m) { statusTag(about, open: openTopic) }
             Text(RoomWords.time(m.date)).mono(11.5).foregroundStyle(Theme.inkDim)
         }
     }
@@ -854,16 +813,19 @@ struct RoomMessageRow: View {
         return Color(light: face.rgb(dark: false), dark: face.rgb(dark: true))
     }
 
-    /// A message's task in `# 全部`: a small `T3`; a tap shows that task alone.
-    private func taskTag(_ n: Int) -> some View {
-        Button { openTask(n) } label: {
-            Text("T\(n)").mono(10.5, weight: .medium).foregroundStyle(Theme.secondaryInk).lineLimit(1)
-                .padding(.horizontal, 4).padding(.vertical, 0.5)
+    /// Said in the room about a topic with a status (user #837): `↗ 标题`; a tap opens that topic.
+    private func statusTag(_ about: (n: Int, title: String), open: @escaping (Int) -> Void) -> some View {
+        Button { open(about.n) } label: {
+            Text("↗ " + about.title).font(.system(size: 11, weight: .medium, design: look.isClassic ? .default : .monospaced))
+                .foregroundStyle(Theme.secondaryInk).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: 150, alignment: .leading)
+                .padding(.horizontal, 5).padding(.vertical, 1)
                 .grounded(look.isClassic ? Theme.panel : Color.clear, radius: 4)
                 .framed(Theme.line, radius: look.isClassic ? 4 : 0)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("只看 T\(n) " + (detail.tasks.first { $0.n == n }?.title ?? ""))
+        .fixedSize()
+        .accessibilityLabel("打开话题 " + about.title)
     }
 
     /// What it answers in one line: its author and its first words, as Markdown, a size under the message's own (user
@@ -1045,7 +1007,6 @@ private struct RoomWriter: View {
 
     /// Where what is written goes: `发消息到 T3 登录接口…`, or to the room.
     private var placeholder: String {
-        if let n = model.taskFilter { return "发消息到 " + RoomMessage.taskWord(n, model.detail?.tasks.first { $0.n == n }?.title) + "…" }
         // The dispatch desk: what the user says is for the dispatch, with no `@`.
         if model.detail?.room.desk == true { return "跟调度说要做什么…" }
         return "发消息到 \(model.detail?.room.name ?? "房间")…"

@@ -7,10 +7,11 @@ import SwiftUI
 // and who spoke last; closed, the message and its foot fold into one line with what it came to. A reply sent to the
 // room as well says which topic it came from.
 
-/// What the timeline and the topic page call a topic: its task's, or the first words of the message it hangs from.
+/// What the timeline and the topic page call a topic: its status's title, or the first words of the message it hangs
+/// from.
 enum RoomTopicWords {
     static func title(_ root: RoomMessage?, n: Int, detail: RoomDetail?) -> String {
-        if let task = detail?.topicTask(n, root: root) { return task.label }
+        if let status = detail?.topicStatus(n) { return status.title }
         guard let root, !root.deleted else { return "#\(n)" }
         let head = RoomRow.quote(root.text)
         guard !head.isEmpty else { return "#\(n)" }
@@ -19,6 +20,102 @@ enum RoomTopicWords {
 
     /// `N 条回复`.
     static func replies(_ n: Int) -> String { "\(n) 条回复" }
+}
+
+/// A topic's status at the top of its page (user #837: no tasks, only topics): its state, which a tap changes or takes
+/// away; whose it is, which a tap gives to another; what it is stuck on. One without a status, still going on: `＋ 设状态`,
+/// to do, or given to someone at once.
+struct RoomTopicStatusBar: View {
+    let room: RoomPageModel
+    let n: Int
+    let detail: RoomDetail
+    let closed: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        if let status = detail.topicStatus(n) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Menu {
+                        ForEach(RoomStatusMenus.order, id: \.self) { state in
+                            Button { set(status, state: state) } label: {
+                                if status.state == state { Label(RoomStatusMenus.word(state), systemImage: "checkmark") } else { Text(RoomStatusMenus.word(state)) }
+                            }
+                        }
+                        Divider()
+                        Button("去掉状态", systemImage: "minus.circle", role: .destructive) { drop(status) }
+                    } label: {
+                        HStack(spacing: 3) {
+                            RoomStatusTag(status: status)
+                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.inkDim)
+                        }
+                    }
+                    .accessibilityLabel("状态：\(status.says)")
+                    Text("负责").font(.system(size: 12.5)).foregroundStyle(Theme.inkDim)
+                    Menu {
+                        Button { owner(status, .nobody) } label: { if status.owner == nil { Label("没人负责", systemImage: "checkmark") } else { Text("没人负责") } }
+                        ForEach(RoomStatusMenus.owners(detail), id: \.self) { h in
+                            Button { owner(status, .seat(h)) } label: {
+                                if status.owner == h { Label(RoomStatusMenus.ownerWord(h), systemImage: "checkmark") } else { Text(RoomStatusMenus.ownerWord(h)) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if let owner = status.owner { RoomFaceView(seat: detail.seat(owner), handle: owner, side: 18) }
+                            Text(RoomStatusMenus.ownerWord(status.owner)).font(.system(size: 13, design: look.isClassic ? .default : .monospaced))
+                                .foregroundStyle(status.owner == nil ? Theme.inkDim : Theme.ink).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.inkDim)
+                        }
+                    }
+                    .accessibilityLabel("负责：\(RoomStatusMenus.ownerWord(status.owner))")
+                    Spacer(minLength: 0)
+                }
+                if status.state == .blocked, let note = status.note, !note.isEmpty {
+                    Text("卡在：" + note).font(.system(size: 12.5)).foregroundStyle(Theme.waiting).lineLimit(3)
+                        .padding(.leading, 8).overlay(alignment: .leading) { Theme.waiting.frame(width: 2) }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) { HairRule() }
+        } else if !closed {
+            HStack {
+                Menu {
+                    Button("设为待办", systemImage: "circle") { track(owner: nil) }
+                    Divider()
+                    ForEach(RoomStatusMenus.owners(detail), id: \.self) { h in
+                        Button("交给 " + RoomStatusMenus.ownerWord(h)) { track(owner: h) }
+                    }
+                } label: {
+                    Label("设状态", systemImage: "plus.circle")
+                        .font(.system(size: 13.5, weight: .medium, design: look.isClassic ? .default : .monospaced))
+                        .foregroundStyle(Theme.signal)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .overlay(alignment: .bottom) { HairRule() }
+        }
+    }
+
+    private func set(_ status: RoomTopicStatus, state: RoomTaskState) {
+        guard state != status.state else { return }
+        Task { await room.run(app.api) { try await $0.setRoomTask(status.n, in: room.id, state: state) } }
+    }
+
+    private func owner(_ status: RoomTopicStatus, _ owner: RoomTaskOwner) {
+        guard owner != status.owner.map(RoomTaskOwner.seat) else { return }
+        Task { await room.run(app.api) { try await $0.setRoomTask(status.n, in: room.id, owner: owner) } }
+    }
+
+    private func drop(_ status: RoomTopicStatus) {
+        Task { await room.run(app.api) { try await $0.deleteRoomTask(status.n, in: room.id) } }
+    }
+
+    private func track(owner: String?) {
+        Task { await room.run(app.api) { try await $0.trackTopic(n, in: room.id, owner: owner) } }
+    }
 }
 
 /// A topic's foot under its first message: its last two replies a line each (user #782), then who has spoken, how many
@@ -236,7 +333,10 @@ struct RoomTopicPage: View {
     var body: some View {
         VStack(spacing: 0) {
             HairRule()
-            if let detail { thread(detail) } else { Spacer(minLength: 0) }
+            if let detail {
+                RoomTopicStatusBar(room: room, n: model.n, detail: detail, closed: info?.closed != nil)
+                thread(detail)
+            } else { Spacer(minLength: 0) }
         }
         .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) { writer }
@@ -322,12 +422,11 @@ struct RoomTopicPage: View {
     private func row(_ row: RoomRow, detail: RoomDetail, handles: Set<String>) -> some View {
         RoomMessageRow(row: row, detail: detail, handles: handles,
                        quoted: row.message.replyTo.flatMap { n in model.thread.first { $0.seq == n } ?? room.message(n) },
-                       forMe: false, tagTask: false, flashing: false,
+                       forMe: false, flashing: false,
                        openCard: { _ in },
                        reply: nil,
                        mention: { handle in mention(handle) },
                        openFile: { _ in },
-                       openTask: { _ in },
                        jump: { _ in },
                        poke: { handles in Task { await room.poke(handles, api: app.api) } },
                        delete: nil,

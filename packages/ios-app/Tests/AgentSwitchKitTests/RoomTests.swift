@@ -308,9 +308,6 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(only.map(\.continues), [false, true, true])   // seq 3 is not shown: 4 runs on under 2
         XCTAssertEqual(only.map(\.newDay), [true, false, false])
         XCTAssertEqual(RoomRow.rows(messages, task: 9, calendar: calendar), [])
-        XCTAssertEqual(RoomMessage.taskWord(3, "登录接口"), "T3 登录接口")
-        XCTAssertEqual(RoomMessage.taskWord(3, nil), "T3")
-        XCTAssertEqual(RoomMessage.taskWord(12, "abcdefghijklmnopqrstuvwxyz"), "T12 abcdefghijklmnopqrs…")
     }
 
     func testATextIsCutIntoWordsCodeAndTheNamesOfSeats() {
@@ -768,14 +765,16 @@ final class RoomTests: XCTestCase {
         let attention = try JSONDecoder().decode(RoomAttention.self, from: Data(#"""
         {"items":[
           {"room":"r1","roomName":"登录","kind":"permission","handle":"ios","terminal":"t9","text":"","at":9},
-          {"room":"r1","roomName":"登录","kind":"blocked","task":4,"handle":"ios","text":"iOS 表单：等字段名","at":8},
+          {"room":"r1","roomName":"登录","kind":"blocked","task":4,"topic":21,"handle":"ios","text":"iOS 表单：等字段名","at":8},
           {"room":"r2","roomName":"文档","kind":"question","seq":12,"handle":"api","task":3,"text":"字段叫\nexpiresAt 行吗？","at":7},
           {"room":"r2","roomName":"文档","kind":"rounds","text":"7","at":6},
           {"room":"r2","roomName":"文档","kind":"trust","handle":"web","terminal":"t3","text":"Do you trust the files in this folder?","at":5},
           {"room":"r3","roomName":"新","kind":"someday","text":"","at":1}]}
         """#.utf8))
-        XCTAssertEqual(attention.items.map(\.line), ["⚠ ios 等你确认权限", "⚠ T4 卡住：iOS 表单：等字段名", "T3 · api 问你：字段叫 expiresAt 行吗？", "会话间已聊 7 条，没有你参与", "⚠ web 等你信任文件夹", "有事等你处理"])
+        XCTAssertEqual(attention.items.map(\.line), ["⚠ ios 等你确认权限", "⚠ 卡住：iOS 表单：等字段名", "api 问你：字段叫 expiresAt 行吗？", "会话间已聊 7 条，没有你参与", "⚠ web 等你信任文件夹", "有事等你处理"])
         XCTAssertEqual(attention.items[2].seq, 12)
+        XCTAssertEqual(attention.items[1].topic, 21)                      // a stuck topic opens there (user #837)
+        XCTAssertNil(attention.items[2].topic)
         XCTAssertEqual(attention.items[0].terminal, "t9")
         XCTAssertEqual(attention.items.map(\.urgent), [true, true, false, false, true, false])
         XCTAssertEqual(Set(attention.items.map(\.id)).count, 6)
@@ -827,13 +826,6 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(s.after, " 接口改好了…")
         XCTAssertEqual(RoomSnippet.of("短", query: "x").after, "短")
         XCTAssertEqual(RoomSnippet.of("接口：**`GET /clash`**", query: "接口").after, "：GET /clash")
-
-        let tasks = [RoomTask(n: 3, title: "登录")]
-        XCTAssertEqual(RoomMessage.taskNamed(at: "T3 字段改了", tasks: tasks), 3)
-        XCTAssertEqual(RoomMessage.taskNamed(at: "t3：好", tasks: tasks), 3)
-        XCTAssertNil(RoomMessage.taskNamed(at: "T4 没有这个", tasks: tasks))
-        XCTAssertNil(RoomMessage.taskNamed(at: "T30 x", tasks: tasks))
-        XCTAssertNil(RoomMessage.taskNamed(at: "Today", tasks: tasks))
 
         let messages = [RoomMessage(seq: 1, from: "a", text: "x", task: 3), RoomMessage(seq: 2, from: "a", text: "x", task: 3), RoomMessage(seq: 3, from: "a", text: "x")]
         XCTAssertEqual(RoomMessagePage.byTask(messages, since: 1), [3: 1])
@@ -938,8 +930,8 @@ final class RoomTests: XCTestCase {
     func testAnAttentionItemIsToldInANotification() {
         let permission = RoomAttentionItem(room: "r", roomName: "登录", kind: .permission, handle: "ios")
         XCTAssertEqual(permission.noticeLine, "@ios 等你确认权限")
-        XCTAssertEqual(RoomAttentionItem(room: "r", roomName: "登录", kind: .question, handle: "api", task: 3, seq: 9, text: "用哪个字段？").noticeLine, "T3 · api 问你：用哪个字段？")
-        XCTAssertEqual(RoomAttentionItem(room: "r", roomName: "登录", kind: .blocked, handle: "ios", task: 4, text: "等接口").noticeLine, "T4 卡住：等接口")
+        XCTAssertEqual(RoomAttentionItem(room: "r", roomName: "登录", kind: .question, handle: "api", task: 3, seq: 9, text: "用哪个字段？").noticeLine, "@api 问你：用哪个字段？")
+        XCTAssertEqual(RoomAttentionItem(room: "r", roomName: "登录", kind: .blocked, handle: "ios", task: 4, topic: 12, text: "等接口").noticeLine, "卡住：等接口")
         XCTAssertNotEqual(permission.id, RoomAttentionItem(room: "r", roomName: "登录", kind: .permission, handle: "web").id)
         XCTAssertEqual(permission.id, RoomAttentionItem(room: "r", roomName: "改名了", kind: .permission, handle: "ios", text: "x", at: 5).id)
     }
@@ -1085,7 +1077,7 @@ final class RoomTests: XCTestCase {
         let followed = { (json: String) in try JSONDecoder().decode(RoomFollowedTopic.self, from: Data(json.utf8)) }
         let old = try followed(#"{"room":"r","roomName":"设计","n":3,"title":"t","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"x"},"unseen":true,"closed":false}"#)
         XCTAssertTrue(old.recent.isEmpty, "a service before 1.5.12: no replies, no task")
-        XCTAssertNil(old.task)
+        XCTAssertNil(old.status)
         XCTAssertEqual(old.heading, "t")
         let carded = try followed(#"""
         {"room":"r","roomName":"设计","n":3,"title":"t","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"x"},"unseen":true,"closed":false,
@@ -1094,10 +1086,10 @@ final class RoomTests: XCTestCase {
         """#)
         XCTAssertEqual(carded.recent.map(\.seq), [7, 8])
         XCTAssertEqual(carded.recent.map(\.line), ["[文件]", "**好**"])   // the service counts a reply's files
-        XCTAssertEqual(carded.task, RoomTopicTask(n: 2, title: "做", state: .blocked))
-        XCTAssertEqual(carded.heading, "T2 做")
+        XCTAssertEqual(carded.status, RoomTopicStatus(n: 2, title: "做", state: .blocked))
+        XCTAssertEqual(carded.heading, "做")                      // no task numbers (user #837)
         XCTAssertEqual(carded.earlier, 2)
-        XCTAssertEqual(try followed(#"{"room":"r","n":1,"last":{"seq":1,"from":"w","at":1},"task":{"n":4,"title":"x","state":"weird"}}"#).task?.state, .todo)
+        XCTAssertEqual(try followed(#"{"room":"r","n":1,"last":{"seq":1,"from":"w","at":1},"task":{"n":4,"title":"x","state":"weird"}}"#).status?.state, .todo)
         let titled = try JSONDecoder().decode(RoomTopicInfo.self, from: Data(#"{"replies":1,"last":{"seq":2,"from":"web","at":2},"title":"首页跳转"}"#.utf8))
         XCTAssertEqual(titled.title, "首页跳转")
         XCTAssertNil(try JSONDecoder().decode(RoomTopicInfo.self, from: Data(#"{"replies":1}"#.utf8)).title)
@@ -1115,7 +1107,7 @@ final class RoomTests: XCTestCase {
         let detail = try JSONDecoder().decode(RoomDetail.self, from: Data(#"""
         {"room":{"id":"r1","name":"登录","topic":"","paused":false,"createdAt":1,"createdBy":"you","lastSeq":30,"readSeq":30},"seats":[],
          "messages":[{"seq":3,"from":"web","text":"根因在**回调**地址\n第二行","at":1000},{"seq":5,"from":"web","text":"T1 的事","at":1100,"task":1}],
-         "tasks":[{"n":1,"title":"定接口","state":"done","owner":"daemon"},{"n":2,"title":"模型","state":"doing","owner":"mac-app","topic":20}],
+         "tasks":[{"n":1,"title":"定接口","state":"done","owner":"daemon","topic":5,"note":"返回 expiresAt"},{"n":2,"title":"模型","state":"doing","owner":"mac-app","topic":20}],
          "topics":{"3":{"replies":5,"last":{"seq":9,"from":"daemon","at":3000},"following":true,"seen":2},
                    "5":{"replies":2,"last":{"seq":8,"from":"you","at":2500},"following":false,"closed":{"at":2600,"by":"you","text":"不改了"}},
                    "11":{"replies":1,"last":{"seq":12,"from":"web","at":4000},"following":false,"title":"老的一条"},
@@ -1124,16 +1116,17 @@ final class RoomTests: XCTestCase {
         """#.utf8))
         let items = RoomTopicList.items(detail)
         XCTAssertEqual(items.map(\.n), [20, 11, 3, 5, 14])                  // the last answered first
-        XCTAssertEqual(items.map(\.title), ["T2 模型", "老的一条", "根因在**回调**地址 第二行", "T1 定接口", "#14"])
-        XCTAssertEqual(detail.topicTask(20), RoomTopicTask(n: 2, title: "模型", state: .doing, owner: "mac-app"))
-        XCTAssertEqual(detail.topicTask(5)?.n, 1)                           // by what its first message is about
-        XCTAssertNil(detail.topicTask(3))
+        XCTAssertEqual(items.map(\.title), ["模型", "老的一条", "根因在**回调**地址 第二行", "定接口", "#14"])
+        XCTAssertEqual(detail.topicStatus(20), RoomTopicStatus(n: 2, title: "模型", state: .doing, owner: "mac-app"))
+        XCTAssertEqual(detail.topicStatus(5), RoomTopicStatus(n: 1, title: "定接口", state: .done, owner: "daemon", note: "返回 expiresAt"))
+        XCTAssertNil(detail.topicStatus(3))
         let all = RoomTopicList.sections(items, .all)
         XCTAssertEqual(all.open.map(\.n), [20, 11, 3, 14])
         XCTAssertEqual(all.closed.map(\.n), [5])
         XCTAssertEqual(RoomTopicList.sections(items, .following).open.map(\.n), [20, 3])
-        XCTAssertEqual(RoomTopicList.sections(items, .tasks).open.map(\.n), [20])
-        XCTAssertEqual(RoomTopicList.sections(items, .tasks).closed.map(\.n), [5])
+        XCTAssertEqual(RoomTopicList.sections(items, .status).open.map(\.n), [20])
+        XCTAssertEqual(RoomTopicList.sections(items, .status).closed.map(\.n), [5])
+        XCTAssertEqual(RoomTopicListFilter.allCases.map(\.title), ["全部", "我关注的", "有状态", "已结"])
         XCTAssertEqual(RoomTopicList.sections(items, .closed).open.map(\.n), [])
         XCTAssertEqual(RoomTopicList.sections(items, .closed).closed.map(\.n), [5])
         let badge = RoomTopicList.badge(detail)
@@ -1141,5 +1134,53 @@ final class RoomTests: XCTestCase {
         XCTAssertTrue(badge.news)                                            // #3: followed, another's after what was read
         XCTAssertTrue(try XCTUnwrap(detail.topics[3]).news)
         XCTAssertFalse(try XCTUnwrap(detail.topics[11]).news)               // unread, not followed
+    }
+
+    /// No tasks, only topics (user #837): a topic's status is the room's `tasks` item whose topic it is; a topic already
+    /// there is given one by its number, no title; a message said in the room about one is tagged with it; the board is
+    /// by state.
+    func testATopicHasAStatusInPlaceOfATask() async throws {
+        let detail = try JSONDecoder().decode(RoomDetail.self, from: Data(#"""
+        {"room":{"id":"r1","name":"登录","topic":"","paused":false,"createdAt":1,"createdBy":"you","lastSeq":30,"readSeq":30},"seats":[],
+         "messages":[{"seq":10,"from":"daemon","text":"模型要改","at":1000,"task":2},
+                     {"seq":11,"from":"web","text":"我先看看","at":1100,"task":2},
+                     {"seq":12,"from":"web","text":"话题里说的","at":1200,"task":2,"topic":10},
+                     {"seq":13,"from":"web","text":"老任务的事","at":1300,"task":3},
+                     {"seq":14,"from":"web","text":"没有的","at":1400,"task":9},
+                     {"seq":15,"from":"you","text":"闲聊","at":1500}],
+         "tasks":[{"n":2,"title":"Mac 的模型跟着改","state":"doing","owner":"mac-app","topic":10,"updatedAt":5},
+                  {"n":3,"title":"一个没有话题的","state":"todo","updatedAt":9},
+                  {"n":4,"title":"发一版","state":"todo","updatedAt":7,"topic":20},
+                  {"n":5,"title":"iPhone","state":"blocked","owner":"ios","note":"等信任文件夹","topic":21,"updatedAt":6}]}
+        """#.utf8))
+        // The tag `↗ 标题`: said in the room about one with a status, not its own first message, not in a topic.
+        XCTAssertEqual(detail.statusTopic(of: detail.messages[1]).map { [String($0.n), $0.title] }, ["10", "Mac 的模型跟着改"])
+        XCTAssertNil(detail.statusTopic(of: detail.messages[0]))     // the topic's own first message
+        XCTAssertNil(detail.statusTopic(of: detail.messages[2]))     // said in the topic
+        XCTAssertNil(detail.statusTopic(of: detail.messages[3]))     // one with no topic: nothing to open
+        XCTAssertNil(detail.statusTopic(of: detail.messages[4]))     // no such status
+        XCTAssertNil(detail.statusTopic(of: detail.messages[5]))
+        XCTAssertEqual(detail.topicStatus(21)?.note, "等信任文件夹")
+        XCTAssertNil(detail.topicStatus(11))                          // a message about a status is not its topic
+        // The board: by state, the last changed first; one without a topic stays on it.
+        XCTAssertEqual(detail.board(.todo).map(\.n), [3, 4])
+        XCTAssertEqual(detail.board(.doing).map(\.n), [2])
+        XCTAssertEqual(detail.board(.blocked).map(\.n), [5])
+        XCTAssertEqual(RoomTopicStatus(detail.tasks[3]).says, "卡住")
+
+        // Given to a topic already there: its number and whose, no title; taken off by its own number.
+        let transport = FakeTransport { req, _ in
+            if req.httpMethod == "DELETE" { return (Data(#"{"ok":true}"#.utf8), httpResponse(req.url)) }
+            return (Data(#"{"task":{"n":6,"title":"模型要改","state":"todo","topic":10}}"#.utf8), httpResponse(req.url))
+        }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        let made = try await api.trackTopic(10, in: "r1", owner: "web")
+        XCTAssertEqual(made.topic, 10)
+        try await api.trackTopic(10, in: "r1")
+        try await api.deleteRoomTask(6, in: "r1")
+        XCTAssertEqual(transport.requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" }, ["POST /rooms/r1/tasks", "POST /rooms/r1/tasks", "DELETE /rooms/r1/tasks/6"])
+        let body = { (i: Int) in try JSONSerialization.jsonObject(with: transport.requests[i].httpBody ?? Data()) as? [String: Any] ?? [:] }
+        XCTAssertEqual(try body(0) as NSDictionary, ["topic": 10, "owner": "web"] as NSDictionary)
+        XCTAssertEqual(try body(1) as NSDictionary, ["topic": 10] as NSDictionary)   // no title: the service takes its first message's
     }
 }
