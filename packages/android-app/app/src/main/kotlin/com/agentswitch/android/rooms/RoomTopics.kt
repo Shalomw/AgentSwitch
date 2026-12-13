@@ -74,7 +74,7 @@ import kotlinx.coroutines.launch
 
 /** Under a message with replies in its topic: who is in it, `N 条回复`, `新` when another's reply is unread, the last. */
 @Composable
-internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, new: Boolean = info.unseen, open: () -> Unit) {
+internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, new: Boolean = info.unseenFollowed, open: () -> Unit) {
     val classic = LocalLook.current.isClassic
     Row(
         Modifier.padding(top = 4.dp).grounded(if (classic) Theme.panel else Color.Transparent, 8.dp).framed(Theme.line, if (classic) 8.dp else 0.dp)
@@ -94,6 +94,26 @@ internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, new: Boolean = i
             Text(it, Modifier.weight(1f, fill = false), color = Theme.inkDim, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text("›", color = Theme.inkDim, style = plain(15))
+    }
+}
+
+/**
+ * Above a message's foot, its topic's last replies (user #782): a line each — a small face, who, the words in one line
+ * (`[文件]`, `（已删除）`); a tap on any opens the topic.
+ */
+@Composable
+internal fun TopicRecent(replies: List<RoomTopicInfo.Reply>, detail: RoomDetail, open: () -> Unit) {
+    Column(Modifier.padding(top = 4.dp).clickable(role = Role.Button, onClickLabel = "打开话题", onClick = open), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        for (r in replies.takeLast(2)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoomAvatarView(detail.seat(r.from), handle = r.from, you = r.from == RoomSeat.you, side = 16.dp)
+                Text(RoomWords.who(r.from), color = Theme.ink, style = plain(12, FontWeight.SemiBold), maxLines = 1)
+                Text(
+                    RoomTopicWords.recent(r), Modifier.weight(1f, fill = false),
+                    color = if (r.deleted) Theme.inkDim else Theme.secondaryInk, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -224,6 +244,8 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
         }
     }
     LaunchedEffect(demo) { if (app.api == null) topic.load(null, demo) }
+    // Read or followed here: the list's 话题 is read again (user #782).
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { app.rooms.followedStale() } }
 
     val messages = topic.messages.orEmpty()
     // The first reply starts with its own head under `N 条回复`, though its sender wrote the message above too.

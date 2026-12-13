@@ -130,11 +130,11 @@ import kotlinx.coroutines.launch
  * (`T3 登录接口 ▾`) — or a swipe from the left — pulls out the task drawer: `# 全部`, the tasks being done, blocked and
  * to do, the done ones folded, `+ 新任务`; a task picked shows its messages alone, and what is written there is about
  * it. ⌕ searches, the people open the members. The room is read again every few seconds while the page is on screen,
- * and what is in it is then seen. `openTask`, `openSeq`, `openCard`: what 等你处理 opens it on. `desk`: the page is the
+ * and what is in it is then seen. `openTask`, `openSeq`, `openCard`: what 等你处理 opens it on; `openTopicAt`: the topic the list's 话题 opens. `desk`: the page is the
  * Dispatch tab's own (the dispatch desk, 调度台) — titled `Dispatch`, no `Back`, nothing to go back to when deleted.
  */
 @Composable
-fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: String? = null, desk: Boolean = false) {
+fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: String? = null, desk: Boolean = false, openTopicAt: Int? = null) {
     val app = LocalAppModel.current
     val nav = LocalNav.current
     val classic = LocalLook.current.isClassic
@@ -218,6 +218,7 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
         openTask?.let { if (detail.task(it) != null) model.taskFilter = it }
         openSeq?.let { model.jump(app.api, it) }
         openCard?.let { members(it) }
+        openTopicAt?.let { topic(it) }
     }
 
     // The sample screens that open on one of the room's sheets (`roomtasks`, `roomfiles`, `roommembers`).
@@ -809,7 +810,7 @@ internal fun MessageRow(
                         if (!m.deleted) showMenu(PixelBox(anchor = bounds, cancel = null, width = if (inTopic) PixelBox.menuWidth else 200.dp, actions = listOfNotNull(
                             if (inTopic) null else PixelBox.Action("Reply") { reply() },
                             // Answered in its topic (phones.md §5); one sent from a topic opens that topic.
-                            if (inTopic) null else PixelBox.Action("在话题里回复") { openTopic(m.topic ?: m.seq) },
+                            if (inTopic) null else PixelBox.Action("在话题里回复") { openTopic(m.topic ?: RoomTopicWords.root(m.seq, detail.topics) { n -> model.message(n) }) },
                             if (!inTopic && m.from != RoomSeat.you && seat?.here == true) PixelBox.Action("Mention") { mention(m.from) } else null,
                             PixelBox.Action("Copy", icon = "doc.on.clipboard") { clipboard.setText(AnnotatedString(m.text)) },
                             if (inTopic) null else PixelBox.Action("删除消息…", PixelBox.Action.Role.Destructive, icon = "trash") { model.deleting = m },
@@ -884,7 +885,11 @@ internal fun MessageRow(
                         // With the answers to it said in the room, counted together (user #724); a tap opens them all.
                         if (!inTopic && (row.answers > 0 || (topic?.replies ?: 0) > 0)) {
                             val answers = remember(model.allMessages, m.seq, row.answers) { if (row.answers == 0) emptyList() else model.allMessages.filter { it.replyTo == m.seq && it.topic != m.seq } }
-                            RoomTopicWords.foot(topic, answers)?.let { TopicFoot(it, detail, new = topic?.unseen == true) { openTopic(m.seq) } }
+                            RoomTopicWords.foot(topic, answers)?.let {
+                                // Its topic's last two replies above it (user #782).
+                                topic?.recent?.takeIf { r -> r.isNotEmpty() && topic.replies > 0 }?.let { r -> TopicRecent(r, detail) { openTopic(m.seq) } }
+                                TopicFoot(it, detail, new = topic?.unseenFollowed == true) { openTopic(m.seq) }
+                            }
                         }
                         val readers = detail.readers(m)
                         val poke = if (m.from == RoomSeat.you && model.waitingFor(m.seq).isNotEmpty()) m.seq else null

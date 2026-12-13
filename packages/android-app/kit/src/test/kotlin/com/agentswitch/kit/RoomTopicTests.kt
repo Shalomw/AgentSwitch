@@ -2,6 +2,7 @@ package com.agentswitch.kit
 
 import com.agentswitch.kit.api.RoomDetail
 import com.agentswitch.kit.api.RoomMessage
+import com.agentswitch.kit.api.RoomSeat
 import com.agentswitch.kit.api.RoomTopicInfo
 import com.agentswitch.kit.api.RoomTopicWords
 import com.agentswitch.kit.api.RoomYou
@@ -75,6 +76,56 @@ class RoomTopicTests {
         assertEquals(3, RoomTopicWords.foot(RoomTopicInfo(replies = 2), listOf(msg(2, replyTo = 1)))?.replies)
         // A topic nobody has answered yet is none: the rule holds.
         assertEquals(0, com.agentswitch.kit.api.RoomRow.rows(listOf(msg(1), msg(2, replyTo = 1)), topics = mapOf(1 to RoomTopicInfo())).first().answers)
+    }
+
+    @Test
+    fun aTopicSaysWhetherTheUserFollowsItAndItsLastReplies() {
+        // 9151a144 (user #782): following, its last two replies, the answers in the room; a service before: none of them.
+        val d = KitJson.decodeFromString(RoomTopicInfo.serializer(), """{"replies":3,"last":{"seq":8,"from":"daemon","at":5},"people":["web"],"following":false,"answers":1,
+            "recent":[{"seq":7,"from":"you","text":"","at":4,"files":2},{"seq":8,"from":"daemon","text":"","at":5,"files":0,"deleted":true}]}""")
+        assertEquals(false, d.following)
+        assertFalse(d.followed)
+        assertEquals(1, d.answers)
+        assertEquals(listOf("[文件]", "（已删除）"), d.recent.map(RoomTopicWords::recent))
+        assertEquals("好", RoomTopicWords.recent(RoomTopicInfo.Reply(text = "好", files = 1)))
+        // `N 条新` only in one the user follows; a service before following: as before.
+        assertTrue(d.unseen)
+        assertFalse(d.unseenFollowed)
+        assertTrue(d.copy(following = true).unseenFollowed)
+        val old = KitJson.decodeFromString(RoomTopicInfo.serializer(), """{"replies":1,"last":{"seq":8,"from":"daemon","at":5},"followers":["you"]}""")
+        assertNull(old.following)
+        assertTrue(old.followed)
+        assertTrue(old.unseenFollowed)
+        assertTrue(old.recent.isEmpty())
+    }
+
+    @Test
+    fun followedTopicsComeFromEveryRoom() {
+        val t = KitJson.decodeFromString(com.agentswitch.kit.api.RoomFollowedTopics.serializer(), """{"topics":[{"room":"r1","roomName":"登录","n":3,"title":"根因在回调地址","replies":4,
+            "last":{"seq":9,"from":"daemon","at":7,"text":"改好了"},"unseen":true,"closed":false}]}""").topics.single()
+        assertEquals(3, t.n)
+        assertTrue(t.unseen)
+        assertEquals("@daemon：改好了", RoomTopicWords.followedLast(t))
+        assertEquals("You：x", RoomTopicWords.followedLast(t.copy(last = t.last!!.copy(from = RoomSeat.you, text = "x"))))
+    }
+
+    @Test
+    fun aRepliesTopicIsTheFirstMessageItAnswers() {
+        // user #782: up its replyTo to the first the page has; a message with a topic of its own opens that.
+        val ms = listOf(
+            RoomMessage(seq = 1, from = "web", text = "a", at = 1),
+            RoomMessage(seq = 2, from = "daemon", text = "b", at = 2, replyTo = 1),
+            RoomMessage(seq = 3, from = "web", text = "c", at = 3, replyTo = 2),
+            RoomMessage(seq = 5, from = "web", text = "e", at = 5, replyTo = 4),
+        ).associateBy { it.seq }
+        assertEquals(1, RoomTopicWords.root(3, emptyMap(), ms::get))
+        assertEquals(2, RoomTopicWords.root(2, mapOf(2 to RoomTopicInfo(replies = 1)), ms::get))
+        assertEquals(1, RoomTopicWords.root(1, emptyMap(), ms::get))
+        // 4 is not on the page: it stops at the highest it has.
+        assertEquals(5, RoomTopicWords.root(5, emptyMap(), ms::get))
+        // A loop (it cannot be, but) ends.
+        val loop = mapOf(7 to RoomMessage(seq = 7, from = "a", text = "", at = 1, replyTo = 8), 8 to RoomMessage(seq = 8, from = "a", text = "", at = 1, replyTo = 7))
+        assertTrue(RoomTopicWords.root(7, emptyMap(), loop::get) in setOf(7, 8))
     }
 
     @Test

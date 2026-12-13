@@ -107,6 +107,11 @@ suspend fun AgentSwitchAPI.topicMessages(room: String, topic: Int): List<RoomMes
     get(listOf("rooms", room, "messages"), RoomMessagePage.serializer(), listOf(URLQueryItem("topic", topic.toString()))).messages
         .filter { it.seq == topic || it.topic == topic || it.replyTo == topic }
 
+/** The topics the user follows in every room, unseen first (user #782); null from a service before them. */
+suspend fun AgentSwitchAPI.followedTopics(): List<RoomFollowedTopic>? =
+    try { get(listOf("rooms", "topics"), RoomFollowedTopics.serializer()).topics }
+    catch (e: APIError.Http) { if (e.status == 404 || e.status == 403) null else throw e }
+
 /**
  * A topic marked (`POST /rooms/:id/topics/:n`): `close` closes it with what it came to, "" opens it again; `follow`
  * follows it or not; `seen` is how far the user has read it. What is left out stays as it is.

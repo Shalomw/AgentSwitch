@@ -116,7 +116,18 @@ object DemoRooms {
         reads = mapOf("1" to listOf("daemon"), "2" to listOf("web"), "3" to listOf("daemon")),
         rawTaskStats = mapOf("2" to RoomStats(wakes = 6, chars = 8_400, posts = 4, calls = 11), "3" to RoomStats(wakes = 3, chars = 2_100, posts = 2, calls = 5)),
         // A topic under seq 3 (user #568): its foot says 3 replies, one the user has not read.
-        rawTopics = mapOf("3" to RoomTopicInfo(replies = 3, last = RoomTopicInfo.Last(seq = 8, from = "daemon", at = ago(12)), people = listOf("web", "daemon", RoomSeat.you), followers = listOf("web", RoomSeat.you), seen = 7)),
+        rawTopics = mapOf("3" to RoomTopicInfo(replies = 3, last = RoomTopicInfo.Last(seq = 8, from = "daemon", at = ago(12)), people = listOf("web", "daemon", RoomSeat.you), followers = listOf("web", RoomSeat.you), seen = 7,
+            // Its last two replies under the message, and the user follows it (user #782).
+            following = true, recent = listOf(
+                RoomTopicInfo.Reply(seq = 7, from = RoomSeat.you, text = "错误提示放在输入框下面，不要弹窗。", at = ago(30)),
+                RoomTopicInfo.Reply(seq = 8, from = "daemon", text = "好，`Login.tsx` 里改成行内提示了，截图稍后发。", at = ago(12)),
+            ))),
+    )
+
+    /** The topics the user follows (`GET /rooms/topics`, the list's 话题, user #782): one unseen here, one read in another room. */
+    val followed = listOf(
+        com.agentswitch.kit.api.RoomFollowedTopic(room = room, roomName = "登录", n = 3, title = "@daemon 收到。我领了 T3，在改 `Login.tsx`，现在的样子见截图。", replies = 4, last = com.agentswitch.kit.api.RoomFollowedTopic.Last(8, "daemon", ago(12), "好，`Login.tsx` 里改成行内提示了，截图稍后发。"), unseen = true),
+        com.agentswitch.kit.api.RoomFollowedTopic(room = "cd34ef56ab", roomName = "文档整理", n = 9, title = "换主题之后构建报的那个警告", replies = 2, last = com.agentswitch.kit.api.RoomFollowedTopic.Last(11, RoomSeat.you, ago(1500), "[文件]")),
     )
 
     /** The topic under seq 3 whole, as `GET /rooms/:id/messages?topic=3` gives it: the message first, then its replies

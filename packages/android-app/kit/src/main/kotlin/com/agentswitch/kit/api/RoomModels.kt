@@ -870,9 +870,19 @@ data class RoomTopicInfo(
     val closed: Closed? = null,
     val followers: List<String> = emptyList(),
     val seen: Int? = null,
+    /** The user follows it (user #782): said so, or began it or spoke in it and has not said otherwise; null from a service before. */
+    val following: Boolean? = null,
+    /** Its last replies (two), their words in one line. */
+    val recent: List<Reply> = emptyList(),
+    /** The answers to its first message said in the room, not in it. */
+    val answers: Int = 0,
 ) {
     @Serializable
     data class Last(val seq: Int = 0, val from: String = "", val at: Long = 0)
+
+    /** One of its last replies, as the room shows it under the message it hangs from. */
+    @Serializable
+    data class Reply(val seq: Int = 0, val from: String = "", val text: String = "", val at: Long = 0, val files: Int = 0, val deleted: Boolean = false)
 
     @Serializable
     data class Closed(val at: Long = 0, val by: String = "", val text: String = "")
@@ -880,9 +890,33 @@ data class RoomTopicInfo(
     /** Something in it the user has not read: its last reply is another's, after where the user read to. */
     val unseen: Boolean get() { val last = last ?: return false; return replies > 0 && last.from != RoomSeat.you && last.seq > (seen ?: 0) }
 
-    /** The user follows it: its replies reach them. */
-    val followed: Boolean get() = RoomSeat.you in followers
+    /** The user follows it: its replies reach them (the service's word; one before it: said so). */
+    val followed: Boolean get() = following ?: (RoomSeat.you in followers)
+
+    /** `N 条新` is said: something unseen in one the user follows (user #782); a service before `following`: as it was. */
+    val unseenFollowed: Boolean get() = unseen && (following ?: true)
 }
+
+/** A topic the user follows, wherever it is (`GET /rooms/topics`, the rooms list's 话题, user #782). */
+@Serializable
+data class RoomFollowedTopic(
+    val room: String,
+    val roomName: String = "",
+    val n: Int,
+    /** Its first message's words, in one line. */
+    val title: String = "",
+    /** With the answers to its first message said in the room. */
+    val replies: Int = 0,
+    val last: Last? = null,
+    val unseen: Boolean = false,
+    val closed: Boolean = false,
+) {
+    @Serializable
+    data class Last(val seq: Int = 0, val from: String = "", val at: Long = 0, val text: String = "")
+}
+
+@Serializable
+data class RoomFollowedTopics(val topics: List<RoomFollowedTopic> = emptyList())
 
 /** What the room's screen says of topics (phones.md; the Mac's RoomTopics), in one place. */
 object RoomTopicWords {
@@ -903,6 +937,32 @@ object RoomTopicWords {
 
     /** The foot's last words: `最后 @daemon · 16:15` (the user: `最后 Ada · …`); `time` writes the time as the page does. */
     fun last(info: RoomTopicInfo, time: (Long) -> String): String? = info.last?.takeIf { info.replies > 0 }?.let { "最后 ${if (it.from == RoomSeat.you) RoomYou.word else "@" + it.from} · ${time(it.at)}" }
+
+    /** A reply's words under the message (user #782): its line, `[文件]` for files alone, `（已删除）`. */
+    fun recent(r: RoomTopicInfo.Reply): String = when {
+        r.deleted -> "（已删除）"
+        r.text.isNotBlank() -> r.text
+        r.files > 0 -> "[文件]"
+        else -> ""
+    }
+
+    /**
+     * The topic a message's 话题 opens (user #782): its own when it has one; else, up its replyTo, the first message it
+     * answers — as far as the page has them.
+     */
+    fun root(seq: Int, topics: Map<Int, RoomTopicInfo>, message: (Int) -> RoomMessage?): Int {
+        if (topics.containsKey(seq)) return seq
+        var at = message(seq) ?: return seq
+        val passed = HashSet<Int>()
+        while (passed.add(at.seq)) {
+            val up = at.replyTo?.let(message) ?: break
+            at = up
+        }
+        return at.seq
+    }
+
+    /** A followed topic's last words in the list: `@daemon：好了` (the user: `Ada：…`). */
+    fun followedLast(t: RoomFollowedTopic): String? = t.last?.takeIf { it.text.isNotBlank() }?.let { "${if (it.from == RoomSeat.you) RoomYou.word else "@" + it.from}：${it.text}" }
 
     /** A closed topic folded into one line of the room's talk: `✓ 结论 · 6 条回复 · 已结`. */
     fun closedLine(info: RoomTopicInfo): String {

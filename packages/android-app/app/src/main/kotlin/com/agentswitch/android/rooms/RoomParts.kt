@@ -254,6 +254,9 @@ object RoomWords {
     /** A message's time in its head: the hour and minute. */
     fun time(ms: Long): String = at(ms).let { "%02d:%02d".format(it.hour, it.minute) }
 
+    /** When, in a list's line: today's hour and minute, else its day. */
+    fun stamp(ms: Long): String = if (at(ms).toLocalDate() == LocalDate.now()) time(ms) else day(ms)
+
     /** The day written above the first message of a day. */
     fun day(ms: Long): String {
         val day = at(ms).toLocalDate()
