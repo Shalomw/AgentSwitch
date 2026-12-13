@@ -311,7 +311,7 @@ final class RoomPageModel {
             var tries = 0
             while tries < 10, let top = shown.first?.seq, top > seq {
                 tries += 1
-                guard let page = try? await api.roomMessages(id, before: top, limit: 200), !page.messages.isEmpty else { break }
+                guard let page = try? await api.roomMessages(id, before: top, limit: 200, main: true), !page.messages.isEmpty else { break }
                 older = (page.messages + older).sorted { $0.seq < $1.seq }
             }
         }

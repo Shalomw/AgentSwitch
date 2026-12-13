@@ -85,6 +85,74 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(RoomSeat.youWord, "小林")
     }
 
+    /// Topics (the Mac's #568): read off the room and its messages, a topic's foot keeps the next message apart, and
+    /// the calls go as the service takes them.
+    func testTopicsAreReadAndTheirCallsGoAsTheServiceTakesThem() async throws {
+        let detail = try JSONDecoder().decode(RoomDetail.self, from: Data(#"""
+        {"room":{"id":"r1","name":"登录","topic":"","paused":false,"createdAt":1,"createdBy":"you","lastSeq":9,"readSeq":9},"seats":[],
+         "messages":[{"seq":3,"from":"web","text":"根因在回调地址","at":1000},{"seq":4,"from":"web","text":"接着说","at":2000},
+                     {"seq":9,"from":"daemon","text":"定了","at":3000,"topic":3,"alsoRoom":true}],
+         "topics":{"3":{"replies":5,"last":{"seq":9,"from":"daemon","at":3000},"people":["web","daemon"],"followers":["you","web"],"seen":7},
+                   "5":{"replies":2,"last":{"seq":8,"from":"you","at":2500},"people":["you"],"closed":{"at":2600,"by":"you","text":"不改了"}},
+                   "x":{"replies":1}}}
+        """#.utf8))
+        XCTAssertEqual(detail.topics.keys.sorted(), [3, 5])
+        let three = try XCTUnwrap(detail.topics[3])
+        XCTAssertTrue(three.unseen)             // the last is another's, after what was read
+        XCTAssertTrue(three.followed)
+        XCTAssertNil(three.closed)
+        XCTAssertFalse(try XCTUnwrap(detail.topics[5]).unseen)   // the user's own last word
+        XCTAssertEqual(detail.topics[5]?.closed?.text, "不改了")
+        XCTAssertEqual(RoomTopicInfo(replies: 1, last: .init(seq: 6, from: "web", at: 1), seen: 6).unseen, false)
+        XCTAssertEqual(detail.messages[2].topic, 3)
+        XCTAssertTrue(detail.messages[2].alsoRoom)
+        XCTAssertNil(detail.messages[0].topic)
+        XCTAssertFalse(detail.messages[0].alsoRoom)
+        // From a Mac without topics: none.
+        XCTAssertTrue(try JSONDecoder().decode(RoomDetail.self, from: Data(Self.room.utf8)).topics.isEmpty)
+
+        // The same speaker's next message does not run on under a topic's foot.
+        XCTAssertEqual(RoomRow.rows(Array(detail.messages.prefix(2))).map(\.continues), [false, true])
+        XCTAssertEqual(RoomRow.rows(Array(detail.messages.prefix(2)), apart: [3]).map(\.continues), [false, false])
+
+        let transport = FakeTransport { req, _ in
+            switch (req.httpMethod ?? "", req.url?.path ?? "") {
+            case ("GET", "/rooms/r1/messages"):
+                return (Data(#"{"messages":[{"seq":3,"from":"web","text":"根","at":1},{"seq":6,"from":"daemon","text":"答","at":2,"topic":3}],"byTask":{}}"#.utf8), httpResponse(req.url))
+            case ("POST", "/rooms/r1/topics/3"):
+                return (Data(#"{"topics":{"3":{"replies":1,"closed":{"at":1,"by":"you","text":"好"}}}}"#.utf8), httpResponse(req.url))
+            case ("POST", "/rooms/r1/messages"):
+                return (Data(#"{"message":{"seq":7,"from":"you","to":[],"text":"好","at":9,"topic":3},"receipts":{}}"#.utf8), httpResponse(req.url, status: 201))
+            default:
+                return (Data(Self.room.utf8), httpResponse(req.url))
+            }
+        }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        func sent(_ n: Int) -> String { String(data: transport.requests[n].httpBody ?? Data(), encoding: .utf8) ?? "" }
+        func body(_ n: Int) throws -> NSDictionary { try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(transport.requests[n].httpBody)) as? NSDictionary) }
+
+        _ = try await api.room("r1", etag: nil)
+        XCTAssertEqual(transport.requests[0].url?.query, "main=1")   // the room's own talk
+        let thread = try await api.topicMessages(3, in: "r1")
+        XCTAssertEqual(thread.map(\.seq), [3, 6])
+        XCTAssertEqual(transport.requests[1].url?.query, "topic=3")
+        let after = try await api.markTopic(3, in: "r1", closed: "好")
+        XCTAssertEqual(after[3]?.closed?.text, "好")
+        XCTAssertEqual(sent(2), #"{"closed":"好"}"#)
+        try await api.markTopic(3, in: "r1", closed: "")
+        XCTAssertEqual(sent(3), #"{"closed":null}"#)   // opened again
+        try await api.markTopic(3, in: "r1", follow: false, seen: 6)
+        XCTAssertEqual(try body(4), ["follow": false, "seen": 6] as NSDictionary)
+        _ = try await api.say("好", in: "r1", topic: 3, alsoRoom: true)
+        XCTAssertEqual(try body(5), ["text": "好", "topic": 3, "alsoRoom": true] as NSDictionary)
+        _ = try await api.say("好", in: "r1", topic: 3)
+        XCTAssertEqual(try body(6), ["text": "好", "topic": 3] as NSDictionary)
+        _ = try await api.say("好", in: "r1")
+        XCTAssertEqual(try body(7), ["text": "好"] as NSDictionary)
+        _ = try await api.roomMessages("r1", before: 3, limit: 50, main: true)
+        XCTAssertTrue(transport.requests[8].url?.query?.contains("main=1") == true)
+    }
+
     func testTheListIsReadAndSaysItsLastLine() throws {
         let list = try JSONDecoder().decode(RoomList.self, from: Data(Self.list.utf8))
         XCTAssertEqual(list.rooms.map(\.id), ["a1b2c3d4e5", "ffffffffff"])

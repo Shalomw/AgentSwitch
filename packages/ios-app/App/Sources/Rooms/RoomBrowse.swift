@@ -247,7 +247,8 @@ struct RoomTaskCard: View {
 struct RoomSearchPage: View {
     let model: RoomPageModel
     var initial = ""
-    let pick: (Int) -> Void
+    /// A hit picked: brought into view, or its topic opened when it was said there only.
+    let pick: (RoomMessage) -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
     @Environment(\.dismiss) private var dismiss
@@ -271,7 +272,7 @@ struct RoomSearchPage: View {
                                 Text("没有找到“\(query)”。").font(.subheadline).foregroundStyle(.secondary).padding(Theme.Space.l)
                             }
                             ForEach(results) { m in
-                                Button { dismiss(); pick(m.seq) } label: { row(m, detail) }.buttonStyle(.plain)
+                                Button { dismiss(); pick(m) } label: { row(m, detail) }.buttonStyle(.plain)
                             }
                         } else {
                             Text(scope + "。结果从新到旧。").font(.system(size: 13)).foregroundStyle(.secondary).padding(Theme.Space.l)

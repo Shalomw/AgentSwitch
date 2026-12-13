@@ -33,6 +33,8 @@ struct RoomPage: View {
     @State private var fileToShow: String?
     /// The reader is at the timeline's end; `unseen`: a message came while they were not.
     @State private var atEnd = true
+    /// The topic open on its page, by the message it hangs from (the Mac's #568).
+    @State private var openTopic: Int?
     /// How many of the timeline's last rows are drawn: `firstRows` at first, `moreRows` more each time the top comes near.
     @State private var drawnRows = RoomPage.firstRows
     static let firstRows = 40
@@ -104,6 +106,7 @@ struct RoomPage: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarWhenPushed(tabTitle == nil)
+        .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n).followsLook() }
         .toolbar {
             ToolbarItem(placement: .principal) { titleButton(detail) }
             ToolbarItem(placement: .primaryAction) {
@@ -214,8 +217,9 @@ struct RoomPage: View {
             RoomFilesSheet(room: model.id, folder: detail?.folder ?? "") { fileToShow = $0 }.followsLook()
         }
         .sheet(isPresented: $searching) {
-            RoomSearchPage(model: model, initial: Self.sampleScreen == "roomsearch" ? "接口" : "") { seq in
-                Task { await model.reveal(seq, api: app.api) }
+            RoomSearchPage(model: model, initial: Self.sampleScreen == "roomsearch" ? "接口" : "") { m in
+                // Said in a topic only: not in the room's talk, its topic is where it is.
+                if let n = m.topic, !m.alsoRoom { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openTopic = n } } else { Task { await model.reveal(m.seq, api: app.api) } }
             }
             .followsLook()
         }
@@ -231,6 +235,11 @@ struct RoomPage: View {
                 case "roomavatar", "roomavatarclassic": members = MembersRequest(card: "daemon")
                 // The user's own name and avatar (user #591).
                 case "roomname": ownAvatar = true
+                // A topic on its page (the Mac's #568): an open one, and a closed one.
+                case "roomtopic": openTopic = 34
+                case "roomtopicclosed": openTopic = 31
+                // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
+                case "roomtopics": model.focus = 33
                 case "roomadd": adding = true
                 case "roomnotes": notes = true
                 case "roomtasks", "roomtaskadd": tasks = true
@@ -432,7 +441,9 @@ struct RoomPage: View {
 
     private func timeline(_ detail: RoomDetail) -> some View {
         let messages = model.shown
-        let all = RoomRow.rows(messages)
+        // A topic's foot, or its closed line, keeps the next message from running on under it.
+        let topics = detail.topics.filter { $0.value.shows }
+        let all = RoomRow.rows(messages, apart: Set(topics.keys))
         // The last rows only (user #617: 点开群聊要等 1 到 2 秒): laying out the 200 the Mac sends held the push up.
         let rows = Array(all.suffix(drawnRows))
         let hidden = all.count - rows.count
@@ -464,6 +475,15 @@ struct RoomPage: View {
                     }
                     if rows.isEmpty { empty(detail) }
                     ForEach(rows) { row in
+                        let m = row.message
+                        if m.topic == nil, let info = topics[m.seq], let closed = info.closed {
+                            // Closed (user #573 C): the message and its replies one line, what it came to; a tap opens it.
+                            VStack(alignment: .leading, spacing: 0) {
+                                if row.newDay { RoomDayLine(date: m.date) }
+                                RoomTopicClosedLine(root: m, info: info, conclusion: closed.text, detail: detail) { openTopic = m.seq }
+                            }
+                            .id(row.id)
+                        } else {
                         RoomMessageRow(row: row, detail: detail, handles: handles,
                                        quoted: row.message.replyTo.flatMap { model.message($0) },
                                        forMe: row.message.to.contains(RoomSeat.you) && row.message.seq > (model.seenAtOpen ?? .max),
@@ -476,8 +496,12 @@ struct RoomPage: View {
                                        openTask: { n in withAnimation(.easeOut(duration: 0.15)) { model.taskFilter = n } },
                                        jump: { seq in Task { await model.reveal(seq, api: app.api) } },
                                        poke: { handles in Task { await model.poke(handles, api: app.api) } },
-                                       delete: { deletingMessage = $0 })
+                                       delete: { deletingMessage = $0 },
+                                       topic: m.topic == nil ? topics[m.seq] : nil,
+                                       fromTopic: m.alsoRoom ? m.topic.map { n in RoomTopicWords.title(model.message(n), n: n, detail: detail) } : nil,
+                                       openTopic: { openTopic = $0 })
                             .id(row.id)
+                        }
                     }
                     Color.clear.frame(height: 8).id("end").reportsListEnd(in: "roomTimeline")
                         .onAppear {
@@ -569,10 +593,26 @@ struct RoomPage: View {
     }
 }
 
+/// A line across with the day in it, over the first row of a day.
+struct RoomDayLine: View {
+    let date: Date
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HairRule()
+            Text(RoomWords.day(date)).mono(11.5).foregroundStyle(Theme.inkDim).fixedSize()
+            HairRule()
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 0)
+    }
+}
+
 /// One message of the timeline (design v2): face, name, agent, time — and in `# 全部` its task's tag — on one line;
 /// the quote of what it answers; what it says, whole, in Markdown; and on the user's own message for others, how
 /// many have read it.
-private struct RoomMessageRow: View {
+struct RoomMessageRow: View {
     let row: RoomRow
     let detail: RoomDetail
     let handles: Set<String>
@@ -585,7 +625,8 @@ private struct RoomMessageRow: View {
     /// Just brought into view (a search's hit, a quote tapped): marked for a moment.
     let flashing: Bool
     let openCard: (String) -> Void
-    let reply: () -> Void
+    /// nil: no Reply in its menu (a topic's page: its box answers the topic).
+    let reply: (() -> Void)?
     let mention: (String) -> Void
     /// A file a message came with, by where it is on the node.
     let openFile: (String) -> Void
@@ -596,7 +637,12 @@ private struct RoomMessageRow: View {
     /// 戳一下: what still waits for these busy members given to them now.
     let poke: ([String]) -> Void
     /// 删除消息 (user #278): asks first.
-    let delete: (RoomMessage) -> Void
+    let delete: ((RoomMessage) -> Void)?
+    /// Its topic, under it when answered (the Mac's #568); a reply sent to the room as well names the topic it came
+    /// from; `openTopic` opens one by the message it hangs from (nil: on a topic's own page).
+    var topic: RoomTopicInfo? = nil
+    var fromTopic: String? = nil
+    var openTopic: ((Int) -> Void)? = nil
     @Environment(\.interfaceLook) private var look
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
@@ -623,9 +669,11 @@ private struct RoomMessageRow: View {
                     // Under the same name as the message before it: its `Aside` stands on a line of its own.
                     if row.continues, m.aside { asideTag }
                     if row.continues, m.relayed { relayedTag }
+                    if let title = fromTopic, let n = m.topic, let openTopic { RoomFromTopicLine(title: title) { openTopic(n) } }
                     if let n = m.replyTo { quote(n) }
                     said(m, own: m.from == RoomSeat.you)
                     readers(m)
+                    if let topic, let openTopic { RoomTopicFoot(info: topic, detail: detail) { openTopic(m.seq) } }
                 }
             }
             .padding(.horizontal, 14)
@@ -635,13 +683,17 @@ private struct RoomMessageRow: View {
             .overlay(alignment: .leading) { if forMe { Theme.waiting.frame(width: 3) } }
             .contentShape(Rectangle())
             .contextMenu {
-                if !m.deleted { Button("Reply", systemImage: "arrowshape.turn.up.left") { reply() } }
+                if !m.deleted, let reply { Button("Reply", systemImage: "arrowshape.turn.up.left") { reply() } }
+                // Its talk on a page of its own (the Mac's #568): the topic it is in, or one hanging from it.
+                if !m.deleted, let openTopic { Button("在话题里回复", systemImage: "bubble.left.and.text.bubble.right") { openTopic(m.topic ?? m.seq) } }
                 if m.from != RoomSeat.you, seat?.here == true { Button("Mention", systemImage: "at") { mention(m.from) } }
                 if tagTask, let n = m.task { Button("只看 T\(n)", systemImage: "number") { openTask(n) } }
                 if !m.deleted {
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
-                    Divider()
-                    Button("删除消息…", systemImage: "trash", role: .destructive) { delete(m) }
+                    if let delete {
+                        Divider()
+                        Button("删除消息…", systemImage: "trash", role: .destructive) { delete(m) }
+                    }
                 }
             }
         }
@@ -684,16 +736,7 @@ private struct RoomMessageRow: View {
     }
 
     /// A line across with the day in it: `今天`, `昨天`, `11月24日`.
-    private func day(_ date: Date) -> some View {
-        HStack(spacing: 10) {
-            HairRule()
-            Text(RoomWords.day(date)).mono(11.5).foregroundStyle(Theme.inkDim).fixedSize()
-            HairRule()
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 14)
-        .padding(.bottom, 0)
-    }
+    private func day(_ date: Date) -> some View { RoomDayLine(date: date) }
 
     /// Who and when, nothing more (2026-11-22, user: 聊天中的信息展示能不能精简一些): the agent is the picture beside the
     /// name; the model, the folder and the mode are on the card.

@@ -35,7 +35,24 @@ public struct RoomRecallMiss: Sendable, Hashable {
 }
 private struct ResumedSeat: Decodable { let seat: RoomSeat }
 private struct TakeSeatBody: Encodable { let terminal: String }
-private struct SayBody: Encodable { let text: String; let replyTo: Int?; let files: [String]?; let task: Int? }
+private struct SayBody: Encodable { let text: String; let replyTo: Int?; let files: [String]?; let task: Int?; var topic: Int? = nil; var alsoRoom: Bool? = nil }
+/// A topic marked (the Mac's #568): only what changes is sent; opened again, `closed` goes as `null`.
+struct TopicMarkBody: Encodable {
+    /// nil: left as it is; "": opened again; else closed with this.
+    let closed: String?
+    let follow: Bool?
+    let seen: Int?
+
+    private enum CodingKeys: String, CodingKey { case closed, follow, seen }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if let closed { if closed.isEmpty { try c.encodeNil(forKey: .closed) } else { try c.encode(closed, forKey: .closed) } }
+        try c.encodeIfPresent(follow, forKey: .follow)
+        try c.encodeIfPresent(seen, forKey: .seen)
+    }
+}
+private struct TopicsReply: Decodable { let topics: [String: RoomTopicInfo]? }
 private struct ReadBody: Encodable { let seq: Int }
 private struct NotesBody: Encodable { let text: String }
 private struct NotesReply: Decodable { let notes: RoomNotes? }
@@ -141,7 +158,8 @@ extension AgentSwitchAPI {
 
     /// One room with its seats as they are now and its last messages; nil: unchanged since `etag`.
     public func room(_ id: String, etag: String?) async throws -> (room: RoomDetail, etag: String?)? {
-        guard let got: (folder: RoomDetail, etag: String?) = try await versioned(["rooms", id], query: [], etag: etag) else { return nil }
+        // The room's own talk (`main`): a topic's replies are read in the topic, but those sent to the room as well.
+        guard let got: (folder: RoomDetail, etag: String?) = try await versioned(["rooms", id], query: [URLQueryItem(name: "main", value: "1")], etag: etag) else { return nil }
         return (got.folder, got.etag)
     }
 
@@ -239,8 +257,10 @@ extension AgentSwitchAPI {
 
     /// Some of a room's messages: one task's last ones (`task`), the ones whose words contain `query` (newest first;
     /// within `task` when given), or the page above `before`; with how many since `since` are about each task.
-    public func roomMessages(_ room: String, task: Int? = nil, query: String? = nil, before: Int? = nil, since: Int? = nil, limit: Int = 200) async throws -> RoomMessagePage {
+    public func roomMessages(_ room: String, task: Int? = nil, query: String? = nil, before: Int? = nil, since: Int? = nil, limit: Int = 200, main: Bool = false) async throws -> RoomMessagePage {
         var items: [URLQueryItem] = []
+        // The room's own talk, page by page, as the room is read.
+        if main { items.append(URLQueryItem(name: "main", value: "1")) }
         if let query, !query.isEmpty { items.append(URLQueryItem(name: "q", value: query)) }
         if let task { items.append(URLQueryItem(name: "task", value: String(task))) }
         if let before { items.append(URLQueryItem(name: "before", value: String(before))) }
@@ -252,8 +272,22 @@ extension AgentSwitchAPI {
     /// The user speaks; who it is for is read from the `@names` in the text. `files`: what it comes with, by where
     /// each is on the Mac (`RoomMessage.maxFiles` at most).
     @discardableResult
-    public func say(_ text: String, in room: String, replyTo: Int? = nil, files: [String] = [], task: Int? = nil) async throws -> RoomSaid {
-        try await post(["rooms", room, "messages"], body: SayBody(text: text, replyTo: replyTo, files: files.isEmpty ? nil : files, task: task))
+    public func say(_ text: String, in room: String, replyTo: Int? = nil, files: [String] = [], task: Int? = nil, topic: Int? = nil, alsoRoom: Bool = false) async throws -> RoomSaid {
+        try await post(["rooms", room, "messages"], body: SayBody(text: text, replyTo: replyTo, files: files.isEmpty ? nil : files, task: task,
+                                                                   topic: topic, alsoRoom: topic != nil && alsoRoom ? true : nil))
+    }
+
+    /// A topic whole (the Mac's #568): the message it hangs from first, then its replies.
+    public func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
+        (try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(topic))]) as RoomMessagePage).messages
+    }
+
+    /// A topic closed with what it came to (`closed` "" opens it again), followed or not, read this far; the room's
+    /// topics as they are after.
+    @discardableResult
+    public func markTopic(_ topic: Int, in room: String, closed: String? = nil, follow: Bool? = nil, seen: Int? = nil) async throws -> [Int: RoomTopicInfo] {
+        let reply: TopicsReply = try await post(["rooms", room, "topics", String(topic)], body: TopicMarkBody(closed: closed, follow: follow, seen: seen))
+        return RoomTopicInfo.keyed(reply.topics ?? [:])
     }
 
     /// The user has seen up to `seq`.

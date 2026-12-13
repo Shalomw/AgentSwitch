@@ -1,0 +1,379 @@
+import AgentSwitchKit
+import Observation
+import SwiftUI
+
+// Topics (the Mac's 04a200ef, user #568 and #633): a message the talk about it hangs from, read and answered on a
+// page of its own. Under the message, a foot says who has spoken, how many replies, whether there is something new
+// and who spoke last; closed, the message and its foot fold into one line with what it came to. A reply sent to the
+// room as well says which topic it came from.
+
+/// What the timeline and the topic page call a topic: its task's, or the first words of the message it hangs from.
+enum RoomTopicWords {
+    static func title(_ root: RoomMessage?, n: Int, detail: RoomDetail?) -> String {
+        if let task = root?.task.flatMap({ t in detail?.tasks.first { $0.n == t } }) { return "T\(task.n) \(task.title)" }
+        guard let root, !root.deleted else { return "#\(n)" }
+        let head = RoomRow.quote(root.text)
+        guard !head.isEmpty else { return "#\(n)" }
+        return head.count > 24 ? String(head.prefix(23)) + "…" : head
+    }
+
+    /// `N 条回复`.
+    static func replies(_ n: Int) -> String { "\(n) 条回复" }
+}
+
+/// A topic's foot under its first message: who has spoken, how many replies, a mark for what is new, the last. A tap
+/// opens it.
+struct RoomTopicFoot: View {
+    let info: RoomTopicInfo
+    let detail: RoomDetail
+    let open: () -> Void
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 7) {
+                HStack(spacing: -5) {
+                    ForEach(faces, id: \.self) { handle in
+                        RoomFaceView(seat: detail.seat(handle), handle: handle, side: 18)
+                            .overlay { if look.isClassic { Circle().stroke(Theme.panel, lineWidth: 1.5) } }
+                    }
+                }
+                Text(RoomTopicWords.replies(info.replies)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.signal).fixedSize()
+                if info.unseen {
+                    Text("新").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Theme.signal))
+                }
+                if let last = info.last {
+                    Text("最后 \(RoomWords.who(last.from)) · \(RoomWords.time(last.date))")
+                        .font(.system(size: 12)).foregroundStyle(Theme.inkDim).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                }
+                Spacer(minLength: 0)
+                LookGlyph.onward().foregroundStyle(Theme.inkDim)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 6)
+            .background {
+                if look.isClassic { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.raised.opacity(0.7)) }
+                else { Rectangle().fill(Theme.raised).overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1)) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 3)
+        .accessibilityLabel("话题，\(RoomTopicWords.replies(info.replies))\(info.unseen ? "，有新回复" : "")")
+    }
+
+    /// Who has spoken in it, the user left out when there are others; four at most.
+    private var faces: [String] {
+        let others = info.people.filter { $0 != RoomSeat.you }
+        return Array((others.isEmpty ? info.people : others).prefix(4))
+    }
+}
+
+/// A closed topic in the talk: the message it hung from and its replies folded into one line — what it came to, how
+/// many replies. A tap opens it.
+struct RoomTopicClosedLine: View {
+    let root: RoomMessage
+    let info: RoomTopicInfo
+    let conclusion: String
+    let detail: RoomDetail
+    let open: () -> Void
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 7) {
+                LookGlyph(glyph: "✓", symbol: "checkmark.circle.fill", size: 13, weight: .semibold).foregroundStyle(Theme.done)
+                RoomFaceView(seat: detail.seat(root.from), handle: root.from, side: 16)
+                Text(conclusion).font(.system(size: 13.5)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                Spacer(minLength: 4)
+                Text("\(RoomTopicWords.replies(info.replies)) · 已结").font(.system(size: 11.5)).foregroundStyle(Theme.inkDim).fixedSize()
+                LookGlyph.onward().foregroundStyle(Theme.inkDim)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background {
+                if look.isClassic { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.done.opacity(0.08)) }
+                else { Rectangle().fill(Theme.done.opacity(0.1)) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 2)
+        .accessibilityLabel("已结的话题：\(conclusion)，\(RoomTopicWords.replies(info.replies))")
+    }
+}
+
+/// Over a reply given in a topic and sent to the room as well: which topic. A tap opens it.
+struct RoomFromTopicLine: View {
+    let title: String
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.turn.down.right").font(.system(size: 10, weight: .semibold))
+                Text("回复了话题「\(title)」").font(.system(size: 12)).lineLimit(1)
+            }
+            .foregroundStyle(Theme.inkDim)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("打开这个话题")
+    }
+}
+
+/// A topic open on its page: the message it hangs from and its replies, as read from the Mac; what is being written.
+@MainActor
+@Observable
+final class RoomTopicModel {
+    let room: String
+    let n: Int
+    /// The message it hangs from first, then its replies.
+    private(set) var thread: [RoomMessage] = []
+    private(set) var loaded = false
+    var draft = ""
+    /// The reply goes to the room's own talk as well (「同时发送到群」; user #573: 默认不勾).
+    var alsoRoom = false
+    private(set) var sending = false
+    var error: String?
+
+    init(room: String, n: Int) {
+        self.room = room
+        self.n = n
+    }
+
+    var canSend: Bool { !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Read again; what the user has now seen of it marked so.
+    func load(_ api: AgentSwitchAPI?, seen: Int?) async {
+        guard let api else {
+            #if DEBUG
+            if !loaded { thread = DemoRooms.topicThread(n) }
+            loaded = true
+            #endif
+            return
+        }
+        do {
+            let got = try await api.topicMessages(n, in: room)
+            thread = got
+            loaded = true
+            error = nil
+            if let last = got.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(n, in: room, seen: last) }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// The reply goes; the box is emptied once the Mac has it.
+    func send(_ api: AgentSwitchAPI?) async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canSend else { return }
+        sending = true
+        defer { sending = false }
+        guard let api else {
+            #if DEBUG
+            thread.append(RoomMessage(seq: (thread.last?.seq ?? n) + 1, from: RoomSeat.you, text: text, at: Int64(Date().timeIntervalSince1970 * 1000), topic: n, alsoRoom: alsoRoom))
+            draft = ""
+            #endif
+            return
+        }
+        do {
+            _ = try await api.say(text, in: room, topic: n, alsoRoom: alsoRoom)
+            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+        await load(api, seen: nil)
+    }
+
+    /// Closed with what it came to (`""`: opened again), followed or not.
+    func mark(_ api: AgentSwitchAPI?, closed: String? = nil, follow: Bool? = nil) async -> Bool {
+        guard let api else { return false }
+        do {
+            try await api.markTopic(n, in: room, closed: closed, follow: follow)
+            error = nil
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+}
+
+/// A topic on a page of its own: the message it hangs from, its replies under it, and the box to answer in with
+/// 「同时发送到群」 under it. Followed or not, closed with a conclusion and opened again from the top.
+struct RoomTopicPage: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.interfaceLook) private var look
+    /// The room's page: its topics as last read, read again after a change here.
+    let room: RoomPageModel
+    @State private var model: RoomTopicModel
+    @State private var closing = false
+    @State private var conclusion = ""
+    @FocusState private var writing: Bool
+
+    init(room: RoomPageModel, n: Int) {
+        self.room = room
+        _model = State(initialValue: RoomTopicModel(room: room.id, n: n))
+    }
+
+    private var detail: RoomDetail? { room.detail }
+    private var info: RoomTopicInfo? { detail?.topics[model.n] }
+    private var root: RoomMessage? { model.thread.first { $0.seq == model.n } ?? room.message(model.n) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HairRule()
+            if let detail { thread(detail) } else { Spacer(minLength: 0) }
+        }
+        .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { writer }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(RoomTopicWords.title(root, n: model.n, detail: detail)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text("话题 · " + RoomTopicWords.replies(info?.replies ?? max(model.thread.count - 1, 0))).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                let following = info?.followed ?? false
+                Button { Task { if await model.mark(app.api, follow: !following) { await room.refresh(app.api) } } } label: {
+                    Image(systemName: following ? "bell.fill" : "bell")
+                }
+                .tint(look.isClassic ? Theme.signal : Theme.ink)
+                .accessibilityLabel(following ? "取消关注" : "关注")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    let following = info?.followed ?? false
+                    Button(following ? "取消关注" : "关注", systemImage: following ? "bell.slash" : "bell") {
+                        Task { if await model.mark(app.api, follow: !following) { await room.refresh(app.api) } }
+                    }
+                    if info?.closed == nil {
+                        Button("结束话题…", systemImage: "checkmark.circle") { conclusion = ""; closing = true }
+                    } else {
+                        Button("重新打开", systemImage: "arrow.uturn.backward") { reopen() }
+                    }
+                } label: { LookGlyph.more }
+                .tint(look.isClassic ? Theme.signal : Theme.ink)
+                .accessibilityLabel("More")
+            }
+        }
+        .alert("结束话题", isPresented: $closing) {
+            TextField("结论，一句话", text: $conclusion)
+            Button("结束") { close() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("写一句结论。结束后群里只留一行结论，点开还能看原话。")
+        }
+        .task(id: app.connection.endpoint) {
+            while !Task.isCancelled {
+                await model.load(app.api, seen: info?.seen)
+                try? await Task.sleep(for: RoomPageModel.pollInterval)
+            }
+        }
+    }
+
+    private func thread(_ detail: RoomDetail) -> some View {
+        let handles = RoomText.handles(of: detail.seats)
+        let rows = RoomRow.rows(model.thread)
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let first = rows.first {
+                        row(first, detail: detail, handles: handles)
+                        HStack(spacing: 8) {
+                            Text(RoomTopicWords.replies(rows.count - 1)).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.inkDim).fixedSize()
+                            Rectangle().fill(Theme.line).frame(height: 1)
+                        }
+                        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 2)
+                        ForEach(rows.dropFirst()) { row($0, detail: detail, handles: handles).id($0.id) }
+                    } else if !model.loaded {
+                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    }
+                    if let error = model.error {
+                        Text(error).font(.system(size: 13)).foregroundStyle(Theme.failed).padding(.horizontal, 14).padding(.top, 10)
+                    }
+                    Color.clear.frame(height: 8).id("end")
+                }
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: model.thread.last?.seq) { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } }
+        }
+    }
+
+    private func row(_ row: RoomRow, detail: RoomDetail, handles: Set<String>) -> some View {
+        RoomMessageRow(row: row, detail: detail, handles: handles,
+                       quoted: row.message.replyTo.flatMap { n in model.thread.first { $0.seq == n } ?? room.message(n) },
+                       forMe: false, tagTask: false, flashing: false,
+                       openCard: { _ in },
+                       reply: nil,
+                       mention: { handle in mention(handle) },
+                       openFile: { _ in },
+                       openTask: { _ in },
+                       jump: { _ in },
+                       poke: { handles in Task { await room.poke(handles, api: app.api) } },
+                       delete: nil)
+    }
+
+    /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.
+    private var writer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let closed = info?.closed {
+                HStack(spacing: 6) {
+                    LookGlyph(glyph: "✓", symbol: "checkmark.circle.fill", size: 12, weight: .semibold).foregroundStyle(Theme.done)
+                    Text("已结：" + closed.text).font(.system(size: 13)).foregroundStyle(Theme.secondaryInk).lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("重新打开") { reopen() }.font(.system(size: 13)).tint(Theme.signal)
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("回复话题…", text: $model.draft, axis: .vertical)
+                    .lineLimit(1...5)
+                    .font(.system(size: 15))
+                    .focused($writing)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background {
+                        if look.isClassic { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel) }
+                        else { Rectangle().fill(Theme.panel).overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1)) }
+                    }
+                Button { Task { await model.send(app.api); if app.api != nil { await room.refresh(app.api) } } } label: {
+                    if model.sending { ProgressView().controlSize(.small).frame(width: 30, height: 30) }
+                    else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(model.canSend ? Theme.signal : Theme.inkDim) }
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.canSend)
+                .accessibilityLabel("Send")
+            }
+            Toggle(isOn: $model.alsoRoom) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("同时发送到群").font(.system(size: 14)).foregroundStyle(Theme.ink)
+                    Text("群里的人都能看到这条，但不会叫醒没被 @ 的成员").font(.system(size: 11.5)).foregroundStyle(Theme.inkDim)
+                }
+            }
+            .tint(Theme.signal)
+        }
+        .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 8)
+        .background { (look.isClassic ? Theme.base : Theme.base).opacity(0.97).ignoresSafeArea(edges: .bottom) }
+        .overlay(alignment: .top) { HairRule() }
+    }
+
+    private func mention(_ handle: String) {
+        guard handle != RoomSeat.you else { return }
+        let draft = model.draft
+        model.draft = draft + (draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n") ? "" : " ") + "@\(handle) "
+        writing = true
+    }
+
+    private func close() {
+        let text = conclusion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task { if await model.mark(app.api, closed: text) { await room.refresh(app.api) } }
+    }
+
+    private func reopen() {
+        Task { if await model.mark(app.api, closed: "") { await room.refresh(app.api) } }
+    }
+}
