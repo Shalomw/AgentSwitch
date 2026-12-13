@@ -17,6 +17,12 @@ struct AgentLogo: View {
     }
 
     static func draw(_ harness: String, _ ctx: inout GraphicsContext, _ r: CGRect, ink: Color) {
+        if let glyph = AgentLogoArt.glyph[harness] {
+            // A monospaced cell is about 0.6 of its size wide: the letters fill the box's width (the Mac's AgentLogo).
+            let font = Font.system(size: r.width / (0.6 * CGFloat(glyph.text.count)), weight: .semibold, design: .monospaced)
+            ctx.draw(Text(glyph.text).font(font).foregroundColor(colour(glyph.colour)), at: CGPoint(x: r.midX, y: r.midY))
+            return
+        }
         guard let art = AgentLogoArt.art[harness] ?? AgentLogoArt.art["pi"] else { return }
         let wide = art.rows.map(\.count).max() ?? 0, high = art.rows.count
         guard wide > 0, high > 0 else { return }

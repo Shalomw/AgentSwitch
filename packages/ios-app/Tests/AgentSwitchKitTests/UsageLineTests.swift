@@ -41,4 +41,12 @@ final class UsageLineTests: XCTestCase {
             XCTAssertTrue(art!.rows.joined().allSatisfy { $0 == "." || art!.colours[String($0)] != nil }, agent)
         }
     }
+
+    /// Codex's `>_` is drawn as letters in the blue of its start screen, as on the Mac (user #535).
+    func testCodexIsDrawnInLetters() {
+        let glyph = AgentLogoArt.glyph["codex"]
+        XCTAssertEqual(glyph?.text, ">_")
+        XCTAssertEqual(glyph?.colour, "63A8F8")
+        XCTAssertNil(AgentLogoArt.glyph["claude-code"])
+    }
 }
