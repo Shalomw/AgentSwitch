@@ -212,6 +212,8 @@ export const REMOTE_ROUTES: readonly (readonly [Method, string])[] = [
   ["POST", "/rooms/:id/messages"],
   ["DELETE", "/rooms/:id/messages/:seq"],
   ["POST", "/rooms/:id/read"],
+  // A topic followed, closed, opened again or read to its end from the phone (user #633).
+  ["POST", "/rooms/:id/topics/:n"],
   ["POST", "/rooms/:id/poke"],
   ["POST", "/rooms/:id/rounds/ok"],
   ["PUT", "/rooms/:id/notes"],
