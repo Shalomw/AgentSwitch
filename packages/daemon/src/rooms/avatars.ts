@@ -4,8 +4,8 @@
  *  room it sits in, and a resume of the same conversation — not with a seat. Unchosen, the pixel one is the seat's
  *  face (face.ts) and the classic one its initials on the face's colour.
  *
- *  The library: `f1`…`f40` faces (the 5 × 5 kind, by the system), `p1`…`p48` pixel characters (DiceBear's Pixel Art,
- *  CC0), `e1`…`e60` emoji for the classic look; any one emoji of the session's own too, and a 5 × 5 face it draws. */
+ *  The library: `f1`…`f80` faces (the 5 × 5 kind, by the system), `p1`…`p96` pixel characters (DiceBear's Pixel Art,
+ *  CC0), `e1`…`e120` emoji for the classic look; any one emoji of the session's own too, and a 5 × 5 face it draws. */
 
 import { faceColor, faceOf, type Face } from "./face.js";
 import { PIXEL_ART } from "./avatarArt.js";
@@ -17,7 +17,10 @@ export type ClassicAvatar = { readonly kind: "emoji"; readonly id?: string; read
 export type Avatar = { readonly pixel: PixelAvatar | null; readonly classic: ClassicAvatar | null };
 
 const FACE_SEEDS = ["ash", "birch", "cedar", "dune", "ember", "fern", "gale", "haze", "iris", "jade", "kelp", "lark", "moss", "nova", "opal", "pine", "quill", "reed", "sage", "tide",
-  "umber", "vale", "wren", "yarrow", "zinc", "amber", "brook", "coral", "drift", "elm", "flint", "grove", "heath", "isle", "juniper", "knoll", "loch", "marsh", "nettle", "orchid"];
+  "umber", "vale", "wren", "yarrow", "zinc", "amber", "brook", "coral", "drift", "elm", "flint", "grove", "heath", "isle", "juniper", "knoll", "loch", "marsh", "nettle", "orchid",
+  // 2026-12-13 (user #592: 图标库再扩充一些): 40 more, after the first ones, which keep their ids.
+  "aspen", "basil", "clover", "delta", "eddy", "frost", "glen", "hollow", "indigo", "jasper", "kestrel", "lichen", "maple", "north", "olive", "pebble", "quartz", "rowan", "sorrel", "thistle",
+  "upland", "violet", "willow", "yew", "zephyr", "alder", "bracken", "cove", "dusk", "estuary", "fjord", "garnet", "harbor", "ivy", "jetty", "karst", "lagoon", "mesa", "nimbus", "onyx"];
 
 /** The system's faces, each its own pattern and colour. */
 export const FACES: readonly (Face & { readonly id: string })[] = FACE_SEEDS.map((seed, i) => ({ id: `f${i + 1}`, ...faceOf(seed) }));
@@ -27,6 +30,10 @@ export const EMOJI: readonly string[] = [
   "🦊", "🐼", "🐨", "🐯", "🦁", "🐸", "🐙", "🦉", "🐧", "🐢", "🦄", "🐝", "🦋", "🐳", "🦀", "🐿️", "🦔", "🐺", "🐻", "🐰",
   "🤖", "👾", "👻", "🧠", "🦾", "🛸", "🚀", "🛰️", "🔭", "🧪", "⚙️", "🔧", "🧭", "📐", "🗺️", "💡", "🔮", "🎲", "🧩", "🎯",
   "🌵", "🌲", "🍀", "🌻", "🍄", "🌊", "🔥", "⚡", "❄️", "🌙", "⭐", "☀️", "🍋", "🍉", "🥑", "🍩", "☕", "🎧", "📚", "✏️",
+  // 2026-12-13 (user #592: 图标库再扩充一些): people at work, more animals, tools, food, weather — after the first ones.
+  "🧑‍💻", "🧑‍🔬", "🧑‍🎨", "🧑‍🚀", "🧑‍🔧", "🧑‍🏫", "🧑‍🍳", "🕵️", "🥷", "🧙", "🦸", "🧚", "🐶", "🐱", "🐮", "🐷", "🐵", "🦒", "🦓", "🦘",
+  "🦜", "🦩", "🐬", "🦈", "🐞", "🦖", "🐉", "🦦", "🦥", "🐌", "🔨", "🪛", "🧰", "🔬", "🖥️", "⌨️", "📡", "🔋", "🧲", "🗂️",
+  "🍎", "🍓", "🍒", "🍑", "🌶️", "🍕", "🍣", "🍜", "🧁", "🍪", "🌈", "☁️", "🌧️", "🌪️", "🌋", "🏔️", "🪐", "🌸", "🌴", "🎸",
 ];
 
 /** The library as an agent reads it: short. */

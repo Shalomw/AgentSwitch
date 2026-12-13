@@ -4,7 +4,9 @@
 import { createAvatar } from "@dicebear/core";
 import * as pixelArt from "@dicebear/pixel-art";
 import { Resvg } from "@resvg/resvg-js";
-const seeds = ["Ada","Bo","Cleo","Dax","Eli","Fay","Gus","Hana","Ivo","Juno","Kai","Lin","Milo","Nia","Otto","Pia","Quin","Rui","Sol","Tao","Uma","Vic","Wen","Xia","Yuki","Zed","Ari","Bea","Cy","Dot","Eve","Fox","Gil","Hal","Ira","Jo","Kit","Lux","Max","Neo","Oak","Pax","Rex","Sky","Tia","Val","Wim","Zoe"];
+const seeds = ["Ada","Bo","Cleo","Dax","Eli","Fay","Gus","Hana","Ivo","Juno","Kai","Lin","Milo","Nia","Otto","Pia","Quin","Rui","Sol","Tao","Uma","Vic","Wen","Xia","Yuki","Zed","Ari","Bea","Cy","Dot","Eve","Fox","Gil","Hal","Ira","Jo","Kit","Lux","Max","Neo","Oak","Pax","Rex","Sky","Tia","Val","Wim","Zoe",
+  // 2026-12-13 (user #592: 图标库再扩充一些): 48 more, after the first ones, which keep their ids.
+  "Abe","Bix","Cora","Dino","Edda","Finn","Gaia","Hugo","Ilse","Jax","Kira","Leo","Mara","Nils","Odin","Pip","Quex","Remy","Sami","Teo","Ulla","Vera","Wade","Xeno","Yara","Zuri","Alba","Bram","Cass","Dara","Enzo","Fern","Gwen","Hiro","Inez","Jude","Koa","Luca","Mika","Noor","Olaf","Pell","Rhea","Sven","Tove","Uri","Vito","Wynn"];
 const out = [];
 let viewBox;
 for (const seed of seeds) {

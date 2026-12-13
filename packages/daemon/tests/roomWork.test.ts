@@ -1039,7 +1039,7 @@ describe("a session's avatar, its own in every room (2026-11-24)", () => {
     const { store, room, say, call } = made();
     const other = store.create({ name: "second" });
     store.seat(other.id, { terminal: "api", was: { agent: "claude-code", name: "api", cwd: "/w/api", model: null, profile: null } });
-    expect((await say("api", "room_info", { show: "avatars", room: room.id })).text).toContain("p1–p48");
+    expect((await say("api", "room_info", { show: "avatars", room: room.id })).text).toContain("p1–p96");
     expect((await say("api", "room_update", { what: "avatar", room: room.id, pixel: "p7", classic: "e3" })).text).toContain("changed in every room");
     const inOther = store.avatarOf(store.get(other.id).seats.find((s) => s.handle === "api")!);
     expect(inOther?.pixel).toMatchObject({ kind: "grid", id: "p7" });
@@ -1066,7 +1066,7 @@ describe("a session's avatar, its own in every room (2026-11-24)", () => {
     expect((await mine(other.id)).classic.emoji).toBe("🦉");
     await call("PUT", `/rooms/${room.id}/seats/you/avatar`, { classic: null });
     expect((await mine(room.id)).classic).toBeNull();
-    expect((await call("GET", "/rooms/avatars")).body.art).toHaveLength(48);
+    expect((await call("GET", "/rooms/avatars")).body.art).toHaveLength(96);
   });
 });
 
