@@ -127,11 +127,11 @@ class MainActivity : ComponentActivity() {
             ?.pathSegments?.firstOrNull()?.takeIf { it.isNotEmpty() }?.let { app.model.openTerminal(it) }
         // The Channels widget's blank space: agentswitch://rooms, the list of rooms.
         intent?.data?.takeIf { it.scheme.equals(PairingLink.scheme, ignoreCase = true) && it.host == "rooms" }?.let { app.model.tab = MainTab.Rooms }
-        // A 等你处理 notification's link: agentswitch://room/<id>?task=&seq=&card=.
+        // A 等你处理 notification's link: agentswitch://room/<id>?topic=&seq=&card=.
         intent?.data?.takeIf { it.scheme.equals(PairingLink.scheme, ignoreCase = true) && it.host == "room" }?.let { uri ->
             val id = uri.pathSegments.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return@let
             val at = com.agentswitch.android.rooms.RoomOpening(
-                task = uri.getQueryParameter("task")?.toIntOrNull(),
+                topic = uri.getQueryParameter("topic")?.toIntOrNull(),
                 seq = uri.getQueryParameter("seq")?.toIntOrNull(),
                 card = uri.getQueryParameter("card")?.ifEmpty { null },
             )

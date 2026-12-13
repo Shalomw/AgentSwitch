@@ -50,23 +50,25 @@ import com.agentswitch.kit.api.RoomDetail
 import com.agentswitch.kit.api.RoomSeat
 import com.agentswitch.kit.api.RoomTask
 import com.agentswitch.kit.api.RoomTaskState
+import com.agentswitch.kit.api.RoomTopicTask
 import com.agentswitch.kit.api.addRoomTask
 import com.agentswitch.kit.api.deleteRoomTask
 import com.agentswitch.kit.api.setRoomTask
 import kotlinx.coroutines.launch
 
-// A room's work, from the page's ⋯ beside Notes (docs/chatroom-v0.md §9): its task list — who does what, and how far
-// it is — and what is in its shared folder. Who is changing which files is said where a member is shown
+// A room's work, from the page's ⋯ beside Notes (docs/chatroom-v0.md §9): its board — the topics with a status, who
+// does what and how far it is (user #837: no tasks, only topics) — and what is in its shared folder. Who is changing which files is said where a member is shown
 // (RoomSheets.kt). Written as the notes' sheet is.
 
-/** The three groups, in the order they are read: what is being done, what is left, what is finished. */
-private val taskGroups = listOf(RoomTaskState.Blocked, RoomTaskState.Doing, RoomTaskState.Todo, RoomTaskState.Done)
+/** The board's groups, as the Mac's columns: to do, being done, stuck, done. */
+private val taskGroups = listOf(RoomTaskState.Todo, RoomTaskState.Doing, RoomTaskState.Blocked, RoomTaskState.Done)
 
 /**
- * The room's task list (§9): `Doing`, `To Do`, `Done`; each task with its number, whose it is, what it waits for and
- * how it ended. A tap opens the task: done or to do again, whose it is, off the list. `Add` writes a new one. The
- * sessions change the list with their own tool, and the page reads the room again every few seconds, so what is shown
- * follows. `opening`, `adding`: the task, or the new one's form, shown first.
+ * The board (§9; user #837: the topics with a status, by status — the task list before): 卡住, 进行中, 待办, 完成; each
+ * with its title, whose it is and how it ended. A tap opens its topic (its card, for one from before topics had them);
+ * a long press its card: done or to do again, whose it is, its status taken away. `Add` begins a new topic with a
+ * status. The sessions change them with their own tool, and the page reads the room again every few seconds, so what is
+ * shown follows. `opening`, `adding`: a card, or the new one's form, shown first.
  */
 @Composable
 fun RoomTasksSheet(model: RoomPageModel, opening: Int? = null, adding: Boolean = false) {
@@ -74,7 +76,6 @@ fun RoomTasksSheet(model: RoomPageModel, opening: Int? = null, adding: Boolean =
     val classic = LocalLook.current.isClassic
     var open by remember { mutableStateOf(opening) }
     var writing by remember { mutableStateOf(adding) }
-    var menu by remember { mutableStateOf<PixelBox?>(null) }
     val detail = model.detail
     val shown = open
     if (writing) {
@@ -88,56 +89,54 @@ fun RoomTasksSheet(model: RoomPageModel, opening: Int? = null, adding: Boolean =
         return
     }
     FormPage(
-        "Tasks",
+        "Board",
         leading = { BarWord("Done", { nav.pop() }, color = agentInk) },
         trailing = {
             if (classic) Text("+", Modifier.clickable(detail != null, role = Role.Button, onClickLabel = "Add") { model.error = null; writing = true }.padding(horizontal = 12.dp, vertical = 6.dp), color = Theme.signal, style = plain(26, FontWeight.Light))
             else BarWord("Add", { model.error = null; writing = true }, enabled = detail != null)
         },
     ) {
+        Text("带状态的话题，按状态排", Modifier.padding(horizontal = Theme.Space.l).padding(top = Theme.Space.m), color = Theme.secondaryInk, style = plain(13))
         if (detail == null) return@FormPage
-        if (detail.tasks.isEmpty()) Text("还没有任务。点 Add 写一个；房间里的会话也能自己添加、领取和完成任务。", Modifier.padding(Theme.Space.l), color = Theme.secondaryInk, style = plain(15))
+        if (detail.tasks.isEmpty()) Text("还没有带状态的话题。点 Add 开一个；也可以在话题里点「＋ 设状态」。房间里的会话也能自己设状态、负责和完成。", Modifier.padding(Theme.Space.l), color = Theme.secondaryInk, style = plain(15))
         for (state in taskGroups) {
             val of = detail.tasks(state)
             if (of.isEmpty()) continue
-            FormSection("${state.chinese} · ${of.size}") {
+            FormSection("${RoomTopicTask.word(state)} · ${of.size}") {
                 of.forEachIndexed { i, task ->
+                    val topic = task.topic
                     FormRow(
-                        first = i == 0, onClick = { model.error = null; open = task.n },
-                        // A task's talk is its topic (c3827f79; the iPhone's 375af5b9): 打开话题, where it has one.
-                        onLongClick = task.topic?.let { n -> { menu = PixelBox(head = task.label, cancel = null, actions = listOf(PixelBox.Action("打开话题") { openTaskTopic(nav, model, n) })) } },
+                        first = i == 0,
+                        onClick = { model.error = null; if (topic != null) openTaskTopic(nav, model, topic) else open = task.n },
+                        onLongClick = { model.error = null; open = task.n },
                     ) { TaskRow(task, detail) }
                 }
             }
         }
     }
-    PixelBoxEffect(menu, { menu = null }) { it }
 }
 
-/** A task's topic opened (c3827f79): the task list goes first, then the topic's page comes over the room. */
+/** A card's topic opened (c3827f79, #837): the board goes first, then the topic's page comes over the room. */
 private fun openTaskTopic(nav: com.agentswitch.android.Nav, model: RoomPageModel, n: Int) {
     nav.dismiss("roomtasks:${model.id}")
     nav.push("roomtopic:${model.id}:$n") { RoomTopicPage(model, n) }
 }
 
-/** `T3`, the title; under it whose it is, what it waits for; and how it ended. */
+/** The title; under it whose it is (没人负责), and how it ended. */
 @Composable
 private fun RowScope.TaskRow(task: RoomTask, detail: RoomDetail) {
     val classic = LocalLook.current.isClassic
     val done = task.state == RoomTaskState.Done
-    val waits = detail.waitsFor(task)
-    Text(task.label, Modifier.align(Alignment.Top).padding(top = 2.dp), color = Theme.inkDim, style = mono(13), maxLines = 1)
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(task.title, color = if (done) Theme.secondaryInk else Theme.ink, style = plain(15, if (done) FontWeight.Normal else FontWeight.Medium), maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (task.owner != null || waits.isNotEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                task.owner?.let { owner ->
-                    RoomAvatarView(detail.seat(owner), handle = owner, you = owner == RoomSeat.you, side = 14.dp)
-                    Text("@$owner", color = Theme.secondaryInk, style = if (classic) plain(12, FontWeight.Medium) else mono(12, FontWeight.Medium), maxLines = 1)
-                }
-                // It can not go on until those are done: amber, for someone to look.
-                if (waits.isNotEmpty()) Text("waits for ${waits.joinToString(", ") { "T$it" }}", color = Theme.waiting, style = mono(11), maxLines = 1)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val owner = task.owner
+            if (owner != null) {
+                RoomAvatarView(detail.seat(owner), handle = owner, you = owner == RoomSeat.you, side = 14.dp)
+                Text(if (owner == RoomSeat.you) RoomWords.you else "@$owner", color = Theme.secondaryInk, style = if (classic) plain(12, FontWeight.Medium) else mono(12, FontWeight.Medium), maxLines = 1)
+            } else Text("没人负责", color = Theme.inkDim, style = plain(12))
+            // How much was said in it.
+            task.topic?.let { detail.topic(it) }?.takeIf { it.replies > 0 }?.let { Text("· ${it.replies} 条回复", color = Theme.inkDim, style = plain(12), maxLines = 1) }
         }
         val blocked = task.state == RoomTaskState.Blocked
         task.note?.let { Text(if (blocked) "⚠ 卡住：$it" else it, color = if (blocked) Theme.waiting else Theme.secondaryInk, style = plain(12), maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -152,7 +151,7 @@ private fun PickMark(on: Boolean) {
     else Text(if (on) "[x]" else "[ ]", color = if (on) Theme.ink else Theme.inkDim, style = mono(14))
 }
 
-/** The sessions sitting, one of them (or none) chosen as a task's owner. */
+/** The sessions sitting, one of them (or none) chosen as whose a topic is. */
 @Composable
 private fun OwnerRows(detail: RoomDetail?, owner: String?, enabled: Boolean, pick: (String?) -> Unit) {
     val seats = detail?.sessions ?: emptyList()
@@ -172,7 +171,7 @@ private fun OwnerRows(detail: RoomDetail?, owner: String?, enabled: Boolean, pic
     }
 }
 
-/** One task: what it is, how far, whose; done or to do again, another owner, off the list. */
+/** A status's card: what it is, how far, whose; done or to do again, another owner, the status taken away. */
 @Composable
 private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit, openTopic: (Int) -> Unit) {
     val app = LocalAppModel.current
@@ -182,9 +181,9 @@ private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit, openTopic: 
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     fun act(work: suspend (com.agentswitch.kit.api.AgentSwitchAPI) -> Unit) { scope.launch { busy = true; model.run(app.api, work); busy = false } }
-    FormPage("T$n", leading = { BarBack(back, "Tasks") }) {
+    FormPage("状态", leading = { BarBack(back, "Board") }) {
         if (detail == null || task == null) {
-            Text("这个任务已不在任务表里。", Modifier.padding(Theme.Space.l), color = Theme.secondaryInk, style = plain(15))
+            Text("这个话题已经没有状态了。", Modifier.padding(Theme.Space.l), color = Theme.secondaryInk, style = plain(15))
             return@FormPage
         }
         FormSection {
@@ -201,10 +200,8 @@ private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit, openTopic: 
                 }
                 first = false
             }
-            line("State", task.state.chinese, color = if (task.state == RoomTaskState.Blocked) Theme.waiting else Theme.secondaryInk)
-            line("Owner", task.owner?.let { "@$it" } ?: "—")
-            val waits = detail.waitsFor(task)
-            if (task.after.isNotEmpty()) line(if (waits.isEmpty()) "After" else "Waits For", (waits.ifEmpty { task.after }).joinToString(", ") { "T$it" }, color = if (waits.isEmpty()) Theme.secondaryInk else Theme.waiting)
+            line("状态", RoomTopicTask.word(task.state), color = if (task.state == RoomTaskState.Blocked) Theme.waiting else Theme.secondaryInk)
+            line("负责", task.owner?.let { if (it == RoomSeat.you) RoomWords.you else "@$it" } ?: "没人负责")
             line("Added By", RoomWords.who(task.by))
             line("Updated", "${RoomWords.day(task.updatedAt)} ${RoomWords.time(task.updatedAt)}")
         }
@@ -218,12 +215,12 @@ private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit, openTopic: 
                 FormRow(first = true) { Text(stats.says, Modifier.weight(1f), color = Theme.ink, style = plain(15)) }
             }
         }
-        FormSection("Owner") {
+        FormSection("负责") {
             OwnerRows(detail, task.owner, enabled = !busy) { handle ->
                 act { if (handle == null) it.setRoomTask(model.id, n, clearOwner = true) else it.setRoomTask(model.id, n, owner = handle) }
             }
         }
-        // Its talk, a topic of the room (c3827f79): what was said of it and how it changed.
+        // Its topic (c3827f79, #837): what was said of it and how it changed.
         task.topic?.let { topic -> FormSection { FormRow(first = true, onClick = { openTopic(topic) }) { Text("打开话题", Modifier.weight(1f), color = Theme.signal, style = plain(16)); Text("›", color = Theme.inkDim, style = plain(17)) } } }
         FormSection {
             val dim = Modifier.alpha(if (busy) 0.4f else 1f)
@@ -236,13 +233,13 @@ private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit, openTopic: 
                 FormRow(dim, first = first, onClick = if (busy) null else ({ act { it.setRoomTask(model.id, n, state = RoomTaskState.Todo) } })) { Text("To Do Again", color = Theme.ink, style = plain(16)) }
                 first = false
             }
-            FormRow(dim, first = first, onClick = if (busy) null else ({ confirmDelete = true })) { Text("Delete", color = Theme.failed, style = plain(16)) }
+            FormRow(dim, first = first, onClick = if (busy) null else ({ confirmDelete = true })) { Text("去掉状态", color = Theme.failed, style = plain(16)) }
         }
     }
     PixelBoxEffect(confirmDelete, { confirmDelete = false }) {
         PixelBox(
-            head = "Delete Task", tone = PixelBox.Tone.Red, message = "把 T$n 从任务表里删掉？无法恢复。",
-            actions = listOf(PixelBox.Action("Delete", PixelBox.Action.Role.Destructive) {
+            head = "去掉状态", tone = PixelBox.Tone.Red, message = "去掉这个话题的状态和负责人？话题本身和里面的消息都还在。",
+            actions = listOf(PixelBox.Action("去掉状态", PixelBox.Action.Role.Destructive) {
                 scope.launch {
                     busy = true
                     val done = model.run(app.api) { it.deleteRoomTask(model.id, n) }
@@ -254,7 +251,7 @@ private fun TaskPage(model: RoomPageModel, n: Int, back: () -> Unit, openTopic: 
     }
 }
 
-/** A new task: its title, what there is to say about it, and whose it is from the start (nobody's: whoever takes it). */
+/** A new topic with a status, to do: its title, what there is to say about it, and whose it is (nobody's: whoever takes it). */
 @Composable
 private fun NewTaskPage(model: RoomPageModel, back: () -> Unit) {
     val app = LocalAppModel.current
@@ -264,7 +261,7 @@ private fun NewTaskPage(model: RoomPageModel, back: () -> Unit) {
     var owner by remember { mutableStateOf<String?>(null) }
     var working by remember { mutableStateOf(false) }
     FormPage(
-        "New Task",
+        "新话题",
         leading = { BarWord("Cancel", back, color = agentInk) },
         trailing = {
             BarWord("Add", {
@@ -277,11 +274,11 @@ private fun NewTaskPage(model: RoomPageModel, back: () -> Unit) {
             }, enabled = !working && title.isNotBlank(), color = agentInk)
         },
     ) {
-        FormSection("Task") {
-            FormRow(first = true) { PlainField(title, { title = it }, Modifier.weight(1f), placeholder = "Title") }
+        FormSection(footer = "开一个话题，状态是待办；它的第一条消息就是这个标题。") {
+            FormRow(first = true) { PlainField(title, { title = it }, Modifier.weight(1f), placeholder = "新话题：要做的事") }
             FormRow { PlainField(detail, { detail = it }, Modifier.weight(1f).heightIn(min = 80.dp, max = 200.dp), placeholder = "细节：要做成什么样、相关文件…（可不填）", style = plain(15), singleLine = false) }
         }
-        FormSection("Owner") {
+        FormSection("负责") {
             OwnerRows(model.detail, owner, enabled = !working) { owner = it }
         }
         model.error?.let { Text(it, Modifier.padding(horizontal = Theme.Space.l, vertical = Theme.Space.m), color = Theme.failed, style = plain(13)) }

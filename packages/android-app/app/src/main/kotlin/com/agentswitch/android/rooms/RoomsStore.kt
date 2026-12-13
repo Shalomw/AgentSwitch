@@ -281,36 +281,12 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
 
     private var replyingTo: Int? by mutableStateOf(null)
 
-    /** The message being answered: its task becomes the next message's. */
+    /** The message being answered. */
     var replyTo: Int?
         get() = replyingTo
         set(value) {
             replyingTo = value
         }
-
-    /**
-     * The task the next message is about (2026-11-24 design): inside a task, that task; in `# 全部`, none — unless it
-     * begins with `T3` (a task of the list), or answers a message (the Mac gives it the task of what it answers).
-     */
-    val draftTask: Int?
-        get() = narrowedTo ?: if (replyingTo != null) null else Regex("^\\s*T(\\d+)\\b").find(draftText)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { n -> detail?.task(n) != null }
-
-    private var narrowedTo: Int? by mutableStateOf(null)
-
-    /** The timeline as one task's messages (picked in the drawer, or a label tapped); null: `# 全部`. */
-    var taskFilter: Int?
-        get() = narrowedTo
-        set(value) {
-            if (value == narrowedTo) return
-            narrowedTo?.let { seen(it) }
-            narrowedTo = value
-            taskMessages = null
-            value?.let { seen(it) }
-        }
-
-    /** The task's messages as the Mac gave them (`GET /rooms/:id/messages?task=`), the newest 200. */
-    var taskMessages: List<RoomMessage>? by mutableStateOf(null)
-        private set
 
     /** Every message the page has had, by number: the room's last ones as it is read again, and the pages above. */
     private var kept: java.util.TreeMap<Int, RoomMessage> = java.util.TreeMap()
@@ -327,38 +303,15 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
     var loadingOlder: Boolean by mutableStateOf(false)
         private set
 
-    /** Messages about each task after what the user had seen when the page opened (`byTask`). */
-    var byTask: Map<Int, Int> by mutableStateOf(emptyMap())
-        private set
-    private var byTaskAt = -1
-
-    /** Up to which message each task was looked at here: its count starts again from there. */
-    private val taskSeen = mutableStateMapOf<Int, Int>()
-
     /** A message to bring into sight (a quote, a search hit, 等你处理): its number; and the one shown lit a moment. */
     var jumpTo: Int? by mutableStateOf(null)
     var lit: Int? by mutableStateOf(null)
 
-    private fun seen(task: Int) { taskSeen[task] = detail?.room?.lastSeq ?: 0 }
-
-    /** How many messages about a task the user has not seen: since it was last looked at here, or since the page opened. */
-    fun unread(task: Int): Int {
-        val at = taskSeen[task]
-        if (at != null) return allMessages.count { it.task == task && it.seq > at && it.from != com.agentswitch.kit.api.RoomSeat.you }
-        return byTask[task] ?: 0
-    }
-
-    /** The messages the timeline shows: the task's (the Mac's page and what came since), or all. */
-    val shown: List<RoomMessage>
-        get() {
-            val n = narrowedTo ?: return allMessages
-            val fetched = taskMessages ?: return allMessages.filter { it.task == n }
-            val newest = fetched.lastOrNull()?.seq ?: 0
-            return fetched + allMessages.filter { it.task == n && it.seq > newest }
-        }
+    /** The messages the timeline shows: all the page has, oldest first (user #837: no task's alone any more). */
+    val shown: List<RoomMessage> get() = allMessages
 
     /** A message by its number, wherever the page has it. */
-    fun message(seq: Int): RoomMessage? = kept[seq] ?: taskMessages?.firstOrNull { it.seq == seq }
+    fun message(seq: Int): RoomMessage? = kept[seq]
 
     private fun keep(messages: List<RoomMessage>) {
         if (messages.isEmpty()) return
@@ -367,31 +320,6 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
         for (m in messages) if (m.topic == null || m.alsoRoom) next[m.seq] = m
         kept = next
         allMessages = next.values.toList()
-    }
-
-    /** The task's own messages read again (the newest 200), and the counts per task when the room has moved on. */
-    suspend fun loadTask(api: AgentSwitchAPI?) {
-        if (api == null) return
-        val n = narrowedTo ?: return
-        try {
-            val page = api.roomMessages(id, task = n, limit = 200)
-            if (narrowedTo == n) taskMessages = page.messages
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message ?: e.javaClass.simpleName
-        }
-    }
-
-    suspend fun loadCounts(api: AgentSwitchAPI?) {
-        val last = detail?.room?.lastSeq ?: return
-        if (api == null || last == byTaskAt || detail?.tasks.isNullOrEmpty()) return
-        try {
-            byTask = api.roomMessages(id, since = seenAtOpen ?: 0, limit = 1).byTask
-            byTaskAt = last
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) { }
     }
 
     /** The page above the oldest the page has. */
@@ -413,14 +341,10 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
         }
     }
 
-    /**
-     * A message brought into sight (a quote tapped, a search hit, 等你处理): in the task shown when it is one of its
-     * messages, else in `# 全部`, the pages above read until it is there.
-     */
+    /** A message brought into sight (a quote tapped, a search hit, 等你处理): the pages above read until it is there. */
     suspend fun jump(api: AgentSwitchAPI?, seq: Int) {
-        if (narrowedTo != null && shown.none { it.seq == seq }) taskFilter = null
         var pages = 0
-        while (narrowedTo == null && allMessages.none { it.seq == seq } && (allMessages.firstOrNull()?.seq ?: 0) > seq && pages < 25) {
+        while (allMessages.none { it.seq == seq } && (allMessages.firstOrNull()?.seq ?: 0) > seq && pages < 25) {
             if (!loadOlder(api)) break
             pages++
         }
@@ -584,7 +508,7 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
             }
             putting = false
             uploading = null
-            api.say(text, id, replyTo, paths, draftTask)
+            api.say(text, id, replyTo, paths)
             draft = ""
             attachments = emptyList()
             attachTokens.clear()
@@ -659,7 +583,6 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
         // One further up than the room's last messages is not read again: marked here.
         if (run(api) { it.deleteRoomMessage(id, seq, tell) }) {
             kept[seq]?.let { keep(listOf(it.asDeleted())) }
-            taskMessages = taskMessages?.map { if (it.seq == seq) it.asDeleted() else it }
         }
     }
 
@@ -672,7 +595,6 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
         var missed: List<com.agentswitch.kit.api.RoomRecallMiss> = emptyList()
         if (run(api) { missed = it.recallRoomMessage(id, seq) }) {
             kept[seq]?.let { keep(listOf(it.asDeleted())) }
-            taskMessages = taskMessages?.map { if (it.seq == seq) it.asDeleted() else it }
             if (missed.isNotEmpty()) error = "这些成员没能退回，已发消息让它们忽略：" + missed.joinToString("；") { "@${it.handle}：${it.why}" }
         }
     }

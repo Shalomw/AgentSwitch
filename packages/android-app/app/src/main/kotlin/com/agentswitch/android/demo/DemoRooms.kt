@@ -79,10 +79,10 @@ object DemoRooms {
     )
 
     private val tasks = listOf(
-        RoomTask(n = 1, title = "定登录接口", stateName = "done", owner = "daemon", by = RoomSeat.you, createdAt = ago(280), updatedAt = ago(200), note = "接口写在 api.md：POST /login，返回 token 和过期时间"),
-        RoomTask(n = 2, title = "服务端实现 /login 和刷新 token", detail = "按 api.md。密码错误五次后锁十分钟；刷新 token 只能用一次。", stateName = "doing", owner = "daemon", by = RoomSeat.you, createdAt = ago(270), updatedAt = ago(35), after = listOf(1)),
+        RoomTask(n = 1, title = "定登录接口", stateName = "done", owner = "daemon", topic = 40, by = RoomSeat.you, createdAt = ago(280), updatedAt = ago(200), note = "接口写在 api.md：POST /login，返回 token 和过期时间"),
+        RoomTask(n = 2, title = "服务端实现 /login 和刷新 token", detail = "按 api.md。密码错误五次后锁十分钟；刷新 token 只能用一次。", stateName = "doing", owner = "daemon", by = RoomSeat.you, createdAt = ago(270), updatedAt = ago(35), after = listOf(1), topic = 2),
         RoomTask(n = 3, title = "登录页：表单、错误提示、记住我", stateName = "doing", owner = "web", by = "daemon", createdAt = ago(260), updatedAt = ago(50), after = listOf(1), topic = 3),
-        RoomTask(n = 4, title = "联调：登录页接上真实接口", stateName = "blocked", note = "等 T2 的刷新接口定下字段名", owner = "web", by = RoomSeat.you, createdAt = ago(250), updatedAt = ago(250), after = listOf(2, 3)),
+        RoomTask(n = 4, title = "联调：登录页接上真实接口", stateName = "blocked", note = "等刷新接口定下字段名", owner = "web", by = RoomSeat.you, createdAt = ago(250), updatedAt = ago(250), after = listOf(2, 3), topic = 1),
         RoomTask(n = 5, title = "写登录流程的说明文档", detail = "放到共享文件夹，给之后接手的人看。", stateName = "todo", by = "daemon", createdAt = ago(110), updatedAt = ago(110), after = listOf(4)),
         RoomTask(n = 6, title = "补登录失败的测试", stateName = "todo", by = "web", createdAt = ago(40), updatedAt = ago(40)),
         RoomTask(n = 7, title = "把旧的 session cookie 逻辑标成废弃", stateName = "done", owner = "docs", by = "daemon", createdAt = ago(100), updatedAt = ago(60), note = "见 deprecations.md"),
@@ -95,13 +95,13 @@ object DemoRooms {
 
     private val messages = listOf(
         // A table in a message (user #191): seq 2 shows one between its text.
-        RoomMessage(seq = 1, from = RoomSeat.you, to = listOf("daemon", "web"), text = "@daemon @web 这周把登录做完。先定接口，任务我写在任务表里了，页面草图见图。", at = ago(280), files = listOf("$folder/sketch.jpg")),
-        RoomMessage(seq = 2, from = "daemon", to = listOf("web", RoomSeat.you), replyTo = 1, text = "接口定好了 @web @you，见 `api.md`。T1 已完成，我接着做 T2。\n| 字段 | 类型 | 说明 |\n|---|:--:|---|\n| `token` | string | 登录后的令牌 |\n| `expiresAt` | number | 过期时间，**毫秒** |\n页面那边按这个接。", at = ago(200), files = listOf("$folder/api.md")),
-        RoomMessage(seq = 3, from = "web", to = listOf("daemon"), text = "@daemon 收到。我领了 T3，在改 `Login.tsx`，现在的样子见截图。", at = ago(50), files = listOf("$folder/screens/login.png"), task = 3),
+        RoomMessage(seq = 1, from = RoomSeat.you, to = listOf("daemon", "web"), text = "@daemon @web 这周把登录做完。先定接口，要做的事我各开了一个话题，页面草图见图。", at = ago(280), files = listOf("$folder/sketch.jpg")),
+        RoomMessage(seq = 2, from = "daemon", to = listOf("web", RoomSeat.you), replyTo = 1, text = "接口定好了 @web @you，见 `api.md`。接口这件完成了，我接着做服务端。\n| 字段 | 类型 | 说明 |\n|---|:--:|---|\n| `token` | string | 登录后的令牌 |\n| `expiresAt` | number | 过期时间，**毫秒** |\n页面那边按这个接。", at = ago(200), files = listOf("$folder/api.md")),
+        RoomMessage(seq = 3, from = "web", to = listOf("daemon"), text = "@daemon 收到。登录页我来负责，在改 `Login.tsx`，现在的样子见截图。", at = ago(50), files = listOf("$folder/screens/login.png"), task = 3),
         // A quick answer through its own /btw while busy (docs/chatroom-v0.md §13): `Aside` beside its name.
         RoomMessage(seq = 4, from = "daemon", to = listOf(RoomSeat.you), replyTo = 3, text = "〔快速回答 · /btw〕我在改 `src/auth/` 和 `login.ts`，改完之前先别动这两处。", at = ago(30), task = 2, aside = true),
         // What it said only in its terminal, posted for it (user #586): 「转自终端」 beside its name.
-        RoomMessage(seq = 5, from = "docs", to = listOf(RoomSeat.you), text = "@you 旧 cookie 逻辑已标成废弃（T7），清单在共享文件夹的 `deprecations.md`。", at = ago(8), files = listOf("$folder/deprecations.md"), relayed = true),
+        RoomMessage(seq = 5, from = "docs", to = listOf(RoomSeat.you), text = "@you 旧 cookie 逻辑已标成废弃，清单在共享文件夹的 `deprecations.md`。", at = ago(8), files = listOf("$folder/deprecations.md"), relayed = true),
     )
 
     /** The sample's room dissolves by itself in a little over five hours (dispatch-rooms/phones.md §2). */
@@ -120,7 +120,7 @@ object DemoRooms {
             // Closed with what it came to (one line in the room), and one answered by the user only (user #833's list).
             "40" to RoomTopicInfo(replies = 2, last = RoomTopicInfo.Last(seq = 42, from = "daemon", at = ago(190)), people = listOf(RoomSeat.you, "daemon"), following = true, seen = 42,
                 closed = RoomTopicInfo.Closed(at = ago(185), by = RoomSeat.you, text = "接口按 api.md：POST /login → { token, expiresAt }"), title = "登录接口的字段怎么定"),
-            "5" to RoomTopicInfo(replies = 1, last = RoomTopicInfo.Last(seq = 10, from = RoomSeat.you, at = ago(6)), people = listOf(RoomSeat.you), following = true, title = "@you 旧 cookie 逻辑已标成废弃（T7）"),
+            "5" to RoomTopicInfo(replies = 1, last = RoomTopicInfo.Last(seq = 10, from = RoomSeat.you, at = ago(6)), people = listOf(RoomSeat.you), following = true, title = "@you 旧 cookie 逻辑已标成废弃"),
             "3" to RoomTopicInfo(replies = 3, last = RoomTopicInfo.Last(seq = 8, from = "daemon", at = ago(12)), people = listOf("web", "daemon", RoomSeat.you), followers = listOf("web", RoomSeat.you), seen = 7,
             // Its last two replies under the message, and the user follows it (user #782).
             following = true, recent = listOf(
@@ -132,7 +132,7 @@ object DemoRooms {
     /** The topics the user follows (`GET /rooms/topics`, the Topics page, user #782, #833): one unseen with its task, one in another room, one closed. */
     val followed = listOf(
         com.agentswitch.kit.api.RoomFollowedTopic(
-            room = room, roomName = "登录", n = 3, title = "@daemon 收到。我领了 T3，在改 `Login.tsx`，现在的样子见截图。", replies = 4,
+            room = room, roomName = "登录", n = 3, title = "@daemon 收到。登录页我来负责，在改 `Login.tsx`，现在的样子见截图。", replies = 4,
             last = com.agentswitch.kit.api.RoomFollowedTopic.Last(8, "daemon", ago(12), "好，`Login.tsx` 里改成行内提示了，截图稍后发。"), unseen = true,
             recent = listOf(
                 RoomTopicInfo.Reply(seq = 7, from = RoomSeat.you, text = "错误提示放在输入框下面，不要弹窗。", at = ago(30)),
@@ -212,8 +212,8 @@ object DemoRooms {
 
     /** 等你处理 in the sample: a task stuck, a question to the user. */
     val attention = listOf(
-        RoomAttentionItem(room = room, roomName = "登录", kind = "blocked", task = 4, handle = "web", text = "联调：登录页接上真实接口：等 T2 的刷新接口定下字段名", at = ago(20)),
-        RoomAttentionItem(room = room, roomName = "登录", kind = "question", handle = "docs", seq = 5, text = "旧 cookie 逻辑已标成废弃（T7），清单在共享文件夹的 `deprecations.md`。", at = ago(8)),
+        RoomAttentionItem(room = room, roomName = "登录", kind = "blocked", task = 4, topic = 1, handle = "web", text = "联调：登录页接上真实接口：等刷新接口定下字段名", at = ago(20)),
+        RoomAttentionItem(room = room, roomName = "登录", kind = "question", handle = "docs", seq = 5, text = "旧 cookie 逻辑已标成废弃，清单在共享文件夹的 `deprecations.md`。", at = ago(8)),
     )
 
     const val desk = "de5k000001"
@@ -231,7 +231,7 @@ object DemoRooms {
         ),
         messages = listOf(
             RoomMessage(seq = 1, from = RoomSeat.you, to = listOf("dispatch"), text = "登录这周要做完，盯一下进度。", at = ago(30)),
-            RoomMessage(seq = 2, from = "dispatch", to = listOf(RoomSeat.you), replyTo = 1, text = "登录那边 T4 卡住了，等 T2 定字段名；我去问 @daemon。", at = ago(6)),
+            RoomMessage(seq = 2, from = "dispatch", to = listOf(RoomSeat.you), replyTo = 1, text = "登录那边联调卡住了，等刷新接口定字段名；我去问 @daemon。", at = ago(6)),
         ),
     )
 
@@ -239,7 +239,7 @@ object DemoRooms {
         // The dispatch desk, listed first (调度台).
         RoomSummary(
             id = desk, name = "调度台", topic = "你和调度", createdAt = ago(4000), members = 2, desk = true,
-            last = RoomSummary.Last(seq = 31, from = "dispatch", text = "登录那边 T4 卡住了，等 T2 定字段名；我去问 @daemon。", at = ago(6)), unread = 1,
+            last = RoomSummary.Last(seq = 31, from = "dispatch", text = "登录那边联调卡住了，等刷新接口定字段名；我去问 @daemon。", at = ago(6)), unread = 1,
         ),
         RoomSummary(
             id = room, name = "登录", topic = detail.room.topic, createdAt = ago(300), members = 4,

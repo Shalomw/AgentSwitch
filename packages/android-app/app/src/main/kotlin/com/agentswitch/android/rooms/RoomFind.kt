@@ -56,7 +56,7 @@ import com.agentswitch.android.terminals.relativeTime
 import com.agentswitch.kit.api.RoomAttentionItem
 import com.agentswitch.kit.api.RoomMessage
 import com.agentswitch.kit.api.RoomSearch
-import com.agentswitch.kit.api.RoomTask
+import com.agentswitch.kit.api.RoomTopicTask
 import com.agentswitch.kit.api.roomMessages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -80,12 +80,11 @@ fun RoomSearchSheet(model: RoomPageModel, pick: (Int) -> Unit) {
     var hits by remember { mutableStateOf<List<RoomMessage>?>(null) }
     var searching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val task = model.taskFilter
     val detail = model.detail
 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     // Asked a moment after the typing stops.
-    LaunchedEffect(query, task) {
+    LaunchedEffect(query) {
         val q = query.trim()
         if (q.isEmpty()) { hits = null; error = null; return@LaunchedEffect }
         delay(300)
@@ -96,7 +95,7 @@ fun RoomSearchSheet(model: RoomPageModel, pick: (Int) -> Unit) {
         }
         searching = true
         try {
-            hits = api.roomMessages(model.id, task = task, q = q, limit = 100).messages
+            hits = api.roomMessages(model.id, q = q, limit = 100).messages
             error = null
         } catch (e: CancellationException) {
             throw e
@@ -114,7 +113,7 @@ fun RoomSearchSheet(model: RoomPageModel, pick: (Int) -> Unit) {
                 else Text("/", color = Theme.signal, style = mono(15, FontWeight.Bold))
                 PlainField(
                     query, { query = it }, Modifier.weight(1f).focusRequester(focus),
-                    placeholder = task?.let { "搜索 " + RoomTask.word(it, detail?.task(it)?.title) } ?: "搜索 ${detail?.room?.name ?: "房间"}",
+                    placeholder = "搜索 ${detail?.room?.name ?: "房间"}",
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
                 )
                 if (searching) BrailleSpinner(color = Theme.secondaryInk)
@@ -126,13 +125,13 @@ fun RoomSearchSheet(model: RoomPageModel, pick: (Int) -> Unit) {
         val found = hits
         when {
             found == null -> Text(
-                if (task != null) "只搜这个任务里的消息。回到 # 全部 搜整个房间。" else "搜整个房间的消息。",
+                "搜整个房间的消息。",
                 Modifier.padding(Theme.Space.l), color = Theme.secondaryInk, style = plain(13),
             )
             found.isEmpty() && !searching -> Text("没有找到。", Modifier.padding(Theme.Space.l), color = Theme.secondaryInk, style = plain(13))
             else -> LazyColumn(Modifier.fillMaxSize()) {
                 items(found, key = { it.seq }) { m ->
-                    SearchHit(m, query, detail?.seat(m.from), task == null) { nav.pop(); pick(m.seq) }
+                    SearchHit(m, query, detail?.seat(m.from), detail) { nav.pop(); pick(m.seq) }
                     HairRule()
                 }
             }
@@ -141,7 +140,7 @@ fun RoomSearchSheet(model: RoomPageModel, pick: (Int) -> Unit) {
 }
 
 @Composable
-private fun SearchHit(m: RoomMessage, query: String, seat: com.agentswitch.kit.api.RoomSeat?, showTask: Boolean, tap: () -> Unit) {
+private fun SearchHit(m: RoomMessage, query: String, seat: com.agentswitch.kit.api.RoomSeat?, detail: com.agentswitch.kit.api.RoomDetail?, tap: () -> Unit) {
     val classic = LocalLook.current.isClassic
     val snippet = remember(m.text, query) { RoomSearch.snippet(m.text, query) }
     val lit = Theme.signal
@@ -153,7 +152,7 @@ private fun SearchHit(m: RoomMessage, query: String, seat: com.agentswitch.kit.a
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(RoomWords.who(m.from), color = Theme.ink, style = if (classic) plain(14, FontWeight.SemiBold) else mono(13, FontWeight.SemiBold), maxLines = 1)
-                if (showTask) m.task?.let { TaskTag(it) }
+                detail?.let { d -> RoomTopicTask.about(m, d.tasks)?.let { TopicAboutTag(it.title) } }
                 Text("${RoomWords.day(m.at)} ${RoomWords.time(m.at)}", color = Theme.inkDim, style = mono(11), maxLines = 1)
             }
             Text(
@@ -169,8 +168,8 @@ private fun SearchHit(m: RoomMessage, query: String, seat: com.agentswitch.kit.a
 
 /**
  * 等你处理 (2026-11-24 design, 已定 3): everything in every room that waits on the user's hand, the newest first, one
- * line each — a member's screen asking, a permission, a task stuck, a question put to the user, sessions talking long
- * alone. A tap opens the room there: the member's card, the task, the message.
+ * line each — a member's screen asking, a permission, a topic stuck, a question put to the user, sessions talking long
+ * alone. A tap opens the room there: the member's card, the topic, the message.
  */
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -187,7 +186,7 @@ fun RoomAttentionPage() {
         }
     }
     fun open(item: RoomAttentionItem) {
-        nav.push("room:${item.room}") { RoomPage(item.room, openTask = item.task, openSeq = item.seq, openCard = item.card) }
+        nav.push("room:${item.room}") { RoomPage(item.room, openSeq = item.seq, openCard = item.card, openTopicAt = item.topic) }
     }
     Column(Modifier.fillMaxSize().background(Theme.base)) {
         NavBar("等你处理", leading = { BarBack({ nav.pop() }, "Rooms") })

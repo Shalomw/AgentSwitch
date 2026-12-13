@@ -19,20 +19,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -112,11 +108,10 @@ import com.agentswitch.kit.api.RoomReaders
 import com.agentswitch.kit.api.RoomRow
 import com.agentswitch.kit.api.RoomSeat
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.agentswitch.kit.api.RoomTask
-import com.agentswitch.kit.api.RoomTaskState
 import com.agentswitch.kit.api.RoomText
 import com.agentswitch.kit.api.RoomTopicWords
 import com.agentswitch.kit.api.RoomTopicList
+import com.agentswitch.kit.api.RoomTopicTask
 import com.agentswitch.android.LocalSettings
 import com.agentswitch.kit.api.updateRoom
 import java.time.Instant
@@ -128,15 +123,14 @@ import kotlinx.coroutines.launch
 /**
  * One room (docs/chatroom-v0.md §10; the second design, 2026-11-24): its timeline and the box the user writes in. The
  * timeline is Discord's: face, name, agent and time in one line, what was said under it in full Markdown, no frames;
- * one head for a speaker's run of messages; a line for each new day; the room's beginning at its top. The title
- * (`T3 登录接口 ▾`) — or a swipe from the left — pulls out the task drawer: `# 全部`, the tasks being done, blocked and
- * to do, the done ones folded, `+ 新任务`; a task picked shows its messages alone, and what is written there is about
- * it. ⌕ searches, the people open the members. The room is read again every few seconds while the page is on screen,
- * and what is in it is then seen. `openTask`, `openSeq`, `openCard`: what 等你处理 opens it on; `openTopicAt`: the topic the list's Topics opens. `desk`: the page is the
+ * one head for a speaker's run of messages; a line for each new day; the room's beginning at its top. No tasks (user
+ * #837): a piece of work is a topic with a status, given and changed on its page; the board is ⋯ → Board. ⌕ searches,
+ * the people open the members. The room is read again every few seconds while the page is on screen, and what is in it
+ * is then seen. `openSeq`, `openCard`, `openTopicAt`: what 等你处理 and the list's Topics open it on. `desk`: the page is the
  * Dispatch tab's own (the dispatch desk, 调度台) — titled `Dispatch`, no `Back`, nothing to go back to when deleted.
  */
 @Composable
-fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: String? = null, desk: Boolean = false, openTopicAt: Int? = null) {
+fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: Boolean = false, openTopicAt: Int? = null) {
     val app = LocalAppModel.current
     val nav = LocalNav.current
     val classic = LocalLook.current.isClassic
@@ -148,7 +142,6 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
     var menu by remember { mutableStateOf<PixelBox?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var moreBounds by remember { mutableStateOf(Rect.Zero) }
-    val drawer = rememberDrawerState(DrawerValue.Closed)
     // `x 后解散` said again each minute (dispatch-rooms/phones.md §2), only while the room has an end.
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     val endsAt = detail?.room?.endsAt
@@ -166,17 +159,11 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
     val context = LocalContext.current
 
     WhileStarted(app.connection.endpoint) {
-        var had = -1
         while (true) {
             model.refresh(app.api)
-            val last = model.detail?.room?.lastSeq ?: 0
-            if (model.taskFilter != null && (model.taskMessages == null || last != had)) model.loadTask(app.api)
-            had = last
-            model.loadCounts(app.api)
             delay(RoomPageModel.pollIntervalMs)
         }
     }
-    LaunchedEffect(model.taskFilter) { if (model.taskFilter != null) model.loadTask(app.api) }
     // How large the files the messages come with are is what the shared folder's list says: read when there are such
     // files, and again when a message brings another.
     val shared = remember(detail?.messages, detail?.folder) {
@@ -203,7 +190,8 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
         RoomMembersSheet(model, card, add = { nav.present("roomadd:$id") { RoomSessionsSheet(RoomSessionsPurpose.Add(id, model.detail?.sessions?.mapNotNull { it.terminal }?.toSet() ?: emptySet()), onDone = { act { } }) } }, mention = ::mention)
     }
 
-    fun tasks(opening: Int? = null, adding: Boolean = false) = nav.present("roomtasks:$id") { RoomTasksSheet(model, opening = opening, adding = adding) }
+    /** The board (user #837): the topics with a status, by status. */
+    fun board(opening: Int? = null, adding: Boolean = false) = nav.present("roomtasks:$id") { RoomTasksSheet(model, opening = opening, adding = adding) }
 
     fun jump(seq: Int) { scope.launch { model.jump(app.api, seq) } }
 
@@ -218,12 +206,11 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
     // On screen: its messages for the user are not told (user #782).
     androidx.compose.runtime.DisposableEffect(id) { app.rooms.enter(id); onDispose { app.rooms.leave(id) } }
 
-    // What 等你处理 opens the room on: the task, the message, a member's card — once the room is here.
+    // What 等你处理 opens the room on: the message, a member's card, a topic — once the room is here.
     var opened by remember { mutableStateOf(false) }
     LaunchedEffect(detail != null) {
         if (detail == null || opened) return@LaunchedEffect
         opened = true
-        openTask?.let { if (detail.task(it) != null) model.taskFilter = it }
         openSeq?.let { model.jump(app.api, it) }
         openCard?.let { members(it) }
         openTopicAt?.let { topic(it) }
@@ -233,13 +220,14 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
     val demoScreen = LocalDemoScreen.current
     LaunchedEffect(demoScreen) {
         when (demoScreen) {
-            "roomtasks", "roomtask", "roomtasknew" -> tasks(opening = if (demoScreen == "roomtask") 2 else null, adding = demoScreen == "roomtasknew")
+            "roomtasks", "roomtask", "roomtasknew" -> board(opening = if (demoScreen == "roomtask") 2 else null, adding = demoScreen == "roomtasknew")
             "roomfiles" -> nav.present("roomfiles:$id") { RoomFilesSheet(model) }
             "roommembers" -> members()
             "roomcard" -> members(model.detail?.sessions?.firstOrNull()?.handle)
-            "roomdrawer" -> drawer.open()
             "roomsearch" -> search()
             "roomtopiclist" -> topicList()
+            "roomtopic" -> topic(3)
+            "roomtopicbare" -> topic(5)
         }
     }
 
@@ -286,19 +274,17 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
 
     fun moreMenu() {
         val d = model.detail ?: return
-        val task = model.taskFilter
         menu = PixelBox(
             anchor = moreBounds, cancel = null,
             // `Cancel Auto-Dissolve` and `Pin Channel to Top` are wider than the menu's other words.
             width = if (d.room.endsAt != null || !d.room.desk) 236.dp else PixelBox.menuWidth,
             actions = listOfNotNull(
-                task?.let { n -> PixelBox.Action("Task Card…") { tasks(opening = n) } },
                 if (d.room.paused) PixelBox.Action("Resume") { act { it.updateRoom(id, paused = false) } }
                 else PixelBox.Action("Pause") { act { it.updateRoom(id, paused = true) } },
                 PixelBox.Action("Add Sessions…") { nav.present("roomadd:$id") { RoomSessionsSheet(RoomSessionsPurpose.Add(id, model.detail?.sessions?.mapNotNull { it.terminal }?.toSet() ?: emptySet()), onDone = { act { } }) } },
                 PixelBox.Action("Rename…") { nav.present("roomedit:$id") { RoomEditSheet(model) } },
                 PixelBox.Action("Notes…") { nav.present("roomnotes:$id") { RoomNotesSheet(model) } },
-                PixelBox.Action("Tasks…") { tasks() },
+                PixelBox.Action("Board…") { board() },
                 PixelBox.Action("Files…") { nav.present("roomfiles:$id") { RoomFilesSheet(model) } },
                 // Pinned to the top of the list (the Mac's, user #371); the desk is always first and is not pinned.
                 if (d.room.desk) null
@@ -315,123 +301,84 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
         )
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        gesturesEnabled = detail != null,
-        scrimColor = Color.Black.copy(alpha = 0.35f),
-        drawerContent = {
-            if (detail != null) {
-                TaskDrawer(
-                    model, detail,
-                    pick = { n -> model.taskFilter = n; scope.launch { drawer.close() } },
-                    card = { n -> scope.launch { drawer.close() }; tasks(opening = n) },
-                    add = { scope.launch { drawer.close() }; tasks(adding = true) },
-                )
-            } else {
-                // Its width before the room is here: a drawer first measured empty is placed as if open, over the room.
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxHeight().width(300.dp))
-            }
-        },
-    ) {
-        Column(Modifier.fillMaxSize().background(Theme.base).imePadding()) {
-            val task = model.taskFilter?.let { detail?.task(it) }
-            val title = task?.let { RoomTask.word(it.n, it.title) } ?: if (desk) "Dispatch" else detail?.room?.name ?: "Room"
-            NavBar(
-                title,
-                titleContent = {
-                    // The title pulls out the task drawer (2026-11-24 user: 任务栏收进抽屉).
-                    Row(
-                        Modifier.clickable(detail != null, role = Role.Button, onClickLabel = "任务") { scope.launch { drawer.open() } },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(title, Modifier.weight(1f, fill = false), color = Theme.ink, style = plain(17, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("▾", color = Theme.secondaryInk, style = plain(13))
-                    }
-                },
-                subtitle = {
-                    if (task != null) {
-                        val words = listOfNotNull(task.owner?.let { "@$it" }, task.state.chinese).joinToString(" · ")
-                        Text(if (task.state == RoomTaskState.Blocked) "⚠ $words" else words, color = if (task.state == RoomTaskState.Blocked) Theme.waiting else Theme.secondaryInk, style = mono(11), maxLines = 1)
-                    } else if (detail != null) {
-                        val n = detail.sessions.size
-                        val life = RoomLife.says(detail.room.endsAt, now)
-                        Text("$n ${if (n == 1) "Session" else "Sessions"}${if (detail.room.paused) " · Paused" else ""}${life?.let { " · $it" } ?: ""}", color = Theme.secondaryInk, style = mono(11), maxLines = 1)
-                    }
-                },
-                leading = { if (!desk) BarBack({ nav.pop(); scope.launch { app.rooms.refresh(app.api) } }, "Rooms") },
-                trailing = {
-                    Box(
-                        Modifier.heightIn(min = 44.dp).width(34.dp).clickable(detail != null, role = Role.Button, onClickLabel = "搜索") { search() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (classic) LookSymbolIcon(LookSymbol.Magnifier, side = 18.dp, color = Theme.signal)
-                        else Text("⌕", color = Theme.ink, style = plain(20))
-                    }
-                    Box(
-                        Modifier.heightIn(min = 44.dp).width(34.dp).clickable(detail != null, role = Role.Button, onClickLabel = "Members") { members() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (classic) ClassicIcon(ClassicIconKind.Symbol("person.2"), 22.dp, 20.dp, Theme.signal)
-                        else PixelSprite(RoomArt.people, pixel = 2.dp, color = Theme.ink)
-                    }
-                    Box(
-                        Modifier.onGloballyPositioned { moreBounds = it.boundsInRoot() }.heightIn(min = 44.dp).width(34.dp)
-                            .clickable(detail != null, role = Role.Button, onClickLabel = "More") { moreMenu() },
-                        contentAlignment = Alignment.Center,
-                    ) { MoreGlyph(if (classic) Theme.signal else Theme.ink) }
-                },
-            )
-            // `话题 N` (user #833: the Mac's in its bar; on the phone a line under it, the bar's title kept clear): the room's
-            // topics, listed — while it has any, and not when Settings keeps them to the list's Topics.
-            if (detail != null && !desk && detail.topics.isNotEmpty() && LocalSettings.current.topicEntry.inBar) {
-                TopicsBarButton(RoomTopicList.open(detail), RoomTopicList.news(detail), enabled = true) { topicList() }
-            }
-            if (detail != null && detail.room.paused) PausedBanner { act { it.updateRoom(id, paused = false) } }
-            // Members whose sessions have ended (the Mac's `needs`): all brought back at once, each failure said.
-            val ended = detail?.let { RoomLife.endedSays(it) }
-            if (detail != null && ended != null) {
-                EndedBanner(ended, RoomLife.resumeWord(RoomLife.ended(detail).size), resumeFailed, enabled = !resuming) {
-                    resuming = true
-                    resumeFailed = null
-                    scope.launch {
-                        model.run(app.api) { api -> resumeFailed = api.resumeRoom(id).problem }
-                        resuming = false
-                    }
-                }
-            }
-            LaunchedEffect(ended == null) { if (ended == null) resumeFailed = null }
-            // Members brought with the room from another node: no session here yet; their cards give them one.
-            val brought = detail?.let { RoomCarry.broughtSays(it) }
-            if (detail != null && brought != null) {
-                BroughtBanner(brought) { members(RoomCarry.brought(detail).firstOrNull()?.handle) }
-            }
-            carrying?.let { c -> CarryBanner(c) { carrying = null } }
-            // A task that can not go on says what it waits for, where its messages are read.
-            if (task != null && task.state == RoomTaskState.Blocked) BlockedNotice(task) { tasks(opening = task.n) }
-            ErrorText(model.error, { model.error = null }, Modifier.padding(horizontal = Theme.Space.l, vertical = 6.dp))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (!classic) Scanlines(Modifier.fillMaxSize())
+    Column(Modifier.fillMaxSize().background(Theme.base).imePadding()) {
+        NavBar(
+            if (desk) "Dispatch" else detail?.room?.name ?: "Room",
+            subtitle = {
                 if (detail != null) {
-                    // A fresh list for each view: a task picked opens at its newest message.
-                    key(model.taskFilter) {
-                        Timeline(
-                            // The user's own face opens the choice of their avatar (the Mac's, user #495); another's, its card.
-                            detail, model, openCard = { if (it == RoomSeat.you) nav.present("roomavatar:$id:you") { RoomAvatarSheet(model, RoomSeat.you) } else members(it) }, reply = { model.replyTo = it; runCatching { focus.requestFocus() } },
-                            mention = ::mention, showMenu = { menu = it }, jump = ::jump, older = { scope.launch { model.loadOlder(app.api) } },
-                            openTopic = ::topic,
-                        )
-                    }
+                    val n = detail.sessions.size
+                    val life = RoomLife.says(detail.room.endsAt, now)
+                    Text("$n ${if (n == 1) "Session" else "Sessions"}${if (detail.room.paused) " · Paused" else ""}${life?.let { " · $it" } ?: ""}", color = Theme.secondaryInk, style = mono(11), maxLines = 1)
+                }
+            },
+            leading = { if (!desk) BarBack({ nav.pop(); scope.launch { app.rooms.refresh(app.api) } }, "Rooms") },
+            trailing = {
+                Box(
+                    Modifier.heightIn(min = 44.dp).width(34.dp).clickable(detail != null, role = Role.Button, onClickLabel = "搜索") { search() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (classic) LookSymbolIcon(LookSymbol.Magnifier, side = 18.dp, color = Theme.signal)
+                    else Text("⌕", color = Theme.ink, style = plain(20))
+                }
+                Box(
+                    Modifier.heightIn(min = 44.dp).width(34.dp).clickable(detail != null, role = Role.Button, onClickLabel = "Members") { members() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (classic) ClassicIcon(ClassicIconKind.Symbol("person.2"), 22.dp, 20.dp, Theme.signal)
+                    else PixelSprite(RoomArt.people, pixel = 2.dp, color = Theme.ink)
+                }
+                Box(
+                    Modifier.onGloballyPositioned { moreBounds = it.boundsInRoot() }.heightIn(min = 44.dp).width(34.dp)
+                        .clickable(detail != null, role = Role.Button, onClickLabel = "More") { moreMenu() },
+                    contentAlignment = Alignment.Center,
+                ) { MoreGlyph(if (classic) Theme.signal else Theme.ink) }
+            },
+        )
+        // `话题 N` (user #833: the Mac's in its bar; on the phone a line under it, the bar's title kept clear): the room's
+        // topics, listed — while it has any, and not when Settings keeps them to the list's Topics.
+        if (detail != null && !desk && detail.topics.isNotEmpty() && LocalSettings.current.topicEntry.inBar) {
+            TopicsBarButton(RoomTopicList.open(detail), RoomTopicList.news(detail), enabled = true) { topicList() }
+        }
+        if (detail != null && detail.room.paused) PausedBanner { act { it.updateRoom(id, paused = false) } }
+        // Members whose sessions have ended (the Mac's `needs`): all brought back at once, each failure said.
+        val ended = detail?.let { RoomLife.endedSays(it) }
+        if (detail != null && ended != null) {
+            EndedBanner(ended, RoomLife.resumeWord(RoomLife.ended(detail).size), resumeFailed, enabled = !resuming) {
+                resuming = true
+                resumeFailed = null
+                scope.launch {
+                    model.run(app.api) { api -> resumeFailed = api.resumeRoom(id).problem }
+                    resuming = false
                 }
             }
-            if (detail != null) RoomWriter(model, detail, focus) { scope.launch { model.send(app.api) } }
         }
+        LaunchedEffect(ended == null) { if (ended == null) resumeFailed = null }
+        // Members brought with the room from another node: no session here yet; their cards give them one.
+        val brought = detail?.let { RoomCarry.broughtSays(it) }
+        if (detail != null && brought != null) {
+            BroughtBanner(brought) { members(RoomCarry.brought(detail).firstOrNull()?.handle) }
+        }
+        carrying?.let { c -> CarryBanner(c) { carrying = null } }
+        ErrorText(model.error, { model.error = null }, Modifier.padding(horizontal = Theme.Space.l, vertical = 6.dp))
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (!classic) Scanlines(Modifier.fillMaxSize())
+            if (detail != null) {
+                Timeline(
+                    // The user's own face opens the choice of their avatar (the Mac's, user #495); another's, its card.
+                    detail, model, openCard = { if (it == RoomSeat.you) nav.present("roomavatar:$id:you") { RoomAvatarSheet(model, RoomSeat.you) } else members(it) }, reply = { model.replyTo = it; runCatching { focus.requestFocus() } },
+                    mention = ::mention, showMenu = { menu = it }, jump = ::jump, older = { scope.launch { model.loadOlder(app.api) } },
+                    openTopic = ::topic,
+                )
+            }
+        }
+        if (detail != null) RoomWriter(model, detail, focus) { scope.launch { model.send(app.api) } }
     }
     PixelBoxEffect(menu, { menu = null }) { it }
     PixelBoxEffect(moving, { moving = false }) {
         val others = app.macs.servers.filter { it.fingerprint != app.macs.active }
         PixelBox(
             head = "Move to Node",
-            message = "在选的节点上新建一个同样的群：消息、任务、置顶笔记和共享文件夹都带过去，成员保留名字和头像，到那边再给它们换会话。这里的群保持原样。",
+            message = "在选的节点上新建一个同样的群：消息、话题和状态、置顶笔记和共享文件夹都带过去，成员保留名字和头像，到那边再给它们换会话。这里的群保持原样。",
             actions = others.map { mac -> PixelBox.Action(mac.name) { move(mac.fingerprint, mac.name) } },
         )
     }
@@ -523,123 +470,12 @@ private fun EndedBanner(text: String, word: String, failed: String?, enabled: Bo
     }
 }
 
-/** The task shown is blocked (卡住): what it waits for, from its note; a tap opens its card. */
-@Composable
-private fun BlockedNotice(task: RoomTask, open: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Theme.waiting.copy(alpha = 0.14f)).clickable(role = Role.Button, onClickLabel = "任务卡片", onClick = open)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.l, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("⚠", color = Theme.waiting, style = plain(14))
-            Text("卡住：${task.note ?: "没有写原因"}", Modifier.weight(1f), color = Theme.ink, style = plain(13), maxLines = 3, overflow = TextOverflow.Ellipsis)
-        }
-        HairRule()
-    }
-}
-
-/**
- * The task drawer (2026-11-24 design, 已定 1): `# 全部` on top; the tasks being done, blocked and to do — number,
- * title, owner's face, ⚠ for one blocked, how many of its messages the user has not seen; the ones done folded under
- * 已完成; `+ 新任务` at the bottom. A tap shows the task's messages; a long press its card.
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TaskDrawer(model: RoomPageModel, detail: RoomDetail, pick: (Int?) -> Unit, card: (Int) -> Unit, add: () -> Unit) {
-    val classic = LocalLook.current.isClassic
-    var doneOpen by remember { mutableStateOf(false) }
-    val open = detail.openTasks
-    val done = detail.tasks(RoomTaskState.Done)
-    Column(
-        Modifier.fillMaxHeight().width(300.dp).background(Theme.base)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .windowInsetsPadding(WindowInsets.statusBars),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.l).padding(top = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(detail.room.name, color = Theme.ink, style = plain(17, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail.room.topic.isNotEmpty()) Text(detail.room.topic, color = Theme.secondaryInk, style = plain(12), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        HairRule()
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            item("all") {
-                DrawerRow(selected = model.taskFilter == null, onClick = { pick(null) }) {
-                    Text("#", color = Theme.inkDim, style = mono(15, FontWeight.Bold))
-                    Text("全部", Modifier.weight(1f), color = Theme.ink, style = plain(15, FontWeight.Medium), maxLines = 1)
-                    Text("${detail.room.lastSeq}", color = Theme.inkDim, style = mono(11), maxLines = 1)
-                }
-                HairRule(Modifier.padding(vertical = 4.dp))
-            }
-            if (detail.tasks.isEmpty()) {
-                item("none") { Text("还没有任务。", Modifier.padding(horizontal = Theme.Space.l, vertical = 10.dp), color = Theme.secondaryInk, style = plain(13)) }
-            }
-            itemsIndexed(open, key = { _, t -> "t${t.n}" }) { _, t -> DrawerTaskRow(t, detail, model, pick, card) }
-            if (done.isNotEmpty()) {
-                item("done") {
-                    Row(
-                        Modifier.fillMaxWidth().clickable(role = Role.Button) { doneOpen = !doneOpen }.padding(horizontal = Theme.Space.l, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(if (doneOpen) "▾" else "▸", color = Theme.inkDim, style = mono(12))
-                        Text("已完成 · ${done.size}", color = Theme.secondaryInk, style = mono(12, FontWeight.Medium))
-                    }
-                }
-                if (doneOpen) itemsIndexed(done, key = { _, t -> "d${t.n}" }) { _, t -> DrawerTaskRow(t, detail, model, pick, card) }
-            }
-        }
-        HairRule()
-        Row(
-            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = add).padding(horizontal = Theme.Space.l, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("+", color = if (classic) Theme.signal else Theme.ink, style = plain(18, FontWeight.Medium))
-            Text("新任务", color = if (classic) Theme.signal else Theme.ink, style = plain(15))
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun DrawerRow(selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)? = null, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    val classic = LocalLook.current.isClassic
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-            .then(if (selected) Modifier.grounded(if (classic) Theme.signal.copy(alpha = 0.12f) else Theme.panel, 8.dp) else Modifier)
-            .then(if (selected && !classic) Modifier.framed(Theme.line, 0.dp) else Modifier)
-            .combinedClickable(remember { MutableInteractionSource() }, null, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = content,
-    )
-}
-
-@Composable
-private fun DrawerTaskRow(t: RoomTask, detail: RoomDetail, model: RoomPageModel, pick: (Int?) -> Unit, card: (Int) -> Unit) {
-    val classic = LocalLook.current.isClassic
-    val done = t.state == RoomTaskState.Done
-    val blocked = t.state == RoomTaskState.Blocked
-    DrawerRow(selected = model.taskFilter == t.n, onClick = { pick(t.n) }, onLongClick = { card(t.n) }) {
-        Text(t.label, Modifier.width(30.dp), color = Theme.inkDim, style = mono(12), maxLines = 1)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(t.title, color = if (done) Theme.secondaryInk else Theme.ink, style = plain(14, if (done) FontWeight.Normal else FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (blocked) Text("卡住：${t.note ?: ""}", color = Theme.waiting, style = plain(11), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        t.owner?.let { RoomAvatarView(detail.seat(it), handle = it, you = it == RoomSeat.you, side = 16.dp) }
-        if (blocked) Text("⚠", color = Theme.waiting, style = plain(13))
-        if (done) Text("✓", color = Theme.done, style = mono(12))
-        val unread = model.unread(t.n)
-        if (unread > 0 && model.taskFilter != t.n) {
-            if (classic) {
-                Box(Modifier.size(18.dp).background(Theme.signal, CircleShape), contentAlignment = Alignment.Center) {
-                    Text(if (unread > 99) "99" else unread.toString(), color = Color.White, style = plain(11, FontWeight.Bold), maxLines = 1)
-                }
-            } else Text("● $unread", color = Theme.ink, style = mono(11), maxLines = 1)
-        }
-    }
-}
-
 @Composable
 private fun Timeline(
     detail: RoomDetail, model: RoomPageModel, openCard: (String) -> Unit, reply: (Int) -> Unit, mention: (String) -> Unit,
     showMenu: (PixelBox) -> Unit, jump: (Int) -> Unit, older: () -> Unit, openTopic: (Int) -> Unit,
 ) {
     val shown = model.shown
-    val inTask = model.taskFilter
     val rows = remember(shown, model.allMessages, detail.topics) {
         val made = RoomRow.rows(shown, topics = detail.topics).map { r -> if (r.quoted == null && r.message.replyTo != null) r.copy(quoted = model.message(r.message.replyTo!!)) else r }
         // A message after a closed topic's one line, or one sent from a topic, starts with its own head (user #568).
@@ -687,7 +523,6 @@ private fun Timeline(
         LazyColumn(Modifier.fillMaxSize(), state = state) {
             item("begin") {
                 when {
-                    inTask != null -> TaskBeginning(detail, inTask, model)
                     model.atBeginning -> RoomBeginning(detail)
                     else -> Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                         if (model.loadingOlder) BrailleSpinner(color = Theme.secondaryInk)
@@ -697,7 +532,7 @@ private fun Timeline(
             }
             itemsIndexed(rows, key = { _, r -> r.message.seq }) { _, row ->
                 MessageRow(
-                    row, detail, model, handles, showTask = inTask == null,
+                    row, detail, model, handles, showTask = true,
                     forMe = RoomSeat.you in row.message.to && row.message.seq > (model.seenAtOpen ?: Int.MAX_VALUE),
                     openCard = openCard, reply = { reply(row.message.seq) }, mention = mention, showMenu = showMenu, jump = jump,
                     openTopic = openTopic,
@@ -736,22 +571,6 @@ private fun RoomBeginning(detail: RoomDetail) {
                 Modifier.padding(top = 6.dp), color = Theme.inkDim, style = plain(13),
             )
         }
-    }
-}
-
-/** The top of one task's messages: what it is, whose, how far, and what it has cost the room. */
-@Composable
-private fun TaskBeginning(detail: RoomDetail, n: Int, model: RoomPageModel) {
-    val task = detail.task(n)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 18.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(RoomTask.word(n, task?.title).let { if (task != null) "T$n ${task.title}" else it }, color = Theme.ink, style = plain(19, FontWeight.Bold))
-        task?.detail?.let { Text(it, color = Theme.secondaryInk, style = plain(13)) }
-        if (task != null) {
-            Text(listOfNotNull(task.owner?.let { "@$it" } ?: "还没有人领", task.state.chinese, task.note?.takeIf { task.state == RoomTaskState.Done }?.let { "结果：$it" }).joinToString(" · "), color = Theme.secondaryInk, style = mono(11))
-            detail.taskStats(n)?.let { Text(it.says, color = Theme.inkDim, style = mono(11)) }
-        }
-        val count = model.shown.size
-        Text(if (count >= 200) "只显示这个任务最近的 200 条消息。" else "这是 T$n 的消息。在这里发的消息都属于它。", color = Theme.inkDim, style = plain(12))
     }
 }
 
@@ -860,7 +679,8 @@ internal fun MessageRow(
                                     color = Theme.ink, style = if (classic) plain(15, FontWeight.SemiBold) else mono(14, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                                 seat?.card?.agent?.takeIf { it.isNotEmpty() }?.let { RoomAgentMark(it) }
-                                if (showTask) m.task?.let { n -> TaskTag(n) { model.taskFilter = n } }
+                                // Said in the room about a topic with a status (user #837): `↗ 标题`, a tap opens it.
+                                if (showTask) RoomTopicTask.about(m, detail.tasks)?.let { t -> TopicAboutTag(t.title) { t.topic?.let(openTopic) } }
                                 Text(RoomWords.time(m.at), color = Theme.inkDim, style = mono(11))
                                 if (m.aside) AsideTag()
                                 // What it said only in its terminal, posted for it (user #586; the Mac's RoomsParts).
@@ -973,7 +793,7 @@ private fun ReadMark(readers: RoomReaders?, showMenu: (PixelBox) -> Unit, poke: 
 
 /**
  * The box the user writes in: a big round box with `+` (photos) at its left and send at its right, its prompt saying
- * where the message goes (`发消息到 T3 登录接口…`). The `@name` being typed offers the members, a reply says what it
+ * where the message goes (`发消息到 登录…`). The `@name` being typed offers the members, a reply says what it
  * answers. The photos picked wait above it, and go with the message (RoomFileViews).
  */
 @Composable
@@ -982,7 +802,7 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
     val classic = LocalLook.current.isClassic
     val offers = RoomMention.query(model.draft)?.let { RoomMention.offers(it, seats) } ?: emptyList()
     var preparing by remember { mutableStateOf(false) }
-    val where = model.taskFilter?.let { n -> RoomTask.word(n, detail.task(n)?.title) } ?: detail.room.name
+    val where = detail.room.name
     Column(Modifier.fillMaxWidth().background(Theme.base)) {
         Column(
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 10.dp, vertical = Theme.Space.s),
@@ -996,10 +816,6 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
                     Text("回复 ${RoomWords.who(model.message(n)?.from ?: "#$n")}", Modifier.weight(1f), color = Theme.secondaryInk, style = mono(12), maxLines = 1)
                     Text("×", Modifier.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(15))
                 }
-            }
-            // In `# 全部`, a message that begins with `T3` is about that task: said before it goes.
-            if (model.taskFilter == null) model.draftTask?.let { n ->
-                Text("→ 属于 ${RoomTask.word(n, detail.task(n)?.title)}", Modifier.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(11), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             RoomAttachmentStrip(model, preparing)
             Row(
@@ -1015,7 +831,7 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
                     PlainField(
                         model.draft, { model.draft = it }, Modifier.fillMaxWidth().heightIn(max = 140.dp).then(rememberRoomPaste(model) { preparing = it }).focusRequester(focus),
                         // The dispatch desk: what the user says is for the dispatch, no `@` needed.
-                        placeholder = if (detail.room.desk && model.taskFilter == null) "跟调度说要做什么…" else "发消息到 $where…", singleLine = false,
+                        placeholder = if (detail.room.desk) "跟调度说要做什么…" else "发消息到 $where…", singleLine = false,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                     )
                 }
@@ -1069,15 +885,15 @@ internal fun AsideTag(word: String = "Aside", modifier: Modifier = Modifier) {
     )
 }
 
-/** A message's task in `# 全部` (the design's small tag): `T3`; a tap shows that task's messages. */
+/** The topic a message said in the room is about (user #837; the Mac's RoomTaskLabel): `↗ 登录接口`; a tap opens it. */
 @Composable
-internal fun TaskTag(n: Int, tap: (() -> Unit)? = null) {
+internal fun TopicAboutTag(title: String?, tap: (() -> Unit)? = null) {
     val classic = LocalLook.current.isClassic
     Text(
-        "T$n",
-        Modifier.grounded(if (classic) Theme.panel else Color.Transparent, 4.dp).framed(Theme.line, if (classic) 4.dp else 0.dp)
-            .then(if (tap != null) Modifier.clickable(role = Role.Button, onClickLabel = "只看这个任务") { tap() } else Modifier)
+        RoomTopicTask.tag(title),
+        Modifier.widthIn(max = 180.dp).grounded(if (classic) Theme.panel else Color.Transparent, 4.dp).framed(Theme.line, if (classic) 4.dp else 0.dp)
+            .then(if (tap != null) Modifier.clickable(role = Role.Button, onClickLabel = "打开这个话题") { tap() } else Modifier)
             .padding(horizontal = 4.dp, vertical = 0.dp),
-        color = Theme.secondaryInk, style = mono(11), maxLines = 1, textAlign = TextAlign.Center,
+        color = Theme.secondaryInk, style = plain(11), maxLines = 1, overflow = TextOverflow.Ellipsis,
     )
 }

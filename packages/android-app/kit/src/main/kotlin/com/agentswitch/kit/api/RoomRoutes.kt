@@ -1,5 +1,6 @@
 package com.agentswitch.kit.api
 
+import com.agentswitch.kit.support.KitJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -37,7 +38,7 @@ data class RoomRecallMiss(val handle: String, val why: String)
 @Serializable private class SummaryReply(val room: RoomSummary)
 @Serializable private class ReadReply(val readSeq: Int = 0)
 @Serializable private class NotesReply(val notes: RoomNotes? = null)
-@Serializable private class NewTaskBody(val title: String, val detail: String? = null, val owner: String? = null, val after: List<Int>? = null)
+@Serializable internal class NewTaskBody(val title: String? = null, val detail: String? = null, val owner: String? = null, val after: List<Int>? = null, val topic: Int? = null)
 @Serializable private class TaskReply(val task: RoomTask)
 @Serializable private class Done(val ok: Boolean? = null)
 @Serializable private class PokeBody(val handle: String? = null)
@@ -231,6 +232,19 @@ suspend fun AgentSwitchAPI.setRoomNotes(room: String, text: String): RoomNotes? 
 /** The user adds a task (§9); `owner`: whose it is from the start, by handle — it stays to do until that seat takes it. */
 suspend fun AgentSwitchAPI.addRoomTask(room: String, title: String, detail: String? = null, owner: String? = null, after: List<Int>? = null): RoomTask =
     post(listOf("rooms", room, "tasks"), NewTaskBody(title, detail?.ifEmpty { null }, owner, after?.ifEmpty { null }), NewTaskBody.serializer(), TaskReply.serializer()).task
+
+/** A topic already there given a status (user #837), to do, and whose it is: no title — the service takes its first
+ *  message's. One that has a status already is answered with it. */
+suspend fun AgentSwitchAPI.addTopicStatus(room: String, topic: Int, owner: String? = null): RoomTask =
+    post(listOf("rooms", room, "tasks"), RoomStatusBody.of(topic, owner), NewTaskBody.serializer(), TaskReply.serializer()).task
+
+/** What is sent to give a topic a status (user #837): `{ "topic": n, "owner"?: handle }`. */
+object RoomStatusBody {
+    internal fun of(topic: Int, owner: String?): NewTaskBody = NewTaskBody(topic = topic, owner = owner)
+
+    /** The JSON of it, as it goes. */
+    fun json(topic: Int, owner: String?): String = KitJson.encodeToString(NewTaskBody.serializer(), of(topic, owner))
+}
 
 /**
  * The user changes a task. Only what is given is sent; `clearOwner` sends `owner: null` — nobody's any more (one being

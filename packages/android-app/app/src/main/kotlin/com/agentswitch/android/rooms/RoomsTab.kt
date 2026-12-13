@@ -92,7 +92,7 @@ fun RoomsTab() {
     }
 
     fun open(id: String, at: RoomOpening? = null) {
-        nav.push("room:$id") { RoomPage(id, openTask = at?.task, openSeq = at?.seq, openCard = at?.card, openTopicAt = at?.topic) }
+        nav.push("room:$id") { RoomPage(id, openSeq = at?.seq, openCard = at?.card, openTopicAt = at?.topic) }
     }
 
     // A room asked for from elsewhere (a new one just made, a 等你处理 notification).
@@ -163,7 +163,7 @@ fun RoomsTab() {
                         if (!folds.mentions) itemsIndexed(mentions, key = { _, m -> "m:${m.id}" }) { index, m ->
                             MentionRow(m, index == mentions.size - 1, groupCard(index, mentions.size)) {
                                 val item = m.item
-                                if (item != null) open(item.room, RoomOpening(task = item.task, seq = item.seq, card = item.card))
+                                if (item != null) open(item.room, RoomOpening(seq = item.seq, card = item.card, topic = item.topic))
                                 else open(m.room)
                             }
                         }
@@ -277,7 +277,7 @@ private fun MentionRow(m: Mention, last: Boolean, modifier: Modifier, open: () -
 
 /** Where a room opens when asked from elsewhere (a 等你处理 notification): the task, the message, a member's card; the
  *  topic whose page opens over it (a followed topic's 打开). */
-data class RoomOpening(val task: Int? = null, val seq: Int? = null, val card: String? = null, val topic: Int? = null)
+data class RoomOpening(val seq: Int? = null, val card: String? = null, val topic: Int? = null)
 
 /** One room's line in the list. */
 @Composable

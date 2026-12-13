@@ -47,6 +47,7 @@ import com.agentswitch.android.design.BarWord
 import com.agentswitch.android.design.HairRule
 import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.NavBar
+import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PlainField
 import com.agentswitch.android.design.Scanlines
 import com.agentswitch.android.design.Theme
@@ -55,6 +56,7 @@ import com.agentswitch.android.design.framed
 import com.agentswitch.android.design.grounded
 import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
+import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.RoomFollowedFilter
 import com.agentswitch.kit.api.RoomFollowedTopic
 import com.agentswitch.kit.api.RoomFollowedWords
@@ -65,7 +67,10 @@ import com.agentswitch.kit.api.RoomTopicItem
 import com.agentswitch.kit.api.RoomTopicList
 import com.agentswitch.kit.api.RoomTopicTask
 import com.agentswitch.kit.api.RoomTopicWords
+import com.agentswitch.kit.api.addTopicStatus
+import com.agentswitch.kit.api.deleteRoomTask
 import com.agentswitch.kit.api.say
+import com.agentswitch.kit.api.setRoomTask
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -73,7 +78,7 @@ import kotlinx.coroutines.launch
 // Topics v3 (user #833; the Mac's 335fbcbc, topics-v3-spec.md): the page of the topics the user follows in every room,
 // answered where they are listed; a room's own topics from its bar.
 
-/** A task's state as the topics' lines show it: `● 进行中` in the task table's colours. */
+/** A topic's status as the topics' lines show it: `● 进行中` in the board's colours. */
 @Composable
 internal fun TopicTaskChip(task: RoomTopicTask) {
     val classic = LocalLook.current.isClassic
@@ -89,6 +94,78 @@ internal fun TopicTaskChip(task: RoomTopicTask) {
     ) {
         Box(Modifier.size(6.dp).background(color, CircleShape))
         Text(RoomTopicTask.word(task.state), color = Theme.ink, style = plain(11, FontWeight.Medium), maxLines = 1)
+    }
+}
+
+/**
+ * A topic's status on its page (user #837; the Mac's RoomTopicPanel): with one, its state — a tap changes it, or takes
+ * it away — then 负责 and whose it is — a tap gives it to another, or to nobody — and, stuck, what it waits for.
+ * Without one, while the topic goes on: `＋ 设状态`, to do, or given to someone at once.
+ */
+@Composable
+internal fun TopicStatusLine(model: RoomPageModel, n: Int, closed: Boolean, showMenu: (PixelBox) -> Unit) {
+    val app = LocalAppModel.current
+    val scope = rememberCoroutineScope()
+    val detail = model.detail ?: return
+    val status = RoomTopicTask.status(n, detail.tasks)
+    if (status == null && closed) return
+    fun act(work: suspend (AgentSwitchAPI) -> Unit) { scope.launch { model.run(app.api, work) } }
+    val handles = listOf(RoomSeat.you) + detail.sessions.map { it.handle }.filter { it != RoomSeat.you }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (status == null) {
+            Text(
+                "＋ 设状态",
+                Modifier.clickable(role = Role.Button, onClickLabel = "设状态") {
+                    showMenu(PixelBox(
+                        head = "设状态", message = "给这个话题加上状态（待办、进行中、卡住、完成）和负责人，它就是一件要做的事。",
+                        actions = listOf(PixelBox.Action("设为待办") { act { it.addTopicStatus(model.id, n) } }) +
+                            handles.map { h -> PixelBox.Action(if (h == RoomSeat.you) "交给 你" else "交给 @$h") { act { it.addTopicStatus(model.id, n, owner = h) } } },
+                    ))
+                }.padding(vertical = 4.dp),
+                color = Theme.signal, style = plain(13),
+            )
+            return@Row
+        }
+        val task = RoomTopicTask(status.n, status.title, status.state, status.owner)
+        Row(
+            Modifier.clickable(role = Role.Button, onClickLabel = "状态") {
+                showMenu(PixelBox(
+                    head = "状态",
+                    actions = RoomTaskState.entries.map { state ->
+                        PixelBox.Action(RoomTopicTask.word(state) + if (state == status.state) "  ✓" else "") { if (state != status.state) act { it.setRoomTask(model.id, status.n, state = state) } }
+                    } + PixelBox.Action("去掉状态", PixelBox.Action.Role.Destructive) { act { it.deleteRoomTask(model.id, status.n) } },
+                ))
+            }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            TopicTaskChip(task)
+            Text("▾", color = Theme.secondaryInk, style = plain(11))
+        }
+        Text("负责", color = Theme.secondaryInk, style = plain(12))
+        Row(
+            Modifier.clickable(role = Role.Button, onClickLabel = "负责") {
+                showMenu(PixelBox(
+                    head = "交给谁做",
+                    actions = listOf(PixelBox.Action("没人负责" + if (status.owner == null) "  ✓" else "") { if (status.owner != null) act { it.setRoomTask(model.id, status.n, clearOwner = true) } }) +
+                        handles.map { h ->
+                            PixelBox.Action((if (h == RoomSeat.you) "你" else "@$h") + if (h == status.owner) "  ✓" else "") { if (h != status.owner) act { it.setRoomTask(model.id, status.n, owner = h) } }
+                        },
+                ))
+            }.padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            val owner = status.owner
+            if (owner != null) {
+                RoomAvatarView(detail.seat(owner), handle = owner, you = owner == RoomSeat.you, side = 16.dp)
+                Text(if (owner == RoomSeat.you) RoomWords.you else "@$owner", color = Theme.ink, style = plain(12), maxLines = 1)
+            } else Text("没人", color = Theme.inkDim, style = plain(12))
+        }
+        if (status.state == RoomTaskState.Blocked) status.note?.let {
+            Text(it, Modifier.weight(1f), color = Theme.waiting, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

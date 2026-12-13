@@ -82,13 +82,13 @@ class Notifier(context: Context) {
 
     /**
      * One thing in a room that newly waits on the user (等你处理): `等你处理：@ios 等你确认权限`. Tapping it opens the room
-     * there — `agentswitch://room/<id>?task=&seq=&card=`.
+     * there — `agentswitch://room/<id>?topic=&seq=&card=` (`topic`: a stuck one's, user #837).
      */
-    fun postRoom(room: String, identity: String, title: String, body: String, task: Int?, seq: Int?, card: String?) {
+    fun postRoom(room: String, identity: String, title: String, body: String, topic: Int?, seq: Int?, card: String?) {
         val manager = manager ?: return
         if (!allowed) { prepare(); return }
         val link = Uri.Builder().scheme("agentswitch").authority("room").appendPath(room).apply {
-            task?.let { appendQueryParameter("task", it.toString()) }
+            topic?.let { appendQueryParameter("topic", it.toString()) }
             seq?.let { appendQueryParameter("seq", it.toString()) }
             card?.let { appendQueryParameter("card", it) }
         }.build()

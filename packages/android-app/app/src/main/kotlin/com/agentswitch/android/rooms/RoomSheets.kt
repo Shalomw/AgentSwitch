@@ -180,7 +180,7 @@ private fun SeatCardPage(model: RoomPageModel, handle: String, back: () -> Unit,
             busy = false
             if (!done) return@launch
             // One with unfinished tasks writes its handover note first, then ends by itself.
-            if (handing) app.banner = "@$handle 还有没做完的任务：正在等它写交接，最多两分钟，写完自动结束。" else back()
+            if (handing) app.banner = "@$handle 还有没做完的活：正在等它写交接，最多两分钟，写完自动结束。" else back()
         }
     }
     FormPage("@$handle", leading = { BarBack(back, "Members") }) {
@@ -337,7 +337,7 @@ private fun SeatCardPage(model: RoomPageModel, handle: String, back: () -> Unit,
     PixelBoxEffect(confirmEnd, { confirmEnd = false }) {
         PixelBox(
             head = "End", tone = PixelBox.Tone.Red,
-            message = "结束 @$handle：移出房间并关掉它的终端，对话记录留着，之后还能恢复。它还有没做完的任务时，先在房间里写交接（最多两分钟）再结束；End Now 不等交接。Delete Record 连对话记录一起删，无法恢复。",
+            message = "结束 @$handle：移出房间并关掉它的终端，对话记录留着，之后还能恢复。它还有没做完的活时，先在房间里写交接（最多两分钟）再结束；End Now 不等交接。Delete Record 连对话记录一起删，无法恢复。",
             actions = listOf(
                 PixelBox.Action("End", PixelBox.Action.Role.Destructive) { end(now = false) },
                 PixelBox.Action("End Now", PixelBox.Action.Role.Destructive) { end(now = true) },

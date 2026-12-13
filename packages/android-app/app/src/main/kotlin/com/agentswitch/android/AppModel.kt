@@ -163,7 +163,7 @@ class AppModel(
         val asked = session
         val fresh = rooms.refreshAttention(api)
         if (asked != session || inFront) return
-        for (item in fresh) notifier?.postRoom(item.room, item.identity, item.roomName.ifEmpty { "Rooms" }, item.notice, item.task, item.seq, item.card)
+        for (item in fresh) notifier?.postRoom(item.room, item.identity, item.roomName.ifEmpty { "Rooms" }, item.notice, item.topic, item.seq, item.card)
     }
 
     /**
@@ -181,7 +181,7 @@ class AppModel(
         val told = synchronized(rooms.said) { rooms.said.receive(feed, watching = if (inFront) rooms.watching else null) }
         for (room in told) {
             val last = room.last ?: continue
-            notifier?.postRoom(room.id, "said:${room.id}", room.name.ifEmpty { "Rooms" }, last.notice(), task = null, seq = last.seq, card = null)
+            notifier?.postRoom(room.id, "said:${room.id}", room.name.ifEmpty { "Rooms" }, last.notice(), topic = null, seq = last.seq, card = null)
         }
     }
 

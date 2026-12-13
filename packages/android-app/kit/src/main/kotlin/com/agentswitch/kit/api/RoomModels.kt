@@ -310,16 +310,6 @@ data class RoomTask(
     /** A state this app does not know is one still to do. */
     val state: RoomTaskState get() = RoomTaskState.of(stateName) ?: RoomTaskState.Todo
 
-    /** As it is called in the room: `T3`. */
-    val label: String get() = "T$n"
-
-    companion object {
-        /** A message's task label (2026-11-24): `T3 登录接口`, the title cut to what fits beside a name. */
-        fun word(n: Int, title: String?): String {
-            if (title.isNullOrEmpty()) return "T$n"
-            return "T$n " + if (title.length > 20) title.take(19) + "…" else title
-        }
-    }
 }
 
 /** How a room's work stands, in the list: how many tasks of each state. */
@@ -571,11 +561,13 @@ data class RoomAttentionItem(
     val handle: String? = null,
     val terminal: String? = null,
     val task: Int? = null,
+    /** For one `blocked`: the topic whose status it is (user #837) — a tap opens it. */
+    val topic: Int? = null,
     val seq: Int? = null,
     val text: String = "",
     val at: Long = 0,
 ) {
-    /** What it is, in a line: `⚠ ios 等你确认权限`, `T4 卡住：等字段名`, `api 问你：…`, `会话间已聊 7 条`. */
+    /** What it is, in a line: `⚠ ios 等你确认权限`, `卡住：iOS 表单：等字段名`, `api 问你：…`, `会话间已聊 7 条`. */
     val line: String
         get() {
             val who = handle ?: ""
@@ -584,7 +576,7 @@ data class RoomAttentionItem(
                 "trust" -> "⚠ $who 问要不要信任这个文件夹"
                 "asks" -> "⚠ $who 等你选：$words"
                 "permission" -> "⚠ $who 等你确认权限"
-                "blocked" -> "⚠ ${task?.let { "T$it " } ?: ""}卡住：$words"
+                "blocked" -> "⚠ 卡住：$words"
                 "question" -> "$who 问你：$words"
                 "rounds" -> "会话间已聊 $words 条，没有你的参与"
                 else -> words.ifEmpty { kind }

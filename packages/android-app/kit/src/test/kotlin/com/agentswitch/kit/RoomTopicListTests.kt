@@ -1,5 +1,9 @@
 package com.agentswitch.kit
 
+import com.agentswitch.kit.api.AgentSwitchAPI
+import com.agentswitch.kit.api.APIEndpoint
+import com.agentswitch.kit.api.EndpointKind
+import com.agentswitch.kit.api.FixedEndpoint
 import com.agentswitch.kit.api.RoomDetail
 import com.agentswitch.kit.api.RoomFollowedFilter
 import com.agentswitch.kit.api.RoomFollowedTopic
@@ -16,7 +20,14 @@ import com.agentswitch.kit.api.RoomTopicInfo
 import com.agentswitch.kit.api.RoomTopicList
 import com.agentswitch.kit.api.RoomTopicTask
 import com.agentswitch.kit.api.RoomYou
+import com.agentswitch.kit.api.RoomStatusBody
+import com.agentswitch.kit.api.addRoomTask
+import com.agentswitch.kit.api.addTopicStatus
 import com.agentswitch.kit.support.KitJson
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +37,8 @@ import kotlin.test.assertTrue
 
 class RoomTopicListTests {
     @AfterTest fun forget() { RoomYou.name = null }
+
+    private val lan = APIEndpoint(host = "192.168.1.5", port = 4713, kind = EndpointKind.Lan)
 
     @Test
     fun aFollowedTopicSaysItsLastRepliesAndItsTaskAndOneBeforeNeither() {
@@ -40,7 +53,7 @@ class RoomTopicListTests {
         val task = RoomTopicTask.of(a.task)!!
         assertEquals(RoomTaskState.Doing, task.state)
         assertEquals("mac-app", task.owner)
-        assertEquals("T2 Mac 的模型跟着改", RoomFollowedWords.title(a))
+        assertEquals("Mac 的模型跟着改", RoomFollowedWords.title(a))
         assertEquals("…前面还有 3 条", RoomFollowedWords.earlier(a))
         assertTrue(b.recent.isEmpty())
         assertNull(b.task)
@@ -84,7 +97,7 @@ class RoomTopicListTests {
         val items = RoomTopicList.items(detail) { msgs[it] }
         // The latest reply first; titles: the task's (by its topic, or the message it hangs from), the first words, the service's, #n.
         assertEquals(listOf(20, 3, 7, 9, 40, 50), items.map { it.n })
-        assertEquals(listOf("T2 Mac 的模型跟着改", "首页登录后跳回原页面的问题， 根因在回调地址", "T1 定登录接口", "（已删除）", "不在本页的那条", "#50"), items.map { it.title })
+        assertEquals(listOf("Mac 的模型跟着改", "首页登录后跳回原页面的问题， 根因在回调地址", "定登录接口", "（已删除）", "不在本页的那条", "#50"), items.map { it.title })
         // Filters, and the two parts.
         assertEquals(listOf(20, 7), items.filter(RoomTopicFilter.Tasks::passes).map { it.n })
         assertEquals(listOf(3), items.filter(RoomTopicFilter.Following::passes).map { it.n }.filter { it == 3 })
@@ -118,5 +131,64 @@ class RoomTopicListTests {
         val bar = RoomTopicEntry.load("header")
         assertFalse(bar.inList); assertTrue(bar.inBar)
         assertTrue(RoomTopicEntry.Both.inList && RoomTopicEntry.Both.inBar)
+    }
+
+    // No tasks, only topics (user #837, topics-merge-spec.md).
+
+    @Test
+    fun aTopicIsGivenAStatusByItsNumberWithNoTitle() = runTest {
+        fun json(text: String) = KitJson.parseToJsonElement(text).jsonObject
+        assertEquals(JsonObject(mapOf("topic" to JsonPrimitive(3))), json(RoomStatusBody.json(3, null)))
+        assertEquals(JsonObject(mapOf("topic" to JsonPrimitive(3), "owner" to JsonPrimitive("web"))), json(RoomStatusBody.json(3, "web")))
+        val transport = FakeTransport({ req, _ ->
+            """{"task":{"n":6,"title":"首页登录后跳回原页面","state":"todo","owner":"web","topic":3}}""".toByteArray() to httpResponse(req.url, status = 201)
+        })
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "tok")
+        val got = api.addTopicStatus("r", 3, owner = "web")
+        assertEquals("POST", transport.requests.last().method)
+        assertEquals("/rooms/r/tasks", transport.paths.last())
+        val sent = json(String(transport.requests.last().body!!))
+        assertEquals(setOf("topic", "owner"), sent.keys)
+        assertEquals(3, got.topic)
+        // A new topic with a status: its title, no topic.
+        api.addRoomTask("r", "发一版")
+        assertEquals(JsonObject(mapOf("title" to JsonPrimitive("发一版"))), json(String(transport.requests.last().body!!)))
+    }
+
+    @Test
+    fun aMessageSaidInTheRoomAboutATopicWithAStatusIsTaggedWithIt() {
+        val tasks = listOf(
+            RoomTask(n = 2, title = "Mac 的模型跟着改", stateName = "doing", topic = 20),
+            RoomTask(n = 5, title = "从前的任务", stateName = "todo"),
+        )
+        // In the room, about topic 20: tagged, and the tap opens 20.
+        assertEquals(20, RoomTopicTask.about(RoomMessage(seq = 31, from = "mac-app", task = 2), tasks)?.topic)
+        // The topic's own first message, a reply in a topic, one about a status with no topic, one about nothing: none.
+        assertNull(RoomTopicTask.about(RoomMessage(seq = 20, from = "daemon", task = 2), tasks))
+        assertNull(RoomTopicTask.about(RoomMessage(seq = 32, from = "mac-app", task = 2, topic = 20), tasks))
+        assertNull(RoomTopicTask.about(RoomMessage(seq = 33, from = "web", task = 5), tasks))
+        assertNull(RoomTopicTask.about(RoomMessage(seq = 34, from = "web"), tasks))
+        assertNull(RoomTopicTask.about(RoomMessage(seq = 35, from = "web", task = 9), tasks))
+        // Its words: `↗ 标题`, cut to fit.
+        assertEquals("↗ Mac 的模型跟着改", RoomTopicTask.tag("Mac 的模型跟着改"))
+        assertEquals("↗ abcdefghijklmnopqrs…", RoomTopicTask.tag("abcdefghijklmnopqrstuvwxyz"))
+        assertEquals("↗ 话题", RoomTopicTask.tag(""))
+    }
+
+    @Test
+    fun aTopicsStatusIsTheOneGivenToItNotAnothersAndTheFilterSaysSo() {
+        val tasks = listOf(
+            RoomTask(n = 2, title = "Mac 的模型跟着改", stateName = "blocked", owner = "mac-app", topic = 20),
+            RoomTask(n = 3, title = "从前的任务", stateName = "todo"),
+        )
+        assertEquals(2, RoomTopicTask.status(20, tasks)?.n)
+        assertNull(RoomTopicTask.status(8, tasks))
+        // A first message about another topic's status does not give this one that status; one from before topics had them does.
+        assertNull(RoomTopicTask.of(8, RoomMessage(seq = 8, from = "web", task = 2), tasks))
+        assertEquals(3, RoomTopicTask.of(9, RoomMessage(seq = 9, from = "web", task = 3), tasks)?.n)
+        // Titles have no numbers any more.
+        assertEquals("Mac 的模型跟着改", RoomTopicTask.of(20, null, tasks)?.label)
+        assertEquals("卡住", RoomTopicTask.word(RoomTaskState.Blocked))
+        assertEquals(listOf("全部", "我关注的", "有状态", "已结"), RoomTopicFilter.entries.map { it.word })
     }
 }

@@ -271,6 +271,8 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                 else BarWord("结束", { topic.closing = !topic.closing }, enabled = detail != null)
             },
         )
+        // Its status and whose it is, or `＋ 设状态` (user #837: no tasks, only topics).
+        TopicStatusLine(model, n, closed = closed != null) { menu = it }
         // Who it reaches (the Mac's head): only those in it; `@` someone and they are in it.
         Text("只有参与的人会收到这里的消息；@ 别人会把他拉进来。", Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), color = Theme.inkDim, style = plain(12))
         closed?.let { c ->

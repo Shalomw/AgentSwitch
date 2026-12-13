@@ -141,9 +141,6 @@ class RoomTests {
         val only = RoomRow.rows(ms, utc, task = 1)
         assertEquals(listOf(1, 2, 5), only.map { it.message.seq })
         assertEquals(listOf(false, true, true), only.map { it.continues })
-        assertEquals("T3 登录接口", RoomTask.word(3, "登录接口"))
-        assertEquals("T3", RoomTask.word(3, ""))
-        assertEquals("T1 abcdefghijklmnopqrs…", RoomTask.word(1, "abcdefghijklmnopqrstuvwxyz"))
     }
 
     @Test
@@ -248,7 +245,6 @@ class RoomTests {
         // The ones done: the last-finished first.
         assertEquals(listOf(5, 1), d.tasks(RoomTaskState.Done).map { it.n })
         val two = d.task(2)!!
-        assertEquals("T2", two.label)
         assertEquals("web", two.owner)
         assertEquals("按 api.md", two.detail)
         assertEquals("见 api.md", d.task(1)!!.note)
@@ -474,7 +470,7 @@ class RoomTests {
         val items = KitJson.decodeFromString(RoomAttention.serializer(), """
             {"items":[
              {"room":"a","roomName":"登录","kind":"permission","handle":"ios","terminal":"t2","text":"","at":9},
-             {"room":"a","roomName":"登录","kind":"blocked","task":4,"handle":null,"text":"iOS 表单：等字段名","at":8},
+             {"room":"a","roomName":"登录","kind":"blocked","task":4,"topic":12,"handle":null,"text":"iOS 表单：等字段名","at":8},
              {"room":"b","roomName":"迁移","kind":"question","handle":"api","seq":12,"task":3,"text":"用哪个库？\n还是自己写","at":7},
              {"room":"b","roomName":"迁移","kind":"rounds","text":"7","at":6},
              {"room":"b","roomName":"迁移","kind":"trust","handle":"web","terminal":"t9","text":"Trust?","at":5},
@@ -482,7 +478,10 @@ class RoomTests {
              {"room":"b","kind":"someday","text":"新的","at":3}]}
         """.trimIndent()).items
         assertEquals("⚠ ios 等你确认权限", items[0].line)
-        assertEquals("⚠ T4 卡住：iOS 表单：等字段名", items[1].line)
+        assertEquals("⚠ 卡住：iOS 表单：等字段名", items[1].line)
+        // Its topic (user #837): a tap opens it.
+        assertEquals(12, items[1].topic)
+        assertNull(items[0].topic)
         assertEquals("api 问你：用哪个库？ 还是自己写", items[2].line)
         assertEquals(12, items[2].seq)
         assertEquals("会话间已聊 7 条，没有你的参与", items[3].line)
@@ -617,7 +616,7 @@ class RoomTests {
         assertEquals(first, tracker.fresh(first + asked))
         assertEquals("等你处理：@ios 等你确认权限", item("permission", "ios").notice)
         assertEquals("等你处理：@api 问你：字段名？", asked.notice)
-        assertEquals("等你处理：T4 卡住：等字段名", item("blocked", task = 4, text = "等字段名").notice)
+        assertEquals("等你处理：卡住：等字段名", item("blocked", task = 4, text = "等字段名").notice)
         assertEquals("a:question:api::9", asked.identity)
     }
 

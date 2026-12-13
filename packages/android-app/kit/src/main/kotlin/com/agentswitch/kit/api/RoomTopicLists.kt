@@ -4,22 +4,45 @@ package com.agentswitch.kit.api
 // every room, a room's own topics listed from its bar, and which of the two Settings shows.
 
 /**
- * The task a topic is the talk of, as the lists show it. The one place a topic's task is read (#841: the user may do
- * away with tasks, and a topic's own state and owner would stand here instead).
+ * A topic's status (user #837: no tasks, only topics) — 待办 / 进行中 / 卡住 / 完成, and whose it is — as the lists and its
+ * page show it. The one place a topic's status is read: in a room, the item of `tasks` whose `topic` is the topic's
+ * number (`n` is the service's own number for it, never shown).
  */
 data class RoomTopicTask(val n: Int, val title: String, val state: RoomTaskState, val owner: String?) {
-    /** `T2 Mac 的模型跟着改`. */
-    val label: String get() = "T$n $title"
+    /** What a list calls the topic: its title, no number. */
+    val label: String get() = title
 
     companion object {
         /** As `GET /rooms/topics` says it. */
         fun of(task: RoomFollowedTopic.Task?): RoomTopicTask? =
             task?.let { RoomTopicTask(it.n, it.title, RoomTaskState.of(it.state) ?: RoomTaskState.Todo, it.owner) }
 
-        /** In a room: the task whose topic it is, or the one the message it hangs from is about (the Mac's taskOf). */
+        /** In a room: the status given to topic `n`; else one from before topics had them, that its first message is
+         *  about (the Mac's taskOf — not another topic's). */
         fun of(n: Int, root: RoomMessage?, tasks: List<RoomTask>): RoomTopicTask? {
-            val task = tasks.firstOrNull { it.topic == n } ?: root?.task?.let { k -> tasks.firstOrNull { it.n == k } } ?: return null
+            val task = status(n, tasks) ?: root?.task?.let { k -> tasks.firstOrNull { it.n == k && it.topic == null } } ?: return null
             return RoomTopicTask(task.n, task.title, task.state, task.owner)
+        }
+
+        /** The item of `tasks` that is topic `n`'s status, to change or take away. */
+        fun status(n: Int, tasks: List<RoomTask>): RoomTask? = tasks.firstOrNull { it.topic == n }
+
+        /**
+         * The topic a message said in the room is about (user #837: the tag `↗ 标题`, a tap opens it): its `task` is a
+         * topic's status, the message is not in a topic and is not that topic's first message.
+         */
+        fun about(m: RoomMessage, tasks: List<RoomTask>): RoomTask? {
+            val n = m.task ?: return null
+            if (m.topic != null) return null
+            val task = tasks.firstOrNull { it.n == n } ?: return null
+            val topic = task.topic ?: return null
+            return if (topic == m.seq) null else task
+        }
+
+        /** `↗ 登录接口`, the title cut to what fits beside a name. */
+        fun tag(title: String?): String {
+            if (title.isNullOrEmpty()) return "↗ 话题"
+            return "↗ " + if (title.length > 20) title.take(19) + "…" else title
         }
 
         /** The state as a topic's line says it: 待办 / 进行中 / 卡住 / 完成. */
@@ -69,7 +92,7 @@ data class RoomTopicItem(val n: Int, val info: RoomTopicInfo, val title: String,
 
 /** A room's topic list's filters. */
 enum class RoomTopicFilter(val word: String) {
-    All("全部"), Following("我关注的"), Tasks("任务"), Closed("已结");
+    All("全部"), Following("我关注的"), Tasks("有状态"), Closed("已结");
 
     fun passes(item: RoomTopicItem): Boolean = when (this) {
         All -> true
