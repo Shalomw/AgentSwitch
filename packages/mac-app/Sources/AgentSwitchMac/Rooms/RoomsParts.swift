@@ -1050,6 +1050,14 @@ enum RoomPictures {
 
     static func isPicture(_ path: String) -> Bool { kinds.contains((path as NSString).pathExtension.lowercased()) }
 
+    /// A picture's bytes whole, for the viewer: at most 4096 pixels on its long side, drawn at the screen's scale.
+    static func large(data: Data) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 4096, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        return NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale))
+    }
+
     /// A picture's bytes made small, as `thumb` makes a file's.
     static func thumb(data: Data) -> NSImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),

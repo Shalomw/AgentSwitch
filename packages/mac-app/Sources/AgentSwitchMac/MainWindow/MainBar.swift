@@ -117,7 +117,7 @@ private struct MainWindowLayout: View {
                 }
                 BarRule(shown: !look.isClassic && (side > 0 || filesDocked(proxy.size.width)))
                 MainStatusBar(state: state, head: head, model: model, browser: browser, files: files, seal: actions.seal)
-                    .frame(height: MainStatusBar.height)
+                    .frame(height: look.isClassic ? MainStatusBar.classicHeight : MainStatusBar.height)
                     .background(BarGround(side: side))
             }
         }

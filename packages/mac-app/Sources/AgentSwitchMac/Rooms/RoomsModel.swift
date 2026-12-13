@@ -762,6 +762,29 @@ final class RoomsModel {
         return nil
     }
 
+    /// The pictures opened large from a room on another node, whole (user #686: 在群里打开图片会很糊 — the viewer
+    /// showed the 720-pixel thumbnail); by room and path, the last few kept.
+    private(set) var largePictures: [String: NSImage] = [:]
+    @ObservationIgnored private var askedLarge: Set<String> = []
+
+    /// A picture as the viewer shows it from another node's room: whole once fetched; till then, its thumbnail.
+    func largePicture(_ path: String) -> NSImage? {
+        guard let id = selected, RoomPictures.isPicture(path) else { return nil }
+        let key = "\(id)|\(path)"
+        if let image = largePictures[key] { return image }
+        if !askedLarge.contains(key) {
+            askedLarge.insert(key)
+            let wanted: String
+            if let folder = room?.folder, path.hasPrefix(folder + "/") { wanted = String(path.dropFirst(folder.count + 1)) } else { wanted = path }
+            Task {
+                guard let data = try? await client().roomFile(wanted, in: id), let image = RoomPictures.large(data: data) else { askedLarge.remove(key); return }
+                if largePictures.count >= 8 { largePictures.removeAll(); askedLarge = [key] }
+                largePictures[key] = image
+            }
+        }
+        return picture(path)
+    }
+
     /// `url`, or `name-2.ext`… when it is taken.
     private static func free(_ url: URL) -> URL {
         guard FileManager.default.fileExists(atPath: url.path) else { return url }

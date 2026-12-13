@@ -23,6 +23,9 @@ struct MainStatusBar: View {
     /// 26 pt since 2026-10-05 (24 before): its words at the bar's 12 pt and its buttons the bar's own size — the two
     /// bars on one ruler (demo `docs/design/concepts/bars.html`).
     static let height: CGFloat = 26
+    /// The classic look's: its words and the `»` stand clear of the window's large round corners of macOS 26 and later
+    /// (user #684: 最下面的地栏在新版 mac 上还是显得很局促（两边的字）和图标).
+    static let classicHeight: CGFloat = 34
 
     var body: some View {
         HStack(spacing: 14) {
@@ -69,8 +72,9 @@ struct MainStatusBar: View {
         .foregroundStyle(Look.ink2)
         .lineLimit(1)
         .padding(.leading, look.isClassic ? RailToggle.classicLeading : RailToggle.pixelLeading)
-        // Clear of the window's rounded corner (user #625: 右下角的文字和圆角配合的不和谐).
-        .padding(.trailing, look.isClassic ? 18 : 16)
+        // Clear of the window's rounded corner (user #625: 右下角的文字和圆角配合的不和谐; #684).
+        .padding(.trailing, look.isClassic ? 28 : 16)
+        .padding(.bottom, look.isClassic ? 3 : 0)
     }
 
     /// `■ Service`: green while the service answers, red with the trouble while it does not.
