@@ -440,7 +440,7 @@ export class RoomDelivery {
     // A task given to it (user #568: 任务派给某个成员时…先拆成几步，互不依赖的派 subagent 并行做，做完在任务话题里发结论).
     const task = last.message.task === undefined ? undefined : last.room.tasks.find((t) => t.n === last.message.task);
     const given = task && task.topic !== undefined && (task.topic === last.message.seq || (last.message.topic === task.topic && last.message.text.includes("给你"))) && task.owner === last.seat.handle && task.state !== "done"
-      ? ` T${task.n} is yours: break it into steps, hand the steps that do not depend on each other to subagents in parallel, then post the result in its topic (room_post { topic: ${task.topic} }) and mark it done (room_tasks done).`
+      ? ` #${task.topic} is yours to do: break it into steps, hand the steps that do not depend on each other to subagents in parallel, then post the result in it (room_post { topic: ${task.topic} }) and mark it done (room_topics { action: "done", n: ${task.topic}, note }).`
       : "";
     const how = `${whose} ${read} ${answer}${room}${there}${given}`;
     return `${this.envelope(last.room, last.message, last.seat)}${before}\n\n---\n\n${how}`;
@@ -466,7 +466,8 @@ export class RoomDelivery {
       ...(message.replyTo === undefined ? [] : [`Reply to: #${message.replyTo}`]),
       // Said in a topic (user #568): answered there, read there.
       ...(message.topic === undefined ? [] : [`Topic: #${message.topic}${message.alsoRoom ? " (sent to the room as well)" : ""}`]),
-      ...(message.task === undefined ? [] : [`Task: T${message.task}${((t) => (t ? ` ${t.title}${t.owner ? ` (@${t.owner})` : ""}` : ""))(room.tasks.find((t) => t.n === message.task))}`]),
+      // The work it is about (user #837: a topic with a status), when that is not the topic it is said in.
+      ...((t) => (!t || t.topic === message.topic || t.topic === message.seq ? [] : [`About: #${t.topic ?? `T${t.n}`} ${t.title} [${t.state}${t.owner ? ` · @${t.owner}` : ""}]`]))(message.task === undefined ? undefined : room.tasks.find((t) => t.n === message.task)),
       hm(message.at),
       ...(message.files?.length ? [`Files: ${message.files.join(", ")}`] : []),
       ...(message.expects === "none" ? ["Reply: not expected"] : message.expects === "answer" ? ["Reply: expected"] : []),

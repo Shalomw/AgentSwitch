@@ -467,6 +467,8 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   const roomFilesDir = filesRoot(cfg.home);
   mkdirSync(roomFilesDir, { recursive: true, mode: 0o700 });
   rooms.sweep();
+  // The tasks of before, each a topic now (user #837).
+  try { const given = rooms.giveTopics(); if (given) console.error(`rooms: ${given} task(s) given a topic of their own`); } catch (err) { console.error(`rooms: tasks not given topics: ${String(err)}`); }
   let roomSeat: SeatLookup = () => null;
   let roomSay: (terminal: string, text: string) => Promise<boolean> = async () => false;
   let roomSettle: (terminal: string) => boolean = () => false;

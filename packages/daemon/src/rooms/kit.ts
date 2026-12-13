@@ -57,7 +57,6 @@ const TOOLS: readonly KitTool[] = [
         files: { type: "array", items: { type: "string" }, description: "Absolute paths to point at." },
         reply_to: { type: "integer", description: "The #n this answers (its author gets it if you name nobody)." },
         expects: { type: "string", enum: ["none", "answer"], description: "none: a report; answer: you need a reply." },
-        task: { type: "integer", description: "Task number (3 for T3); a reply keeps its parent's." },
         topic: { type: "integer" },
         also_room: { type: "boolean" },
         room: ROOM_ARG,
@@ -67,14 +66,13 @@ const TOOLS: readonly KitTool[] = [
   },
   {
     name: "room_read",
-    description: "Read a room. No arguments: your unread. `seq`: one message whole (`part` of a long one). `topic` n: #n's topic. `search`, `from`, `since`/`until`, `replies`, `task`, `before`: an index, combinable; then read by `seq`. Much history: have a subagent read and sum it up.",
+    description: "Read a room. No arguments: your unread. `seq`: one message whole (`part` of a long one). `topic` n: #n's topic. `search`, `from`, `since`/`until`, `replies`, `before`: an index, combinable; then read by `seq`. Much history: have a subagent read and sum it up.",
     inputSchema: {
       type: "object",
       properties: {
         seq: { type: "integer" },
         part: { type: "integer" },
         search: { type: "string", description: "Words in the message." },
-        task: { type: "integer" },
         from: { type: "string", description: "A member's messages." },
         since: { type: "string", description: "HH:MM, MM-DD HH:MM, ISO, or 2h." },
         until: { type: "string" },
@@ -86,16 +84,15 @@ const TOOLS: readonly KitTool[] = [
     },
   },
   {
-    name: "room_tasks",
-    description: "The room's tasks. No action: the list. `show` n: a task, its latest messages and files in change. `add` (title, detail, after, owner). `take` before you start; `block` + note when stuck (asker and user are told); `done` + note (the result in a line: names, file:line, the check run); `release`; `edit`; `remove`. An assignee is told by itself: don't post it again.",
+    name: "room_topics",
+    description: "The work of the room: topics with a status (to do, doing, blocked, done) and an owner. No action: the list. `open` (title, detail, owner): a new topic with a status. `track` n: give topic #n one. `show` n: it, its latest messages, files in change. `take` before you start; `block` + note when stuck (asker and user are told); `done` + note (the result in a line: names, file:line, the check run) closes it; `release`; `edit`; `untrack`: no status any more. n is the topic's #. An owner is told by itself: don't post it again.",
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["list", "show", "add", "take", "block", "done", "release", "edit", "remove"] },
-        n: { type: "integer", description: "3 for T3." },
+        action: { type: "string", enum: ["list", "show", "open", "track", "take", "block", "done", "release", "edit", "untrack"] },
+        n: { type: "integer", description: "The topic: 12 for #12." },
         title: { type: "string" },
         detail: { type: "string" },
-        after: { type: "array", items: { type: "integer" }, description: "Tasks to finish first." },
         owner: { type: "string" },
         note: { type: "string" },
         room: ROOM_ARG,
@@ -155,6 +152,8 @@ const ORG_TOOLS: readonly KitTool[] = [
 const ALIASES: Readonly<Record<string, (args: Record<string, unknown>) => [string, Record<string, unknown>]>> = {
   room_members: (a) => ["room_info", { ...a, show: "members" }],
   room_files: (a) => ["room_info", { ...a, show: "files" }],
+  // Tasks are topics with a status now (user #837): the tool of before, its numbers the tasks' (T3).
+  room_tasks: (a) => ["room_topics", { ...a, legacy: true }],
   room_notes: (a) => (typeof a.text === "string" ? ["room_update", { ...a, what: "notes" }] : ["room_info", { ...a, show: "notes" }]),
   room_changing: (a) => (Array.isArray(a.paths) ? ["room_update", { ...a, what: "changing" }] : ["room_info", { ...a, show: "changing" }]),
   room_handoff: (a) => ["room_update", { ...a, what: "handoff" }],
@@ -180,6 +179,14 @@ const topicTag = (m: Message, topics?: Readonly<Record<string, TopicSummary>>): 
   return t.closed ? ` [topic closed, ${t.replies} repl${t.replies === 1 ? "y" : "ies"}: ${t.closed.text}]` : ` [topic: ${t.replies} repl${t.replies === 1 ? "y" : "ies"}, last @${t.last.from}: room_read { topic: ${m.seq} }]`;
 };
 
+
+/** The work a message is about, said in the room's talk and not in its topic (one of before): which topic it is. */
+const aboutTag = (m: Message, tasks: readonly Task[]): string => {
+  if (m.task === undefined || m.topic !== undefined) return "";
+  const t = tasks.find((x) => x.n === m.task);
+  return !t || t.topic === undefined ? "" : t.topic === m.seq ? "" : ` [about #${t.topic}]`;
+};
+const aboutWord = (room: Room, n: number): string => ((t) => (t?.topic === undefined ? `T${n}` : `#${t.topic}`))(room.tasks.find((x) => x.n === n));
 
 /** How much one answer of room_read may be: what is past it is given as one line a message. */
 const READ_BUDGET = 4000;
@@ -296,7 +303,7 @@ export async function closeSeat(o: { readonly store: RoomStore; readonly stop: (
   ENDING.add(key);
   const now = o.now ?? Date.now;
   const asked = now();
-  const owns = room.tasks.filter((t) => t.owner === handle && (t.state === "doing" || t.state === "blocked")).map((t) => `T${t.n}`);
+  const owns = room.tasks.filter((t) => t.owner === handle && (t.state === "doing" || t.state === "blocked")).map((t) => (t.topic === undefined ? `T${t.n}` : `#${t.topic}「${t.title}」`));
   try {
     o.store.post(roomId, { from: by, text: `〔交接〕@${handle} 你马上要被结束。先用 room_update { what: "handoff" } 写交接：做了什么、做到哪、下一步、文件在哪（你手上有 ${owns.join("、")}）。写完就会被结束，最多等 ${Math.round(HANDOFF.waitMs / 60_000) || 1} 分钟。`, to: [handle], expects: "none" });
   } catch { /* the asker may not post (muted): ended after the wait all the same */ }
@@ -365,11 +372,11 @@ export class RoomKit {
       }
       if (!TOOLS.some((t) => t.name === name)) return { text: `There is no tool ${asked} in the Chatroom Kit.`, isError: true };
       const { room, seat } = this.where(terminal, str(args.room));
-      this.o.store.count(room.id, seat.handle, { calls: 1 }, int(args.task) ?? (name === "room_tasks" ? int(args.n) : undefined));
+      this.o.store.count(room.id, seat.handle, { calls: 1 }, int(args.task) ?? (name === "room_topics" ? (args.legacy === true ? int(args.n) : room.tasks.find((t) => t.topic === int(args.n))?.n) : undefined));
       switch (name) {
         case "room_post": return { text: this.post(room, seat, args) };
         case "room_read": return { text: this.read(room, seat, args) };
-        case "room_tasks": return { text: this.tasks(room, seat, args) };
+        case "room_topics": return { text: this.tasks(room, seat, args) };
         case "room_info": {
           switch (str(args.show) ?? "members") {
             case "notes": return { text: this.notes(room, seat, {}) };
@@ -735,54 +742,67 @@ export class RoomKit {
     return sits[0]!;
   }
 
+  /** room_topics (user #837: 任务取消，话题完全接替): the topics with a status, by their topic's number. Called by
+   *  its old name room_tasks (`legacy`), its numbers are the tasks' of before (T3). */
   private tasks(room: Room, seat: Seat, args: Record<string, unknown>): string {
-    const action = str(args.action) ?? "list", n = int(args.n);
+    const legacy = args.legacy === true;
+    const action = ((a) => (legacy ? ({ add: "open", remove: "untrack" } as Record<string, string>)[a] ?? a : a))(str(args.action) ?? "list"), n = int(args.n);
     const store = this.o.store;
-    const need = (): number => { if (n === undefined) throw new RoomError(400, `room_tasks ${action} needs \`n\`, the task's number.`); return n; };
+    const name = (t: Task): string => (t.topic === undefined ? `T${t.n}` : `#${t.topic}`);
+    /** The store's number of the status asked for. */
+    const need = (): number => {
+      if (n === undefined) throw new RoomError(400, `room_topics ${action} needs \`n\`, the topic's number (12 for #12).`);
+      if (legacy) return n;
+      const task = store.get(room.id).tasks.find((t) => t.topic === n);
+      if (!task) throw new RoomError(404, `#${n} has no status. Give it one: room_topics { action: "track", n: ${n} }.`);
+      return task.n;
+    };
     const line = (t: Task, all: readonly Task[]): string => {
       const waits = (t.after ?? []).filter((a) => all.some((o) => o.n === a && o.state !== "done"));
-      return `T${t.n} [${t.state === "todo" ? "to do" : t.state === "blocked" ? "BLOCKED" : t.state}${t.owner ? ` · @${t.owner}${t.owner === seat.handle ? " (you)" : ""}` : ""}] ${t.title}${waits.length ? ` — waits for ${waits.map((a) => `T${a}`).join(", ")}` : ""}${t.topic === undefined ? "" : ` (its talk: topic #${t.topic})`}${t.detail ? `\n    ${t.detail.replace(/\n/g, "\n    ")}` : ""}${t.note ? `\n    → ${t.note.replace(/\n/g, "\n    ")}` : ""}`;
+      const named = (a: number): string => ((o) => (o ? name(o) : `T${a}`))(all.find((o) => o.n === a));
+      return `${name(t)} [${t.state === "todo" ? "to do" : t.state === "blocked" ? "BLOCKED" : t.state}${t.owner ? ` · @${t.owner}${t.owner === seat.handle ? " (you)" : ""}` : ""}] ${t.title}${waits.length ? ` — waits for ${waits.map(named).join(", ")}` : ""}${t.detail ? `\n    ${t.detail.replace(/\n/g, "\n    ")}` : ""}${t.note ? `\n    → ${t.note.replace(/\n/g, "\n    ")}` : ""}`;
     };
     const told = (text: string): string => { this.o.changed?.(room.id); return text; };
     switch (action) {
-      case "add": {
-        const owner = str(args.owner), detail = str(args.detail);
-        const after = Array.isArray(args.after) ? args.after.flatMap((v) => { const i = int(v); return i === undefined ? [] : [i]; }) : [];
-        const task = store.addTask(room.id, seat.handle, { title: typeof args.title === "string" ? args.title : "", ...(detail ? { detail } : {}), ...(after.length ? { after } : {}), ...(owner ? { owner } : {}) });
-        return told(`Added: ${line(task, store.get(room.id).tasks)}${task.owner && task.owner !== seat.handle ? `\n@${task.owner} was told in its topic.` : ""}${task.topic === undefined ? "" : `\nTalk about it in its topic: room_post { topic: ${task.topic} }. Its changes are noted there; done, it closes with your note.`}`);
+      case "open": case "track": {
+        const owner = str(args.owner), detail = str(args.detail), title = typeof args.title === "string" ? args.title : "";
+        if (action === "track" && n === undefined) throw new RoomError(400, "room_topics track needs `n`, the topic's number (12 for #12).");
+        const task = store.addTask(room.id, seat.handle, { title, ...(detail ? { detail } : {}), ...(owner ? { owner } : {}), ...(action === "track" && n !== undefined ? { topic: n } : {}) });
+        return told(`${action === "track" ? "Tracked" : "Opened"}: ${line(task, store.get(room.id).tasks)}${task.owner && task.owner !== seat.handle ? `\n@${task.owner} was told in it.` : ""}${task.topic === undefined ? "" : `\nTalk in it: room_post { topic: ${task.topic} }. Its changes are noted there; done, it closes with your note.`}`);
       }
       case "take": {
         const before = store.get(room.id).tasks;
         const task = store.setTask(room.id, seat.handle, need(), { state: "doing" });
         const waits = (task.after ?? []).filter((a) => before.some((o) => o.n === a && o.state !== "done"));
-        return told(`T${task.n} is yours now: ${task.title}${waits.length ? `\nNote: it waits for ${waits.map((a) => `T${a}`).join(", ")}, not done yet.` : ""}`);
+        return told(`${name(task)} is yours now: ${task.title}${waits.length ? `\nNote: it waits for ${waits.map((a) => ((o) => (o ? name(o) : `T${a}`))(before.find((o) => o.n === a))).join(", ")}, not done yet.` : ""}`);
       }
       case "done": {
         const note = str(args.note);
         const task = store.setTask(room.id, seat.handle, need(), { state: "done", ...(note ? { note } : {}) });
-        const freed = store.get(room.id).tasks.filter((t) => t.state === "todo" && t.after?.includes(task.n) && t.after.every((a) => store.get(room.id).tasks.find((o) => o.n === a)?.state !== "todo" && store.get(room.id).tasks.find((o) => o.n === a)?.state !== "doing"));
-        return told(`T${task.n} is done.${note ? "" : " (No note given: say the result in one line with action edit, or post it.)"}${freed.length ? `\nNow free to start: ${freed.map((t) => `T${t.n}${t.owner ? ` (@${t.owner}, told)` : ""}`).join(", ")}.` : ""}`);
+        const all = store.get(room.id).tasks;
+        const freed = all.filter((t) => t.state === "todo" && t.after?.includes(task.n) && t.after.every((a) => all.find((o) => o.n === a)?.state !== "todo" && all.find((o) => o.n === a)?.state !== "doing"));
+        return told(`${name(task)} is done and closed.${note ? "" : " (No note given: say the result in one line with action edit, or post it.)"}${freed.length ? `\nNow free to start: ${freed.map((t) => `${name(t)}${t.owner ? ` (@${t.owner}, told)` : ""}`).join(", ")}.` : ""}`);
       }
-      case "release": { const task = store.setTask(room.id, seat.handle, need(), { state: "todo" }); return told(`T${task.n} is to do again, nobody's.`); }
+      case "release": { const task = store.setTask(room.id, seat.handle, need(), { state: "todo" }); return told(`${name(task)} is to do again, nobody's.`); }
       case "block": {
         const note = str(args.note);
         const task = store.setTask(room.id, seat.handle, need(), { state: "blocked", ...(note ? { note } : {}) });
-        return told(`T${task.n} is blocked: ${task.note}. The one who asked for it and the user were told; take it again (take) when you can go on.`);
+        return told(`${name(task)} is blocked: ${task.note}. The one who asked for it and the user were told; take it again (take) when you can go on.`);
       }
       case "show": {
-        // Enough to take it over: the task, what it waits for, who changes what for it, and its latest messages.
+        // Enough to take it over: the status, what it waits for, who changes what for it, and its latest messages.
         const all = room.tasks, task = all.find((t) => t.n === need());
-        if (!task) throw new RoomError(404, `There is no T${n}.`);
+        if (!task) throw new RoomError(404, `There is no ${legacy ? `T${n}` : `#${n}`} with a status.`);
         const said = store.messagesOfTask(room.id, task.n, 10);
-        const claims = store.claims(room.id).filter((c) => c.handle === task.owner || (c.why ?? "").includes(`T${task.n}`));
+        const claims = store.claims(room.id).filter((c) => c.handle === task.owner || (c.why ?? "").includes(name(task)));
         const handoff = task.owner ? store.handoffPath(room.id, task.owner) : null;
         return [
           line(task, all),
           ...(claims.length ? [`Being changed for it: ${claims.map((c) => `@${c.handle}: ${c.paths.join(", ")}`).join("; ")}`] : []),
           ...(handoff ? [`@${task.owner}'s handover note: ${handoff}`] : []),
           ...((c) => (c ? [`Cost so far (what the room counts; tokens are the agents' own): ${c.wakes} wakes with ${c.chars} characters, ${c.posts} messages, ${c.calls} tool calls`] : []))(store.get(room.id).taskStats[String(task.n)]),
-          said.length ? `Its latest ${said.length} message${said.length === 1 ? "" : "s"} (whole: room_read { seq }; all of them: room_read { task: ${task.n} }):` : "No messages about it yet.",
-          ...said.map((m) => this.line(m)),
+          said.length ? `Its latest ${said.length} message${said.length === 1 ? "" : "s"} (whole: room_read { seq }; all of them: room_read { topic: ${task.topic ?? ""} }):` : "No messages in it yet.",
+          ...said.map((m) => this.line(m, undefined, undefined, undefined, all)),
         ].join("\n");
       }
       case "edit": {
@@ -790,19 +810,19 @@ export class RoomKit {
         const task = store.setTask(room.id, seat.handle, need(), { ...(title ? { title } : {}), ...(typeof args.detail === "string" ? { detail: args.detail } : {}), ...(typeof args.note === "string" ? { note: args.note } : {}), ...(owner ? { owner } : {}) });
         return told(`Now: ${line(task, store.get(room.id).tasks)}`);
       }
-      case "remove": { store.removeTask(room.id, seat.handle, need()); return told(`T${n} is off the list.`); }
+      case "untrack": { store.removeTask(room.id, seat.handle, need()); return told(`${legacy ? `T${n}` : `#${n}`} has no status any more: a topic as any other.`); }
       default: {
         const all = room.tasks;
-        if (!all.length) return `"${room.name}" has no tasks yet. Add one with action add.`;
+        if (!all.length) return `"${room.name}" has no topics with a status yet. Open one with action open, or give a topic one with track.`;
         const count = (s: string): number => all.filter((t) => t.state === s).length;
         const done = all.filter((t) => t.state === "done").sort((a, b) => b.updatedAt - a.updatedAt);
         return [
-          `Tasks of "${room.name}": ${count("doing")} doing · ${count("blocked")} blocked · ${count("todo")} to do · ${count("done")} done`,
+          `Work of "${room.name}" (topics with a status): ${count("doing")} doing · ${count("blocked")} blocked · ${count("todo")} to do · ${count("done")} done`,
           ...all.filter((t) => t.state === "blocked").map((t) => line(t, all)),
           ...all.filter((t) => t.state === "doing").map((t) => line(t, all)),
           ...all.filter((t) => t.state === "todo").map((t) => line(t, all)),
           ...done.slice(0, 10).map((t) => line(t, all)),
-          ...(done.length > 10 ? [`(${done.length - 10} older done tasks not shown)`] : []),
+          ...(done.length > 10 ? [`(${done.length - 10} older done ones not shown)`] : []),
         ].join("\n");
       }
     }
@@ -884,7 +904,7 @@ export class RoomKit {
     const root = topic === undefined ? undefined : store.find(room.id, { afterSeq: topic - 1 }, 1).messages.find((m) => m.seq === topic && m.topic === undefined);
     if (topic !== undefined && !root) throw new RoomError(404, `#${topic} is not where a topic hangs from.`);
     const span = since !== undefined || until !== undefined ? `${since === undefined ? "" : `from ${hm(since)}`}${since !== undefined && until !== undefined ? " " : ""}${until === undefined ? "" : `until ${hm(until)}`}` : "";
-    const what = [topic === undefined ? "" : `in topic #${topic}`, search ? `containing "${search}"` : "", task === undefined ? "" : `about T${task}`, from ? `from @${from}` : "", span, replies === undefined ? "" : `answering #${replies}`, before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
+    const what = [topic === undefined ? "" : `in topic #${topic}`, search ? `containing "${search}"` : "", task === undefined ? "" : `about ${aboutWord(room, task)}`, from ? `from @${from}` : "", span, replies === undefined ? "" : `answering #${replies}`, before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
     if (!total && !root) return `No messages in "${room.name}"${what ? ` ${what}` : ""}.`;
     const more = total > shown.length ? ` (${total - shown.length} more${after !== undefined ? ` after #${shown.at(-1)!.seq}: after: ${shown.at(-1)!.seq}` : `: before: ${shown[0]!.seq}`})` : "";
     const reads = store.get(room.id).reads;
@@ -894,12 +914,12 @@ export class RoomKit {
     // Past a few pages, reading it all here fills the context (user #554): narrow it, or let a small model summarize.
     const big = total > 3 * limit ? `\n${total} is a lot to read here: narrow it (from, since/until, search, task), or have a small, cheap subagent read them with these filters and summarize.` : "";
     const closed = topic === undefined ? undefined : topics[topic]?.closed;
-    const first = root ? [`Topic #${topic}${closed ? ` (closed by @${closed.by}: ${closed.text})` : ""}, from: ${this.line(root)}`, `Reply in it: room_post { topic: ${topic} }.`] : [];
-    return [head + big, ...first, ...quoted.map((m) => `Answered: ${this.line(m)}`), ...shown.map((m) => `${this.line(m, search, answered.get(m.seq), topics)}${readBy(m, seat.handle, reads, " ")}`)].join("\n");
+    const first = root ? [`Topic #${topic}${closed ? ` (closed by @${closed.by}: ${closed.text})` : ""}, from: ${this.line(root, undefined, undefined, undefined, room.tasks)}`, `Reply in it: room_post { topic: ${topic} }.`] : [];
+    return [head + big, ...first, ...quoted.map((m) => `Answered: ${this.line(m, undefined, undefined, undefined, room.tasks)}`), ...shown.map((m) => `${this.line(m, search, answered.get(m.seq), topics, room.tasks)}${readBy(m, seat.handle, reads, " ")}`)].join("\n");
   }
 
   /** One message as a line of an index: who, when, which task, the start of it (or the words around `hit`). */
-  private line(m: Message, hit?: string, answers?: number, topics?: Readonly<Record<string, TopicSummary>>): string {
+  private line(m: Message, hit?: string, answers?: number, topics?: Readonly<Record<string, TopicSummary>>, tasks: readonly Task[] = []): string {
     const words = said(m).replace(/\s+/g, " ").trim();
     let shown = [...words].slice(0, 80).join("");
     if (hit) {
@@ -907,7 +927,7 @@ export class RoomKit {
       if (at > 40) shown = `…${[...words.slice(at - 30)].slice(0, 80).join("")}`;
     }
     const long = [...words].length > [...shown.replace(/^…/, "")].length;
-    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}: ${shown}${long ? "…" : ""}${long ? ` (${[...words].length} chars)` : ""}${m.files?.length ? ` [${m.files.length} file${m.files.length === 1 ? "" : "s"}]` : ""}${answers ? ` [${answers} repl${answers === 1 ? "y" : "ies"}: room_read { replies: ${m.seq} }]` : ""}${topicTag(m, topics)}`;
+    return `#${m.seq} ${hm(m.at)}${aboutTag(m, tasks)} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}: ${shown}${long ? "…" : ""}${long ? ` (${[...words].length} chars)` : ""}${m.files?.length ? ` [${m.files.length} file${m.files.length === 1 ? "" : "s"}]` : ""}${answers ? ` [${answers} repl${answers === 1 ? "y" : "ies"}: room_read { replies: ${m.seq} }]` : ""}${topicTag(m, topics)}`;
   }
 
   /** What it has not read: the short ones whole while they fit, the rest a line each (read them by number). */
@@ -916,21 +936,21 @@ export class RoomKit {
     const fresh = store.unreadOf(room.id, seat.handle);
     if (!fresh.length) return `Nothing new in "${room.name}" since you last read. (An index of the latest: room_read { before: ${room.lastSeq + 1} }; one task's: { task }; words: { search }.)`;
     const byTask = new Map<number, number>();
-    for (const m of fresh) if (m.task !== undefined) byTask.set(m.task, (byTask.get(m.task) ?? 0) + 1);
+    for (const m of fresh) { const t = m.topic ?? (m.task === undefined ? undefined : room.tasks.find((x) => x.n === m.task)?.topic); if (t !== undefined) byTask.set(t, (byTask.get(t) ?? 0) + 1); }
     const forMe = fresh.filter((m) => m.to.includes(seat.handle)).length;
-    const head = `Room "${room.name}"${room.topic ? ` — ${room.topic}` : ""}. Unread by you: ${fresh.length}${forMe ? ` (${forMe} for you)` : ""}${byTask.size ? ` — ${[...byTask].map(([t, n]) => `T${t}: ${n}`).join(", ")}` : ""}.`;
+    const head = `Room "${room.name}"${room.topic ? ` — ${room.topic}` : ""}. Unread by you: ${fresh.length}${forMe ? ` (${forMe} for you)` : ""}${byTask.size ? ` — ${[...byTask].map(([t, n]) => `#${t}: ${n}`).join(", ")}` : ""}.`;
     const reads = store.get(room.id).reads;
     const topics = store.topicsOf(room.id);
     let used = head.length;
     const blocks: string[] = [], lines: string[] = [], read: number[] = [];
     let later = 0, mine = 0;
     for (const m of fresh) {
-      const whole = `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${topicTag(m, topics)}\n${said(m)}${m.files?.length ? `\nFiles: ${m.files.join(", ")}` : ""}${readBy(m, seat.handle, reads, "\n")}`;
+      const whole = `#${m.seq} ${hm(m.at)}${aboutTag(m, room.tasks)} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${topicTag(m, topics)}\n${said(m)}${m.files?.length ? `\nFiles: ${m.files.join(", ")}` : ""}${readBy(m, seat.handle, reads, "\n")}`;
       if ([...m.text].length <= WHOLE_UP_TO && used + whole.length <= READ_BUDGET) { blocks.push(whole); used += whole.length + 2; read.push(m.seq); continue; }
       // Too long to give whole: a line now. One for it stays unread until it reads it by its number — its sender is
       // not told "read" of what it saw a line of (user #583: 已读策略是否合理); the room's other talk counts as read.
       // Past what fits: a line, and it stays unread for the next read.
-      if ([...m.text].length > WHOLE_UP_TO) { lines.push(this.line(m, undefined, undefined, topics)); if (m.to.includes(seat.handle)) mine++; else read.push(m.seq); } else { lines.push(this.line(m, undefined, undefined, topics)); later++; }
+      if ([...m.text].length > WHOLE_UP_TO) { lines.push(this.line(m, undefined, undefined, topics, room.tasks)); if (m.to.includes(seat.handle)) mine++; else read.push(m.seq); } else { lines.push(this.line(m, undefined, undefined, topics, room.tasks)); later++; }
       if (lines.length >= INDEX_LINES) break;
     }
     store.markRead(room.id, seat.handle, read.filter((n) => fresh.find((m) => m.seq === n)!.from !== seat.handle));
@@ -957,7 +977,7 @@ export class RoomKit {
     const waits = room.receipts[String(m.seq)]?.[seat.handle];
     if (waits === "sent" || waits === "queued") this.o.store.setReceipt(room.id, m.seq, seat.handle, null);
     const answers = p === parts ? this.o.store.replyCounts(room.id, [m.seq]).get(m.seq) ?? 0 : 0;
-    return `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}${answers ? `\n(${answers} repl${answers === 1 ? "y" : "ies"} to it: room_read { replies: ${m.seq} })` : ""}`;
+    return `#${m.seq} ${hm(m.at)}${aboutTag(m, room.tasks)} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}${answers ? `\n(${answers} repl${answers === 1 ? "y" : "ies"} to it: room_read { replies: ${m.seq} })` : ""}`;
   }
 
   private members(room: Room, me: Seat): string {

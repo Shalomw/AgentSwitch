@@ -192,8 +192,10 @@ export const MAX_STAGE = 8;
 /** The room's pinned notes (§9): what the members agreed on — conventions, interfaces, what is left to do. */
 export type Notes = { readonly text: string; readonly at: number; readonly by: string };
 
-/** One piece of the room's work (§9 任务表): who does what, and how far it is, where every member sees it. */
-/** `blocked`: its owner can not go on — waiting on someone or something, said in its note (2026-11-24). */
+/** A topic's status (user #837: 把任务这个概念取消掉…让话题完全接替它): a topic being worked on has a state, an owner
+ *  and, done, what it came to. Kept as it was kept when it was a task of the room's list (§9 任务表), its number `n`
+ *  the store's own; the members and the screens know it by its topic (`topic`, the message it hangs from).
+ *  `blocked`: its owner can not go on — waiting on someone or something, said in its note (2026-11-24). */
 export type TaskState = "todo" | "doing" | "blocked" | "done";
 export type Task = {
   /** Its number in this room: `T3`. Never reused. */
@@ -922,13 +924,20 @@ export class RoomStore {
     return task;
   }
 
-  /** A member adds a task. `owner`: whose it is from the start (it stays to do until that seat takes it). */
-  addTask(id: string, by: string, o: { readonly title: string; readonly detail?: string; readonly after?: readonly number[]; readonly owner?: string }): Task {
+  /** The status of the topic hanging from #`topic`, if it has one. */
+  statusOf(id: string, topic: number): Task | undefined {
+    return this.get(id).tasks.find((t) => t.topic === topic);
+  }
+
+  /** A member gives a topic a status (user #837): a new topic, begun with its title, or (`topic`) one already there.
+   *  `owner`: whose it is from the start (it stays to do until that seat takes it). */
+  addTask(id: string, by: string, o: { readonly title: string; readonly detail?: string; readonly after?: readonly number[]; readonly owner?: string; readonly topic?: number }): Task {
+    if (o.topic !== undefined) return this.trackTopic(id, by, o.topic, o);
     const room = this.get(id);
     const seat = this.member(room, by);
     const title = clean(o.title, MAX_TITLE);
-    if (!title) throw new RoomError(400, "任务要有标题");
-    if (room.tasks.length >= MAX_TASKS) throw new RoomError(409, `一个房间最多 ${MAX_TASKS} 个任务，先删掉做完的`);
+    if (!title) throw new RoomError(400, "要有标题");
+    if (room.tasks.length >= MAX_TASKS) throw new RoomError(409, `一个房间最多 ${MAX_TASKS} 个带状态的话题，先把做完的去掉状态`);
     const detail = (o.detail ?? "").replace(/\r\n?/g, "\n").trim().slice(0, MAX_DETAIL);
     const after = [...new Set(o.after ?? [])].filter((n) => room.tasks.some((t) => t.n === n));
     const owner = o.owner === undefined ? undefined : this.member(room, o.owner.replace(/^@/, "").toLowerCase()).handle;
@@ -938,13 +947,55 @@ export class RoomStore {
     const whom = owner && owner !== seat.handle ? [owner] : [];
     let root: Message | null = null;
     try {
-      root = this.post(id, { from: seat.handle, text: `〔任务〕${whom.map((h) => `@${h} `).join("")}T${made.n} ${title}${after.length ? `（在 ${after.map((a) => `T${a}`).join("、")} 之后）` : ""}${detail ? `\n\n${detail}` : ""}`, to: whom, expects: "none", task: made.n, quiet: true });
+      root = this.post(id, { from: seat.handle, text: `${whom.map((h) => `@${h} `).join("")}${title}${detail ? `\n\n${detail}` : ""}`, to: whom, expects: "none", task: made.n, quiet: true });
     } catch { /* muted, or too long for a message: the list itself says it */ }
     if (!root) return made;
     const task: Task = { ...made, topic: root.seq };
     const now = this.get(id);
     this.save({ ...now, tasks: now.tasks.map((t) => (t.n === task.n ? task : t)) });
     return task;
+  }
+
+  /** A status given to a topic already there (user #837: 任何话题都能设状态): its title its first message's unless
+   *  one is given; to do. One that has a status already keeps it. */
+  private trackTopic(id: string, by: string, n: number, o: { readonly title?: string; readonly detail?: string; readonly owner?: string }): Task {
+    const room = this.get(id);
+    const seat = this.member(room, by);
+    const had = room.tasks.find((t) => t.topic === n);
+    if (had) return had;
+    const root = Number.isInteger(n) && n >= 1 && n <= room.lastSeq ? this.messages(id, { after: n - 1, limit: 1 })[0] : undefined;
+    if (!root || root.seq !== n) throw new RoomError(404, `There is no #${n}.`);
+    if (root.deleted) throw new RoomError(400, `#${n} was deleted.`);
+    if (root.topic !== undefined) throw new RoomError(400, `#${n} is a reply in topic #${root.topic}: give that one the status.`);
+    if (room.tasks.length >= MAX_TASKS) throw new RoomError(409, `一个房间最多 ${MAX_TASKS} 个带状态的话题，先把做完的去掉状态`);
+    const title = clean(o.title ?? "", MAX_TITLE) || oneLine(root.text, MAX_TITLE) || `#${n}`;
+    const detail = (o.detail ?? "").replace(/\r\n?/g, "\n").trim().slice(0, MAX_DETAIL);
+    const owner = o.owner === undefined ? undefined : this.member(room, o.owner.replace(/^@/, "").toLowerCase()).handle;
+    const made: Task = { n: room.lastTask + 1, title, ...(detail ? { detail } : {}), state: "todo", ...(owner ? { owner } : {}), by: seat.handle, createdAt: this.now(), updatedAt: this.now(), topic: n };
+    this.save({ ...room, tasks: [...room.tasks, made], lastTask: made.n });
+    if (owner && owner !== seat.handle) this.tell(id, seat.handle, [owner], `交给你：${title}`, made.n);
+    else this.noteInTopic(id, seat.handle, made, `→ 待办${owner ? ` · ${owner}` : ""}`);
+    return made;
+  }
+
+  /** Tasks from before topics took them over (user #837), each without a topic of its own: given one, its title its
+   *  first message, said by whoever added it (the user when that one has left) and waking nobody; a done one's closed
+   *  with what it came to. Once, at the start. */
+  giveTopics(): number {
+    let given = 0;
+    for (const room of this.list()) {
+      for (const task of room.tasks.filter((t) => t.topic === undefined)) {
+        const by = room.seats.find((s) => s.handle === task.by && s.left === undefined && !s.muted) ? task.by : YOU;
+        try {
+          const root = this.post(room.id, { from: by, text: `${task.title}${task.detail ? `\n\n${task.detail}` : ""}`, expects: "none", task: task.n, quiet: true });
+          const now = this.get(room.id);
+          this.save({ ...now, tasks: now.tasks.map((t) => (t.n === task.n ? { ...t, topic: root.seq } : t)) });
+          if (task.state === "done") this.closeTopic(room.id, root.seq, by, task.note ?? "完成");
+          given++;
+        } catch { /* the room will not take it (full, or gone): it stays on the board as it was */ }
+      }
+    }
+    return given;
   }
 
   /** The task list speaks for itself (2026-11-23): whoever is given a task, and whoever waits for one that is now
@@ -955,14 +1006,14 @@ export class RoomStore {
     const whom = [...new Set(to)].filter((h) => h !== from && here.has(h));
     if (!whom.length) return;
     const topic = task === undefined ? undefined : this.get(id).tasks.find((t) => t.n === task)?.topic;
-    try { this.post(id, { from, text: `〔任务表〕${whom.map((h) => `@${h}`).join(" ")} ${text}`, to: whom, expects: "none", ...(task === undefined ? {} : { task }), ...(topic === undefined ? {} : { topic }) }); } catch { /* muted, or the room is full of words: the list itself still says it */ }
+    try { this.post(id, { from, text: `〔状态〕${whom.map((h) => `@${h}`).join(" ")} ${text}`, to: whom, expects: "none", ...(task === undefined ? {} : { task }), ...(topic === undefined ? {} : { topic }) }); } catch { /* muted, or the room is full of words: the list itself still says it */ }
   }
 
   /** A change of a task said in its topic, in a line that wakes nobody (user #568: 改状态、换负责人…都以一行记在话题里):
    *  a name in it is written without its `@`, which would call it. */
   private noteInTopic(id: string, from: string, task: Task, text: string): void {
     if (task.topic === undefined) return;
-    try { this.post(id, { from, text: `〔任务〕T${task.n} ${text}`, expects: "none", task: task.n, topic: task.topic, quiet: true }); } catch { /* muted: the list itself says it */ }
+    try { this.post(id, { from, text: `〔状态〕${text}`, expects: "none", task: task.n, topic: task.topic, quiet: true }); } catch { /* muted: the list itself says it */ }
   }
 
   /** A member changes a task. Taking it (`state: "doing"`) makes it that member's; one another member is doing is not
@@ -972,7 +1023,7 @@ export class RoomStore {
     const seat = this.member(room, by);
     const task = this.taskOf(room, n);
     const held = (task.state === "doing" || task.state === "blocked") && task.owner !== undefined && task.owner !== seat.handle;
-    if (held && seat.kind !== "user" && (o.state !== undefined || o.owner !== undefined)) throw new RoomError(409, `T${n} is being done by @${task.owner}. Take another, or ask @${task.owner} in the room.`);
+    if (held && seat.kind !== "user" && (o.state !== undefined || o.owner !== undefined)) throw new RoomError(409, `${task.topic === undefined ? `T${n}` : `#${task.topic}`} is being done by @${task.owner}. Take another, or ask @${task.owner} in the room.`);
     let owner: string | undefined = task.owner;
     if (o.owner === null) owner = undefined;
     else if (o.owner !== undefined) owner = this.member(room, o.owner.replace(/^@/, "").toLowerCase()).handle;
@@ -985,15 +1036,15 @@ export class RoomStore {
     }
     if (o.owner === null && state === "doing") state = "todo";
     const title = o.title === undefined ? task.title : clean(o.title, MAX_TITLE);
-    if (!title) throw new RoomError(400, "任务要有标题");
+    if (!title) throw new RoomError(400, "要有标题");
     const detail = o.detail === undefined ? task.detail : o.detail.replace(/\r\n?/g, "\n").trim().slice(0, MAX_DETAIL) || undefined;
     const note = o.note === undefined ? task.note : o.note.replace(/\r\n?/g, "\n").trim().slice(0, MAX_NOTE) || undefined;
-    if (state === "blocked" && task.state !== "blocked" && !note) throw new RoomError(400, `Say why T${n} is blocked: give a note (what it waits for).`);
+    if (state === "blocked" && task.state !== "blocked" && !note) throw new RoomError(400, `Say why ${task.topic === undefined ? `T${n}` : `#${task.topic}`} is blocked: give a note (what it waits for).`);
     const next: Task = { n: task.n, title, ...(detail ? { detail } : {}), state, ...(owner ? { owner } : {}), by: task.by, createdAt: task.createdAt, updatedAt: this.now(), ...(task.after ? { after: task.after } : {}), ...(note ? { note } : {}), ...(task.topic === undefined ? {} : { topic: task.topic }) };
     const tasks = room.tasks.map((t) => (t === task ? next : t));
     this.save({ ...room, tasks });
     const given = next.owner !== undefined && next.owner !== task.owner && next.owner !== seat.handle;
-    if (next.owner && next.owner !== task.owner) this.tell(id, seat.handle, [next.owner], `T${next.n} 给你：${next.title}`, next.n);
+    if (next.owner && next.owner !== task.owner) this.tell(id, seat.handle, [next.owner], `交给你：${next.title}`, next.n);
     // What else changed, in its topic: who took it or gave it up, its state (blocked and done say more below).
     const STATE: Record<TaskState, string> = { todo: "待办", doing: "进行中", blocked: "卡住", done: "完成" };
     const toldDone = next.state === "done" && next.by !== seat.handle && next.by !== YOU;
@@ -1003,28 +1054,28 @@ export class RoomStore {
     if (next.state === "blocked" && task.state !== "blocked") {
       const here = new Set(this.get(id).seats.filter((x) => x.left === undefined && x.kind === "session").map((x) => x.handle));
       const whom = [...new Set([next.by, YOU])].filter((h) => h !== seat.handle && (h === YOU || here.has(h)));
-      try { this.post(id, { from: seat.handle, text: `〔任务表〕${whom.map((h) => `@${h}`).join(" ")} T${next.n} 卡住了：${next.note}`, to: whom, expects: "none", task: next.n, ...(next.topic === undefined ? {} : { topic: next.topic }), quiet: true }); } catch { /* muted: the list itself says it */ }
+      try { this.post(id, { from: seat.handle, text: `〔状态〕${whom.map((h) => `@${h}`).join(" ")} 「${next.title}」卡住了：${next.note}`, to: whom, expects: "none", task: next.n, ...(next.topic === undefined ? {} : { topic: next.topic }), quiet: true }); } catch { /* muted: the list itself says it */ }
     }
     if (next.state === "done" && task.state !== "done") {
       // Those whose task waited for this one and waits for nothing now, and the member that asked for it.
       const freed = tasks.filter((t) => t.state !== "done" && t.owner && t.after?.includes(next.n) && t.after.every((a) => tasks.find((o) => o.n === a)?.state === "done"));
       const result = next.note ? `（${next.note}）` : "";
-      for (const t of freed) this.tell(id, seat.handle, [t.owner!], `T${next.n} 做完了${result}，T${t.n} 可以开始：${t.title}`, t.n);
-      if (!freed.some((t) => t.owner === next.by)) this.tell(id, seat.handle, [next.by], `T${next.n} 做完了${result}：${next.title}`, next.n);
+      for (const t of freed) this.tell(id, seat.handle, [t.owner!], `「${next.title}」做完了${result}，「${t.title}」可以开始了`, t.n);
+      if (!freed.some((t) => t.owner === next.by)) this.tell(id, seat.handle, [next.by], `「${next.title}」做完了${result}`, next.n);
     }
     // Done, its topic is closed with what it came to; done no more, open again.
     if (next.topic !== undefined && next.state !== task.state && (next.state === "done" || task.state === "done")) {
-      try { this.closeTopic(id, next.topic, seat.handle, next.state === "done" ? (next.note ?? `T${next.n} 完成`) : null); } catch { /* its first message is gone */ }
+      try { this.closeTopic(id, next.topic, seat.handle, next.state === "done" ? (next.note ?? "完成") : null); } catch { /* its first message is gone */ }
     }
     return next;
   }
 
-  /** The user, or the member that added it, takes a task off the list. */
+  /** The user, or the member that gave it, takes a topic's status away: a topic as any other again. */
   removeTask(id: string, by: string, n: number): void {
     const room = this.get(id);
     const seat = this.member(room, by);
     const task = this.taskOf(room, n);
-    if (seat.kind !== "user" && task.by !== seat.handle) throw new RoomError(403, `Only the user or @${task.by}, who added it, removes T${n}. Mark it done instead.`);
+    if (seat.kind !== "user" && task.by !== seat.handle) throw new RoomError(403, `Only the user or @${task.by}, who gave it, takes the status of ${task.topic === undefined ? `T${n}` : `#${task.topic}`} away. Mark it done instead.`);
     this.save({ ...room, tasks: room.tasks.filter((t) => t !== task) });
   }
 
@@ -1470,16 +1521,17 @@ export class RoomStore {
         `# ${room.name}`, "", room.topic || "(no topic)", "",
         "This folder is the room's own record, kept by AgentSwitch as the room changes. Do not edit these files: they are written over.", "",
         "- `log.md` — everything said in the room, oldest first.",
-        "- `tasks.md` — the task list: who does what, how far.",
+        "- `tasks.md` — the topics with a status: who does what, how far.",
         "- `notes.md` — the pinned notes: what was agreed.",
         "- `members.md` — who sits here.",
         "- `handoff-<name>.md` — a member's own handover note, written by that member: what it was doing, how far it is, what comes next, what to watch out for.", "",
-        "Taking work over from another member: read `notes.md` and `tasks.md`, then that member's handover note, then search `log.md` for what concerns the task. Then take the task (room_tasks) and say so in the room.", "",
+        "Taking work over from another member: read `notes.md` and `tasks.md`, then that member's handover note, then read the topic (room_read { topic }). Then take it (room_topics take) and say so in the topic.", "",
       ].join("\n"));
-      put("tasks.md", [`# Tasks of ${room.name}`, "", ...(room.tasks.length ? room.tasks.map((t) => `## T${t.n} [${state(t)}${t.owner ? ` · @${t.owner}` : ""}] ${t.title}\n${t.after?.length ? `After: ${t.after.map((a) => `T${a}`).join(", ")}\n` : ""}Added by @${t.by}\n${t.detail ? `\n${t.detail}\n` : ""}${t.note ? `\nResult: ${t.note}\n` : ""}`) : ["No tasks."]), ""].join("\n"));
+      put("tasks.md", [`# Topics with a status in ${room.name}`, "", ...(room.tasks.length ? room.tasks.map((t) => `## ${t.topic === undefined ? `T${t.n}` : `#${t.topic}`} [${state(t)}${t.owner ? ` · @${t.owner}` : ""}] ${t.title}\n${t.after?.length ? `After: ${t.after.map((a) => `T${a}`).join(", ")}\n` : ""}Added by @${t.by}\n${t.detail ? `\n${t.detail}\n` : ""}${t.note ? `\nResult: ${t.note}\n` : ""}`) : ["None."]), ""].join("\n"));
       put("notes.md", room.notes ? `# Pinned notes of ${room.name}\n\nLast written by @${room.notes.by}.\n\n${room.notes.text}\n` : `# Pinned notes of ${room.name}\n\nNone.\n`);
       put("members.md", [`# Members of ${room.name}`, "", ...here.map((s) => (s.kind === "user" ? "- @you — the user" : `- @${s.handle} — ${[s.was?.agent, s.was?.name ? `session "${s.was.name}"` : null, s.was?.cwd, s.canAdd ? "admin" : null, s.muted ? "muted" : null].filter(Boolean).join(" · ")}`)), ""].join("\n"));
-      const line = (m: Message): string => `## #${m.seq} · ${stamp(m.at)}${m.task === undefined ? "" : ` · T${m.task}`} · @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}\n\n${m.deleted ? "(deleted by the user)" : m.text}\n${m.files?.length ? `\nFiles: ${m.files.join(", ")}\n` : ""}\n`;
+      const about = (n: number): string => ((t) => (t?.topic === undefined ? `T${n}` : `about #${t.topic}`))(room.tasks.find((t) => t.n === n));
+      const line = (m: Message): string => `## #${m.seq} · ${stamp(m.at)}${m.task === undefined || m.topic !== undefined || room.tasks.find((t) => t.n === m.task)?.topic === m.seq ? "" : ` · ${about(m.task)}`} · @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}\n\n${m.deleted ? "(deleted by the user)" : m.text}\n${m.files?.length ? `\nFiles: ${m.files.join(", ")}\n` : ""}\n`;
       const log = join(dir, "log.md");
       if (said && existsSync(log)) appendFileSync(log, line(said), { mode: 0o600 });
       else if (said || !existsSync(log)) { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(log, `# What was said in ${room.name}\n\n${this.messages(room.id).map(line).join("")}`, { mode: 0o600 }); }

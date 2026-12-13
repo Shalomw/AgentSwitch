@@ -123,31 +123,64 @@ describe("a file of the shared folder through the service", () => {
   });
 });
 
-describe("a room's task list", () => {
-  it("lets a member add, take and finish, keeps two from the same task, and says what is free next", async () => {
+describe("the room's work: topics with a status (user #837; the task list of before)", () => {
+  it("lets a member open, take and finish, keeps two from the same one, gives a topic of before a status, and still answers the tool of before", async () => {
     const { store, room, say, changed } = made();
-    expect((await say("api", "room_tasks")).text).toContain("no tasks yet");
-    expect((await say("api", "room_tasks", { action: "add", title: "Define the login interface", detail: "POST /login" })).text).toContain("T1 [to do]");
-    expect((await say("api", "room_tasks", { action: "add", title: "Build the form", after: [1], owner: "@ui" })).text).toContain("@ui was told in its topic");
-    // The list said it itself: the task's first message, its topic, from the one that gave it to the one it was given to.
-    expect(store.last(room.id)).toMatchObject({ from: "api", to: ["ui"], task: 2, text: "〔任务〕@ui T2 Build the form（在 T1 之后）" });
-    expect(store.get(room.id).tasks[1]!.topic).toBe(store.last(room.id)!.seq);
+    expect((await say("api", "room_topics")).text).toContain("no topics with a status yet");
+    const opened = (await say("api", "room_topics", { action: "open", title: "Define the login interface", detail: "POST /login" })).text;
+    const one = store.get(room.id).tasks[0]!.topic!;
+    expect(opened).toContain(`#${one} [to do] Define the login interface`);
+    expect((await say("api", "room_topics", { action: "open", title: "Build the form", owner: "@ui" })).text).toContain("@ui was told in it");
+    // It said so itself: the topic's first message, from the one that gave it to the one it was given to.
+    expect(store.last(room.id)).toMatchObject({ from: "api", to: ["ui"], task: 2, text: "@ui Build the form" });
+    const two = store.get(room.id).tasks[1]!.topic!;
+    expect(two).toBe(store.last(room.id)!.seq);
     expect(changed).toContain(room.id);
-    expect((await say("api", "room_tasks", { action: "take", n: 1 })).text).toContain("T1 is yours now");
-    const refused = await say("ui", "room_tasks", { action: "take", n: 1 });
+    expect((await say("api", "room_topics", { action: "take", n: one })).text).toContain(`#${one} is yours now`);
+    const refused = await say("ui", "room_topics", { action: "take", n: one });
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain("being done by @api");
-    expect((await say("ui", "room_tasks", { action: "take", n: 2 })).text).toContain("waits for T1");
-    const list = (await say("ui", "room_tasks")).text;
-    expect(list).toContain("1 doing".replace("1", "2"));
-    expect(list).toContain("T2 [doing · @ui (you)] Build the form — waits for T1");
-    expect((await say("ui", "room_tasks", { action: "release", n: 2 })).text).toContain("to do again");
-    const done = (await say("api", "room_tasks", { action: "done", n: 1, note: "see interface.md" })).text;
-    expect(done).toContain("Now free to start: T2");
+    expect((await say("ui", "room_topics", { action: "take", n: two })).text).toContain(`#${two} is yours now`);
+    const list = (await say("ui", "room_topics")).text;
+    expect(list).toContain("2 doing");
+    expect(list).toContain(`#${two} [doing · @ui (you)] Build the form`);
+    expect((await say("ui", "room_topics", { action: "release", n: two })).text).toContain("to do again");
+    expect((await say("api", "room_topics", { action: "done", n: one, note: "see interface.md" })).text).toContain(`#${one} is done and closed`);
     expect(store.get(room.id).tasks.map((t) => [t.n, t.state, t.owner, t.note])).toEqual([[1, "done", "api", "see interface.md"], [2, "todo", undefined, undefined]]);
-    expect((await say("ui", "room_tasks", { action: "remove", n: 1 })).isError).toBe(true);
-    expect((await say("api", "room_tasks", { action: "remove", n: 1 })).text).toContain("off the list");
-    expect((await say("api", "room_tasks", { action: "take" })).isError).toBe(true);
+    expect(store.topicsOf(room.id)[String(one)]!.closed).toMatchObject({ text: "see interface.md" });
+    expect((await say("ui", "room_topics", { action: "untrack", n: one })).isError).toBe(true);
+    expect((await say("api", "room_topics", { action: "untrack", n: one })).text).toContain("has no status any more");
+    expect((await say("api", "room_topics", { action: "take" })).isError).toBe(true);
+    // A topic that was talk only is given a status; asked of one without, the tool says how.
+    const plain = store.post(room.id, { from: "ui", text: "the cache is stale" });
+    expect((await say("api", "room_topics", { action: "take", n: plain.seq })).text).toContain("has no status");
+    expect((await say("ui", "room_topics", { action: "track", n: plain.seq, owner: "api" })).text).toContain(`#${plain.seq} [to do · @api] the cache is stale`);
+    expect(store.last(room.id)).toMatchObject({ from: "ui", to: ["api"], topic: plain.seq, text: "〔状态〕@api 交给你：the cache is stale" });
+    const reply = store.post(room.id, { from: "api", text: "on it", topic: plain.seq });
+    expect((await say("api", "room_topics", { action: "track", n: reply.seq })).isError).toBe(true);
+    // The tool of before, by its old name and its numbers (an agent keeps the tools it listed).
+    expect((await say("api", "room_tasks", { action: "add", title: "Old way" })).text).toContain("[to do] Old way");
+    const old = store.get(room.id).tasks.at(-1)!;
+    expect((await say("api", "room_tasks", { action: "take", n: old.n })).text).toContain(`#${old.topic} is yours now`);
+    expect((await say("api", "room_tasks", { action: "remove", n: old.n })).text).toContain("has no status any more");
+  });
+
+  it("gives the tasks of before a topic each, once, a done one's closed with its note", () => {
+    const { home, store, room } = made();
+    store.addTask(room.id, "api", { title: "Has one" });
+    // Two of before, without a topic: one to do, one done.
+    const now = store.get(room.id);
+    const at = Date.now();
+    (store as any).save({ ...now, lastTask: 3, tasks: [...now.tasks, { n: 2, title: "Old", detail: "from before", state: "todo", by: "api", createdAt: at, updatedAt: at }, { n: 3, title: "Older", state: "done", note: "shipped", owner: "ui", by: "gone", createdAt: at, updatedAt: at }] });
+    const again = new RoomStore(home);
+    expect(again.giveTopics()).toBe(2);
+    expect(again.giveTopics()).toBe(0);
+    const tasks = again.get(room.id).tasks;
+    const [two, three] = [tasks[1]!, tasks[2]!];
+    expect(two.topic).toBeDefined();
+    expect(again.messages(room.id).find((m) => m.seq === two.topic)).toMatchObject({ from: "api", to: [], text: "Old\n\nfrom before", task: 2 });
+    expect(again.messages(room.id).find((m) => m.seq === three.topic)).toMatchObject({ from: "you", text: "Older" });
+    expect(again.get(room.id).topics[three.topic!]!.closed).toMatchObject({ text: "shipped" });
   });
 
   it("is the user's to change from the screens, survives a restart, and frees what a leaving member was doing", async () => {
@@ -407,13 +440,13 @@ describe("the task list speaks for itself", () => {
     const { store, room } = made();
     store.addTask(room.id, "api", { title: "Interface" });                                   // T1, asked for by api
     store.addTask(room.id, "you", { title: "Form", owner: "ui", after: [1] });               // T2 waits for T1
-    expect(store.last(room.id)).toMatchObject({ from: "you", to: ["ui"], text: "〔任务〕@ui T2 Form（在 T1 之后）" });
+    expect(store.last(room.id)).toMatchObject({ from: "you", to: ["ui"], text: "@ui Form" });
     store.setTask(room.id, "ui", 1, { state: "done", note: "interface.md" });
-    expect(store.messages(room.id).map((m) => m.text)).toContain("〔任务表〕@api T1 做完了（interface.md）：Interface");
+    expect(store.messages(room.id).map((m) => m.text)).toContain("〔状态〕@api 「Interface」做完了（interface.md）");
     // ui did T1 and T2 is ui's own: it is not told of its own work.
-    expect(store.messages(room.id).some((m) => m.text.includes("T2 可以开始"))).toBe(false);
+    expect(store.messages(room.id).some((m) => m.text.includes("可以开始了"))).toBe(false);
     store.setTask(room.id, "you", 2, { owner: "api" });
-    expect(store.last(room.id)).toMatchObject({ from: "you", to: ["api"], text: "〔任务表〕@api T2 给你：Form" });
+    expect(store.last(room.id)).toMatchObject({ from: "you", to: ["api"], text: "〔状态〕@api 交给你：Form" });
     const before = store.messages(room.id).length;
     store.setMuted(room.id, "you", "api", true);
     store.setTask(room.id, "api", 2, { state: "done" });
@@ -713,7 +746,7 @@ describe("the room's record in its shared folder", () => {
     const dir = store.recordDir(room.id);
     const read = (name: string) => readFileSync(join(dir, name), "utf8");
     expect(read("log.md")).toContain("@you → @api\n\n@api start with the interface");
-    expect(read("tasks.md")).toContain("## T1 [to do] Interface");
+    expect(read("tasks.md")).toContain(`## #${store.get(room.id).tasks[0]!.topic} [to do] Interface`);
     expect(read("notes.md")).toContain("expiresAt is in milliseconds");
     expect(read("members.md")).toContain("- @api — claude-code");
     expect(read("README.md")).toContain("Taking work over from another member");
@@ -856,13 +889,14 @@ describe("a message about one task of the list (2026-11-24)", () => {
     // The envelope names the task and who has it.
     const msg = store.messages(room.id).find((m) => m.task === 1 && m.from === "you" && m.to.includes("ui"))!;
     const delivery = new RoomDelivery({ store, seat: () => null });
-    expect(delivery.envelope(store.get(room.id), msg, store.get(room.id).seats.find((s) => s.handle === "ui")!)).toContain("Task: T1 Interface (@api)");
+    expect(delivery.envelope(store.get(room.id), msg, store.get(room.id).seats.find((s) => s.handle === "ui")!)).toContain(`About: #${store.get(room.id).tasks[0]!.topic} Interface [todo · @api]`);
     // Read by task.
     const read = (await kitOf().call("api", "room_read", { task: 1 })).text;
-    expect(read).toContain("about T1");
-    expect(read).toContain("[T1]");
+    const topic1 = store.get(room.id).tasks[0]!.topic;
+    expect(read).toContain(`about #${topic1}`);
+    expect(read).toContain(`[about #${topic1}]`);
     expect(read).not.toContain("别的事");
-    expect(readFileSync(join(home, "room-files", room.id, "_room", "log.md"), "utf8")).toMatch(/· T1 · @ui/);
+    expect(readFileSync(join(home, "room-files", room.id, "_room", "log.md"), "utf8")).toContain(`· about #${topic1} · @ui`);
   });
 });
 
@@ -900,10 +934,10 @@ describe("a stuck task, a long message, and asking for some of what was said (20
   it("says why a task is stuck, refuses a session's long message, and answers by words, task and page", async () => {
     const { store, room, say, call } = made();
     store.addTask(room.id, "you", { title: "Interface", owner: "api" });
-    expect(() => store.setTask(room.id, "api", 1, { state: "blocked" })).toThrow(/Say why T1 is blocked/);
+    expect(() => store.setTask(room.id, "api", 1, { state: "blocked" })).toThrow(/Say why #\d+ is blocked/);
     store.setTask(room.id, "api", 1, { state: "blocked", note: "等 iOS 的字段名" });
     expect(store.get(room.id).tasks[0]!.state).toBe("blocked");
-    expect(store.last(room.id)).toMatchObject({ from: "api", to: ["you"], task: 1, text: "〔任务表〕@you T1 卡住了：等 iOS 的字段名" });
+    expect(store.last(room.id)).toMatchObject({ from: "api", to: ["you"], task: 1, text: "〔状态〕@you 「Interface」卡住了：等 iOS 的字段名" });
     const long = "长".repeat(900);
     const refused = await say("api", "room_post", { text: long, expects: "none" });
     expect(refused.isError).toBe(true);
@@ -970,11 +1004,12 @@ describe("a Kit that does not fill a session's context (2026-11-24)", () => {
     store.addTask(room.id, "you", { title: "Form", owner: "ui" });
     await say("ui", "room_post", { text: "表单做了一半", task: 1, expects: "none" });
     const card = (await say("api", "room_tasks", { action: "show", n: 1 })).text;
-    expect(card).toContain("T1 [to do · @ui] Form");
+    const form = store.get(room.id).tasks[0]!.topic;
+    expect(card).toContain(`#${form} [to do · @ui] Form`);
     expect(card).toMatch(/@ui: 表单做了一半/);
     expect((await say("ui", "room_tasks", { action: "block", n: 1 })).isError).toBe(true);
-    expect((await say("ui", "room_tasks", { action: "block", n: 1, note: "等接口" })).text).toContain("T1 is blocked: 等接口");
-    expect((await say("api", "room_tasks", {})).text).toContain("T1 [BLOCKED · @ui] Form");
+    expect((await say("ui", "room_tasks", { action: "block", n: 1, note: "等接口" })).text).toContain(`#${form} is blocked: 等接口`);
+    expect((await say("api", "room_tasks", {})).text).toContain(`#${form} [BLOCKED · @ui] Form`);
     // The tools by their new names, and the old names still answered.
     expect((await say("ui", "room_info", { show: "files" })).text).toContain("shared folder");
     expect((await say("ui", "room_update", { what: "notes", text: "约定：毫秒" })).text).toContain("pinned notes");

@@ -202,7 +202,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       if (info.choices) items.push({ ...base, kind: trustYes(info) ? "trust" : "asks", handle: seat.handle, terminal: seat.terminal, text: info.choices.title, at: info.lastOutputAt });
       else if (info.status === "waiting") items.push({ ...base, kind: "permission", handle: seat.handle, terminal: seat.terminal, text: "", at: info.lastOutputAt });
     }
-    for (const t of room.tasks) if (t.state === "blocked") items.push({ ...base, kind: "blocked", task: t.n, handle: t.owner ?? null, text: `${t.title}${t.note ? `：${t.note}` : ""}`, at: t.updatedAt });
+    for (const t of room.tasks) if (t.state === "blocked") items.push({ ...base, kind: "blocked", task: t.n, ...(t.topic === undefined ? {} : { topic: t.topic }), handle: t.owner ?? null, text: `${t.title}${t.note ? `：${t.note}` : ""}`, at: t.updatedAt });
     for (const m of rooms.questionsForYou(room.id)) items.push({ ...base, kind: "question", seq: m.seq, handle: m.from, ...(m.task === undefined ? {} : { task: m.task }), text: m.text.slice(0, 200), at: m.at });
     const rounds = roundsOf(room);
     if (rounds !== null) items.push({ ...base, kind: "rounds", text: String(rounds), at: rooms.last(room.id)?.at ?? room.createdAt });
@@ -766,13 +766,14 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     return c.json({ version: kit.version(id, always) });
   });
 
-  // The task list (§9): the user adds, changes and removes, as a session does with its tool.
+  // The topics' statuses (user #837; the task list of §9 before): the user gives, changes and takes them away, as a
+  // session does with its tool. `topic`: a topic already there given one; else a new topic begun with the title.
   app.post("/rooms/:id/tasks", async (c) => {
-    const body = await parseBody(c, z.object({ title: z.string(), detail: z.string().optional(), owner: z.string().optional(), after: z.array(z.number().int()).optional() }));
+    const body = await parseBody(c, z.object({ title: z.string().optional(), detail: z.string().optional(), owner: z.string().optional(), after: z.array(z.number().int()).optional(), topic: z.number().int().optional() }));
     if (!body.ok) return c.json({ error: body.error }, 400);
     try {
       const o = body.data, id = c.req.param("id");
-      const task = rooms.addTask(id, YOU, { title: o.title, ...(o.detail === undefined ? {} : { detail: o.detail }), ...(o.owner === undefined ? {} : { owner: o.owner }), ...(o.after === undefined ? {} : { after: o.after }) });
+      const task = rooms.addTask(id, YOU, { title: o.title ?? "", ...(o.detail === undefined ? {} : { detail: o.detail }), ...(o.owner === undefined ? {} : { owner: o.owner }), ...(o.after === undefined ? {} : { after: o.after }), ...(o.topic === undefined ? {} : { topic: o.topic }) });
       deps.roomsChanged?.(id);
       return c.json({ task }, 201);
     } catch (err) { return refused(c, err); }

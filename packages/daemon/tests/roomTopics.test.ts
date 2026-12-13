@@ -101,16 +101,16 @@ describe("tasks as topics (user #568: 任务即话题)", () => {
     const task = store.addTask(room.id, "you", { title: "登录页", owner: "web", detail: "回调地址改到新域名" });
     const root = store.last(room.id)!;
     expect(task.topic).toBe(root.seq);
-    expect(root).toMatchObject({ from: "you", to: ["web"], task: task.n, text: "〔任务〕@web T1 登录页\n\n回调地址改到新域名" });
+    expect(root).toMatchObject({ from: "you", to: ["web"], task: task.n, text: "@web 登录页\n\n回调地址改到新域名" });
     // The one it was given to is told to split it and hand parts to subagents.
-    expect(delivery.atTurnEnd("t2")).toContain("T1 is yours: break it into steps");
+    expect(delivery.atTurnEnd("t2")).toContain(`#${root.seq} is yours to do: break it into steps`);
     store.setTask(room.id, "web", 1, { state: "doing" });
     const line = store.last(room.id)!;
-    expect(line).toMatchObject({ from: "web", to: [], topic: root.seq, task: 1, text: "〔任务〕T1 → 进行中 · web" });
+    expect(line).toMatchObject({ from: "web", to: [], topic: root.seq, task: 1, text: "〔状态〕→ 进行中 · web" });
     // The user's line in a topic would go to its people: the list's own does not.
     store.setTask(room.id, "you", 1, { state: "done", note: "已上线" });
     expect(store.topicsOf(room.id)[String(root.seq)]!.closed).toMatchObject({ text: "已上线" });
-    expect(store.last(room.id)).toMatchObject({ from: "you", to: [], topic: root.seq, text: "〔任务〕T1 → 完成 · web：已上线" });
+    expect(store.last(room.id)).toMatchObject({ from: "you", to: [], topic: root.seq, text: "〔状态〕→ 完成 · web：已上线" });
     store.setTask(room.id, "you", 1, { state: "doing" });
     expect(store.topicsOf(room.id)[String(root.seq)]!.closed).toBeUndefined();
     // Not counted as what the user said.
@@ -123,7 +123,7 @@ describe("tasks as topics (user #568: 任务即话题)", () => {
     const root = store.last(room.id)!;
     expect(root.to).toEqual([]);
     store.setTask(room.id, "web", 1, { state: "blocked", note: "等密钥" });
-    expect(store.last(room.id)).toMatchObject({ from: "web", topic: root.seq, text: "〔任务表〕@lead @you T1 卡住了：等密钥" });
+    expect(store.last(room.id)).toMatchObject({ from: "web", topic: root.seq, text: "〔状态〕@lead @you 「接口」卡住了：等密钥" });
     expect(store.last(room.id)!.to.slice().sort()).toEqual(["lead", "you"]);
   });
 });
