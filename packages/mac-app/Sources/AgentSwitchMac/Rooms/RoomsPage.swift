@@ -605,6 +605,11 @@ private struct RoomView: View {
     /// How tightly messages are laid (user #548), chosen in the room's menu.
     @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
     @State private var unseen = false
+    /// Which timeline draws the room (user #561): the stack, its last rows only — measured as quick to open a room
+    /// as the table, 200 messages or 1000 — or the table, every row reused, all the room's past scrolled through.
+    @AppStorage("rooms.timeline") private var timelineWord = "stack"
+    /// What is asked of the table: to the end, to a message.
+    @State private var ask = RoomTableAsk()
     /// The message gone to, lit a moment.
     @State private var lit: Int?
     /// Files held over the room (user #914: 拖到窗口里就可以直接加入).
@@ -849,6 +854,10 @@ private struct RoomView: View {
                 Picker("Layout", selection: $layoutWord) {
                     ForEach(RoomLayout.allCases, id: \.rawValue) { layout in Text(layout.title).tag(layout.rawValue) }
                 }
+                Picker("Timeline", selection: $timelineWord) {
+                    Text("Stack").tag("stack")
+                    Text("Table (Beta)").tag("table")
+                }
                 Divider()
                 if room.room.desk != true, let summary = model.summary {
                     Button(summary.pinned ? "Unpin Channel" : "Pin Channel to Top") { model.setPinned(!summary.pinned, room: summary.id) }
@@ -888,6 +897,103 @@ private struct RoomView: View {
 
     @ViewBuilder
     private var timeline: some View {
+        if !model.rows.isEmpty, timelineWord == "table" { table } else { stack }
+    }
+
+    /// The timeline's lines for the table: the room's opening, each day's line and message, what is being sent, who
+    /// is answering.
+    private var lines: [RoomLine] {
+        var out: [RoomLine] = []
+        let tight = layoutWord, scale = Look.scaled(13)
+        if room.messages.first?.seq == 1 {
+            var h = Hasher(); h.combine(room.room.name); h.combine(room.room.topic); h.combine(model.taskFilter); h.combine(scale)
+            out.append(RoomLine(id: "opening", kind: .opening, shape: h.finalize()))
+        }
+        for row in model.rows {
+            if let day = row.day { out.append(RoomLine(id: "day\(row.id)", kind: .day(day), shape: day.hashValue ^ scale.hashValue)) }
+            out.append(RoomLine(id: "m\(row.id)", kind: .message(row), shape: shape(row, tight: tight, scale: scale)))
+        }
+        if let outgoing = model.outgoingRow, model.taskFilter == nil || model.taskFilter == outgoing.message.task {
+            out.append(RoomLine(id: "outgoing\(outgoing.message.at)", kind: .outgoing(outgoing), shape: shape(outgoing, tight: tight, scale: scale)))
+        }
+        if model.taskFilter == nil {
+            let handles = model.typing.map(\.handle)
+            out.append(RoomLine(id: "typing", kind: .typing(handles), shape: handles.hashValue))
+        }
+        return out
+    }
+
+    /// What a message's height depends on.
+    private func shape(_ row: RoomRow, tight: String, scale: CGFloat) -> Int {
+        var h = Hasher()
+        let m = row.message
+        h.combine(m.text); h.combine(m.files); h.combine(m.deleted); h.combine(m.rewound); h.combine(m.replyTo)
+        h.combine(row.continues); h.combine(row.answers); h.combine(tight); h.combine(scale); h.combine(look.rawValue)
+        h.combine(model.openedMessages.contains("\(room.room.id)#\(m.seq)"))
+        h.combine(room.receipts(of: m.seq).filter { RoomText.failed($0.receipt) }.count)
+        if !model.onThisMac { h.combine(m.files.filter { model.picture($0) != nil }.count) }
+        return h.finalize()
+    }
+
+    private func actions(_ row: RoomRow) -> RoomRowActions {
+        let key = "\(room.room.id)#\(row.id)"
+        return RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
+                              jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) },
+                              opened: model.openedMessages.contains(key), setOpened: { open in if open { model.openedMessages.insert(key) } else { model.openedMessages.remove(key) } })
+    }
+
+    /// One line as the table draws it.
+    private func lineView(_ line: RoomLine) -> AnyView {
+        let view: AnyView
+        switch line.kind {
+        case .opening: view = AnyView(opening)
+        case .day(let day): view = AnyView(RoomDayLine(day: day))
+        case .message(let row): view = AnyView(RoomMessageRow(row: row, room: room, actions: actions(row)))
+        case .outgoing(let row):
+            view = AnyView(RoomMessageRow(row: row, room: room, actions: RoomRowActions())
+                .overlay(alignment: .bottomTrailing) { Text("发送中…").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.trailing, 14).padding(.bottom, 3) }
+                .modifier(RiseIn()))
+        case .typing: view = AnyView(RoomTypingRows(seats: model.typing).padding(.bottom, 2))
+        }
+        return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look))
+    }
+
+    private var table: some View {
+        RoomTable(lines: lines, roomID: room.room.id + "|" + String(describing: model.taskFilter), heights: model.lineHeights, ask: ask, content: lineView,
+                  atEnd: { now in atEnd = now; if now { unseen = false } })
+            .onChange(of: model.jump) {
+                guard let seq = model.jump else { return }
+                model.jump = nil
+                ask.goTo = (seq, (ask.goTo?.n ?? 0) + 1)
+                Task { @MainActor in
+                    lit = seq
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(.easeOut(duration: 0.4)) { if lit == seq { lit = nil } }
+                }
+            }
+            .onAppear { if let seq = model.jump { model.jump = nil; ask.goTo = (seq, (ask.goTo?.n ?? 0) + 1) } }
+            .onChange(of: model.outgoing?.row.message.at) { if model.outgoing != nil { ask.toEndAnimated = true; ask.toEnd += 1 } }
+            .onChange(of: model.rows.last?.id) {
+                // Followed while the reader is at the end (the table does), or when it is the user's own; else left.
+                if room.messages.last?.from == Room.you { ask.toEndAnimated = false; ask.toEnd += 1 } else if !atEnd { unseen = true }
+            }
+            .overlay(alignment: .bottom) {
+                if !atEnd {
+                    Button { unseen = false; ask.toEndAnimated = true; ask.toEnd += 1 } label: {
+                        Text(unseen ? "↓ New" : "↓ Latest").mono(Look.size(11.5, look), weight: .medium).foregroundStyle(unseen ? Color.signal : Look.ink)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .grounded(Look.panel, radius: look.isClassic ? 13 : 0)
+                            .framed(Look.line, radius: look.isClassic ? 13 : 0)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .padding(.bottom, 10)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var stack: some View {
         if model.rows.isEmpty {
             VStack(spacing: 10) {
                 Text("这个房间里还没有消息。").font(.system(size: 13)).foregroundStyle(Look.ink2)

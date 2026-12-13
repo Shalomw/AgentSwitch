@@ -163,6 +163,12 @@ final class RoomsModel {
         } catch { problem = Self.say(error) }
     }
 
+    /// The heights of the timeline's rows as measured (RoomTable), kept while the page lives: a room opened again
+    /// lays out nothing it laid out before.
+    @ObservationIgnored let lineHeights = RoomLineHeights()
+    /// The long messages opened whole, by room and number (kept here: the table's rows are reused).
+    var openedMessages: Set<String> = []
+
     /// The picture viewer (user #554: 群内图片能不能改成按前后按钮可翻页的): the room's pictures in the order they
     /// were sent, and the one on screen.
     var viewing: RoomPictureSet?

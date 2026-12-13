@@ -202,6 +202,10 @@ struct RoomRowActions {
     var replies: ((Int) -> Void)?
     /// Only this member's messages, in the search.
     var onlyFrom: ((String) -> Void)?
+    /// A long message opened whole, kept by the page (the table's rows are reused, and its height changes with it);
+    /// nil: kept by the row itself.
+    var opened: Bool?
+    var setOpened: ((Bool) -> Void)?
 }
 
 /// One message (§10): the speaker's face, name and the time on the first of a run; the quoted one above a reply; the
@@ -212,7 +216,9 @@ struct RoomMessageRow: View {
     let actions: RoomRowActions
     @State private var hovering = false
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
-    @State private var expanded = false
+    @State private var openedHere = false
+    private var expanded: Bool { actions.opened ?? openedHere }
+    private func toggleExpanded() { if let set = actions.setOpened { set(!expanded) } else { openedHere.toggle() } }
     @Environment(\.interfaceLook) private var look
     /// How tightly messages are laid (user #548: 群聊信息密度很大，有没有什么排版能让它好看一些).
     @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
@@ -263,7 +269,7 @@ struct RoomMessageRow: View {
                         Text("已退回 · 它退回到这之前了，不记得说过这条").font(.system(size: 11.5)).foregroundStyle(Look.faint)
                     }
                     if long {
-                        Button { expanded.toggle() } label: {
+                        Button { toggleExpanded() } label: {
                             Text(expanded ? "收起" : digest.map { "展开全文（还有 \($0.more) 段）" } ?? "展开全文").font(.system(size: 12)).foregroundStyle(Color.signal)
                         }
                         .buttonStyle(.plain)
@@ -321,7 +327,7 @@ struct RoomMessageRow: View {
                 ForEach(Array(RoomText.links(message.text).prefix(3)), id: \.self) { link in
                     Button("Copy Link  \(link.count > 48 ? String(link.prefix(48)) + "…" : link)") { Clipboard.copy(link) }
                 }
-                if long { Button(expanded ? "Collapse" : "Expand") { expanded.toggle() } }
+                if long { Button(expanded ? "Collapse" : "Expand") { toggleExpanded() } }
                 if let delete = actions.delete {
                     Divider()
                     Button("Delete Message…", role: .destructive) { delete(message) }
