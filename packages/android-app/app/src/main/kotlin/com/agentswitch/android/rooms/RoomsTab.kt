@@ -60,7 +60,7 @@ import com.agentswitch.android.design.plain
 import com.agentswitch.android.onboarding.MacTabSubtitle
 import com.agentswitch.android.terminals.ConnectionBanner
 import com.agentswitch.kit.api.RoomSummary
-import com.agentswitch.kit.api.RoomFollowedTopic
+import com.agentswitch.kit.api.RoomFollowedWords
 import com.agentswitch.kit.api.RoomTopicWords
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -105,6 +105,7 @@ fun RoomsTab() {
     }
 
     val folds = remember { RoomFolds(model.settings) }
+    val settings = com.agentswitch.android.LocalSettings.current
     // What waits on the user, for `Mentions`: read while the list is on screen (as the Mac's list does).
     LaunchedEffect(model.api) {
         while (true) {
@@ -149,6 +150,11 @@ fun RoomsTab() {
                             }
                         }
                     }
+                    // `Topics` first (user #833): one row to the page of the topics the user follows, how many have new
+                    // replies; not when Settings keeps them to a room's bar, nor from a service without them.
+                    if (settings.topicEntry.inList && store.followedKnown) item("topics") {
+                        TopicsEntryRow(RoomFollowedWords.news(store.followed), groupCard(0, 1)) { nav.push("roomtopics") { RoomTopicsPage() } }
+                    }
                     // Three groups that fold (the Mac's, user #488, #492): what waits on the user's hand — 等你处理's
                     // list, a row each —, the dispatch desk, and the channels.
                     val mentions = mentionsOf(store.attention.orEmpty(), rooms)
@@ -167,14 +173,6 @@ fun RoomsTab() {
                         item("g:dispatch") { RoomGroupHead("Dispatch", desks.sumOf { it.unread }, hot = desks.any { it.forYou && it.unread > 0 }, folded = folds.dispatch) { folds.dispatch = !folds.dispatch } }
                         if (!folds.dispatch) itemsIndexed(desks, key = { _, r -> r.id }) { index, room ->
                             RoomListRow(room, index, index == desks.size - 1, groupCard(index, desks.size).clickable { open(room.id) })
-                        }
-                    }
-                    // `Topics`: those the user follows in every room (user #782; the name as the Mac's and iOS's), the unseen first: a tap opens its room on it.
-                    val followed = store.followed
-                    if (followed.isNotEmpty()) {
-                        item("g:followed") { RoomGroupHead("Topics", followed.count { it.unseen }, hot = true, folded = folds.followed) { folds.followed = !folds.followed } }
-                        if (!folds.followed) itemsIndexed(followed, key = { _, t -> "t:${t.room}:${t.n}" }) { index, t ->
-                            FollowedTopicRow(t, index == followed.size - 1, groupCard(index, followed.size).clickable(role = Role.Button) { open(t.room, RoomOpening(topic = t.n)) })
                         }
                     }
                     val channels = rooms.filter { !it.desk }
@@ -211,13 +209,10 @@ private class RoomFolds(private val settings: com.agentswitch.android.AppSetting
     private val m = kept("rooms.fold.mentions")
     private val d = kept("rooms.fold.dispatch")
     private val t = kept("rooms.fold.topics")
-    private val f = kept("rooms.fold.followed")
     var mentions: Boolean get() = m.value; set(v) { m.value = v; settings?.putBool("rooms.fold.mentions", v) }
     var dispatch: Boolean get() = d.value; set(v) { d.value = v; settings?.putBool("rooms.fold.dispatch", v) }
     /** `Channels` (once called Topics: its key stays). */
     var topics: Boolean get() = t.value; set(v) { t.value = v; settings?.putBool("rooms.fold.topics", v) }
-    /** `Topics`: the topics the user follows. */
-    var followed: Boolean get() = f.value; set(v) { f.value = v; settings?.putBool("rooms.fold.followed", v) }
 }
 
 /** A row of `Mentions`: what waits on the user in a channel (an item of 等你处理), or a channel with a message for the
@@ -281,32 +276,8 @@ private fun MentionRow(m: Mention, last: Boolean, modifier: Modifier, open: () -
 }
 
 /** Where a room opens when asked from elsewhere (a 等你处理 notification): the task, the message, a member's card; the
- *  topic whose page opens over it (the list's Topics). */
+ *  topic whose page opens over it (a followed topic's 打开). */
 data class RoomOpening(val task: Int? = null, val seq: Int? = null, val card: String? = null, val topic: Int? = null)
-
-/** A row of `Topics`: what it began with, the room, who said the last thing and what, when; a red dot while unseen. */
-@Composable
-private fun FollowedTopicRow(t: RoomFollowedTopic, last: Boolean, modifier: Modifier) {
-    val classic = LocalLook.current.isClassic
-    Column(modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.l, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Its words as Markdown, as the room shows them (no backticks left bare).
-                Text(RoomWords.text(t.title.ifEmpty { "#${t.n}" }, emptySet(), classic, Theme.ink, Theme.base, Theme.signal, Theme.code), Modifier.weight(1f), color = Theme.ink, style = plain(15, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                t.last?.let { Text(RoomWords.stamp(it.at), color = Theme.inkDim, style = plain(12), maxLines = 1) }
-                if (t.unseen) Box(Modifier.size(8.dp).background(Theme.failed, CircleShape).semantics { contentDescription = "未读" })
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(t.roomName.ifEmpty { t.room }, color = Theme.signal, style = plain(13), maxLines = 1)
-                Text(
-                    RoomWords.text(RoomTopicWords.followedLast(t) ?: RoomTopicWords.replies(t.replies), emptySet(), classic, Theme.secondaryInk, Theme.base, Theme.signal, Theme.code), Modifier.weight(1f),
-                    color = Theme.secondaryInk, style = plain(13), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (!last) HairRule(Modifier.padding(start = Theme.Space.l))
-    }
-}
 
 /** One room's line in the list. */
 @Composable

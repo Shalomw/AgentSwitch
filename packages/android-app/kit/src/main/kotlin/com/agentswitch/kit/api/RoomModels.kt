@@ -876,6 +876,8 @@ data class RoomTopicInfo(
     val recent: List<Reply> = emptyList(),
     /** The answers to its first message said in the room, not in it. */
     val answers: Int = 0,
+    /** Its first message in a line (f78060d4, user #833); null from a service before. */
+    val title: String? = null,
 ) {
     @Serializable
     data class Last(val seq: Int = 0, val from: String = "", val at: Long = 0)
@@ -895,6 +897,9 @@ data class RoomTopicInfo(
 
     /** `N 条新` is said: something unseen in one the user follows (user #782); a service before `following`: as it was. */
     val unseenFollowed: Boolean get() = unseen && (following ?: true)
+
+    /** Followed, with something unread: the dot in the lists (the Mac's `news`). */
+    val news: Boolean get() = unseenFollowed
 }
 
 /** A topic the user follows, wherever it is (`GET /rooms/topics`, the rooms list's 话题, user #782). */
@@ -910,9 +915,16 @@ data class RoomFollowedTopic(
     val last: Last? = null,
     val unseen: Boolean = false,
     val closed: Boolean = false,
+    /** Its last two replies, the older first (f78060d4); none from a service before. */
+    val recent: List<RoomTopicInfo.Reply> = emptyList(),
+    /** The task it is the talk of; read through [RoomTopicTask]. */
+    val task: Task? = null,
 ) {
     @Serializable
     data class Last(val seq: Int = 0, val from: String = "", val at: Long = 0, val text: String = "")
+
+    @Serializable
+    data class Task(val n: Int = 0, val title: String = "", val state: String = "todo", val owner: String? = null)
 }
 
 @Serializable

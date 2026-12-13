@@ -119,6 +119,7 @@ fun SettingsTab() {
             }
         }
         AppearanceSection()
+        RoomsSection()
         // Profiles (user #888: 在移动设备上管理配置): each agent's, and what each has installed (ProfilesScreen.kt).
         if (connected) FormSection {
             NavRow("Profiles", first = true, monoValue = false) { proxyNav.openProfiles() }
@@ -163,6 +164,23 @@ private fun AppearanceSection() {
             Text("Text Size", Modifier.weight(1f), color = Theme.ink, style = plain(16))
             Text(if (step == 0) "Default" else if (step > 0) "+$step" else "$step", color = Theme.secondaryInk, style = plain(16))
             Stepper({ set(step - 1) }, { set(step + 1) }, step > RecordTextSize.steps.first, step < RecordTextSize.steps.last)
+        }
+    }
+}
+
+/**
+ * Rooms › 话题入口 (user #833; the Mac's Settings › Channels): where the followed topics are found — the rooms list's
+ * Topics row, a room's 话题 button, or both (the first). Kept on this phone.
+ */
+@Composable
+private fun RoomsSection() {
+    val settings = LocalSettings.current
+    FormSection("Rooms", footer = "话题入口：群列表最上面的 Topics，和群顶部的「话题」按钮。") {
+        com.agentswitch.kit.api.RoomTopicEntry.entries.forEachIndexed { i, entry ->
+            FormRow(first = i == 0, onClick = { settings.chooseTopicEntry(entry) }) {
+                Text(entry.word, Modifier.weight(1f), color = Theme.ink, style = plain(16))
+                if (settings.topicEntry == entry) Text("✓", color = Theme.signal, style = plain(16, FontWeight.SemiBold))
+            }
         }
     }
 }

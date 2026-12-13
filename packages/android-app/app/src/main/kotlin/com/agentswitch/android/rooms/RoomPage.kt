@@ -116,6 +116,8 @@ import com.agentswitch.kit.api.RoomTask
 import com.agentswitch.kit.api.RoomTaskState
 import com.agentswitch.kit.api.RoomText
 import com.agentswitch.kit.api.RoomTopicWords
+import com.agentswitch.kit.api.RoomTopicList
+import com.agentswitch.android.LocalSettings
 import com.agentswitch.kit.api.updateRoom
 import java.time.Instant
 import java.time.LocalDate
@@ -210,6 +212,9 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
     /** A topic's page (user #568): the message it hangs from, its replies, and a box to answer in it. */
     fun topic(n: Int) = nav.push("roomtopic:$id:$n") { RoomTopicPage(model, n) }
 
+    /** The room's topics, listed (user #833): one opened from there goes back to the list. */
+    fun topicList() = nav.push("roomtopiclist:$id") { RoomTopicListPage(model) { n -> topic(n) } }
+
     // On screen: its messages for the user are not told (user #782).
     androidx.compose.runtime.DisposableEffect(id) { app.rooms.enter(id); onDispose { app.rooms.leave(id) } }
 
@@ -234,6 +239,7 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
             "roomcard" -> members(model.detail?.sessions?.firstOrNull()?.handle)
             "roomdrawer" -> drawer.open()
             "roomsearch" -> search()
+            "roomtopiclist" -> topicList()
         }
     }
 
@@ -372,6 +378,11 @@ fun RoomPage(id: String, openTask: Int? = null, openSeq: Int? = null, openCard: 
                     ) { MoreGlyph(if (classic) Theme.signal else Theme.ink) }
                 },
             )
+            // `话题 N` (user #833: the Mac's in its bar; on the phone a line under it, the bar's title kept clear): the room's
+            // topics, listed — while it has any, and not when Settings keeps them to the list's Topics.
+            if (detail != null && !desk && detail.topics.isNotEmpty() && LocalSettings.current.topicEntry.inBar) {
+                TopicsBarButton(RoomTopicList.open(detail), RoomTopicList.news(detail), enabled = true) { topicList() }
+            }
             if (detail != null && detail.room.paused) PausedBanner { act { it.updateRoom(id, paused = false) } }
             // Members whose sessions have ended (the Mac's `needs`): all brought back at once, each failure said.
             val ended = detail?.let { RoomLife.endedSays(it) }

@@ -126,10 +126,7 @@ class RoomsStore {
             error = null
             // The topics the user follows, with the list (user #782), read again when the list has changed (a reply, a
             // topic followed or read changes it); none from a service before them, the last when the read fails.
-            if (fresh != null || !followedRead) {
-                val topics = try { api.followedTopics() } catch (e: CancellationException) { throw e } catch (e: Exception) { followed }
-                if (asked == generation) { followed = topics.orEmpty(); followedRead = true }
-            }
+            if (fresh != null || !followedRead) refreshFollowed(api)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RoomsUnsupported) {
@@ -163,6 +160,21 @@ class RoomsStore {
     fun enter(room: String) { synchronized(open) { open += room } }
 
     fun leave(room: String) { synchronized(open) { open.remove(room) } }
+
+    /** The service lists the followed topics (`GET /rooms/topics`): the list has its Topics entry. */
+    var followedKnown: Boolean by mutableStateOf(false)
+        private set
+
+    /** The followed topics read again (the Topics page reads them while it is on screen). */
+    suspend fun refreshFollowed(api: AgentSwitchAPI?) {
+        if (api == null) return
+        val asked = generation
+        val topics = try { api.followedTopics() } catch (e: CancellationException) { throw e } catch (e: Exception) { return }
+        if (asked != generation) return
+        followed = topics.orEmpty()
+        followedKnown = topics != null
+        followedRead = true
+    }
 
     /** A topic read or followed on its page: the next read of the list reads the followed topics again. */
     fun followedStale() { followedRead = false }
@@ -201,6 +213,7 @@ class RoomsStore {
     fun setDemo(list: RoomList, details: Map<String, RoomDetail>, files: Map<String, RoomFiles>, bytes: Map<String, ByteArray> = emptyMap(), attention: List<RoomAttentionItem> = emptyList(), avatars: com.agentswitch.kit.api.RoomAvatarLibrary? = null, topics: Map<String, Map<Int, List<RoomMessage>>> = emptyMap(), followed: List<RoomFollowedTopic> = emptyList()) {
         this.list = list
         this.followed = followed
+        followedKnown = true
         demoTopics = topics
         this.avatars = avatars
         this.attention = attention
@@ -217,6 +230,7 @@ class RoomsStore {
         attention = null
         followed = emptyList()
         followedRead = false
+        followedKnown = false
         said.reset()
         liveUnsupported = false
         avatars = null

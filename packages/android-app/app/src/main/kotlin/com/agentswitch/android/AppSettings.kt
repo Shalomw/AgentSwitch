@@ -27,6 +27,15 @@ class AppSettings(context: Context) {
         if (changed) onLook?.invoke()
     }
 
+    /** Where the topics are found (Settings › Rooms, user #833): the rooms list's Topics, a room's bar, or both. */
+    var topicEntry: com.agentswitch.kit.api.RoomTopicEntry by mutableStateOf(com.agentswitch.kit.api.RoomTopicEntry.load(prefs.getString(com.agentswitch.kit.api.RoomTopicEntry.key, null)))
+        private set
+
+    fun chooseTopicEntry(next: com.agentswitch.kit.api.RoomTopicEntry) {
+        topicEntry = next
+        prefs.edit().putString(com.agentswitch.kit.api.RoomTopicEntry.key, next.rawValue).apply()
+    }
+
     fun string(key: String): String? = prefs.getString(key, null)
     fun putString(key: String, value: String?) = prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
     fun float(key: String, fallback: Float): Float = prefs.getFloat(key, fallback)
