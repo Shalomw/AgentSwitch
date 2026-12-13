@@ -67,7 +67,7 @@ describe("giving a room's messages to sessions", () => {
     expect(text.startsWith("[Room 重构登录模块 · #2]\nFrom: @daemon (Claude Code · Fable 5.2 · ~/proj/daemon)\nTo: @mac-app (you), @ios\nReply to: #1\n20:41\n\n接口我改完了")).toBe(true);
     expect(text).toContain("Also for you, earlier, not shown whole (1):\n  #1 from @you: @mac-app 先别动接口");
     expect(text).not.toContain("[Room 重构登录模块 · #1]");
-    expect(text).toContain("What is From @you is the user's own words");
+    expect(text).toContain("From @you is the user's own words");
     expect(text).toContain("room_read");
     expect(receipts()).toEqual({ 1: { "mac-app": "delivered" }, 2: { "mac-app": "delivered", ios: "sent" } });
     // The turn it went on with ends: those are dealt with, and nothing more waits.
@@ -107,20 +107,20 @@ describe("giving a room's messages to sessions", () => {
     expect(receipts()[1]).toMatchObject({ "mac-app": "ended" });
   });
 
-  it("tells a member once, after ten things said with the default avatar, that it may choose one (user #417)", async () => {
+  it("tells a member once, after ten things said with the default name or avatar, that it may choose its own (user #417, #581)", async () => {
     const pushed: string[] = [];
     const { store, delivery, room } = made(async (terminal, text) => { if (terminal === "t3") pushed.push(text); return true; });
     const ask = async () => { store.post(room.id, { from: "you", text: "@ios 继续" }); delivery.look(); await new Promise((r) => setTimeout(r, 0)); };
     for (let i = 0; i < 9; i++) store.post(room.id, { from: "ios", text: `第 ${i} 句` });
     await ask();
-    expect(pushed.at(-1)).not.toContain("default avatar");
+    expect(pushed.at(-1)).not.toContain("Tip (once)");
     store.post(room.id, { from: "ios", text: "第十句" });
     await ask();
-    expect(pushed.at(-1)).toContain("you still have the default avatar");
+    expect(pushed.at(-1)).toContain("your @name and avatar here are still the defaults");
     expect(store.get(room.id).stats.ios).toMatchObject({ posts: 10, tips: 1 });
     await ask();
-    expect(pushed.at(-1)).not.toContain("default avatar");
-    // One that chose its own is never told.
+    expect(pushed.at(-1)).not.toContain("Tip (once)");
+    // One that chose its picture is told only of its name.
     store.setAvatar("t1", { classic: { kind: "emoji", emoji: "🦊", bg: 1 } });
     for (let i = 0; i < 12; i++) store.post(room.id, { from: "daemon", text: `第 ${i} 句` });
     const mine: string[] = [];
@@ -128,7 +128,8 @@ describe("giving a room's messages to sessions", () => {
     store.post(room.id, { from: "you", text: "@daemon 继续" });
     d2.look();
     await new Promise((r) => setTimeout(r, 0));
-    expect(mine.join("")).not.toContain("default avatar");
+    expect(mine.join("")).toContain("your @name here is still the default");
+    expect(mine.join("")).not.toContain("avatar");
   });
 
   it("uses the other way in for an agent that leaves no program waiting", async () => {

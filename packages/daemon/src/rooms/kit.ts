@@ -39,7 +39,7 @@ export type KitOrg = {
 export type KitTool = { readonly name: string; readonly description: string; readonly inputSchema: Record<string, unknown> };
 export type KitAnswer = { readonly text: string; readonly isError?: true };
 
-const ROOM_ARG = { type: "string", description: "The room, by its name or id. Needed only when you sit in more than one room." };
+const ROOM_ARG = { type: "string", description: "Room name or id; only if you sit in several." };
 
 /** The Kit, small (2026-11-24, user: 不让模型上下文瞬间填满又能检索到需要的数据): five tools, and one more for an
  *  admin. What they answer is bounded — an index first, a whole message when it is asked for by its number — so a
@@ -48,16 +48,16 @@ const ROOM_ARG = { type: "string", description: "The room, by its name or id. Ne
 const TOOLS: readonly KitTool[] = [
   {
     name: "room_post",
-    description: `Say something in an AgentSwitch Chat Room you sit in; the user reads it too. @name (or \`to\`) sends it to those members and wakes them; without an @ it wakes nobody. Returns at once; a reply comes later as a room message. At most ${MAX_SESSION_TEXT} characters: the conclusion, what you need, paths — anything longer goes into a file in the shared folder (room_info files) and the message names it. No credentials or private matters of the user's.`,
+    description: `Post in an AgentSwitch Chat Room; the user reads it too. @name (or \`to\`) wakes those members; no @ wakes nobody. At most ${MAX_SESSION_TEXT} chars: the conclusion, what you need, paths; longer goes in a shared-folder file (room_info files). No credentials or the user's private matters.`,
     inputSchema: {
       type: "object",
       properties: {
-        text: { type: "string", description: "The message. @name addresses a member; @you is the user." },
-        to: { type: "array", items: { type: "string" }, description: "Members to address, besides any @name in the text." },
-        files: { type: "array", items: { type: "string" }, description: "Absolute paths of files to point at (not copied)." },
-        reply_to: { type: "integer", description: "The #n this answers; its author gets it if you name nobody." },
-        expects: { type: "string", enum: ["none", "answer"], description: "When you address someone: none — a report, no reply wanted; answer — a question or request." },
-        task: { type: "integer", description: "The task this is about (3 for T3). A reply keeps the task of what it answers." },
+        text: { type: "string", description: "@name addresses a member; @you is the user." },
+        to: { type: "array", items: { type: "string" }, description: "Members to address besides @names." },
+        files: { type: "array", items: { type: "string" }, description: "Absolute paths to point at." },
+        reply_to: { type: "integer", description: "The #n this answers (its author gets it if you name nobody)." },
+        expects: { type: "string", enum: ["none", "answer"], description: "none: a report; answer: you need a reply." },
+        task: { type: "integer", description: "Task number (3 for T3); a reply keeps its parent's." },
         room: ROOM_ARG,
       },
       required: ["text"],
@@ -65,48 +65,48 @@ const TOOLS: readonly KitTool[] = [
   },
   {
     name: "room_read",
-    description: "Read a Chat Room you sit in. No arguments: what you have not read yet. `seq`: one message whole (`part`: the next part). `search`, `from`, `since`/`until`, `replies`, `task`, `before`: an index, any together, newest last; then read by `seq`. A long history: a small subagent reads and sums it up.",
+    description: "Read a room. No arguments: your unread. `seq`: one message whole (`part` of a long one). `search`, `from`, `since`/`until`, `replies`, `task`, `before`: an index, combinable; then read by `seq`. Much history: have a subagent read and sum it up.",
     inputSchema: {
       type: "object",
       properties: {
-        seq: { type: "integer", description: "One message, whole." },
-        part: { type: "integer", description: "With seq: the part of a long message (1, 2, …)." },
-        search: { type: "string", description: "Messages whose words contain this." },
-        task: { type: "integer", description: "Messages about this task (3 for T3)." },
-        from: { type: "string", description: "One member's messages." },
-        since: { type: "string", description: "HH:MM, MM-DD HH:MM, ISO, or 2h (back)." },
+        seq: { type: "integer" },
+        part: { type: "integer" },
+        search: { type: "string", description: "Words in the message." },
+        task: { type: "integer" },
+        from: { type: "string", description: "A member's messages." },
+        since: { type: "string", description: "HH:MM, MM-DD HH:MM, ISO, or 2h." },
         until: { type: "string" },
-        replies: { type: "integer", description: "What answers #n." },
-        before: { type: "integer", description: "The page of messages before this number." },
+        replies: { type: "integer", description: "Messages answering #n." },
+        before: { type: "integer", description: "The page before #n." },
         room: ROOM_ARG,
       },
     },
   },
   {
     name: "room_tasks",
-    description: "The room's task list: who does what, seen by all. No action: the list. `show` n: one task with its latest messages and who changes which files — enough to take it over. `add` (title; detail; after: tasks first; owner). `take` before you start; `block` with `note` when you can not go on (the asker and the user are told); `done` with `note` (the result in a line: names, file:line, the check run, or the file that holds it); `release`; `edit`; `remove`. Whoever a task is given to or freed for is told by itself: do not post it again.",
+    description: "The room's tasks. No action: the list. `show` n: a task, its latest messages and files in change. `add` (title, detail, after, owner). `take` before you start; `block` + note when stuck (asker and user are told); `done` + note (the result in a line: names, file:line, the check run); `release`; `edit`; `remove`. An assignee is told by itself: don't post it again.",
     inputSchema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "show", "add", "take", "block", "done", "release", "edit", "remove"] },
-        n: { type: "integer", description: "The task's number (3 for T3)." },
+        n: { type: "integer", description: "3 for T3." },
         title: { type: "string" },
         detail: { type: "string" },
-        after: { type: "array", items: { type: "integer" }, description: "For add: tasks that must be done first." },
-        owner: { type: "string", description: "@name." },
-        note: { type: "string", description: "For block, done, edit." },
+        after: { type: "array", items: { type: "integer" }, description: "Tasks to finish first." },
+        owner: { type: "string" },
+        note: { type: "string" },
         room: ROOM_ARG,
       },
     },
   },
   {
     name: "room_info",
-    description: "About a room you sit in. `members` (default): who is here, their agent, model, folder and state. `notes`: the pinned notes all members keep. `files`: the shared folder's path and its files, newest first — hand anything long over as a file there. `changing`: which files members said they are changing now. `rooms`: yours. `avatars`: the avatar library.",
+    description: "`members` (default): who is here and their state. `notes`: the pinned notes. `files`: the shared folder and its files — put long things there. `changing`: files members are changing. `rooms`: yours. `avatars`: the avatar library.",
     inputSchema: { type: "object", properties: { show: { type: "string", enum: ["members", "notes", "files", "changing", "rooms", "avatars", "stage"] }, room: ROOM_ARG } },
   },
   {
     name: "room_update",
-    description: "Change something of yours in a room. `notes` with text: replaces the whole pinned notes (read them first, write back what stays). `changing` with paths: the files you are about to change (absolute; [] when done; lapses after `minutes`) — you are told if another member said the same files. `handoff` with text: your handover note — what you did, how far, what next, where the files are. `rename` with name: your @name here (an admin may give `handle`). `session_rename` with name: your session's own name in AgentSwitch. `avatar`: yours in all rooms — `pixel` id (or `rows`+`color`), `classic` id (or `emoji`, `bg`); see room_info avatars. `stage`: show everyone `kind` tab (your browser tab; `text`: words of it), terminal, file (`text`: its path); off (`text`: id).",
+    description: "Change something of yours. `notes` + text: replaces all pinned notes (read them first; keep what stays). `changing` + paths: files you are about to change (absolute; [] when done; lapse after `minutes`). `handoff` + text: what you did, how far, what next, where the files are. `rename` + name: your @name here (an admin may give `handle`). `session_rename` + name. `avatar`: `pixel` or `classic` id from room_info avatars (or `emoji`+`bg`, `rows`+`color`). `stage` + `kind` (tab, terminal, file, off; `text`: words, path or id): shown to all.",
     inputSchema: {
       type: "object",
       properties: {
@@ -131,7 +131,7 @@ const TOOLS: readonly KitTool[] = [
 const ORG_TOOLS: readonly KitTool[] = [
   {
     name: "room_admin",
-    description: "For a room's admin. `sessions` (search, limit): running sessions and ones that can be resumed. `profiles`, `models` (agent), `check` (agent, profile). `add`: bring a session in — `terminal` (running), or `agent` + `cwd` (new; profile, model, mode — default bypass), or `agent` + `resume` + `cwd`. It joins knowing nothing: then room_post it what you need. Before adding, ask whether you can say what each part hands over and neither waits for the other; if not, the work is not ready to split. You may start at most " + MAX_STARTED + " sessions. `resume`, `mute`, `unmute`, `kick`, `end` (closes a session a session started; its conversation kept), `delete` (and its record) — with `handle` (`resume` all: every ended one). `create`: a new room (name, topic; `terminals` to bring in; `lifetime`: 2h, 3d). `dissolve` (room): gone, sessions started for it ended. `rooms`: every room. `lifetime` (room, lifetime or off): dissolved by itself then. Dispatch only: `join`, `leave` (room); `read` (room; after, limit); `search` (search; room, limit) in every room.",
+    description: "For an admin. `sessions` (search, limit): running and resumable. `profiles`, `models` (agent), `check` (agent, profile). `add`: `terminal` (running), or `agent` + `cwd` (new; profile, model, mode, default bypass), or `agent` + `resume` + `cwd`; it joins knowing nothing, so room_post it what you need. Split work only when each part's handover is clear and none waits on another. At most " + MAX_STARTED + " started. With `handle`: `resume` (all: every ended), `mute`, `unmute`, `kick`, `end` (one a session started; conversation kept), `delete`. `create` (name, topic, terminals, lifetime 2h/3d); `dissolve` (room); `rooms`; `lifetime` (room; or off). Dispatch only: `join`, `leave`, `read` (room, after, limit), `search` (search, room, limit).",
     inputSchema: {
       type: "object",
       properties: {
@@ -892,13 +892,14 @@ export class RoomKit {
     const reads = store.get(room.id).reads;
     let used = head.length;
     const blocks: string[] = [], lines: string[] = [], read: number[] = [];
-    let later = 0;
+    let later = 0, mine = 0;
     for (const m of fresh) {
       const whole = `#${m.seq} ${hm(m.at)}${m.task === undefined ? "" : ` [T${m.task}]`} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}\n${said(m)}${m.files?.length ? `\nFiles: ${m.files.join(", ")}` : ""}${readBy(m, seat.handle, reads, "\n")}`;
       if ([...m.text].length <= WHOLE_UP_TO && used + whole.length <= READ_BUDGET) { blocks.push(whole); used += whole.length + 2; read.push(m.seq); continue; }
-      // Too long to give whole: a line now, and it counts as read (it is asked for by its number). Past what fits:
-      // a line, and it stays unread for the next read.
-      if ([...m.text].length > WHOLE_UP_TO) { lines.push(this.line(m)); read.push(m.seq); } else { lines.push(this.line(m)); later++; }
+      // Too long to give whole: a line now. One for it stays unread until it reads it by its number — its sender is
+      // not told "read" of what it saw a line of (user #583: 已读策略是否合理); the room's other talk counts as read.
+      // Past what fits: a line, and it stays unread for the next read.
+      if ([...m.text].length > WHOLE_UP_TO) { lines.push(this.line(m)); if (m.to.includes(seat.handle)) mine++; else read.push(m.seq); } else { lines.push(this.line(m)); later++; }
       if (lines.length >= INDEX_LINES) break;
     }
     store.markRead(room.id, seat.handle, read.filter((n) => fresh.find((m) => m.seq === n)!.from !== seat.handle));
@@ -908,7 +909,8 @@ export class RoomKit {
       if (waits === "sent" || waits === "queued") store.setReceipt(room.id, n, seat.handle, null);
     }
     const left = fresh.length - blocks.length - lines.length;
-    const tail = lines.length ? [`${lines.length} more as one line each${later ? ` (${later} stay unread for your next room_read)` : ""}${left > 0 ? `, and ${left} after them` : ""} — whole: room_read { seq }:`, ...lines] : [];
+    const stay = [later ? `${later} stay unread for your next room_read` : "", mine ? `${mine} long for you stay unread until read by seq` : ""].filter(Boolean).join("; ");
+    const tail = lines.length ? [`${lines.length} more as one line each${stay ? ` (${stay})` : ""}${left > 0 ? `, and ${left} after them` : ""} — whole: room_read { seq }:`, ...lines] : [];
     return [head, ...blocks, ...(tail.length ? [tail.join("\n")] : [])].join("\n\n");
   }
 

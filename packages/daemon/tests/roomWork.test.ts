@@ -229,7 +229,7 @@ describe("whose words a delivered message is", () => {
     expect(colleague).not.toContain("the user's own words");
     store.post(room.id, { from: "you", text: "@api one" });
     store.post(room.id, { from: "ui", text: "@api two" });
-    expect(delivery.atTurnEnd("api")).toContain("What is From @you is the user's own words");
+    expect(delivery.atTurnEnd("api")).toContain("From @you is the user's own words");
   });
 });
 
@@ -462,7 +462,7 @@ describe("whether a message expects a reply", () => {
     await say("api", "room_post", { text: "@ui T1 done, see plan.md", expects: "none" });
     const report = delivery.atTurnEnd("ui")!;
     expect(report).toContain("Reply: not expected");
-    expect(report).toContain("expects no reply: do not answer it unless");
+    expect(report).toContain("No reply expected: answer only with something");
     await say("api", "room_post", { text: "@ui which port?", expects: "answer" });
     const question = delivery.atTurnEnd("ui")!;
     expect(question).toContain("Reply: expected");
@@ -506,7 +506,8 @@ describe("what a seat has cost, and what stays out of the room", () => {
     const first = delivery.atTurnEnd("ui")!;
     // No profile (it may be an account's address) in what another session reads; what stays out is said once.
     expect(first).not.toContain("me@example.com");
-    expect(first).toContain("no credentials, accounts, or private matters");
+    expect(first).toContain("no credentials, accounts or the user's private matters");
+    expect(first).toContain("to subagents; post only conclusions");
     expect((await say("ui", "room_members")).text).not.toContain("me@example.com");
     await say("api", "room_post", { text: "@ui again" });
     expect(delivery.atTurnEnd("ui")).not.toContain("no credentials, accounts");
@@ -735,7 +736,7 @@ describe("reading the room once", () => {
     store.post(room.id, { from: "api", text: "two, for nobody" });
     store.post(room.id, { from: "api", text: "@ui three" });
     const woken = delivery.atTurnEnd("ui")!;
-    expect(woken).toContain("You have 2 more unread in the room");
+    expect(woken).toContain("2 more in the room's other talk: read only if this leans on it.");
     expect((await call("GET", `/rooms/${room.id}`)).body.seats.find((s: any) => s.handle === "ui").unread).toBe(2);
     expect((await say("api", "room_members")).text).toContain("2 unread");
     const first = (await say("ui", "room_read")).text;
@@ -949,9 +950,10 @@ describe("a Kit that does not fill a session's context (2026-11-24)", () => {
     expect(first).toContain("#3 11-23 10:00 @you → @ui\n@ui 000");          // short ones after it still come whole
     expect(first.length).toBeLessThan(7000);
     expect(first).toMatch(/stay unread for your next room_read/);
-    // The long one counts as read (asked for by number); the overflow does not.
+    // The long one for it stays unread until read by its number (user #583); the overflow too.
+    expect(first).toMatch(/1 long for you stay unread until read by seq/);
     const second = (await say("ui", "room_read", {})).text;
-    expect(second).not.toContain("#2 ");
+    expect(second).toContain("#2 ");
     expect(second).toContain("#10 ");
     // Whole, in parts.
     const part1 = (await say("ui", "room_read", { seq: 2 })).text;
@@ -979,8 +981,8 @@ describe("a Kit that does not fill a session's context (2026-11-24)", () => {
     const { kitOf, store, room } = made();
     store.setCanAdd(room.id, "api", true);
     const size = (t: string): number => JSON.stringify(kitOf().tools(t)).length;
-    expect(size("ui")).toBeLessThan(5900);      // was 10 381 characters for a member (avatars and secrets since; reading by time and answers, user #554)
-    expect(size("api")).toBeLessThan(7900);     // and 15 362 for an admin (create with its members, dissolve since; the dispatch's join, read, search and lifetime, user #252) // the stage since (user #368)
+    expect(size("ui")).toBeLessThan(4700);      // was 10 381 characters for a member, then 5 857 (user #581: 审查一下现在群组相关的提示词能不能精简一些)
+    expect(size("api")).toBeLessThan(6300);     // and 15 362 for an admin, then 7 842
   });
 });
 
