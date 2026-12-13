@@ -260,7 +260,8 @@ struct TerminalRecordPane: View {
     private func header(_ info: TerminalInfo, _ record: PaneRecord) -> some View {
         let modelName = RecordDisplay.model(now: record.modelNow, record: record.usage?.model, started: info.model).map(ModelName.display)
         return HStack(alignment: .top, spacing: 12) {
-        AgentLogo(harness: info.harness, size: 38).padding(.top, 2)
+        // The mark alone, no frame round it (user #535).
+        AgentLogo(harness: info.harness, size: 34, bare: true).padding(.top, 4)
         VStack(alignment: .leading, spacing: 5) {
             Text(info.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Look.ink).textSelection(.enabled).lineLimit(2)
             Text([TerminalListText.agentName(info.harness), modelName, state.session?.gitWords].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))

@@ -11,6 +11,10 @@ public struct AgentLogoArt: Sendable {
     /// of a terminal cell (itself twice as tall as wide), so its pixels are twice as tall as wide.
     public static let tall: [String: Double] = ["claude-code": 2]
 
+    /// Where the program draws its mark as letters, not blocks: those letters in a monospaced face, in that colour
+    /// (`RRGGBB`) — Codex's `>_` in the blue of its start screen (user #535: 像素拼的不如原版).
+    public static let glyph: [String: (text: String, colour: String)] = ["codex": (">_", "63A8F8")]
+
     public static let art: [String: AgentLogoArt] = {
         var all: [String: AgentLogoArt] = [:]
         all["claude-code"] = AgentLogoArt(rows: ["..aaaaaaaaaaaa..", "..aa.aaaaaa.aa..", "aaaaaaaaaaaaaaaa", "..aaaaaaaaaaaa..", "...a.a....a.a..."] as [String], colours: ["a": "D97757"] as [String: String])

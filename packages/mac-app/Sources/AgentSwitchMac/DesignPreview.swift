@@ -168,6 +168,18 @@ enum DesignPreview {
                     let look = InterfaceLook.current.isClassic ? "classic" : "pixel"
                     let sheet = VStack(alignment: .leading, spacing: 18) {
                         HStack(spacing: 14) { ForEach(["claude-code", "codex", "opencode", "pi", "grok", "agy"], id: \.self) { AgentLogo(harness: $0, size: 38) } }
+                        HStack(spacing: 14) { ForEach(["claude-code", "codex", "opencode", "pi", "grok", "agy"], id: \.self) { AgentLogo(harness: $0, size: 34, bare: true) } }
+                        // The simple view's head as TerminalRecordPane draws it (user #535: no frame round the mark).
+                        ForEach(["codex", "claude-code"], id: \.self) { agent in
+                            HStack(alignment: .top, spacing: 12) {
+                                AgentLogo(harness: agent, size: 34, bare: true).padding(.top, 4)
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("demo-app").font(.system(size: 17, weight: .semibold)).foregroundStyle(Look.ink)
+                                    Text(TerminalListText.agentName(agent)).mono(11.5).foregroundStyle(Look.ink2)
+                                    Text("~/Projects/demo-app").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Look.ink2)
+                                }
+                            }
+                        }
                         HStack(spacing: 14) { ViewSwitch(simple: true) {}; ViewSwitch(simple: false) {} }
                     }.padding(24)
                     for (name, appearance) in [("logos-\(look)", NSAppearance(named: .aqua)), ("logos-\(look)-dark", NSAppearance(named: .darkAqua))] {
