@@ -35,6 +35,8 @@ struct RoomPage: View {
     @State private var atEnd = true
     /// The topic open on its page, by the message it hangs from (the Mac's #568).
     @State private var openTopic: Int?
+    /// The pictures being looked at (user #813): the room's, from the one tapped.
+    @State private var viewing: RoomPictureSet?
     /// How many of the timeline's last rows are drawn: `firstRows` at first, `moreRows` more each time the top comes near.
     @State private var drawnRows = RoomPage.firstRows
     static let firstRows = 40
@@ -107,6 +109,9 @@ struct RoomPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarWhenPushed(tabTitle == nil)
         .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n).followsLook() }
+        .fullScreenCover(item: $viewing) { set in
+            if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder).followsLook() }
+        }
         .toolbar {
             ToolbarItem(placement: .principal) { titleButton(detail) }
             ToolbarItem(placement: .primaryAction) {
@@ -241,6 +246,9 @@ struct RoomPage: View {
                 // A topic on its page (the Mac's #568): an open one, and a closed one.
                 case "roomtopic": openTopic = 34
                 case "roomtopicclosed": openTopic = 31
+                // The pictures large, paged through (user #813): on the first; on the second; zoomed.
+                case "roompicture", "roompicturepage", "roompicturezoom":
+                    if let first = model.roomMessages.flatMap(\.files).first(where: RoomMessage.isPicture) { viewing = RoomPictureSet.of(model.roomMessages, tapped: first) }
                 // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
                 case "roomtopics": model.focus = 33
                 case "roomadd": adding = true
@@ -505,7 +513,8 @@ struct RoomPage: View {
                                        topic: threads[m.seq],
                                        fromTopic: m.alsoRoom ? m.topic.map { n in RoomTopicWords.title(model.message(n), n: n, detail: detail) } : nil,
                                        openTopic: { openTopic = $0 },
-                                       topicOf: { topicRoot(of: $0, detail: detail) })
+                                       topicOf: { topicRoot(of: $0, detail: detail) },
+                                       viewPicture: { viewing = RoomPictureSet.of(model.roomMessages, tapped: $0) })
                             .id(row.id)
                         }
                     }
@@ -671,6 +680,8 @@ struct RoomMessageRow: View {
     var openTopic: ((Int) -> Void)? = nil
     /// The topic 在话题里回复 opens for it: its own, or up its quotes to the first (user #782).
     var topicOf: ((RoomMessage) -> Int)? = nil
+    /// A picture tapped, by its path: the room's viewer (user #813).
+    var viewPicture: ((String) -> Void)? = nil
     @Environment(\.interfaceLook) private var look
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
@@ -754,7 +765,7 @@ struct RoomMessageRow: View {
                     // With the files it came with, those its words name (a picture by its path, a Markdown link's file),
                     // read from where its writer works (§9.3, user #934).
                     let files = m.deleted ? [] : m.files + RoomTextFiles.paths(in: m.text, cwd: detail.seats.first { $0.handle == m.from }?.card?.cwd).filter { !m.files.contains($0) }
-                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, showInFiles: openFile) }
+                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, showInFiles: openFile, viewPicture: viewPicture) }
         }
         .padding(.horizontal, classic ? 11 : 10).padding(.vertical, classic ? 7 : 6)
         .background {

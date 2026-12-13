@@ -155,6 +155,26 @@ final class RoomFileStore {
         return url
     }
 
+    /// Pictures whole for the viewer (user #813), the few last looked at.
+    private let large: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 6; return c }()
+
+    func heldLarge(_ ref: RoomFileRef) -> UIImage? { large.object(forKey: ref.key as NSString) }
+
+    /// The picture whole, for the viewer: as fine as zooming in shows it (its longest side 3000 px at most), read off
+    /// this thread; the copy fetched for it is deleted once read.
+    func large(_ ref: RoomFileRef, api: AgentSwitchAPI?, files: (any MacFileSource)?) async throws -> UIImage {
+        if let image = heldLarge(ref) { return image }
+        let url = try await file(ref, api: api, files: files)
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return RoomPictureDecode.image(data, side: 3000)
+        }.value
+        guard let image else { throw APIError.transport("这张图打不开。") }
+        large.setObject(image, forKey: ref.key as NSString)
+        return image
+    }
+
     /// Why a file could not be opened, in a sentence.
     static func sentence(_ error: Error, mac: String) -> String {
         if case APIError.http(let status, _) = error, status == 413 { return "文件超过 25 MB，手机上不预览。" }
@@ -177,6 +197,9 @@ struct RoomMessageFiles: View {
     /// A file by where it is on the Mac: the folder it is in, on the Files page.
     let showInFiles: (String) -> Void
     @Environment(AppModel.self) private var app
+    /// A picture tapped, by its path: opened in the room's viewer, to page through the others (user #813); nil, in
+    /// the system's.
+    var viewPicture: ((String) -> Void)? = nil
     @State private var preview: URL?
     @State private var opening: String?
     @State private var problem: String?
@@ -201,6 +224,7 @@ struct RoomMessageFiles: View {
 
     /// `drawn`: it is on the page as a picture, so this phone can read it.
     private func open(_ ref: RoomFileRef, drawn: Bool) {
+        if drawn, let viewPicture { viewPicture(ref.path); return }
         guard opening == nil else { return }
         opening = ref.path
         problem = nil

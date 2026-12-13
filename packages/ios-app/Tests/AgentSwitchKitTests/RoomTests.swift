@@ -1061,4 +1061,22 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(String(data: transport.requests[1].httpBody ?? Data(), encoding: .utf8), #"{"rewindSeen":true}"#)
         XCTAssertEqual(String(data: transport.requests[3].httpBody ?? Data(), encoding: .utf8), #"{"force":false}"#)
     }
+
+    func testThePictureViewerPagesThroughTheRoomsPicturesAsTheMacs() {
+        let messages = [
+            RoomMessage(seq: 1, from: "alpha", text: "a", at: 1000, files: ["/f/a.png", "/f/notes.md"]),
+            RoomMessage(seq: 2, from: "beta", text: "gone", at: 2000, files: ["/f/b.png"], deleted: true),
+            RoomMessage(seq: 3, from: "you", text: "c", at: 3000, files: ["/f/c.JPG", "/f/a.png"]),
+            RoomMessage(seq: 4, from: "gamma", text: "d", at: 4000, files: ["/f/d.heic"]),
+        ]
+        let set = RoomPictureSet.of(messages, tapped: "/f/c.JPG")
+        XCTAssertEqual(set.items.map(\.path), ["/f/a.png", "/f/c.JPG", "/f/d.heic"])
+        XCTAssertEqual(set.items.map(\.seq), [1, 3, 4])
+        XCTAssertEqual(set.start, 1)
+        // One the room does not have (a picture named in words, a topic's own reply) comes last, and opens there.
+        let named = RoomPictureSet.of(messages, tapped: "/w/shot.png")
+        XCTAssertEqual(named.items.map(\.path), ["/f/a.png", "/f/c.JPG", "/f/d.heic", "/w/shot.png"])
+        XCTAssertEqual(named.items.last?.seq, 0)
+        XCTAssertEqual(named.start, 3)
+    }
 }

@@ -220,6 +220,8 @@ struct RoomTopicPage: View {
     @State private var model: RoomTopicModel
     @State private var closing = false
     @State private var conclusion = ""
+    /// The pictures being looked at (user #813): the room's, as on its page.
+    @State private var viewing: RoomPictureSet?
     @FocusState private var writing: Bool
 
     init(room: RoomPageModel, n: Int) {
@@ -238,6 +240,9 @@ struct RoomTopicPage: View {
         }
         .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) { writer }
+        .fullScreenCover(item: $viewing) { set in
+            if let detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder).followsLook() }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -328,7 +333,8 @@ struct RoomTopicPage: View {
                        delete: nil,
                        threadRoot: model.n,
                        // An answer said in the room, or a reply sent there as well (user #725).
-                       inRoom: row.message.seq != model.n && (row.message.topic == nil || row.message.alsoRoom))
+                       inRoom: row.message.seq != model.n && (row.message.topic == nil || row.message.alsoRoom),
+                       viewPicture: { viewing = RoomPictureSet.of(room.roomMessages, tapped: $0) })
     }
 
     /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.

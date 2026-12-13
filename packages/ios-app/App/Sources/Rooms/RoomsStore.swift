@@ -313,6 +313,13 @@ final class RoomPageModel {
         return older.filter { $0.seq < first } + detail.messages
     }
 
+    /// The room's messages as far as they are read, the task narrowing aside: those the picture viewer pages through.
+    var roomMessages: [RoomMessage] {
+        guard let detail else { return [] }
+        guard let first = detail.messages.first?.seq else { return older }
+        return older.filter { $0.seq < first } + detail.messages
+    }
+
     /// The message by number, wherever the page has it.
     func message(_ seq: Int) -> RoomMessage? {
         detail?.message(seq) ?? older.first { $0.seq == seq } ?? taskMessages?.first { $0.seq == seq }
