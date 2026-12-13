@@ -19,4 +19,10 @@ class AgentLogoArtTests {
         assertEquals(2.0, AgentLogoArt.tall["claude-code"])
         assertEquals(listOf(16, 5), AgentLogoArt.art.getValue("claude-code").let { listOf(it.rows[0].length, it.rows.size) })
     }
+
+    @Test
+    fun testCodexIsDrawnInLettersInTheBlueOfItsStartScreen() {
+        // The Mac's `glyph` (user #535): Codex's >_ in letters, not blocks.
+        assertEquals(mapOf("codex" to AgentLogoArt.Glyph(">_", "63A8F8")), AgentLogoArt.glyph)
+    }
 }

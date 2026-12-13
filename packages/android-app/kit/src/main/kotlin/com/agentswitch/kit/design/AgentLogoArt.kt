@@ -9,10 +9,17 @@ package com.agentswitch.kit.design
  * Mac's, cell for cell.
  */
 data class AgentLogoArt(val rows: List<String>, val colours: Map<Char, String>) {
+    /** A mark drawn as letters: `text` in a semibold monospaced face, in `colour` (hex `RRGGBB`). */
+    data class Glyph(val text: String, val colour: String)
+
     companion object {
         /** How much taller than wide a cell is where it is not square: Claude Code's art is in quadrant blocks, a
          *  quarter of a terminal cell (itself twice as tall as wide), so its pixels are twice as tall as wide. */
         val tall: Map<String, Double> = mapOf("claude-code" to 2.0)
+
+        /** Where the program draws its mark as letters, not blocks: those letters in a monospaced face, in that colour
+         *  (`RRGGBB`) — Codex's `>_` in the blue of its start screen (the Mac's `glyph`, user #535: 像素拼的不如原版). */
+        val glyph: Map<String, Glyph> = mapOf("codex" to Glyph(">_", "63A8F8"))
 
         val art: Map<String, AgentLogoArt> = mapOf(
             "claude-code" to AgentLogoArt(listOf("..aaaaaaaaaaaa..", "..aa.aaaaaa.aa..", "aaaaaaaaaaaaaaaa", "..aaaaaaaaaaaa..", "...a.a....a.a..."), mapOf('a' to "D97757")),

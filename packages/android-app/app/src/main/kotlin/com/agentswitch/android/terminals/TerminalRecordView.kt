@@ -233,7 +233,8 @@ private suspend fun LazyListState.scrollToEnd(animate: Boolean) {
 private fun Header(page: TerminalPageModel, record: SessionRecordModel, terminal: TerminalInfo, git: String?) {
     // The agent's logo as its own program draws it, beside its name (the Mac's, user #590).
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    com.agentswitch.android.design.AgentLogo(terminal.harness, Modifier.padding(top = 2.dp), size = 40.dp)
+    // The mark alone, no frame round it (the Mac's, user #535).
+    com.agentswitch.android.design.AgentLogo(terminal.harness, Modifier.padding(top = 4.dp), size = 36.dp, bare = true)
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Theme.Space.s)) {
         SelectionContainer { Text(MessageDisplay.readable(page.name), color = Theme.ink, style = plain(20, FontWeight.SemiBold)) }
         Text(

@@ -91,6 +91,10 @@ fun DesignGallery(open: String? = null) {
             for ((_, rows) in PixelArt.agents) PixelSprite(rows, pixel = 3.dp)
             CharMeter(0.62); Text("62%", color = Theme.secondaryInk, style = mono(11))
         }
+        // Each agent's logo framed, then bare as the simple view's head has it (the Mac's DesignPreview, user #535).
+        for (bare in listOf(false, true)) Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (agent in listOf("claude-code", "codex", "opencode", "pi", "grok", "agy")) com.agentswitch.android.design.AgentLogo(agent, size = if (bare) 34.dp else 38.dp, bare = bare)
+        }
         Column(Modifier.padding(top = 16.dp).card().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Permission · Bash", color = Theme.waiting, style = mono(13))
             Text("swift test --filter TerminalTests", color = Theme.ink, style = code(15))
