@@ -586,8 +586,6 @@ struct RoomPage: View {
         .padding(.vertical, 24)
     }
 
-    /// The topic a message's talk is in (user #782): the one it is said in, or its own, or up its quotes to the first
-    /// message there is on the page — as far as the page goes.
     /// 话题 N on the bar (user #833): the topics going on; a dot when one the user follows has news.
     private func topicsButton(_ detail: RoomDetail) -> some View {
         let badge = RoomTopicList.badge(detail)
@@ -604,6 +602,8 @@ struct RoomPage: View {
         .accessibilityValue(badge.news ? "有新回复" : "")
     }
 
+    /// The topic a message's talk is in (user #782): the one it is said in, or its own, or up its quotes to the first
+    /// message there is on the page — as far as the page goes.
     private func topicRoot(of m: RoomMessage, detail: RoomDetail) -> Int {
         if let n = m.topic { return n }
         var at = m
