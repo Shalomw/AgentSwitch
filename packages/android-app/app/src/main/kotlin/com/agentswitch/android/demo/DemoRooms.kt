@@ -99,7 +99,8 @@ object DemoRooms {
         RoomMessage(seq = 3, from = "web", to = listOf("daemon"), text = "@daemon 收到。我领了 T3，在改 `Login.tsx`，现在的样子见截图。", at = ago(50), files = listOf("$folder/screens/login.png"), task = 3),
         // A quick answer through its own /btw while busy (docs/chatroom-v0.md §13): `Aside` beside its name.
         RoomMessage(seq = 4, from = "daemon", to = listOf(RoomSeat.you), replyTo = 3, text = "〔快速回答 · /btw〕我在改 `src/auth/` 和 `login.ts`，改完之前先别动这两处。", at = ago(30), task = 2, aside = true),
-        RoomMessage(seq = 5, from = "docs", to = listOf(RoomSeat.you), text = "@you 旧 cookie 逻辑已标成废弃（T7），清单在共享文件夹的 `deprecations.md`。", at = ago(8), files = listOf("$folder/deprecations.md")),
+        // What it said only in its terminal, posted for it (user #586): 「转自终端」 beside its name.
+        RoomMessage(seq = 5, from = "docs", to = listOf(RoomSeat.you), text = "@you 旧 cookie 逻辑已标成废弃（T7），清单在共享文件夹的 `deprecations.md`。", at = ago(8), files = listOf("$folder/deprecations.md"), relayed = true),
     )
 
     /** The sample's room dissolves by itself in a little over five hours (dispatch-rooms/phones.md §2). */

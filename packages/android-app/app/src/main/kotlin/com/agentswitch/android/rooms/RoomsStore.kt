@@ -204,8 +204,13 @@ class RoomAttachment(val id: Long, val name: String, val data: ByteArray, val th
 /** One room's page: the room as the Mac last gave it, what is being written, and what the user does in it. */
 @Stable
 class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles? = null, val demoBytes: Map<String, ByteArray> = emptyMap()) {
-    var detail: RoomDetail? by mutableStateOf(detail)
-        private set
+    private var read: RoomDetail? by mutableStateOf(detail)
+    var detail: RoomDetail?
+        get() = read
+        // The user's name is the same in every room: whichever is read says it (user #591).
+        private set(value) { read = value; RoomWords.knowYou(value) }
+
+    init { RoomWords.knowYou(detail) }
 
     /** The room was deleted (here or elsewhere): the page closes. */
     var gone: Boolean by mutableStateOf(false)

@@ -33,6 +33,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import com.agentswitch.android.LocalAppModel
 import com.agentswitch.android.LocalNav
 import com.agentswitch.android.design.BarWord
@@ -44,10 +47,14 @@ import com.agentswitch.android.design.Theme
 import com.agentswitch.android.design.colorOf
 import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
+import com.agentswitch.android.design.PlainField
 import com.agentswitch.android.settings.Segmented
 import com.agentswitch.kit.api.AvatarChoice
 import com.agentswitch.kit.api.PixelAvatar
 import com.agentswitch.kit.api.RoomFace
+import com.agentswitch.kit.api.RoomSeat
+import com.agentswitch.kit.api.RoomYou
+import com.agentswitch.kit.api.renameSeat
 import com.agentswitch.kit.api.setSeatAvatar
 import kotlinx.coroutines.launch
 
@@ -71,6 +78,22 @@ fun RoomAvatarSheet(model: RoomPageModel, handle: String) {
     var bg by remember { mutableIntStateOf(current?.classic?.bg ?: faceColor) }
     var busy by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    // The user's own name, the same in every room (user #591; the Mac's Name & Avatar sheet): saved on its own.
+    val isYou = handle == RoomSeat.you
+    var name by remember { mutableStateOf(seat?.name.orEmpty()) }
+    var naming by remember { mutableStateOf(false) }
+    var nameProblem by remember { mutableStateOf<String?>(null) }
+    val nameChanged = name.trim() != seat?.name.orEmpty()
+    fun saveName() {
+        if (!nameChanged || naming) return
+        scope.launch {
+            naming = true; nameProblem = null
+            // What the service refuses (too long, a mark it does not take, a reserved word) is said as it says it.
+            val done = model.run(app.api) { it.renameSeat(RoomSeat.you, model.id, RoomYou.sent(name)) }
+            naming = false
+            if (done) name = model.detail?.seat(RoomSeat.you)?.name.orEmpty() else nameProblem = model.error
+        }
+    }
     LaunchedEffect(app.api) { app.rooms.loadAvatars(app.api)?.let { problem = it } }
     val library = app.rooms.avatars
 
@@ -100,7 +123,7 @@ fun RoomAvatarSheet(model: RoomPageModel, handle: String) {
     }
 
     FormPage(
-        "Avatar",
+        if (isYou) "Name & Avatar" else "Avatar",
         leading = { BarWord("Cancel", { nav.pop() }, color = agentInk) },
         trailing = { BarWord("Save", { save(pixelChoice(), classicChoice()) }, enabled = !busy && seat != null && (pixelChanged || classicChanged), color = agentInk) },
     ) {
@@ -122,9 +145,19 @@ fun RoomAvatarSheet(model: RoomPageModel, handle: String) {
                     Text("Classic", color = Theme.secondaryInk, style = mono(11))
                 }
                 Spacer(Modifier.weight(1f))
-                Text("@$handle", color = Theme.ink, style = mono(15, FontWeight.SemiBold), maxLines = 1)
+                Text(if (isYou) RoomWords.you else "@$handle", color = Theme.ink, style = mono(15, FontWeight.SemiBold), maxLines = 1)
             }
             problem?.let { FormRow { Text(it, Modifier.weight(1f), color = Theme.failed, style = plain(13)) } }
+        }
+        if (isYou) FormSection("Name", footer = "你在所有房间里显示的名字，留空就是 You。成员照样用 @you 叫你，@ 这个名字也行。") {
+            FormRow(first = true) {
+                PlainField(
+                    name, { name = it; nameProblem = null }, Modifier.weight(1f), placeholder = "You", enabled = !naming,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { saveName() }),
+                )
+                BarWord("Save", { saveName() }, enabled = nameChanged && !naming, color = agentInk)
+            }
+            nameProblem?.let { FormRow { Text(it, Modifier.weight(1f), color = Theme.failed, style = plain(13)) } }
         }
         Segmented(listOf("Pixel", "Classic"), tab, { tab = it }, Modifier.padding(top = 14.dp))
         if (library == null) {

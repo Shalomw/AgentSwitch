@@ -1,7 +1,7 @@
 package com.agentswitch.kit.widget
 
 import com.agentswitch.kit.api.RoomList
-import com.agentswitch.kit.api.RoomSeat
+import com.agentswitch.kit.api.RoomYou
 import com.agentswitch.kit.support.KitJson
 import kotlinx.serialization.Serializable
 
@@ -90,7 +90,7 @@ data class ChannelsSnapshot(
                 Channel(
                     id = r.id, name = r.name.ifEmpty { r.id }, desk = r.desk, paused = r.paused, unread = r.unread, forYou = r.forYou,
                     attention = r.attention,
-                    from = r.last?.let { if (it.from == RoomSeat.you) "You" else it.from },
+                    from = r.last?.let { RoomYou.who(it.from) },
                     text = r.last?.let { line(it.text) } ?: r.topic,
                     at = r.last?.at?.takeIf { it > 0 },
                 )

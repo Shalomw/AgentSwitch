@@ -148,6 +148,8 @@ data class RoomSeat(
      * here. Such a member has no terminal and shows `exited` until a session of this node takes its seat.
      */
     val from: String? = null,
+    /** The user's seat only: the name the user goes by, the same in every room (user #591); null: "You". */
+    val name: String? = null,
 ) {
     /** How a member was taken back (the iPhone's `RoomSeat.Rewound`). */
     @Serializable
@@ -171,7 +173,7 @@ data class RoomSeat(
     val noKit: Boolean get() = !isUser && here && kit == false && state != SeatState.Exited
 
     companion object {
-        /** The user's own seat, in every room. */
+        /** The user's own seat, in every room; drawn as [RoomYou.word]. */
         const val you = "you"
 
         /** Everyone in the room; only the user may write it. */
@@ -225,6 +227,9 @@ data class RoomMessage(
     val aside: Boolean = false,
     /** `{at}` when a member that said it was taken back to before it (user #288): it no longer remembers saying it. */
     @SerialName("rewound") private val rewoundMark: JsonElement? = null,
+    /** Posted for a member that answered a turn of the room only in its terminal, not in the room (user #586): the
+     *  last thing it said there, a small 「转自终端」 beside its name. */
+    val relayed: Boolean = false,
 ) {
     /** Deleted by the user: drawn as 「这条消息已删除」 in its place. */
     val deleted: Boolean get() = deletion != null && deletion !is JsonNull
@@ -514,7 +519,7 @@ data class RoomSummary(
     val lastLine: String
         get() {
             val last = last ?: return topic.ifEmpty { "还没有消息" }
-            return "${if (last.from == RoomSeat.you) "You" else last.from}: ${last.text.replace("\n", " ")}"
+            return "${RoomYou.who(last.from)}: ${last.text.replace("\n", " ")}"
         }
 }
 
@@ -802,4 +807,22 @@ object RoomMention {
         if (query(text) == null) return text
         return "${text.substring(0, text.lastIndexOf('@'))}@$handle "
     }
+}
+
+/**
+ * The name the user goes by in every room (user #591: "You" 要支持改名; the Mac's `Room.youName`): their seat's `name`,
+ * kept from the last room read, since it is the same in all of them. The handle stays `you`: what was said and
+ * addressed is kept under it, and `@you` still reaches them.
+ */
+object RoomYou {
+    @Volatile var name: String? = null
+
+    /** What is shown where "You" was. */
+    val word: String get() = name?.takeIf { it.isNotBlank() } ?: "You"
+
+    /** A member as its messages head it: the user by their name, a session by its handle. */
+    fun who(handle: String): String = if (handle == RoomSeat.you) word else handle
+
+    /** What `PATCH /rooms/:id/seats/you {name}` is sent: the name trimmed, or one space for none ("You" again). */
+    fun sent(typed: String): String = typed.trim().ifEmpty { " " }
 }

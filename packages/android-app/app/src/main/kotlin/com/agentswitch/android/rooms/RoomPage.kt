@@ -53,6 +53,8 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -813,6 +815,8 @@ private fun MessageRow(
                                 if (showTask) m.task?.let { n -> TaskTag(n) { model.taskFilter = n } }
                                 Text(RoomWords.time(m.at), color = Theme.inkDim, style = mono(11))
                                 if (m.aside) AsideTag()
+                                // What it said only in its terminal, posted for it (user #586; the Mac's RoomsParts).
+                                if (m.relayed) AsideTag("转自终端", Modifier.semantics { contentDescription = "转自终端：它这一轮没在群里回，这是它在终端里最后说的话，替它发到群里" })
                             }
                         }
                         // Classic (the Mac's, user #487: 每个人的消息分界区分度太低): what a message says, with its files, on a
@@ -993,13 +997,13 @@ private fun MentionPicker(offers: List<String>, seats: List<RoomSeat>, pick: (St
 }
 
 /** A member's quick answer through its own `/btw` (docs/chatroom-v0.md §13; the Mac's `RoomAsideLabel`): `Aside`, drawn
- *  as a task's tag is. */
+ *  as a task's tag is. `word`: another such label (「转自终端」, user #586). */
 @Composable
-internal fun AsideTag() {
+internal fun AsideTag(word: String = "Aside", modifier: Modifier = Modifier) {
     val classic = LocalLook.current.isClassic
     Text(
-        "Aside",
-        Modifier.grounded(if (classic) Theme.panel else Color.Transparent, 4.dp).framed(Theme.line, if (classic) 4.dp else 0.dp)
+        word,
+        modifier.grounded(if (classic) Theme.panel else Color.Transparent, 4.dp).framed(Theme.line, if (classic) 4.dp else 0.dp)
             .padding(horizontal = 4.dp, vertical = 0.dp),
         color = Theme.secondaryInk, style = mono(11), maxLines = 1, textAlign = TextAlign.Center,
     )

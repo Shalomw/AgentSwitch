@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -52,6 +55,8 @@ import com.agentswitch.android.design.colorOf
 import com.agentswitch.kit.api.RoomFace
 import com.agentswitch.kit.api.RoomMarkdown
 import com.agentswitch.kit.api.RoomSeat
+import com.agentswitch.kit.api.RoomYou
+import com.agentswitch.kit.api.RoomDetail
 import com.agentswitch.kit.api.RoomText
 import com.agentswitch.kit.api.SeatState
 import com.agentswitch.kit.design.PixelArt
@@ -77,7 +82,7 @@ fun RoomFaceView(face: RoomFace?, modifier: Modifier = Modifier, you: Boolean = 
     if (you) {
         Box(
             modifier.size(side).background(if (classic) Theme.signal else Theme.ink, if (classic) RoundedCornerShape(side * 0.3f) else RectangleShape)
-                .semantics { contentDescription = "You" },
+                .semantics { contentDescription = RoomWords.you },
             contentAlignment = Alignment.Center,
         ) {
             Text("YOU", color = if (classic) Color.White else Theme.base, fontSize = (side.value * 0.38f).sp, fontWeight = FontWeight.Bold,
@@ -260,7 +265,22 @@ object RoomWords {
         }
     }
 
-    fun who(handle: String): String = if (handle == RoomSeat.you) "You" else handle
+    /** The name the user goes by in every room (user #591), kept from the last room read; null: "You". Held here as
+     *  state, so what shows it is drawn again when it changes (and in the kit's [RoomYou], for the list's lines). */
+    var youName: String? by mutableStateOf(RoomYou.name)
+        private set
+
+    /** The room just read says what the user is called now. */
+    fun knowYou(detail: RoomDetail?) {
+        val seat = detail?.seat(RoomSeat.you) ?: return
+        RoomYou.name = seat.name
+        if (youName != seat.name) youName = seat.name
+    }
+
+    /** What is shown where "You" was: the user's name, or "You". */
+    val you: String get() = youName?.takeIf { it.isNotBlank() } ?: "You"
+
+    fun who(handle: String): String = if (handle == RoomSeat.you) you else handle
 
     /** A file of a message as it is named: its last part. */
     fun fileName(path: String): String = path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
