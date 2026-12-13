@@ -8,9 +8,12 @@ extension View {
     /// `.toolbar(.hidden, for: .tabBar)` took it away at once and put it back at once.
     ///
     /// UIKit's own `hidesBottomBarWhenPushed` is not heard here: SwiftUI's navigation controller is not the tab bar
-    /// controller's child but sits inside one of its own. So the bar is moved along with the navigation's transition
-    /// (`animate(alongsideTransition:)`, which a swipe drives) and hidden once the page is in. `on` false (a page that
-    /// is a tab's own first page) leaves the bar. Before iOS 18 (no `setTabBarHidden`) it is hidden as before.
+    /// controller's child but sits inside one of its own. So the bar is taken out of the layout at once — this page is
+    /// laid out without it from its first frame and keeps that to its last (hidden only once the page was in, the bar's
+    /// room went with it then and the whole page jumped down, user #602) — while the bar itself is still drawn and goes
+    /// along with the navigation's transition (`animate(alongsideTransition:)`, which a swipe drives). A picture of it
+    /// will not do: the glass bar's items are not in one. `on` false (a page that is a tab's own first page) leaves the
+    /// bar. Before iOS 18 (no `setTabBarHidden`) it is hidden as before.
     @ViewBuilder func hidesTabBarWhenPushed(_ on: Bool = true) -> some View {
         if #available(iOS 18.0, *) {
             background { TabBarHider(on: on).frame(width: 0, height: 0).accessibilityHidden(true) }
@@ -55,9 +58,15 @@ private struct TabBarHider: UIViewControllerRepresentable {
             return nil
         }
 
-        /// Out of sight to the left.
+        /// Out of sight to the left, edge to edge with the page coming in or going out on the right.
         private func away(_ bar: UITabBar) -> CGAffineTransform {
-            CGAffineTransform(translationX: -(bar.frame.maxX + 8), y: 0)
+            CGAffineTransform(translationX: -bar.frame.maxX, y: 0)
+        }
+
+        /// The bar drawn though out of the layout (`setTabBarHidden(true)` hides it and makes it clear), or not.
+        private func draw(_ bar: UITabBar, _ shown: Bool) {
+            bar.isHidden = !shown
+            bar.alpha = shown ? 1 : 0
         }
 
         override func viewWillAppear(_ animated: Bool) {
@@ -65,14 +74,15 @@ private struct TabBarHider: UIViewControllerRepresentable {
             if let found = tabBarController { tabs = found }
             guard on, let tabs, !tabs.isTabBarHidden else { return }
             let bar = tabs.tabBar
+            // Out of the layout before this page is laid out: it comes in at the height it keeps.
+            tabs.setTabBarHidden(true, animated: false)
             // SwiftUI tells the page's own controllers `animated` false even in a push: the transition says.
-            guard let transition = transitionCoordinator, transition.isAnimated else {
-                tabs.setTabBarHidden(true, animated: false)
-                return
-            }
+            guard let transition = transitionCoordinator, transition.isAnimated else { return }
+            draw(bar, true)
             transition.animate(alongsideTransition: { _ in bar.transform = self.away(bar) }, completion: { context in
                 bar.transform = .identity
-                if !context.isCancelled { tabs.setTabBarHidden(true, animated: false) }
+                // The swipe given up: the page under is back, with its bar.
+                if context.isCancelled { tabs.setTabBarHidden(false, animated: false); self.draw(bar, true) } else { self.draw(bar, false) }
             })
         }
 
@@ -82,13 +92,18 @@ private struct TabBarHider: UIViewControllerRepresentable {
             // (SwiftUI pops without `isMovingFromParent`: the page is out of the stack already.)
             guard on, let page, let nav = page.parent as? UINavigationController, !nav.viewControllers.contains(page), let tabs, tabs.isTabBarHidden else { return }
             let bar = tabs.tabBar
-            tabs.setTabBarHidden(false, animated: false)
-            guard let transition = transitionCoordinator, transition.isAnimated else { return }
+            guard let transition = transitionCoordinator, transition.isAnimated else {
+                tabs.setTabBarHidden(false, animated: false)
+                return
+            }
+            // This page keeps its height to the end; the bar comes in drawn, with the page under, and back in the
+            // layout once that page is in.
             bar.transform = away(bar)
+            draw(bar, true)
             transition.animate(alongsideTransition: { _ in bar.transform = .identity }, completion: { context in
                 bar.transform = .identity
                 // The swipe given up: this page stays, and so does the bar's being away.
-                if context.isCancelled { tabs.setTabBarHidden(true, animated: false) }
+                if context.isCancelled { self.draw(bar, false) } else { tabs.setTabBarHidden(false, animated: false); self.draw(bar, true) }
             })
         }
 
