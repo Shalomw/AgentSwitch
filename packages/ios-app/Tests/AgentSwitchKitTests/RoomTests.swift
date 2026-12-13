@@ -108,6 +108,9 @@ final class RoomTests: XCTestCase {
         XCTAssertTrue(detail.messages[2].alsoRoom)
         XCTAssertNil(detail.messages[0].topic)
         XCTAssertFalse(detail.messages[0].alsoRoom)
+        // A task's talk is a topic (c3827f79); a Mac before says none.
+        XCTAssertEqual(try JSONDecoder().decode(RoomTask.self, from: Data(#"{"n":2,"title":"卡片","state":"doing","topic":33}"#.utf8)).topic, 33)
+        XCTAssertNil(try JSONDecoder().decode(RoomTask.self, from: Data(#"{"n":2,"title":"卡片","state":"doing"}"#.utf8)).topic)
         // From a Mac without topics: none.
         XCTAssertTrue(try JSONDecoder().decode(RoomDetail.self, from: Data(Self.room.utf8)).topics.isEmpty)
 

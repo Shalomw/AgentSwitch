@@ -211,7 +211,10 @@ struct RoomPage: View {
             .followsLook()
         }
         .sheet(isPresented: $tasks) {
-            RoomTasksSheet(model: model, addingAtOpen: newTask || Self.sampleScreen == "roomtaskadd").followsLook()
+            RoomTasksSheet(model: model, addingAtOpen: newTask || Self.sampleScreen == "roomtaskadd") { n in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openTopic = n }
+            }
+            .followsLook()
         }
         .sheet(isPresented: $files, onDismiss: { if let path = fileToShow { fileToShow = nil; showFile(path) } }) {
             RoomFilesSheet(room: model.id, folder: detail?.folder ?? "") { fileToShow = $0 }.followsLook()

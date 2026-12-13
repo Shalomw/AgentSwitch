@@ -13,6 +13,8 @@ struct RoomTasksSheet: View {
     let model: RoomPageModel
     /// The sample screens: the new task's page first.
     var addingAtOpen = false
+    /// A task's talk opened on its topic's page (the Mac's c3827f79), the sheet gone first.
+    var openTopic: (Int) -> Void = { _ in }
     @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
     @Environment(\.dismiss) private var dismiss
@@ -80,6 +82,7 @@ struct RoomTasksSheet: View {
     }
 
     @ViewBuilder private func actions(_ task: RoomTask, in detail: RoomDetail) -> some View {
+        if let n = task.topic { Button("打开话题", systemImage: "bubble.left.and.text.bubble.right") { dismiss(); openTopic(n) } }
         if task.state == .done {
             Button("Mark To Do", systemImage: "arrow.uturn.backward") { toggle(task) }
         } else {

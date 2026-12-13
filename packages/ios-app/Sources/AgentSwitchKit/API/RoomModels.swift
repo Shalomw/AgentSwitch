@@ -423,14 +423,17 @@ public struct RoomTask: Decodable, Sendable, Hashable, Identifiable {
     public let after: [Int]
     /// What was last said of it by whoever changed it.
     public let note: String?
+    /// The message its talk hangs from (the Mac's c3827f79): its topic, closed when it is done; nil from a Mac before.
+    public let topic: Int?
 
     public var id: Int { n }
     public var name: String { "T\(n)" }
 
-    private enum CodingKeys: String, CodingKey { case n, title, detail, state, owner, by, createdAt, updatedAt, after, note }
+    private enum CodingKeys: String, CodingKey { case n, title, detail, state, owner, by, createdAt, updatedAt, after, note, topic }
 
     public init(n: Int, title: String, detail: String? = nil, state: RoomTaskState = .todo, owner: String? = nil, by: String = RoomSeat.you,
-                createdAt: Int64 = 0, updatedAt: Int64 = 0, after: [Int] = [], note: String? = nil) {
+                createdAt: Int64 = 0, updatedAt: Int64 = 0, after: [Int] = [], note: String? = nil, topic: Int? = nil) {
+        self.topic = topic
         self.n = n
         self.title = title
         self.detail = detail
@@ -455,6 +458,7 @@ public struct RoomTask: Decodable, Sendable, Hashable, Identifiable {
         updatedAt = (try? c.decode(Int64.self, forKey: .updatedAt)) ?? 0
         after = (try? c.decode([Int].self, forKey: .after)) ?? []
         note = (try? c.decodeIfPresent(String.self, forKey: .note)).flatMap { $0 }
+        topic = (try? c.decodeIfPresent(Int.self, forKey: .topic)).flatMap { $0 }
     }
 }
 
