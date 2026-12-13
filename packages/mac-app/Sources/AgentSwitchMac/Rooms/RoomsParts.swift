@@ -198,8 +198,12 @@ struct RoomRowActions {
     var poke: ([String]) -> Void = { _ in }
     /// 删除消息 (user #278): asks first.
     var delete: ((RoomMessage) -> Void)?
-    /// The messages that answer this one (user #554), in the search.
+    /// The messages that answer this one (user #554), opened at the side with its topic (user #724).
     var replies: ((Int) -> Void)?
+    /// Shown in the side panel of this message's talk: a reply to it is not quoted there (all of them are).
+    var threadRoot: Int?
+    /// In that panel, said in the room as well: marked so (user #725: 回复和话题如何区分).
+    var inRoom = false
     /// Only this member's messages, in the search.
     var onlyFrom: ((String) -> Void)?
     /// A long message opened whole, kept by the page (the table's rows are reused, and its height changes with it);
@@ -254,7 +258,7 @@ struct RoomMessageRow: View {
         // Classic (user #467, beside a Discord channel): a larger round face level with the name, the quoted line
         // above both with a hook down to the face, more air between speakers.
         let face: CGFloat = classic ? 30 : 26
-        let quoted = message.replyTo.flatMap { n in room.messages.first { $0.seq == n } }
+        let quoted = message.replyTo.flatMap { n in n == actions.threadRoot ? nil : room.messages.first { $0.seq == n } }
         let tight = layout != .roomy
         HStack(alignment: .top, spacing: 12) {
             if row.continues {
@@ -384,6 +388,7 @@ struct RoomMessageRow: View {
                 .buttonStyle(.plain)
                 .help(quoted.deleted ? "跳到 #\(quoted.seq)" : "跳到 #\(quoted.seq)：" + RoomText.quoteHead(quoted.text, handles: handles))
             }
+            if actions.inRoom { RoomAsideLabel(word: "群里", help: "这条在群里也看得到；在这里回的只在这里，除非勾上“同时发送到群”") }
             if message.aside { RoomAsideLabel() }
             if message.relayed { RoomAsideLabel(word: "转自终端", help: "它这一轮没在群里回，这是它在终端里最后说的话，替它发到群里") }
             if let n = message.task, !actions.inTask { RoomTaskLabel(n: n, title: room.tasks.first { $0.n == n }?.title) { actions.task(n) } }

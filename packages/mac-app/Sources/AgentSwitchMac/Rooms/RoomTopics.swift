@@ -200,7 +200,7 @@ struct RoomTopicPanel: View {
                     VStack(alignment: .leading, spacing: 0) {
                         let rows = RoomRow.rows(thread, task: nil)
                         if let first = rows.first {
-                            RoomMessageRow(row: first, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }))
+                            RoomMessageRow(row: first, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }, threadRoot: n))
                         }
                         HStack(spacing: 8) {
                             Text("\(max(rows.count - 1, 0)) 条回复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Look.faint)
@@ -208,7 +208,9 @@ struct RoomTopicPanel: View {
                         }
                         .padding(.horizontal, 18).padding(.vertical, 8)
                         ForEach(rows.dropFirst()) { row in
-                            RoomMessageRow(row: row, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }))
+                            // An answer said in the room, or a reply sent there as well: marked 群里.
+                            let m = row.message
+                            RoomMessageRow(row: row, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }, threadRoot: n, inRoom: m.topic == nil || m.alsoRoom))
                         }
                         Color.clear.frame(height: 1).id("topicEnd")
                     }
@@ -394,8 +396,8 @@ enum RoomTopicDesign {
          "card": ["agent": "claude-code", "name": "web", "cwd": "/Users/you/Projects/Shop/web", "model": "claude-sonnet-5-5", "mode": "default"]],
     ]
 
-    static func m(_ seq: Int, _ from: String, _ text: String, _ minutes: Int64, task: Int? = nil, to: [String] = [], topic: Int? = nil, also: Bool = false) -> String {
-        "{\"seq\":\(seq),\"from\":\"\(from)\",\"to\":[\(to.map { "\"\($0)\"" }.joined(separator: ","))],\(task.map { "\"task\":\($0)," } ?? "")\(topic.map { "\"topic\":\($0)," } ?? "")\(also ? "\"alsoRoom\":true," : "")\"text\":\(j(text)),\"at\":\(at(minutes))}"
+    static func m(_ seq: Int, _ from: String, _ text: String, _ minutes: Int64, task: Int? = nil, to: [String] = [], topic: Int? = nil, also: Bool = false, replyTo: Int? = nil) -> String {
+        "{\(replyTo.map { "\"replyTo\":\($0)," } ?? "")\"seq\":\(seq),\"from\":\"\(from)\",\"to\":[\(to.map { "\"\($0)\"" }.joined(separator: ","))],\(task.map { "\"task\":\($0)," } ?? "")\(topic.map { "\"topic\":\($0)," } ?? "")\(also ? "\"alsoRoom\":true," : "")\"text\":\(j(text)),\"at\":\(at(minutes))}"
     }
 
     static func t(_ replies: Int, last: (Int, String, Int64), people: [String], closed: String? = nil, follow: Bool = true, seen: Int = 0) -> String {
@@ -416,6 +418,7 @@ enum RoomTopicDesign {
             m(8, "daemon", "接口定了，Mac 和 iPhone 两边的模型要跟着加 `expiresAt`（毫秒）。我开了两个任务，各自领走。", 58, task: 2, to: ["mac-app"]),
             m(9, "daemon", "iPhone 这边同样加 `expiresAt`，注意旧缓存里没有这个字段，要给默认值。", 57, task: 3, to: ["ios-app"]),
             m(14, "web", "首页登录后跳回原页面的问题，根因在回调地址，我开个话题单独说，免得刷屏。", 40, to: ["daemon"]),
+            m(19, "ios-app", "iPhone 上也是这样，登录后回到了首页。", 34, replyTo: 14),
             m(21, "you", "大家注意：今晚 8 点前不要动 main 分支，我在打包。", 20),
             m(30, "mac-app", "@you 模型加好了，测试都过了。要不要现在就发一版？", 3, task: 2, to: ["you"], topic: 8, also: true),
         ], tasks: tasksJSON, topics: """
@@ -443,21 +446,22 @@ enum RoomTopicDesign {
         case 8:
             return (room(id: "t2", messages: [
                 m(8, "daemon", "接口定了，Mac 和 iPhone 两边的模型要跟着加 `expiresAt`（毫秒）。我开了两个任务，各自领走。", 58, task: 2),
-                m(10, "mac-app", "领了。先改 `Session`，再补解析的测试。", 55),
-                m(12, "mac-app", "@daemon `expiresAt` 是绝对时间还是剩余毫秒数？", 50),
-                m(13, "daemon", "绝对时间，Unix 毫秒。", 49),
-                m(22, "mac-app", "改完了：`Session.swift` 加字段，`LoginTests` 新增 3 个用例，全过。", 12),
-                m(30, "mac-app", "@you 模型加好了，测试都过了。要不要现在就发一版？", 3),
+                m(10, "mac-app", "领了。先改 `Session`，再补解析的测试。", 55, topic: 8),
+                m(12, "mac-app", "@daemon `expiresAt` 是绝对时间还是剩余毫秒数？", 50, topic: 8),
+                m(13, "daemon", "绝对时间，Unix 毫秒。", 49, topic: 8),
+                m(22, "mac-app", "改完了：`Session.swift` 加字段，`LoginTests` 新增 3 个用例，全过。", 12, topic: 8),
+                m(30, "mac-app", "@you 模型加好了，测试都过了。要不要现在就发一版？", 3, topic: 8, also: true),
             ], tasks: tasksJSON), peek, "T2 Mac 的模型跟着改")
         case 14:
             return (room(id: "topic14", messages: [
                 m(14, "web", "首页登录后跳回原页面的问题，根因在回调地址，我开个话题单独说，免得刷屏。", 40),
-                m(15, "daemon", "说吧。现在线上回调地址是什么？", 39),
-                m(16, "web", "还是 `auth.old.example.test`，迁移后没改。", 38),
-                m(18, "daemon", "我只改这一项，其他字段不动。改完你复测。", 33),
-                m(25, "web", "复测通过：设置页、订单页、首页都跳回原页面了。", 15),
-                m(26, "you", "@web @daemon 好，那我先合进去。回调地址迁移的事记得也写进交接文档里，下次换域名的时候别再漏了。", 14, to: ["web", "daemon"]),
-                m(27, "daemon", "好，这个话题可以结了。结论我写到 `notes` 里。", 14),
+                m(15, "daemon", "说吧。现在线上回调地址是什么？", 39, topic: 14),
+                m(16, "web", "还是 `auth.old.example.test`，迁移后没改。", 38, topic: 14),
+                m(18, "daemon", "我只改这一项，其他字段不动。改完你复测。", 33, topic: 14),
+                m(19, "ios-app", "iPhone 上也是这样，登录后回到了首页。", 34, replyTo: 14),
+                m(25, "web", "复测通过：设置页、订单页、首页都跳回原页面了。", 15, topic: 14),
+                m(26, "you", "@web @daemon 好，那我先合进去。回调地址迁移的事记得也写进交接文档里，下次换域名的时候别再漏了。", 14, to: ["web", "daemon"], topic: 14),
+                m(27, "daemon", "好，这个话题可以结了。结论我写到 `notes` 里。", 14, topic: 14),
             ]), peek, "首页登录后跳回原页面")
         default: return nil
         }

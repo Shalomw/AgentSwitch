@@ -986,7 +986,11 @@ private struct RoomView: View {
     private func dressed(_ row: RoomRow, _ a: RoomRowActions) -> RoomRowActions {
         var a = a
         let m = row.message
-        if m.topic == nil, let info = room.topics[m.seq], info.replies > 0 || info.closed != nil { a.topic = RoomTopicPeek.of(info, root: m, room: room) }
+        if m.topic == nil, let info = room.topics[m.seq], info.replies > 0 || info.closed != nil {
+            a.topic = RoomTopicPeek.of(info, root: m, room: room)
+            // Its answers in the room are in the same panel (user #724): counted with the topic's.
+            a.topic?.replies += row.answers
+        }
         if m.alsoRoom, let n = m.topic { a.fromTopic = RoomTopicPeek.title(room.messages.first { $0.seq == n }, n: n, room: room) }
         a.openTopic = { model.openTopic = $0 }
         if model.openTopic == m.seq { a.lit = true }
@@ -996,7 +1000,7 @@ private struct RoomView: View {
     private func actions(_ row: RoomRow) -> RoomRowActions {
         let key = "\(room.room.id)#\(row.id)"
         return dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
-                              jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) },
+                              jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = $0 }, onlyFrom: { model.showFrom($0) },
                               opened: model.openedMessages.contains(key), setOpened: { open in if open { model.openedMessages.insert(key) } else { model.openedMessages.remove(key) } }))
     }
 
@@ -1079,7 +1083,7 @@ private struct RoomView: View {
                         ForEach(shown) { row in
                             if let day = row.day { RoomDayLine(day: day) }
                             RoomMessageRow(row: row, room: room, actions: dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.taskFilter = $0 },
-                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.showReplies($0) }, onlyFrom: { model.showFrom($0) })))
+                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = $0 }, onlyFrom: { model.showFrom($0) })))
                                 .modifier(RiseIn(on: model.risen == row.id))
                                 .id(row.id)
                         }

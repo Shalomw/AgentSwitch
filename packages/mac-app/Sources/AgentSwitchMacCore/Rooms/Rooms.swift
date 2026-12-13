@@ -1360,11 +1360,12 @@ public extension DaemonClient {
         _ = try await call("POST", "/rooms/\(DaemonClient.segment(room))/messages", body: try JSONSerialization.data(withJSONObject: object), timeout: 10)
     }
 
-    /// A topic whole (user #568): the message it hangs from first, then its replies.
+    /// A topic whole (user #568): the message it hangs from first, then its replies — with the answers to it said in
+    /// the room (user #724: 回复和话题用同一个面板), each where it falls.
     func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
         // A service before 1.5.8 knows no `topic` and answers with the room's last page (user #675): its own only.
         try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(topic)", timeout: 10)).messages
-            .filter { $0.seq == topic || $0.topic == topic }
+            .filter { $0.seq == topic || $0.topic == topic || $0.replyTo == topic }
     }
 
     /// A topic closed with what it came to (`closed` "" opens it again), followed or not, read this far.

@@ -1093,4 +1093,16 @@ describe("topics for the screens (user #568)", () => {
     expect((await call("POST", `/rooms/${room.id}/topics/1`, { closed: null })).body.topics["1"].closed).toBeUndefined();
     expect((await call("POST", `/rooms/${room.id}/topics/2`, { closed: "x" })).status).toBe(404);
   });
+
+  it("are given with the answers said in the room, each where it falls (user #724: one panel for both)", async () => {
+    const { room, call } = made();
+    await call("POST", `/rooms/${room.id}/messages`, { text: "@api 看一下" });
+    await call("POST", `/rooms/${room.id}/messages`, { text: "别的事" });
+    await call("POST", `/rooms/${room.id}/messages`, { text: "在群里答", replyTo: 1 });
+    await call("POST", `/rooms/${room.id}/messages`, { text: "话题里答", topic: 1 });
+    await call("POST", `/rooms/${room.id}/messages`, { text: "答别的", replyTo: 2 });
+    expect((await call("GET", `/rooms/${room.id}/messages?topic=1`)).body.messages.map((m: any) => m.seq)).toEqual([1, 3, 4]);
+    // A message nobody started a topic on: itself and its answers.
+    expect((await call("GET", `/rooms/${room.id}/messages?topic=2`)).body.messages.map((m: any) => m.seq)).toEqual([2, 5]);
+  });
 });

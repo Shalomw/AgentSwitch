@@ -289,6 +289,9 @@ export function handleIn(room: Room, name: string): string {
   return room.renames[name] ?? name;
 }
 
+/** The answers said in the room shown with a topic, at most. */
+const TOPIC_ANSWERS = 500;
+
 export class RoomStore {
   private readonly dir: string;
   private rooms: Map<string, Room> | null = null;
@@ -1204,11 +1207,15 @@ export class RoomStore {
     return people;
   }
 
-  /** A topic's replies, oldest first, its first message before them. */
+  /** A topic's replies, oldest first, its first message before them — with the answers to that message said in the
+   *  room (user #724: 回复和话题用同一个面板), each where it falls. */
   topicMessages(id: string, topic: number): Message[] {
     this.get(id);
     const root = this.messages(id, { after: topic - 1, limit: 1 })[0];
-    return [...(root && root.seq === topic && root.topic === undefined ? [root] : []), ...parsed(this.db.topicOf(id, topic))];
+    const all = [...(root && root.seq === topic && root.topic === undefined ? [root] : []), ...parsed(this.db.topicOf(id, topic)),
+      ...parsed(this.db.find(id, { replyTo: topic }, TOPIC_ANSWERS))];
+    const seen = new Set<number>();
+    return all.sort((a, b) => a.seq - b.seq).filter((m) => !seen.has(m.seq) && !!seen.add(m.seq));
   }
 
   /** Every topic of the room with its replies and its state. */
