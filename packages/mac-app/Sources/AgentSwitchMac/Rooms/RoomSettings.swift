@@ -56,6 +56,7 @@ struct RoomSettingsView: View {
     @AppStorage(RoomTimeline.key) private var timelineWord = "stack"
     @AppStorage(RoomTypingStyle.key) private var typingWord = RoomTypingStyle.hop.rawValue
     @AppStorage(RoomTopicOrder.key) private var topicWord = RoomTopicOrder.started.rawValue
+    @AppStorage(RoomTopicEntry.key) private var entryWord = RoomTopicEntry.both.rawValue
 
     var body: some View {
         Form {
@@ -89,6 +90,13 @@ struct RoomSettingsView: View {
                     ForEach(RoomTopicOrder.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.radioGroup)
+                // Where they are found (user #833: 开2还是开4还是同时开放到设置里).
+                Picker("Find Topics In", selection: $entryWord) {
+                    ForEach(RoomTopicEntry.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.radioGroup)
+                Text("Sidebar：频道列表最上面的 Topics，一页看完所有群里你关注的话题，能直接回复。Channel Bar：群顶部的「话题」按钮，在右侧列出这个群的全部话题。")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } header: {
                 SectionLabel("Topics")
             }

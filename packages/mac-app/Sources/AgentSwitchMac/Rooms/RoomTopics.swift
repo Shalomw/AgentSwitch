@@ -152,21 +152,22 @@ struct RoomTopicFooter: View {
 /// topic.
 struct RoomTopicReplyLine: View {
     let reply: RoomTopicInfo.Reply
-    let room: Room
+    /// The channel it is in, when it is the one read (its members' faces); nil on the Topics page.
+    let room: Room?
     var open: () -> Void = {}
     @State private var hovering = false
     @Environment(\.interfaceLook) private var look
 
     private var words: String {
         if reply.deleted { return "（已删除）" }
-        if !reply.text.isEmpty { return RoomText.quoteHead(reply.text, handles: Set(room.seats.map(\.handle)), limit: 160) }
+        if !reply.text.isEmpty { return RoomText.quoteHead(reply.text, handles: Set(room?.seats.map(\.handle) ?? []), limit: 160) }
         return reply.files > 0 ? "[文件]" : ""
     }
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 6) {
-                RoomFaceView(seat: room.seat(reply.from), side: 16, cell: 2.4)
+                RoomFaceView(seat: room?.seat(reply.from), side: 16, cell: 2.4)
                 Text(reply.from == Room.you ? Room.youWord : reply.from).font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
                 // Its Markdown as it reads (`code`, **bold**), not its marks.
                 Text((try? AttributedString(markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words))
@@ -277,6 +278,11 @@ struct RoomTopicPanel: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                // Opened from the channel's list: back to it (user #833).
+                if model.topicList {
+                    Button { model.openTopic = nil } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.ink2) }
+                        .buttonStyle(.plain).help("回到话题列表")
+                }
                 Text("话题").mono(12, weight: .semibold).foregroundStyle(Look.faint)
                 Text(RoomTopicPeek.title(root, n: n, room: room)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
                 Spacer(minLength: 4)
@@ -409,6 +415,9 @@ enum RoomTopicDesign {
     /// The topic open at the side, by its first message.
     static var open: Int?
     static var board = false
+    /// The channel's topics listed at its side; the Topics page in place of the channel.
+    static var list = false
+    static var page = false
 
     static func at(_ minutes: Int64) -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) - minutes * 60_000 }
     static func hm(_ minutes: Int64) -> String {
@@ -495,11 +504,21 @@ enum RoomTopicDesign {
     /// The topics the user follows, in this room and another.
     static var followed: [FollowedTopic] {
         [FollowedTopic(room: "login", roomName: "重构登录模块", n: 8, title: "接口定了，Mac 和 iPhone 两边的模型要跟着加 expiresAt（毫秒）。", replies: 5,
-                       last: .init(seq: 30, from: "mac-app", at: at(3), text: "@you 模型加好了，测试都过了。要不要现在就发一版？"), unseen: true),
+                       last: .init(seq: 30, from: "mac-app", at: at(3), text: "@you 模型加好了，测试都过了。要不要现在就发一版？"), unseen: true,
+                       recent: [.init(seq: 22, from: "mac-app", text: "改完了：`Session.swift` 加字段，`LoginTests` 新增 3 个用例，全过。", at: at(12)),
+                                .init(seq: 30, from: "mac-app", text: "@you 模型加好了，测试都过了。要不要现在就发一版？", at: at(3))],
+                       task: .init(n: 2, title: "Mac 的模型跟着改", state: "doing", owner: "mac-app")),
          FollowedTopic(room: "release", roomName: "发布检查", n: 4, title: "1.6 的发布清单", replies: 9,
-                       last: .init(seq: 31, from: "daemon", at: at(25), text: "签名和公证都过了，等你点头。"), unseen: true),
+                       last: .init(seq: 31, from: "daemon", at: at(25), text: "签名和公证都过了，等你点头。"), unseen: true,
+                       recent: [.init(seq: 29, from: "web", text: "网页的更新说明写好了，放在 `release-notes.md`。", at: at(31)),
+                                .init(seq: 31, from: "daemon", text: "签名和公证都过了，等你点头。", at: at(25))]),
          FollowedTopic(room: "login", roomName: "重构登录模块", n: 14, title: "首页登录后跳回原页面的问题，根因在回调地址，我开个话题单独说，免得刷屏。", replies: 7,
-                       last: .init(seq: 27, from: "daemon", at: at(14), text: "好，这个话题可以结了。结论我写到 notes 里。"), unseen: false)]
+                       last: .init(seq: 27, from: "daemon", at: at(14), text: "好，这个话题可以结了。结论我写到 notes 里。"), unseen: false,
+                       recent: [.init(seq: 26, from: "you", text: "@web @daemon 好，那我先合进去。回调地址迁移的事记得也写进交接文档里。", at: at(14)),
+                                .init(seq: 27, from: "daemon", text: "好，这个话题可以结了。结论我写到 `notes` 里。", at: at(14))]),
+         FollowedTopic(room: "login", roomName: "重构登录模块", n: 1, title: "@daemon 登录接口的返回里加一个 expiresAt，改完告诉另外两边。", replies: 6,
+                       last: .init(seq: 7, from: "daemon", at: at(62), text: "接口定了。"), unseen: false, closed: true,
+                       task: .init(n: 1, title: "定登录接口", state: "done", owner: "daemon"))]
     }
 
     /// The topic open at the side: its first message and the replies.

@@ -38,6 +38,8 @@ final class RoomsModel {
     var pinned: String? { didSet { if let pinned, selected != pinned { selected = pinned } } }
     var selected: String? {
         didSet {
+            // A channel taken from the list, the one shown again too: the Topics page gives way to it.
+            topicsPage = false
             guard selected != oldValue else { return }
             // What was being written stays with its channel (user #345: 聊天框的缓存是全channel共享的？).
             if let oldValue { drafts[oldValue] = Draft(text: draft, files: files, tokens: attachTokens, replyTo: replyTo, task: draftTask) }
@@ -54,6 +56,7 @@ final class RoomsModel {
             draftTask = nil
             drawer = false
             openTopic = nil
+            topicList = false
             closeSearch()
             taskSeen = [:]
             taskBase = nil
@@ -202,8 +205,33 @@ final class RoomsModel {
 
     /// A followed topic taken from the list: its channel, the topic open at the side.
     func open(followed topic: FollowedTopic) {
-        if selected != topic.room { selected = topic.room }
+        selected = topic.room
         openTopic = topic.n
+    }
+
+    /// The page of the topics the user follows, in place of a channel (user #833: 左边栏 Topics 入口, as Slack's
+    /// Threads): each with its last replies, answered there.
+    var topicsPage = false {
+        didSet { if topicsPage, !oldValue { Task { await loadFollowed() } } }
+    }
+    /// The channel's topics listed at the side (user #833: 群顶部「话题」按钮); a topic opened from it stands over it.
+    var topicList = false
+
+    /// A reply in a followed topic, from the Topics page: true when it went.
+    func reply(in topic: FollowedTopic, _ text: String) async -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !demo else { return false }
+        do {
+            try await client().say(text, topic: topic.n, in: topic.room)
+            problem = nil
+            followedVersion = nil
+            await loadFollowed()
+            if selected == topic.room { await load() }
+            return true
+        } catch {
+            problem = Self.say(error)
+            return false
+        }
     }
 
     /// The topic a message's talk is in (user #773: 回复 A 和 B 各开一个话题不对): its own when it has one, the one it

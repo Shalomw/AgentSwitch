@@ -765,12 +765,15 @@ public struct RoomTopicInfo: Decodable, Equatable, Sendable {
     /// The user follows it — said so, or began it or spoke in it and has not said otherwise (user #782). A service
     /// before 1.5.12 does not say: followed, as every topic was then.
     public let following: Bool
+    /// Its first message in a line, as the service has it (user #833: a channel's topics listed, their first message
+    /// perhaps not on the page). A service before 1.5.12: nil.
+    public let title: String?
 
-    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen, recent, following }
+    private enum CodingKeys: String, CodingKey { case replies, last, people, closed, followers, seen, recent, following, title }
 
-    public init(replies: Int, last: Last?, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil, recent: [Reply] = [], following: Bool = true) {
+    public init(replies: Int, last: Last?, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil, recent: [Reply] = [], following: Bool = true, title: String? = nil) {
         self.replies = replies; self.last = last; self.people = people; self.closed = closed; self.followers = followers; self.seen = seen
-        self.recent = recent; self.following = following
+        self.recent = recent; self.following = following; self.title = title
     }
 
     public init(from decoder: Decoder) throws {
@@ -783,6 +786,7 @@ public struct RoomTopicInfo: Decodable, Equatable, Sendable {
         seen = try? c.decodeIfPresent(Int.self, forKey: .seen)
         recent = (try? c.decodeIfPresent([Reply].self, forKey: .recent)) ?? []
         following = (try? c.decodeIfPresent(Bool.self, forKey: .following)) ?? true
+        title = try? c.decodeIfPresent(String.self, forKey: .title)
     }
 
     /// Something in it the user has not read: its last reply is another's, after where the user read to.
@@ -801,6 +805,14 @@ public struct FollowedTopic: Decodable, Equatable, Sendable, Identifiable {
         public let text: String
         public init(seq: Int, from: String, at: Int64, text: String) { self.seq = seq; self.from = from; self.at = at; self.text = text }
     }
+    /// The task a topic is the talk of, as the list shows it.
+    public struct Task: Decodable, Equatable, Sendable {
+        public let n: Int
+        public let title: String
+        public let state: String
+        public let owner: String?
+        public init(n: Int, title: String, state: String, owner: String? = nil) { self.n = n; self.title = title; self.state = state; self.owner = owner }
+    }
     public let room: String
     public let roomName: String
     public let n: Int
@@ -809,9 +821,27 @@ public struct FollowedTopic: Decodable, Equatable, Sendable, Identifiable {
     public let last: Last
     public let unseen: Bool
     public let closed: Bool
+    /// Its last two replies, oldest first (user #833: the Topics page shows them; a service before 1.5.12: none).
+    public let recent: [RoomTopicInfo.Reply]
+    public let task: Task?
     public var id: String { "\(room)#\(n)" }
-    public init(room: String, roomName: String, n: Int, title: String, replies: Int, last: Last, unseen: Bool, closed: Bool = false) {
+    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed, recent, task }
+    public init(room: String, roomName: String, n: Int, title: String, replies: Int, last: Last, unseen: Bool, closed: Bool = false, recent: [RoomTopicInfo.Reply] = [], task: Task? = nil) {
         self.room = room; self.roomName = roomName; self.n = n; self.title = title; self.replies = replies; self.last = last; self.unseen = unseen; self.closed = closed
+        self.recent = recent; self.task = task
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        room = try c.decode(String.self, forKey: .room)
+        roomName = (try? c.decodeIfPresent(String.self, forKey: .roomName)) ?? ""
+        n = try c.decode(Int.self, forKey: .n)
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "#\(n)"
+        replies = (try? c.decodeIfPresent(Int.self, forKey: .replies)) ?? 0
+        last = try c.decode(Last.self, forKey: .last)
+        unseen = (try? c.decodeIfPresent(Bool.self, forKey: .unseen)) ?? false
+        closed = (try? c.decodeIfPresent(Bool.self, forKey: .closed)) ?? false
+        recent = (try? c.decodeIfPresent([RoomTopicInfo.Reply].self, forKey: .recent)) ?? []
+        task = try? c.decodeIfPresent(Task.self, forKey: .task)
     }
 }
 

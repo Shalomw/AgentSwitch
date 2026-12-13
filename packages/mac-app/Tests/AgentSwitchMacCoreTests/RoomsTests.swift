@@ -115,6 +115,15 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(room.threadRoot(of: 1), 1)
         let followed = try JSONDecoder().decode(FollowedTopic.self, from: Data(#"{"room":"r","roomName":"设计","n":3,"title":"t","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"x"},"unseen":true,"closed":false}"#.utf8))
         XCTAssertEqual(followed.id, "r#3")
+        XCTAssertTrue(followed.recent.isEmpty, "a service before 1.5.12: no replies, no task")
+        XCTAssertNil(followed.task)
+        XCTAssertNil(one.title)
+        // user #833: the Topics page's cards and a channel's list.
+        let carded = try JSONDecoder().decode(FollowedTopic.self, from: Data(#"{"room":"r","roomName":"设计","n":3,"title":"t","replies":4,"last":{"seq":9,"from":"web","at":9,"text":"x"},"unseen":true,"closed":false,"recent":[{"seq":8,"from":"web","text":"y","at":8,"files":0}],"task":{"n":2,"title":"做","state":"doing","owner":null}}"#.utf8))
+        XCTAssertEqual(carded.recent.map(\.seq), [8])
+        XCTAssertEqual(carded.task, FollowedTopic.Task(n: 2, title: "做", state: "doing"))
+        let titled = try JSONDecoder().decode(RoomTopicInfo.self, from: Data(#"{"replies":1,"last":{"seq":2,"from":"web","at":2},"title":"首页跳转"}"#.utf8))
+        XCTAssertEqual(titled.title, "首页跳转")
     }
 
     func testWhatWaitsOnTheUserIsReadAndSaid() throws {

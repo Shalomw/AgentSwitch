@@ -270,7 +270,7 @@ private struct RoomsColumns: View {
                 if look.isClassic { HairRule(color: .clear, vertical: true) }
             }
             center.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if state.roomsMembers, let room = model.room {
+            if state.roomsMembers, !model.topicsPage, let room = model.room {
                 if look.isClassic { HairRule(color: .clear, vertical: true) }
                 RoomMembers(model: model, room: room).frame(width: 232 + 2 * Look.panelGap)
             }
@@ -301,7 +301,9 @@ private struct RoomsColumns: View {
 
     @ViewBuilder
     private var center: some View {
-        if let room = model.room {
+        if model.topicsPage, list {
+            RoomTopicsPage(model: model)
+        } else if let room = model.room {
             RoomView(model: model, room: room, home: home, showTerminal: state.onShowTerminal)
         } else if model.loaded, model.rooms.isEmpty {
             VStack(spacing: 12) {
@@ -396,6 +398,12 @@ private struct RoomsList: View {
             // 等你处理 entry's list, now rows here —, the dispatch desk, and the channels.
             ScrollView {
                 LazyVStack(spacing: look.isClassic ? 2 : 0) {
+                    // The topics the user follows, a page of their own (user #833, as Slack's Threads; it took the
+                    // place of #782's group of them here).
+                    if RoomTopicEntry.load(entryWord).sidebar {
+                        RoomTopicsEntryRow(count: model.followed.filter { $0.unseen && !$0.closed }.count, current: model.topicsPage) { model.topicsPage = true }
+                            .padding(.top, 4)
+                    }
                     if !mentions.isEmpty {
                         RoomGroupHead(title: "Mentions", count: mentionCount, hot: true, folded: $mentionsFolded)
                         if !mentionsFolded { ForEach(mentions) { item in RoomMentionRow(item: item) { item.open(model) } } }
@@ -405,15 +413,6 @@ private struct RoomsList: View {
                     if !desks.isEmpty {
                         RoomGroupHead(title: "Dispatch", count: desks.reduce(0) { $0 + $1.unread }, hot: desks.contains { $0.forYou }, folded: $dispatchFolded)
                         if !dispatchFolded { rows(desks) }
-                    }
-                    // The topics the user follows, in every channel (user #782: 左边栏加「话题」一组): one with news first.
-                    if !model.followed.isEmpty {
-                        RoomGroupHead(title: "Topics", count: model.followed.filter(\.unseen).count, hot: model.followed.contains(where: \.unseen), folded: $followedFolded)
-                        if !followedFolded {
-                            ForEach(model.followed) { topic in
-                                RoomFollowedRow(topic: topic, current: model.selected == topic.room && model.openTopic == topic.n) { model.open(followed: topic) }
-                            }
-                        }
                     }
                     // The channels themselves (user #782: 「Topics」改名叫「Channels」 — it is the topics' list now).
                     let topics = model.rooms.filter { !$0.desk && !$0.byDesk }
@@ -430,11 +429,11 @@ private struct RoomsList: View {
     @AppStorage("rooms.fold.mentions") private var mentionsFolded = false
     @AppStorage("rooms.fold.dispatch") private var dispatchFolded = false
     @AppStorage("rooms.fold.topics") private var topicsFolded = false
-    @AppStorage("rooms.fold.followed") private var followedFolded = false
+    @AppStorage(RoomTopicEntry.key) private var entryWord = RoomTopicEntry.both.rawValue
 
     private func rows(_ rooms: [RoomSummary]) -> some View {
         ForEach(rooms) { room in
-            RoomListRow(room: room, current: room.id == model.selected) { model.selected = room.id }
+            RoomListRow(room: room, current: room.id == model.selected && !model.topicsPage) { model.selected = room.id }
                 .contextMenu {
                     // Pinned to the top of its group (user #371); the dispatch desk is first anyway.
                     if !room.desk {
@@ -525,44 +524,6 @@ private struct RoomMentionRow: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(item.line)
-    }
-}
-
-/// A topic the user follows, in the list (user #782): its first words, its channel, who said what last; a dot while
-/// there is something in it they have not read.
-private struct RoomFollowedRow: View {
-    let topic: FollowedTopic
-    let current: Bool
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.interfaceLook) private var look
-
-    private var line: String {
-        let who = topic.last.from == Room.you ? Room.youWord : "@" + topic.last.from
-        return "# \(topic.roomName) · \(who)：\(topic.last.text)"
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                LookGlyph(glyph: "≡", symbol: "bubble.left.and.text.bubble.right", size: 11).foregroundStyle(current ? Color.signal : Look.ink2).frame(width: 14)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(topic.title).font(.system(size: 13, weight: topic.unseen ? .semibold : .regular)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
-                    Text(line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
-                }
-                Spacer(minLength: 0)
-                if topic.unseen { Circle().fill(Color.signal).frame(width: 7, height: 7) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, look.isClassic ? 10 : 12)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0).fill(current ? (look.isClassic ? Color.signal.opacity(0.2) : Look.raised) : hovering ? Look.hover : Color.clear))
-            .padding(.horizontal, look.isClassic ? 8 : 0)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("\(topic.title)\n\(line)")
     }
 }
 
@@ -661,6 +622,7 @@ private struct RoomView: View {
     @AppStorage(RoomTimeline.key) private var timelineWord = "stack"
     @AppStorage(RoomTypingStyle.key) private var typingWord = RoomTypingStyle.hop.rawValue
     @AppStorage(RoomTopicOrder.key) private var topicOrderWord = RoomTopicOrder.started.rawValue
+    @AppStorage(RoomTopicEntry.key) private var topicEntryWord = RoomTopicEntry.both.rawValue
     /// What is asked of the table: to the end, to a message.
     @State private var ask = RoomTableAsk()
     /// The message gone to, lit a moment.
@@ -699,7 +661,7 @@ private struct RoomView: View {
         .onChange(of: topicOrderWord) { model.relayout() }
         #if DEBUG
         .onAppear {
-            if RoomTopicDesign.on { model.show(demoFollowed: RoomTopicDesign.followed) }
+            if RoomTopicDesign.on { model.show(demoFollowed: RoomTopicDesign.followed); model.topicList = RoomTopicDesign.list; model.topicsPage = RoomTopicDesign.page }
             if RoomTopicDesign.on, let n = RoomTopicDesign.open, let t = RoomTopicDesign.thread(n) { model.showTopic(demo: n, thread: t.0.messages) }
         }
         #endif
@@ -707,10 +669,12 @@ private struct RoomView: View {
 
     @ViewBuilder
     private var topicPanel: some View {
-        if let n = model.openTopic {
+        if model.openTopic != nil || model.topicList {
             HStack(spacing: 0) {
                 if !look.isClassic { Rectangle().fill(Look.line).frame(width: 1) }
-                RoomTopicPanel(model: model, room: room, n: n)
+                Group {
+                    if let n = model.openTopic { RoomTopicPanel(model: model, room: room, n: n) } else { RoomTopicListPanel(model: model, room: room) }
+                }
                     .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: look.isClassic ? Look.panelRadius : 0, style: .continuous).strokeBorder(look.isClassic ? Look.line : .clear, lineWidth: 1))
             }
@@ -773,7 +737,7 @@ private struct RoomView: View {
             // its width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡); the
             // room's bar and its box stay clear.
             .overlay(alignment: .trailing) { topicPanel }
-            .animation(.snappy(duration: 0.25), value: model.openTopic)
+            .animation(.snappy(duration: 0.25), value: model.openTopic != nil || model.topicList)
             // Over the box below, so what flies from it is drawn whole.
             .zIndex(1)
             HairRule(color: look.isClassic ? .clear : Look.line)
@@ -930,6 +894,30 @@ private struct RoomView: View {
     /// The room's bar (user #191: 一屏只回答一个问题): what is shown — the room, or one task of it — as a title that
     /// pulls the task drawer out; ⌕ to search it; the rest (the task table, files, notes, the room's name, pause) in
     /// one menu. Members are the window bar's 👥.
+    /// 话题 and how many are open: the list at the side; out with nothing open over it, it goes in again.
+    private var topicsButton: some View {
+        let open = room.topics.values.filter { $0.closed == nil }.count
+        let news = room.topics.values.contains(where: \.news)
+        let shown = model.topicList && model.openTopic == nil
+        return Button {
+            if shown { model.topicList = false } else { model.openTopic = nil; model.topicList = true }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 13))
+                Text("话题").font(.system(size: 12.5, weight: .medium))
+                if open > 0 { Text("\(open)").font(.system(size: 11.5, weight: .semibold)).monospacedDigit() }
+                if news { Circle().fill(Color.signal).frame(width: 6, height: 6) }
+            }
+            .foregroundStyle(shown ? Color.signal : Look.ink)
+            .padding(.horizontal, 8).frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: look.isClassic ? 6 : 0, style: .continuous).fill(shown ? Color.signal.opacity(0.12) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("这个群的话题：进行中的、已结的，可以只看关注的或任务（⌘⇧T）")
+        .keyboardShortcut("t", modifiers: [.command, .shift])
+    }
+
     private var head: some View {
         let task = model.taskFilter.flatMap { n in room.tasks.first { $0.n == n } }
         return HStack(spacing: 10) {
@@ -962,6 +950,8 @@ private struct RoomView: View {
                 }
             }
             Spacer(minLength: 8)
+            // The channel's topics at its side (user #833: 群顶部话题按钮), as Settings › Channels says.
+            if RoomTopicEntry.load(topicEntryWord).header { topicsButton }
             // The pixel look's two as the bar's icons are drawn (§9.1; user #622: 这两个图标太小).
             Button { model.searching = true } label: {
                 if look.isClassic { LookGlyph(glyph: "⌕", symbol: "magnifyingglass", size: 18).foregroundStyle(Look.ink).frame(width: 28, height: 28).contentShape(Rectangle()) }

@@ -122,7 +122,7 @@ enum MainWindowPreview {
     /// feet, a topic open at the side, a task's topic, the task board; in light and dark.
     static func renderTopics(model: AppModel, into directory: URL) async throws {
         RoomTopicDesign.on = true
-        defer { RoomTopicDesign.on = false; RoomTopicDesign.open = nil; RoomTopicDesign.board = false; RoomsDemo.instead = nil }
+        defer { RoomTopicDesign.on = false; RoomTopicDesign.open = nil; RoomTopicDesign.board = false; RoomTopicDesign.list = false; RoomTopicDesign.page = false; RoomsDemo.instead = nil }
         RoomsDemo.instead = RoomsDemo(rooms: RoomsDemo.demo.rooms, room: RoomTopicDesign.main)
         let size = NSSize(width: 1440, height: 900)
         for (tail, system) in [("", NSAppearance(named: .aqua)), ("-dark", NSAppearance(named: .darkAqua))] {
@@ -136,6 +136,12 @@ enum MainWindowPreview {
             RoomTopicDesign.board = true
             try await shot(model: model, page: .rooms, system: system, size: size, to: directory.appendingPathComponent("4-board\(tail).png"))
             RoomTopicDesign.board = false
+            RoomTopicDesign.list = true
+            try await shot(model: model, page: .rooms, system: system, size: size, to: directory.appendingPathComponent("5-channel-topics\(tail).png"))
+            RoomTopicDesign.list = false
+            RoomTopicDesign.page = true
+            try await shot(model: model, page: .rooms, system: system, size: size, to: directory.appendingPathComponent("6-topics-page\(tail).png"))
+            RoomTopicDesign.page = false
         }
     }
 
