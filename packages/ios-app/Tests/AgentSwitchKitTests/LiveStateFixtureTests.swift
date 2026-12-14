@@ -1,0 +1,254 @@
+import AgentSwitchLive
+import XCTest
+@testable import AgentSwitchKit
+
+/// The Live Activity's state as the phone makes it, written out for the service (apns-push-plan.md: the Mac pushes the
+/// same state, made by its own port of `LiveSummary.state`, and its tests read these and must make the same bytes).
+/// Each case is a file in `Tests/Fixtures/live-state/`: what goes in — `GET /terminals`' terminals and `GET /live` as
+/// the service sends them, the room whose message is on show, the clock, the look, the pictures drawn, the budget —
+/// and what comes out. Made-up rooms, members and terminals only.
+///
+/// `LIVE_STATE_FIXTURES=write swift test --filter LiveStateFixtureTests` writes them; otherwise each must be as written.
+final class LiveStateFixtureTests: XCTestCase {
+    static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/live-state", isDirectory: true)
+
+    enum Drawn { case none, all, only([String]) }
+
+    struct Case {
+        let name: String
+        let about: String
+        var terminals = "[]"
+        var live: String?
+        var message: String?
+        var now: Int64 = LiveStateFixtureTests.now
+        var classic = false
+        var drawn = Drawn.none
+        var budget = LiveSummary.maxBytes
+    }
+
+    /// 2025-12-10 21:33:20.250 UTC: a clock between whole seconds.
+    static let now: Int64 = 1_765_402_400_250
+    static func ago(_ seconds: Int64, ms: Int64 = 0) -> Int64 { now - seconds * 1000 - ms }
+
+    // MARK: - the pieces
+
+    static let faceA = "{\"rows\":[\"#...#\",\".###.\",\"#.#.#\",\"..#..\",\"#####\"],\"color\":3}"
+    static let faceB = "{\"rows\":[\".###.\",\"#.#.#\",\"#####\",\".#.#.\",\"#...#\"],\"color\":7}"
+    static let faceC = "{\"rows\":[\"..#..\",\".###.\",\"#####\",\"#.#.#\",\".#.#.\"],\"color\":0}"
+    static let emojiFox = #"{"pixel":null,"classic":{"kind":"emoji","id":"e1","emoji":"🦊","bg":4}}"#
+    static let gridCat = #"{"pixel":{"kind":"grid","id":"p1","palette":["611c17","ab7c51","f2e6c9"],"rows":["0.1.","1221","0110"]},"classic":null}"#
+    static let pixelFace = "{\"pixel\":{\"kind\":\"face\",\"id\":\"f2\",\"rows\":[\"#####\",\"#...#\",\"#.#.#\",\"#...#\",\"#####\"],\"color\":9},\"classic\":{\"kind\":\"emoji\",\"id\":\"e2\",\"emoji\":\"🐙\",\"bg\":1}}"
+
+    static func terminal(_ id: String, harness: String = "claude-code", name: String = "", status: String, since: Int64? = nil, output: Int64? = nil,
+                         activity: String? = nil, permissions: String = "[]") -> String {
+        #"{"id":"\#(id)","harness":"\#(harness)","cwd":"/w/\#(id)","name":"\#(name)","status":"\#(status)","createdAt":\#(ago(3600)),"lastOutputAt":\#(output ?? ago(5)),"#
+            + (since.map { #""statusSince":\#($0),"# } ?? "")
+            + (activity.map { #""activity":\#($0),"# } ?? "")
+            + #""permissions":\#(permissions)}"#
+    }
+
+    static func live(rooms: String, rows: String = "[]") -> String {
+        #"{"rows":\#(rows),"running":0,"waiting":0,"ended":[],"now":\#(now),"rooms":\#(rooms)}"#
+    }
+
+    static func seatRow(_ terminal: String, room: String, roomName: String, handle: String, face: String = "null", avatar: String = "null", node: String? = nil) -> String {
+        #"{"kind":"terminal","id":"\#(terminal)","title":"x","step":"","startedAt":1,"needsYou":false,"#
+            + (node.map { #""node":{"id":"\#($0)","name":"studio-mini"},"# } ?? "")
+            + #""seat":{"room":"\#(room)","roomName":"\#(roomName)","handle":"\#(handle)","face":\#(face),"avatar":\#(avatar)}}"#
+    }
+
+    static func room(_ id: String, name: String, unread: Int = 0, forYou: Bool = false, questions: Int = 0, working: Int = 0,
+                     last: String? = nil, faces: String = "[]", node: String? = nil) -> String {
+        #"{"id":"\#(id)","name":"\#(name)","unread":\#(unread),"forYou":\#(forYou),"questions":\#(questions),"working":\#(working),"#
+            + #""last":\#(last ?? "null"),"faces":\#(faces)"#
+            + (node.map { #","node":{"id":"\#($0)","name":"studio-mini"}"# } ?? "") + "}"
+    }
+
+    static func said(_ seq: Int, from: String, text: String, at: Int64, toYou: Bool = false, face: String = "null", avatar: String = "null") -> String {
+        #"{"seq":\#(seq),"from":"\#(from)","text":"\#(text)","toYou":\#(toYou),"at":\#(at),"face":\#(face),"avatar":\#(avatar)}"#
+    }
+
+    static func member(_ handle: String, face: String = "null", avatar: String = "null") -> String {
+        #"{"handle":"\#(handle)","face":\#(face),"avatar":\#(avatar)}"#
+    }
+
+    // MARK: - the cases
+
+    static var cases: [Case] {
+        let bash = #"{"tool":"Bash","target":"npm test -- --watch=false","note":null}"#
+        let edit = #"{"tool":"Edit","target":"/w/api/src/login.ts","note":"改登录"}"#
+        let mcp = #"{"tool":"mcp__playwright__browser_click","target":"","note":null}"#
+        let ask = #"[{"id":"p1","tool":"Bash","summary":"Bash: rm -rf build && make","at":\#(ago(95, ms: 125)),"questions":[]}]"#
+        let question = #"[{"id":"p2","tool":"AskUserQuestion","summary":"目录分三级还是两级？","at":\#(ago(20)),"questions":[{"question":"目录分三级还是两级？","options":[]}]}]"#
+        let busyRooms = "[" + [
+            room("r-api", name: "接口联调", unread: 3, forYou: true, working: 2,
+                 last: said(9, from: "api", text: "登录接口改好了，@你 看一下返回的字段名要不要改成驼峰？", at: ago(40), toYou: true, face: faceA),
+                 faces: "[" + [member("you"), member("api", face: faceA), member("web", face: faceB, avatar: emojiFox), member("ops", face: faceC, avatar: gridCat),
+                               member("docs", face: faceA, avatar: pixelFace)].joined(separator: ",") + "]"),
+            room("r-docs", name: "文档整理", unread: 1, questions: 1,
+                 last: said(4, from: "docs", text: "目录分三级还是两级？", at: ago(300), face: faceA, avatar: pixelFace),
+                 faces: "[" + member("docs", face: faceA, avatar: pixelFace) + "]"),
+            room("r-quiet", name: "周报", last: said(2, from: "you", text: "好", at: ago(7200))),
+        ].joined(separator: ",") + "]"
+        let seats = "[" + [
+            seatRow("t-api", room: "r-api", roomName: "接口联调", handle: "api", face: faceA),
+            seatRow("t-web", room: "r-api", roomName: "接口联调", handle: "web", face: faceB, avatar: emojiFox),
+            seatRow("t-far", room: "r-far", roomName: "Far", handle: "far", node: "n2"),
+        ].joined(separator: ",") + "]"
+        let long = String(repeating: "很长的一句话，", count: 30)
+
+        return [
+            Case(name: "empty", about: "Nothing at work, nothing waiting, no room on the island: no state (null).",
+                 terminals: "[" + terminal("t-idle", status: "idle") + "," + terminal("t-done", status: "exited") + "]",
+                 live: live(rooms: "[" + room("r-quiet", name: "周报", last: said(2, from: "you", text: "好", at: ago(7200))) + "]")),
+            Case(name: "terminals", about: "Terminals only (no GET /live): the waiting first, then the newest at work; idle and ended ones left out; a step from the activity, 进行中 without one; the clock from the permission's time, else statusSince, else the last output.",
+                 terminals: "[" + [
+                    terminal("t-run", harness: "codex", name: "api-refactor", status: "working", since: ago(640, ms: 333), activity: bash),
+                    terminal("t-edit", name: "", status: "working", since: ago(90), activity: edit),
+                    terminal("t-think", harness: "opencode", name: "notes", status: "working", output: ago(12, ms: 7)),
+                    terminal("t-ask", name: "fix-login", status: "waiting", since: ago(100), permissions: ask),
+                    terminal("t-idle", status: "idle"),
+                 ].joined(separator: ",") + "]"),
+            Case(name: "question-and-tools", about: "A question waits (Answer), a tool the table does not name (Web from a browser server), a harness the table does not know.",
+                 terminals: "[" + [
+                    terminal("t-q", name: "docs-plan", status: "working", since: ago(30), permissions: question),
+                    terminal("t-web", harness: "grok", name: "web-check", status: "working", since: ago(15), activity: mcp),
+                    terminal("t-new", harness: "some-agent", name: "", status: "working", since: ago(5)),
+                 ].joined(separator: ",") + "]"),
+            Case(name: "rooms-classic", about: "Rooms and seats, classic look, every picture drawn: the quiet room off the island, another node's seat left out, a seat's face and tag on its terminal.",
+                 terminals: "[" + [
+                    terminal("t-api", harness: "codex", name: "api", status: "working", since: ago(200), activity: bash),
+                    terminal("t-web", name: "web", status: "working", since: ago(45), activity: edit),
+                 ].joined(separator: ",") + "]",
+                 live: live(rooms: busyRooms, rows: seats), classic: true, drawn: .all),
+            Case(name: "rooms-pixel-some-drawn", about: "The same in the pixel look with only some pictures drawn: the rest go as bits and letters.",
+                 terminals: "[" + terminal("t-api", harness: "codex", name: "api", status: "working", since: ago(200), activity: bash) + "]",
+                 live: live(rooms: busyRooms, rows: seats), classic: false, drawn: .only(["api", "ops"])),
+            Case(name: "message", about: "A room's message for you on show by itself: the rooms' counts only under it.",
+                 terminals: "[" + terminal("t-web", name: "web", status: "working", since: ago(45), activity: edit) + "]",
+                 live: live(rooms: busyRooms, rows: seats), message: "r-api", classic: true, drawn: .all),
+            Case(name: "message-under-waiting", about: "A terminal waits for you: no message on show.",
+                 terminals: "[" + terminal("t-ask", name: "fix-login", status: "waiting", since: ago(100), permissions: ask) + "]",
+                 live: live(rooms: busyRooms, rows: seats), message: "r-api", classic: false, drawn: .all),
+            Case(name: "rooms-only-old-for-you", about: "Rooms alone; one for you an hour ago (off the island, past 30 minutes), one 29 minutes ago (on), more than three on the island (three kept), another node's room left out.",
+                 live: live(rooms: "[" + [
+                    room("r1", name: "一", forYou: true, last: said(3, from: "a", text: "早", at: ago(3600), toYou: true)),
+                    room("r2", name: "二", forYou: true, last: said(5, from: "b", text: "午", at: ago(29 * 60), toYou: true)),
+                    room("r3", name: "三", working: 1),
+                    room("r4", name: "四", unread: 2),
+                    room("r5", name: "五", questions: 1),
+                    room("r6", name: "六", unread: 9, node: "n2"),
+                 ].joined(separator: ",") + "]")),
+            Case(name: "texts", about: "Texts cut: line breaks and tabs to spaces, other control characters gone, trimmed, Markdown kept as it is, a sealed token as 🔒密文 and the sealer's legend cut, emoji of several joined counted as one character, a long name cut with …",
+                 terminals: "[" + terminal("t-x", name: "一个名字非常非常长的终端，超过二十八个字符的那种名字啊啊啊", status: "working", since: ago(9),
+                                           activity: #"{"tool":"Bash","target":"bash -lc 'echo hi\nsecond line'","note":null}"#) + "]",
+                 live: live(rooms: "[" + room("r-t", name: "👩‍👩‍👧‍👦家庭群👨‍👩‍👧组名很长很长很长很长很长很长", unread: 1,
+                                               last: said(7, from: "a-very-long-handle-name", text: #"  **好**\t了\n第二行\u0007 密码是 enc:v1:AAAAAAAAAAAAAAAAAAAA== 收到\n\n[AgentSwitch sealed the credentials …]"#, at: ago(10), face: faceB)) + "]")),
+            Case(name: "budget-pictures", about: "Over a small budget with the pictures' names: the same without them.",
+                 terminals: "[" + terminal("t-api", harness: "codex", name: "api", status: "working", since: ago(200), activity: bash) + "]",
+                 live: live(rooms: busyRooms, rows: seats), classic: true, drawn: .all, budget: 1_000),
+            Case(name: "budget-shorter", about: "Over a smaller budget still: the texts at half, a quarter, an eighth of their length.",
+                 terminals: "[" + terminal("t-x", name: long, status: "working", since: ago(9), activity: #"{"tool":"Bash","target":"\#(long)","note":null}"#) + "]",
+                 live: live(rooms: "[" + room("r-long", name: long, unread: 1, last: said(1, from: "api", text: long, at: ago(5), face: faceA)) + "]"),
+                 budget: 700),
+            Case(name: "budget-bare", about: "Over even at an eighth: each terminal's name and whether it waits, each room's counts, and fewer rooms and terminals till it fits.",
+                 terminals: "[" + [
+                    terminal("t-1", name: long, status: "working", since: ago(9), activity: bash),
+                    terminal("t-2", name: long, status: "waiting", since: ago(19), permissions: ask),
+                    terminal("t-3", name: long, status: "working", since: ago(29), activity: edit),
+                 ].joined(separator: ",") + "]",
+                 live: live(rooms: "[" + [
+                    room("r-1", name: long, unread: 1, last: said(1, from: "api", text: long, at: ago(5))),
+                    room("r-2", name: long, working: 1),
+                    room("r-3", name: long, questions: 2),
+                 ].joined(separator: ",") + "]"),
+                 message: "r-1", budget: 420),
+        ]
+    }
+
+    // MARK: - the files
+
+    func testTheStatesAreAsWrittenForTheService() throws {
+        let write = ProcessInfo.processInfo.environment["LIVE_STATE_FIXTURES"] == "write"
+        if write { try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true) }
+        var names: Set<String> = []
+        for c in Self.cases {
+            names.insert(c.name + ".json")
+            let text = try Self.file(c)
+            let url = Self.folder.appendingPathComponent(c.name + ".json")
+            if write {
+                try Data(text.utf8).write(to: url, options: .atomic)
+            } else {
+                let there = try? String(contentsOf: url, encoding: .utf8)
+                XCTAssertEqual(there, text, "\(c.name): not as written — LIVE_STATE_FIXTURES=write swift test --filter LiveStateFixtureTests")
+            }
+        }
+        if !write {
+            let files = Set(((try? FileManager.default.contentsOfDirectory(atPath: Self.folder.path)) ?? []).filter { $0.hasSuffix(".json") })
+            XCTAssertEqual(files, names, "a file for every case, and no other")
+        }
+    }
+
+    /// The cases cover what the service has to get right.
+    func testTheCasesCoverEachWay() throws {
+        let states = try Self.cases.map { try Self.made($0).state }
+        XCTAssertNil(states[0], "empty")
+        XCTAssertTrue(states.contains { $0?.message != nil }, "a message on show")
+        XCTAssertTrue(states.contains { $0?.roomList.contains { $0.faces.contains { $0.pic != nil } } == true }, "pictures named")
+        XCTAssertTrue(states.contains { $0?.roomList.contains { $0.faces.contains { $0.pic == nil && $0.bits != nil } } == true }, "faces as bits")
+        let bare = try XCTUnwrap(states.last.flatMap { $0 })
+        XCTAssertTrue(bare.rows.allSatisfy { $0.step.isEmpty && $0.model == nil }, "bare at the end")
+        XCTAssertLessThan(bare.rows.count + bare.roomList.count, 6, "fewer till it fits")
+    }
+
+    /// One case's state and the bytes the budget counts.
+    static func made(_ c: Case) throws -> (state: LiveState?, drawn: [String]) {
+        let terminals = try JSONDecoder().decode([TerminalInfo].self, from: Data(c.terminals.utf8))
+        let feed = try c.live.map { try JSONDecoder().decode(LiveFeed.self, from: Data($0.utf8)) }
+        let message = c.message.flatMap { id in feed?.rooms.first { $0.id == id } }
+        let all = LiveSummary.pictures(feed, classic: c.classic)
+        let drawn: [String] = switch c.drawn {
+        case .none: []
+        case .all: Array(all.keys)
+        case .only(let handles): all.filter { handles.contains($0.value.handle) }.map(\.key)
+        }
+        let state = LiveSummary.state(terminals: terminals, feed: feed, message: message, now: Date(milliseconds: c.now), classic: c.classic,
+                                      drawn: Set(drawn), budget: c.budget)?.looking(classic: c.classic)
+        return (state, drawn.sorted())
+    }
+
+    /// The file: what goes in as the service sends it, the state as Swift's JSONEncoder writes it with its keys sorted
+    /// (slashes escaped as `\/`, as the budget counts them), and the bytes the budget counts.
+    static func file(_ c: Case) throws -> String {
+        let (state, drawn) = try made(c)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let stateText = try state.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
+        let bytes = state.map { LiveSummary.bytes($0, classic: c.classic) }
+        if let stateText, let bytes { XCTAssertEqual(stateText.utf8.count, bytes, "\(c.name): the bytes are the state's") }
+        func quoted(_ s: String) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed, .withoutEscapingSlashes]), as: UTF8.self)
+        }
+        let text = """
+        {
+          "about": \(try quoted(c.about)),
+          "input": {
+            "now": \(c.now),
+            "classic": \(c.classic),
+            "drawn": [\(try drawn.map(quoted).joined(separator: ", "))],
+            "budget": \(c.budget),
+            "message": \(try c.message.map(quoted) ?? "null"),
+            "terminals": \(c.terminals),
+            "live": \(c.live ?? "null")
+          },
+          "bytes": \(bytes.map(String.init) ?? "null"),
+          "state": \(try stateText.map(quoted) ?? "null")
+        }
+
+        """
+        // Whole JSON, as the service's tests read it.
+        XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(text.utf8)), c.name)
+        return text
+    }
+}

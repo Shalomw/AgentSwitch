@@ -1,0 +1,14 @@
+{
+  "about": "Terminals only (no GET /live): the waiting first, then the newest at work; idle and ended ones left out; a step from the activity, 进行中 without one; the clock from the permission's time, else statusSince, else the last output.",
+  "input": {
+    "now": 1765402400250,
+    "classic": false,
+    "drawn": [],
+    "budget": 3800,
+    "message": null,
+    "terminals": [{"id":"t-run","harness":"codex","cwd":"/w/t-run","name":"api-refactor","status":"working","createdAt":1765398800250,"lastOutputAt":1765402395250,"statusSince":1765401759917,"activity":{"tool":"Bash","target":"npm test -- --watch=false","note":null},"permissions":[]},{"id":"t-edit","harness":"claude-code","cwd":"/w/t-edit","name":"","status":"working","createdAt":1765398800250,"lastOutputAt":1765402395250,"statusSince":1765402310250,"activity":{"tool":"Edit","target":"/w/api/src/login.ts","note":"改登录"},"permissions":[]},{"id":"t-think","harness":"opencode","cwd":"/w/t-think","name":"notes","status":"working","createdAt":1765398800250,"lastOutputAt":1765402388243,"permissions":[]},{"id":"t-ask","harness":"claude-code","cwd":"/w/t-ask","name":"fix-login","status":"waiting","createdAt":1765398800250,"lastOutputAt":1765402395250,"statusSince":1765402300250,"permissions":[{"id":"p1","tool":"Bash","summary":"Bash: rm -rf build && make","at":1765402305125,"questions":[]}]},{"id":"t-idle","harness":"claude-code","cwd":"/w/t-idle","name":"","status":"idle","createdAt":1765398800250,"lastOutputAt":1765402395250,"permissions":[]}],
+    "live": null
+  },
+  "bytes": 473,
+  "state": "{\"rows\":[{\"doing\":\"Allow?\",\"id\":\"t-ask\",\"model\":\"Claude Code\",\"needsYou\":true,\"startedAt\":787095105.125,\"step\":\"Bash: rm -rf build && make\",\"title\":\"fix-login\"},{\"doing\":\"Think\",\"id\":\"t-think\",\"model\":\"OpenCode\",\"needsYou\":false,\"startedAt\":787095188.243,\"step\":\"进行中\",\"title\":\"notes\"},{\"doing\":\"Edit\",\"id\":\"t-edit\",\"model\":\"Claude Code\",\"needsYou\":false,\"startedAt\":787095110.25,\"step\":\"修改 \\/w\\/api\\/src\\/login.ts\",\"title\":\"Claude Code\"}],\"running\":3,\"waiting\":1}"
+}
