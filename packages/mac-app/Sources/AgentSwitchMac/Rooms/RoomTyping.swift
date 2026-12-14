@@ -1,4 +1,5 @@
 import AgentSwitchMacCore
+import AppKit
 import SwiftUI
 
 /// Who is answering now and what the user just sent (user #543: 加一个发送消息的动画，和输入中的提示; #547: 三个点上下跳).
@@ -20,7 +21,11 @@ struct TypingDots: View {
         if reduceMotion || !onScreen {
             dots(at: nil)
         } else {
-            TimelineView(.animation) { t in dots(at: t.date.timeIntervalSinceReferenceDate) }
+            // Hopping in Core Animation, not a frame of SwiftUI each: a TimelineView(.animation) here, at the end of
+            // a timeline laid out whole, had its 200 rows placed again every frame while a member worked (lead #1714:
+            // 50% CPU, NSHostingView.layout / StackLayout.placeChildren).
+            HoppingDots(dot: dot, color: color, glow: glow, square: !look.isClassic)
+                .frame(width: dot * 4.4, height: dot * 2)
         }
     }
 
@@ -45,6 +50,102 @@ struct TypingDots: View {
         let p = phase < 0 ? phase + 1 : phase
         guard p < 0.6 else { return 0 }
         return sin(p / 0.6 * .pi)
+    }
+}
+
+/// TypingDots' motion as layers the render server moves on its own: the same hop (`TypingDots.lift`, 1.2 s, each dot
+/// 0.15 s after the one before), its phase the clock's as the drawn ones are; the app does nothing between frames.
+private struct HoppingDots: NSViewRepresentable {
+    let dot: CGFloat
+    let color: Color
+    let glow: Bool
+    let square: Bool
+
+    func makeNSView(context: Context) -> DotsView { DotsView() }
+    func updateNSView(_ view: DotsView, context: Context) {
+        view.set(.init(dot: dot, color: NSColor(color), glow: glow, square: square))
+    }
+
+    struct Shape: Equatable { var dot: CGFloat; var color: NSColor; var glow: Bool; var square: Bool }
+
+    final class DotsView: NSView {
+        private var shape: Shape?
+        private var dots: [CALayer] = []
+        override var isFlipped: Bool { true }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        func set(_ new: Shape) {
+            guard new != shape else { return }
+            shape = new
+            lay()
+        }
+
+        override func layout() { super.layout(); place() }
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); lay() }
+        override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); paint() }
+
+        private func lay() {
+            guard let shape, let layer else { return }
+            dots.forEach { $0.removeFromSuperlayer() }
+            dots = (0..<3).map { _ in CALayer() }
+            dots.forEach(layer.addSublayer)
+            place()
+            paint()
+            guard window != nil else { return }
+            let steps = 24
+            // A cycle: up and down in its first 60 %, at rest after.
+            let times = (0...steps).map { Double($0) / Double(steps) * 0.6 } + [1]
+            let lifts = (0...steps).map { TypingDots.lift(Double($0) / Double(steps) * 0.6) } + [0]
+            let now = Date().timeIntervalSinceReferenceDate
+            for (i, dot) in dots.enumerated() {
+                let fade = CAKeyframeAnimation(keyPath: "opacity")
+                fade.values = lifts.map { shape.glow ? 0.25 + 0.75 * $0 : 0.4 + 0.6 * $0 }
+                fade.keyTimes = times.map { NSNumber(value: $0) }
+                var parts: [CAAnimation] = [fade]
+                if !shape.glow {
+                    let hop = CAKeyframeAnimation(keyPath: "transform.translation.y")
+                    hop.values = lifts.map { -shape.dot * 0.8 * $0 }
+                    hop.keyTimes = fade.keyTimes
+                    parts.append(hop)
+                }
+                let cycle = CAAnimationGroup()
+                cycle.animations = parts
+                cycle.duration = 1.2
+                cycle.repeatCount = .infinity
+                cycle.isRemovedOnCompletion = false
+                // Where the clock is in this dot's cycle: every typing mark hops together, as the drawn ones did.
+                let phase = (now - Double(i) * 0.15).truncatingRemainder(dividingBy: 1.2)
+                cycle.timeOffset = phase < 0 ? phase + 1.2 : phase
+                dot.add(cycle, forKey: "hop")
+            }
+        }
+
+        private func place() {
+            guard let shape else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for (i, dot) in dots.enumerated() {
+                dot.frame = CGRect(x: CGFloat(i) * shape.dot * 1.7, y: (bounds.height - shape.dot) / 2, width: shape.dot, height: shape.dot)
+                dot.cornerRadius = shape.square ? 0 : shape.dot / 2
+                dot.opacity = shape.glow ? 0.25 : 0.4
+            }
+            CATransaction.commit()
+        }
+
+        private func paint() {
+            guard let shape else { return }
+            var color: CGColor = shape.color.cgColor
+            effectiveAppearance.performAsCurrentDrawingAppearance { color = shape.color.cgColor }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            dots.forEach { $0.backgroundColor = color }
+            CATransaction.commit()
+        }
     }
 }
 
