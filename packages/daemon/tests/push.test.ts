@@ -270,9 +270,18 @@ describe("the routes", () => {
     const asked = call("PUT", "/push/settings", { mode: "relay", relay: "https://f.example.com" });
     await new Promise((r) => setTimeout(r, 0));
     expect((await call("PUT", "/push/settings", { mode: "nope" })).status).toBe(400);
+    // Nor one whose address is wrong, or that turns the relay on with none (review #1830).
+    expect((await call("PUT", "/push/settings", { mode: "relay", relay: "ftp://g.example.com" })).status).toBe(400);
     waiting.shift()!(null);
     expect((await asked).status).toBe(204);
     expect(settings.get()).toEqual({ mode: "relay", relay: "https://f.example.com", pin: null });
+    const fresh = app({ probe: () => new Promise((done) => waiting.push(done)) });
+    const firstOn = fresh.call("PUT", "/push/settings", { mode: "relay", relay: "https://h.example.com" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await fresh.call("PUT", "/push/settings", { mode: "relay" })).status).toBe(400);
+    waiting.shift()!(null);
+    expect((await firstOn).status).toBe(204);
+    expect(fresh.settings.get()).toEqual({ mode: "relay", relay: "https://h.example.com", pin: null });
   });
 
   it("a relay with a certificate of its own: what it shows when saved is kept, and told the phones (#1720)", async () => {

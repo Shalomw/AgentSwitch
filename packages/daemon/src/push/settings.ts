@@ -46,16 +46,18 @@ export class PushSettings {
 
   get(): PushChoice { return this.choice; }
 
-  /** The relay that `set` would keep for this: the one given, or the one kept. */
-  relayFor(wanted: { readonly relay?: string | undefined }): string | null {
-    return wanted.relay !== undefined ? relayAddress(wanted.relay) : this.choice.relay;
+  /** The relay that `set` would keep for this: the one given, or the one kept; refused as `set` would refuse it (a
+   *  wrong address, `relay` mode with none). */
+  relayFor(wanted: { readonly mode?: PushMode | undefined; readonly relay?: string | undefined }): string | null {
+    const relay = wanted.relay !== undefined ? relayAddress(wanted.relay) : this.choice.relay;
+    if (wanted.mode === "relay" && !relay) throw new PushSettingsError("选中转推送时要填中转服务器地址。");
+    return relay;
   }
 
   /** The mode and, given, the relay's address; `relay` mode needs one, given now or kept. `pin` as the relay showed
    *  now (`probeRelay`); not given: kept with the same relay, none with another. */
   set(wanted: { readonly mode: PushMode; readonly relay?: string | undefined; readonly pin?: string | null | undefined }): PushChoice {
     const relay = this.relayFor(wanted);
-    if (wanted.mode === "relay" && !relay) throw new PushSettingsError("选中转推送时要填中转服务器地址。");
     const was = this.choice;
     const pin = wanted.pin !== undefined ? wanted.pin : relay === was.relay ? was.pin : null;
     if (pin !== null && !PIN.test(pin)) throw new PushSettingsError("中转服务器证书的指纹不对。");

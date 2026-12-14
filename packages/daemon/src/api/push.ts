@@ -59,16 +59,19 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     const mine = ++saves;
     const body = await parseBody(c, Settings);
     if (!body.ok) return c.json({ error: body.error }, 400);
+    // The address is the one asked for now, not whatever is kept once the relay answered. One wrong here is refused
+    // before it counts as the latest (review #1830: the one before it was refused too, and nothing was saved).
+    let relay: string | null;
+    try { relay = push.settings.relayFor(body.data); }
+    catch (err) { if (err instanceof PushSettingsError) return c.json({ error: err.message }, 400); throw err; }
     taken = Math.max(taken, mine);
     const late = () => mine < taken;
     const stale = { error: "推送设置刚被另一次保存改过，这次的没有采用。" };
     if (late()) return c.json(stale, 409);
     try {
       // Relay mode: what the relay shows now is what it must show from now on (a certificate of its own), or nothing
-      // (one the system trusts). One out of reach is not saved: its certificate would be taken on trust later. The
-      // address is the one asked for now, not whatever is kept once the relay answered.
+      // (one the system trusts). One out of reach is not saved: its certificate would be taken on trust later.
       let pin: string | null | undefined;
-      const relay = push.settings.relayFor(body.data);
       if (body.data.mode === "relay" && relay) {
         try { pin = await (push.probe ?? probeRelay)(relay); }
         catch (err) { return c.json({ error: `连不上中转服务器（${(err as Error).message}），没有保存。` }, 502); }
