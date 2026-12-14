@@ -11,6 +11,8 @@ import { BrowserHost, HOLD_IDLE_MS, type BrowserHostOptions } from "../src/brows
 import { BrowserError, WINDOW_HOLDER, YOU, type BrowserEvent, type TabOwner } from "../src/browser/types.js";
 import { defaultProtected } from "../src/core/protected.js";
 import { FakeDriver } from "./fakeBrowser.js";
+import { EngineKit } from "../src/browser/engine/kit.js";
+import { engineDriver } from "../src/browser/setup.js";
 
 const CODEX: TabOwner = { kind: "terminal", id: "t1", label: "codex · AgentSwitch" };
 const home = realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-browser-windows-")));
@@ -200,6 +202,27 @@ describe("the browser restarted (an engine switched to, another fingerprint)", (
     await late;
     expect(driver.launches).toHaveLength(2);
     expect(host.list().map((t) => t.url).sort()).toEqual(["https://example.com/late", "https://example.com/mine"]);
+  });
+
+  it("back to the bundled Playwright with no Camoufox to fetch: the browser comes back on Chrome, not waiting for its own switch (review #1178)", async () => {
+    const kit = new EngineKit({
+      root: join(realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-engine-"))), "engine"), platform: "darwin", arch: "arm64", auto: true,
+      sleep: () => new Promise((r) => setImmediate(r)),
+      fetchJson: async () => { throw new Error("offline"); },
+      selfCheck: async () => ({ ok: true }),
+    });
+    kit.store.switchTo([{ part: "playwright", from: kit.store.incoming("playwright"), note: { version: "1.66.0", digest: "sha512-x", bytes: 1, installedAt: 1 } }]);
+    const chrome = new FakeDriver();
+    const driver = engineDriver({ kit, chrome, forwarder: { start: async () => { throw new Error("no Camoufox to proxy"); } }, headless: true });
+    const host = new BrowserHost({ driver, profileDir: join(home, "profile-engine"), files: rules, ownPorts: () => [4711], log: () => undefined, mac: true });
+    hosts.push(host);
+    kit.aroundSwitch((apply) => host.restart(async () => { apply(); }));
+    await host.open(YOU, "https://example.com/");
+    expect(await kit.update({ playwright: "bundled" })).toEqual({ ok: true });
+    expect(await Promise.race([kit.settled(), new Promise((r) => setTimeout(() => r("stuck"), 2000))])).toMatchObject({ ok: true });
+    expect(kit.store.installed("playwright")).toBeNull();
+    expect(host.list()).toHaveLength(1);
+    expect(chrome.launches).toHaveLength(2);
   });
 
   it("with no tabs it only stops, to start afresh at the next tab", async () => {

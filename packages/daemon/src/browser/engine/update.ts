@@ -100,6 +100,8 @@ export class EngineUpdater {
   private async run(sources: readonly EngineSource[], to: Partial<Record<EnginePart, string>>, signal: AbortSignal, bundled = false): Promise<UpdateState> {
     const { store } = this.deps;
     const folders = new Map<EnginePart, string>();
+    /** The list is written: a cancel no longer undoes anything (review #1180). */
+    let committed = false;
     const end = (patch: Partial<UpdateState>): UpdateState => {
       for (const dir of folders.values()) rmSync(dir, { recursive: true, force: true });
       this.abort = null;
@@ -131,15 +133,20 @@ export class EngineUpdater {
       this.at({ phase: "switch" });
       // The pair in one step (review #1069 §2): both new copies are in use after, or neither is.
       const apply = (): void => {
-        if (bundled) { store.remove("playwright"); return; }
-        const installedAt = this.deps.now();
-        store.switchTo(sources.map((source) => ({ part: source.part, from: folders.get(source.part)!, note: { version: source.version, digest: source.digest, bytes: source.bytes, installedAt } })));
-        folders.clear();
+        // Cancelled while the browsers stopped: nothing is switched.
+        signal.throwIfAborted();
+        if (bundled) store.remove("playwright");
+        else {
+          const installedAt = this.deps.now();
+          store.switchTo(sources.map((source) => ({ part: source.part, from: folders.get(source.part)!, note: { version: source.version, digest: source.digest, bytes: source.bytes, installedAt } })));
+          folders.clear();
+        }
+        committed = true;
       };
       if (this.deps.switching) await this.deps.switching(apply); else apply();
       return end({ ok: true });
     } catch (err) {
-      if (signal.aborted) return end({ ok: false, cancelled: true, error: "已取消。" });
+      if (signal.aborted && !committed) return end({ ok: false, cancelled: true, error: "已取消。" });
       return end({ ok: false, error: (err as Error).message || String(err) });
     }
   }

@@ -183,6 +183,8 @@ export class EngineKit {
         this.holding = true;
         await this.sleep(AUTO_SWITCH_POLL_MS);
       }
+      // Cancelled while it waited for the tabs to close, the last one closing before the next look (review #1180).
+      if (this.abandoned) throw new Error("已取消。");
     } finally {
       this.holding = false;
     }
@@ -231,6 +233,11 @@ export class EngineKit {
     if (!this.auto) return;
     const missing = (): boolean => this.store.installed("camoufox") === null;
     if (missing()) {
+      // An update that brings no Camoufox, or one being switched to now — this start may be a browser coming back
+      // from that very switch, which the update waits for: nothing to wait for, the start goes on as it can
+      // (review #1178).
+      const under = this.updater.state();
+      if (under.running && (!under.to?.camoufox || under.phase === "switch")) return;
       // One that could not be fetched is not tried again at every start: a Mac that is offline would wait each time.
       if (!this.updater.state().running && this.now() < this.autoCheckAfter) return;
       this.waiting += 1;
@@ -417,7 +424,7 @@ export class EngineKit {
     if (unreadable) return refuse(unreadable, 409);
     if (req.playwright === "bundled") {
       if (req.camoufox) return refuse("改回应用自带的 Playwright 时不能同时更新 Camoufox。");
-      if (!this.store.installed("playwright")) return { ok: true };
+      if (!this.store.listed("playwright")) return { ok: true };
       // As an update goes: the pair checks itself, the browsers stop and come back around the switch (review #1145).
       this.quiet = false;
       this.abandoned = false;

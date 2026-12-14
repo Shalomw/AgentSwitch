@@ -62,6 +62,8 @@ export class EngineStore {
     let raw: unknown;
     try { raw = JSON.parse(text); } catch { return null; }
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    // A key it does not know (a part's name misspelt) is not passed over: that part's copy would be taken for leftovers.
+    if (Object.keys(raw).some((key) => !(ENGINE_PARTS as readonly string[]).includes(key))) return null;
     const out: { -readonly [P in EnginePart]?: Entry } = {};
     for (const part of ENGINE_PARTS) {
       const entry = (raw as Record<string, unknown>)[part];
@@ -106,8 +108,19 @@ export class EngineStore {
     return join(this.root, part, this.active()[part]?.folder ?? LEGACY);
   }
 
+  /** What the copy in use is; null when there is none, or its folder is not there (it is installed anew then). */
   installed(part: EnginePart): Installed | null {
-    return this.active()[part]?.installed ?? null;
+    const entry = this.active()[part];
+    return entry?.installed && this.present(part, entry.folder) ? entry.installed : null;
+  }
+
+  /** Whether the list names a copy of `part`, there or not. */
+  listed(part: EnginePart): boolean {
+    return this.active()[part] !== undefined;
+  }
+
+  private present(part: EnginePart, folder: string): boolean {
+    try { return lstatSync(join(this.root, part, folder)).isDirectory(); } catch { return false; }
   }
 
   /** A new, empty folder for an update of `part`. */
@@ -171,6 +184,12 @@ export class EngineStore {
   sweep(): string[] {
     const active = this.read();
     if (active === null) return [];
+    // A copy the list names that is not there: the list may be wrong about the others too (review #1179). Nothing is
+    // swept until that part is installed anew (or, for Playwright, set back to the bundled one).
+    for (const part of ENGINE_PARTS) {
+      const entry = active[part];
+      if (entry && !this.present(part, entry.folder)) return [];
+    }
     const removed: string[] = [];
     const drop = (path: string) => { rmSync(path, RM); removed.push(path); };
     for (const name of list(this.root)) {

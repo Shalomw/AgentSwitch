@@ -159,6 +159,33 @@ describe("the engine's folder (docs/browser-v0.md §7.3; review #1069 §2, §3)"
     expect(readdirSync(join(store.root, "playwright"))).toEqual([]);
   });
 
+  it("a list with a key it does not know, or naming a copy that is not there, sweeps nothing (review #1179)", () => {
+    for (const spoil of [
+      (list: Record<string, unknown>) => ({ camoufx: list.camoufox }),
+      (list: Record<string, unknown>) => ({ camoufox: { ...(list.camoufox as object), folder: "156.0.1-beta.39-0000000" } }),
+    ]) {
+      const store = new EngineStore(root());
+      one(store, "camoufox", "one", "156.0.1-beta.39");
+      const inUse = store.dir("camoufox");
+      mkdirSync(join(store.root, "incoming-camoufox-1a2b"));
+      writeFileSync(join(store.root, "active.json"), JSON.stringify(spoil(JSON.parse(readFileSync(join(store.root, "active.json"), "utf8")))));
+      expect(store.installed("camoufox")).toBeNull();
+      expect(store.sweep()).toEqual([]);
+      expect(existsSync(inUse)).toBe(true);
+    }
+    // A copy the list names gone: not installed (so it is fetched anew), nothing swept until it is.
+    const store = new EngineStore(root());
+    one(store, "camoufox", "one", "156.0.1-beta.39");
+    rmSync(store.dir("camoufox"), { recursive: true });
+    mkdirSync(join(store.root, "incoming-camoufox-1a2b"));
+    expect(store.installed("camoufox")).toBeNull();
+    expect(store.listed("camoufox")).toBe(true);
+    expect(store.sweep()).toEqual([]);
+    one(store, "camoufox", "two", "156.0.1-beta.39");
+    expect(store.installed("camoufox")?.version).toBe("156.0.1-beta.39");
+    expect(store.sweep()).toHaveLength(1);
+  });
+
   it("a list naming a folder outside its part is not followed", () => {
     const store = new EngineStore(root());
     mkdirSync(store.root, { recursive: true });
@@ -682,6 +709,40 @@ describe("the engine looks after itself as browsers start (docs/browser-v0.md §
     k.cancel();
     expect(await k.settled()).toMatchObject({ ok: false, cancelled: true });
     expect(k.status().camoufox.installed?.version).toBe(`${MAJOR}.0.1-beta.39`);
+  });
+});
+
+describe("an update cancelled at the switch (review #1180)", () => {
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+  it("cancelled while it waited for the tabs, the last one closing before the next look: nothing switches", async () => {
+    let at = 5000;
+    const { kit: k, releases, release } = kit({ auto: true, now: () => at });
+    await k.ensure();
+    let open = 1, stopped = 0;
+    k.aroundSwitch(async (apply) => { stopped += 1; apply(); });
+    k.idleWhen(() => open === 0);
+    releases.unshift(release(`${MAJOR}.0.1-beta.41`, false, 7));
+    at += AUTO_CHECK_EVERY_MS;
+    await k.ensure();
+    await settle();
+    expect(k.notice()).toBe("held");
+    k.cancel();
+    open = 0;
+    expect(await k.settled()).toMatchObject({ ok: false, cancelled: true });
+    expect(stopped).toBe(0);
+    expect(k.status().camoufox.installed?.version).toBe(`${MAJOR}.0.1-beta.39`);
+  });
+
+  it("cancelled while the browsers stopped: nothing switches; after the switch is made, a cancel changes nothing", async () => {
+    const { kit: k } = kit();
+    k.aroundSwitch(async (apply) => { k.cancel(); apply(); });
+    await k.update({ camoufox: "latest" });
+    expect(await k.settled()).toMatchObject({ ok: false, cancelled: true });
+    expect(k.store.installed("camoufox")).toBeNull();
+    k.aroundSwitch(async (apply) => { apply(); k.cancel(); });
+    await k.update({ camoufox: "latest" });
+    expect(await k.settled()).toMatchObject({ ok: true });
+    expect(k.store.installed("camoufox")?.version).toBe(`${MAJOR}.0.1-beta.39`);
   });
 });
 
