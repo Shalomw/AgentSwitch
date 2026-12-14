@@ -165,6 +165,9 @@ final class RoomsStore {
 final class RoomPageModel {
     let id: String
     private(set) var detail: RoomDetail?
+    /// Counted at each reading the Mac answered (a new room or "unchanged"): `detail` is then as the Mac has it now,
+    /// not a copy kept on the phone.
+    private(set) var confirmed = 0
     /// The room was deleted (here or elsewhere): the page closes.
     private(set) var gone = false
     var error: String?
@@ -281,6 +284,8 @@ final class RoomPageModel {
         do {
             let asking = CACurrentMediaTime()
             if let fresh = try await api.room(id, etag: etag) { take(fresh.room); etag = fresh.etag }
+            // What is shown is the Mac's now, not a copy kept from before.
+            confirmed += 1
             if first { OpenClock.mark("room read from the Mac in \(OpenClock.ms(since: asking))ms") }
             error = nil
             await markRead(api)

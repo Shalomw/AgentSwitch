@@ -141,7 +141,7 @@ final class RoomPresenceTests: XCTestCase {
                 "items": Array(items[start..<before]), "more": start > 0, "cursor": start, "rev": "r"]
     }
 
-    func testARetryPressedIsNotPressedAgainOnTheSameFailure() {
+    func testARetryPressedIsNotPressedAgainOnTheSameFailure() throws {
         var ledger = RetryLedger()
         let a = RetryLedger.Key(mac: "mac-a", failure: RoomTurn.Failure(terminal: "t1", session: "s1", at: 7))
         XCTAssertTrue(ledger.begin(a))
@@ -156,5 +156,20 @@ final class RoomPresenceTests: XCTestCase {
         ledger.end(b, nil)
         XCTAssertNil(ledger.state(b))
         XCTAssertTrue(ledger.begin(b), "nothing went: free again")
+
+        // Over once its member no longer has that failure (review #1243); one on its way, or another room's, stays.
+        func seat(_ terminal: String, failedAt: Int64?) throws -> RoomSeat {
+            let failed = failedAt.map { #","failed":{"at":\#($0),"line":"x"}"# } ?? ""
+            return try JSONDecoder().decode(RoomSeat.self, from: Data(#"{"handle":"\#(terminal)","kind":"session","terminal":"\#(terminal)","state":"idle"\#(failed)}"#.utf8))
+        }
+        let before = ledger.count
+        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: 7), try seat("t2", failedAt: nil)])
+        XCTAssertEqual(ledger.state(a), .unsure, "still that failure")
+        XCTAssertEqual(ledger.state(b), .sending, "on its way")
+        ledger.end(b, .sent)
+        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: nil), try seat("t2", failedAt: nil)])
+        XCTAssertNil(ledger.state(a))
+        XCTAssertNil(ledger.state(b))
+        XCTAssertEqual(ledger.count, before - 2)
     }
 }

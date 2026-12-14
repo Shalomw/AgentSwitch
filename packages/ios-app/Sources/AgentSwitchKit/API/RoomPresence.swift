@@ -159,4 +159,15 @@ public struct RetryLedger: Sendable, Equatable {
 
     /// What became of it: `.sent` or `.unsure` kept; nil — nothing went (not read, no longer that failure) — frees it.
     public mutating func end(_ key: Key, _ state: State?) { states[key] = state }
+
+    /// A room of `mac` read: a Retry whose failure its member no longer has — cleared, or a later one — is over, and
+    /// goes (review #1243). One on its way stays; so does one whose terminal is not in this room.
+    public mutating func settle(mac: String?, seats: [RoomSeat]) {
+        for (key, state) in states where key.mac == mac && state != .sending {
+            guard let seat = seats.first(where: { $0.terminal == key.failure.terminal }) else { continue }
+            if seat.failedAt != key.failure.at { states[key] = nil }
+        }
+    }
+
+    public var count: Int { states.count }
 }
