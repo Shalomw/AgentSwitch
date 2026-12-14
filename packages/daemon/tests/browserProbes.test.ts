@@ -127,7 +127,7 @@ describe("through the bridge", () => {
         forwarded.push(JSON.stringify(m.params));
         opts.send({ jsonrpc: "2.0", id: m.id!, result: { content: [{ type: "text", text: "### Result\n\"empty\"" }] } });
       },
-      currentTab: () => null, tabAt: () => null, box: async () => null, close: async () => undefined,
+      currentTab: async () => null, tabAt: async () => null, box: async () => null, close: async () => undefined,
     });
     const agents = new BrowserAgents({ host, engine, dir: join(root, "browser"), log: () => undefined });
     const s = agents.mint(CODEX, { gate: true });

@@ -7,8 +7,9 @@
 import { exitLookup, exitProbe } from "./exit.js";
 import { BrowserIdentity } from "./identity.js";
 import { WINDOW_HOLDER } from "./types.js";
-import { camoufoxDriver } from "./camoufoxDriver.js";
+import { camoufoxDriver, type CamoufoxDriverOptions } from "./camoufoxDriver.js";
 import type { EngineKit } from "./engine/kit.js";
+import { bundledPlaywright } from "./engine/loader.js";
 import { Forwarder } from "./forwarder.js";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -20,8 +21,10 @@ import { BrowserAudit } from "./audit.js";
 import type { BrowserDriver } from "./driver.js";
 import type { FillResolver } from "./fill.js";
 import { BrowserHost, LaunchProblem } from "./host.js";
-import { playwrightDriver } from "./playwrightDriver.js";
 import { listLocalServers, type LocalServer, type Run } from "./servers.js";
+import { forkBrowserProcess } from "./worker/process.js";
+import { copyRef } from "./worker/protocol.js";
+import { BrowserWorker } from "./worker/remote.js";
 
 /** The persistent profile people and the terminals' agents share (browser-v0 §4.3). */
 export const MAIN_PROFILE = "main";
@@ -44,7 +47,7 @@ export type SharedBrowser = {
   readonly windows: () => boolean;
   /** What it shows can be seen on this Mac as it is — windows of its own (Camoufox's, or a profile's Chrome). */
   readonly visible: () => boolean;
-  /** Stops what the browser was given besides itself (the forwarder). */
+  /** Stops what the browser was given besides itself (the forwarder, the browser's own process). */
   readonly stop: () => Promise<void>;
   /** The fingerprint Camoufox is started with and the proxy its traffic leaves through (§7.2 第 5 条). */
   readonly identity: BrowserIdentity;
@@ -60,14 +63,17 @@ export type SharedBrowserOptions = {
   /** The gate's home (`SECRET_GATE_HOME`): its name, like AgentSwitch's home's, is refused anywhere (a copy elsewhere). */
   readonly gateHome?: string;
   readonly ownPorts: () => readonly number[];
-  /** Tests: a fake browser (no Chrome, no stale-browser sweep). */
+  /** Tests: a fake browser (no Chrome, no stale-browser sweep), in this process. */
   readonly driver?: BrowserDriver;
+  /** Tests: the browser's own process, where the browser and the agents' Playwright MCP run (docs/browser-v0.md §10);
+   *  default: one started when first needed (worker/process.ts). Not with `driver`. */
+  readonly worker?: BrowserWorker;
   /** The engine on disk (§7): with a Camoufox installed the host starts it, through a forwarder of its own; without
    *  one, or without a kit, Chrome as before. */
   readonly kit?: EngineKit;
   /** Camoufox without a window (the default; the service on a Mac with its app asks for windows — §7.2 第 1 条). */
   readonly headless?: boolean;
-  /** Tests: the agents' MCP engine (default: Playwright MCP in this process). */
+  /** Tests: the agents' MCP engine (default: Playwright MCP in the browser's own process; in this one with `driver`). */
   readonly engine?: AgentEngine;
   /** People's fill through the gate (fill.ts `gateFill`); absent: fill answers that the gate is not there. */
   readonly fill?: FillResolver;
@@ -103,10 +109,18 @@ export function sharedBrowser(opts: SharedBrowserOptions): SharedBrowser {
   const shared = opts.own ? null : new Forwarder({ ownPorts: opts.ownPorts, upstream: () => identity.upstream(), log: (line) => console.error(line) });
   const forwarder: Pick<Forwarder, "start"> = opts.own?.forwarder ?? shared!;
   if (!opts.own) void identity.start();
+  // The browser and the agents' Playwright MCP run in a process of their own (docs/browser-v0.md §10), started when
+  // first needed; a fake browser in the tests runs here.
+  const worker = opts.driver ? null : opts.worker ?? new BrowserWorker({ start: () => forkBrowserProcess("browser") });
   // A profile's Chrome goes through the profile's forwarder too (the shared Chrome goes straight, as before), and has
   // a window where the service is asked for windows: a sign-in under the profile is done in it by hand.
-  const chrome = playwrightDriver({ ...(opts.kit ? { playwright: () => opts.kit!.playwright() } : {}), ...(opts.own ? { proxy: () => opts.own!.forwarder.start(), window: opts.headless === false } : {}) });
-  const chosen = opts.driver ? null : engineDriver({ ...(opts.kit ? { kit: opts.kit } : {}), identity, chrome, forwarder, headless: opts.headless ?? true });
+  const chosen = worker ? engineDriver({
+    ...(opts.kit ? { kit: opts.kit } : {}), identity, forwarder, headless: opts.headless ?? true,
+    chrome: worker.driver(async () => ({ kind: "chrome", playwright: copyRef(opts.kit?.playwright() ?? bundledPlaywright()),
+      ...(opts.own ? { proxy: await opts.own.forwarder.start(), window: opts.headless === false } : {}) })),
+    camoufox: (o: CamoufoxDriverOptions) => worker.driver(async () => ({ kind: "camoufox", playwright: copyRef(o.playwright), executable: o.executable,
+      headless: o.headless, ...(o.config ? { config: o.config } : {}), ...(o.proxy ? { proxy: o.proxy } : {}) })),
+  }) : null;
   let agentsLate: BrowserAgents | null = null;
   const host: BrowserHost = new BrowserHost({
     driver: opts.driver ?? chosen!,
@@ -126,8 +140,9 @@ export function sharedBrowser(opts: SharedBrowserOptions): SharedBrowser {
     ...(opts.holdIdleMs !== undefined ? { holdIdleMs: opts.holdIdleMs } : {}),
     ...(opts.idleCloseMs !== undefined ? { idleCloseMs: opts.idleCloseMs } : {}),
   });
+  worker?.attach(host);
   const agents: BrowserAgents = new BrowserAgents({
-    host, audit, dir: state, engine: opts.engine ?? playwrightEngine(host),
+    host, audit, dir: state, engine: opts.engine ?? worker?.engine ?? playwrightEngine(host),
     ...(opts.fill ? { fill: opts.fill } : {}),
     ...(opts.holdWaitMs !== undefined ? { holdWaitMs: opts.holdWaitMs } : {}),
   });
@@ -137,7 +152,7 @@ export function sharedBrowser(opts: SharedBrowserOptions): SharedBrowser {
     engine: () => chosen?.engine() ?? "chrome",
     windows: () => chosen?.engine() === "camoufox" && opts.headless === false,
     visible: () => opts.headless === false && (chosen?.engine() === "camoufox" || !!opts.own),
-    stop: async () => { await shared?.stop(); },
+    stop: async () => { await shared?.stop(); await worker?.stop(); },
     identity,
     servers: () => listLocalServers({ ports: opts.ownPorts(), pid: process.pid, home: userHome }, ...(opts.exec ? [opts.exec] : [])),
   };
@@ -146,7 +161,10 @@ export function sharedBrowser(opts: SharedBrowserOptions): SharedBrowser {
 /** The driver that starts whichever browser there is to start: Camoufox when the engine has one installed — on a
  *  profile of its own beside Chrome's (the two cannot share one), its traffic through the forwarder — else Chrome.
  *  Asked at every launch, so a Camoufox installed while Chrome runs is used from the next start. */
-export function engineDriver(opts: { readonly kit?: EngineKit; readonly chrome: BrowserDriver; readonly forwarder: Pick<Forwarder, "start">; readonly headless: boolean; readonly identity?: BrowserIdentity }): BrowserDriver & { engine(): "camoufox" | "chrome" } {
+export function engineDriver(opts: { readonly kit?: EngineKit; readonly chrome: BrowserDriver; readonly forwarder: Pick<Forwarder, "start">; readonly headless: boolean; readonly identity?: BrowserIdentity;
+  /** The driver for a Camoufox (default: in this process; the service's runs in the browser's own process). */
+  readonly camoufox?: (o: CamoufoxDriverOptions) => BrowserDriver }): BrowserDriver & { engine(): "camoufox" | "chrome" } {
+  const camoufox = opts.camoufox ?? camoufoxDriver;
   const executable = () => opts.kit?.executable() ?? null;
   return {
     engine: () => executable() ? "camoufox" : "chrome",
@@ -158,7 +176,7 @@ export function engineDriver(opts: { readonly kit?: EngineKit; readonly chrome: 
       const program = executable();
       if (!program || !opts.kit) return opts.chrome.launch(launch);
       const proxy = await opts.forwarder.start();
-      try { return await camoufoxDriver({ executable: program, playwright: opts.kit.playwright(), headless: opts.headless, proxy, ...(opts.identity ? { config: opts.identity.launchConfig() } : {}) }).launch({ ...launch, profileDir: `${launch.profileDir}${CAMOUFOX_PROFILE_SUFFIX}` }); }
+      try { return await camoufox({ executable: program, playwright: opts.kit.playwright(), headless: opts.headless, proxy, ...(opts.identity ? { config: opts.identity.launchConfig() } : {}) }).launch({ ...launch, profileDir: `${launch.profileDir}${CAMOUFOX_PROFILE_SUFFIX}` }); }
       catch (err) { throw new LaunchProblem(camoufoxLaunchFailure(err)); }
     },
   };

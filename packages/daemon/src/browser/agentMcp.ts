@@ -25,8 +25,9 @@ import { playwrightInUse } from "./engine/loader.js";
 import { EventEmitter } from "node:events";
 import type { Page } from "playwright-core";
 import type { AgentEngine, EngineConnection, JsonRpcMessage } from "./agents.js";
+import type { DriverPage } from "./driver.js";
 import { HeldTraffic } from "./heldTraffic.js";
-import type { BrowserHost } from "./host.js";
+import type { HostEvent } from "./host.js";
 import { limitTab, releaseConsoleArgs } from "./tabLimits.js";
 import type { MeasuredBox } from "./actionBox.js";
 import type { Box, TabOwner } from "./types.js";
@@ -77,8 +78,16 @@ type McpTools = {
   Tab: { forPage(page: unknown): McpTab | undefined };
 };
 
-/** What an agent's context needs of the host. */
-export type AgentContextHost = Pick<BrowserHost, "tabsOf" | "watch" | "page" | "open" | "close" | "list">;
+/** What an agent's context needs of the host (BrowserHost; in the browser's own process, its mirror there:
+ *  worker/serve.ts `MirroredTabs`). */
+export type AgentContextHost = {
+  tabsOf(owner: Pick<TabOwner, "kind" | "id">): readonly { readonly id: string }[];
+  watch(listener: (ev: HostEvent) => void): () => void;
+  page(id: string): Pick<DriverPage, "playwright"> | null;
+  open(owner: TabOwner, url: string): Promise<{ readonly id: string }>;
+  close(id: string): Promise<void>;
+  list(): readonly { readonly id: string; readonly owner: Pick<TabOwner, "kind" | "id"> }[];
+};
 
 let tools: { readonly dir: string; readonly tools: McpTools } | null = null;
 /** playwright-core's bundle (CommonJS), loaded with the first agent connection — of the copy the browser was started
@@ -353,8 +362,8 @@ export function playwrightEngine(host: AgentContextHost, log: (line: string) => 
     }
     return {
       receive: (message) => transport.deliver(message),
-      currentTab: () => context.currentTabId(),
-      tabAt: (index) => context.tabIdAt(index),
+      currentTab: async () => context.currentTabId(),
+      tabAt: async (index) => context.tabIdAt(index),
       box: (target) => context.box(target),
       settle: () => context.settle(),
       bodiless: (tab) => context.bodiless(tab),

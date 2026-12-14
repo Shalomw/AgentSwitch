@@ -19,7 +19,7 @@
  *  relies on (0.0.82 in playwright-core 1.64): a tab that is not as expected is reported, and the bridge refuses its
  *  logs (fail closed). */
 
-import type { BrowserHost } from "./host.js";
+import type { AgentContextHost } from "./agentMcp.js";
 
 /** A request still counts as the hold's this long after the hand-back. */
 export const HOLD_GRACE_MS = 1_500;
@@ -58,7 +58,7 @@ type TabInternals = {
 
 export type HeldTrafficOptions = { readonly graceMs?: number; readonly now?: () => number; readonly log?: (line: string) => void };
 
-export type TrafficHost = Pick<BrowserHost, "watch" | "page" | "list">;
+export type TrafficHost = Pick<AgentContextHost, "watch" | "page" | "list">;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms).unref?.(); });
 const isFunction = (v: unknown): boolean => typeof v === "function";

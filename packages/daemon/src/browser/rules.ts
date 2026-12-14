@@ -162,6 +162,22 @@ export function portOf(url: URL): number {
   return url.protocol === "https:" ? 443 : 80;
 }
 
+/** The requests the host's guard sees, given AgentSwitch's ports now (driver.ts `LaunchOptions.ownPorts`): every
+ *  `file:` one, every one to this Mac's loopback names, and every one to a port of AgentSwitch's under any name (it may
+ *  resolve to this Mac). */
+export function routedFor(ports: readonly number[]): (url: URL) => boolean {
+  return (url) => {
+    if (url.protocol === "file:") return true;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    return isLoopbackHost(url.hostname) || ports.includes(portOf(url));
+  };
+}
+
+/** The URL patterns Chrome blocks itself for AgentSwitch's own ports on this Mac's loopback names (redirects too). */
+export function ownPortPatterns(ports: readonly number[]): string[] {
+  return ports.flatMap((port) => ["127.*", "localhost", "*.localhost", "[::1]", "0.0.0.0"].map((host) => `*://${host}:${port}/*`));
+}
+
 /** The policy for a URL a tab of `owner`'s is sent to; returns it normalized or refuses. */
 export function checkUrl(owner: TabOwner, raw: string, rules: FileRules, ownPorts: readonly number[]): string {
   let url: URL;

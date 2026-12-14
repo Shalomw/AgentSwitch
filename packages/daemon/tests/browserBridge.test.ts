@@ -32,8 +32,8 @@ class EchoEngine implements EngineConnection {
       : { content: [{ type: "text", text: `ran ${(m.params as { name: string }).name}` }] };
     this.opts.send({ jsonrpc: "2.0", id: m.id, result });
   }
-  currentTab(): string | null { return null; }
-  tabAt(): string | null { return null; }
+  async currentTab(): Promise<string | null> { return null; }
+  async tabAt(): Promise<string | null> { return null; }
   async box() { return null; }
   async close(): Promise<void> { this.closed = true; }
 }

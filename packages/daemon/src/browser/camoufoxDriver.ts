@@ -24,7 +24,7 @@ import { notePlaywrightInUse, type PlaywrightCopy } from "./engine/loader.js";
 import type { ForwarderAddress } from "./forwarder.js";
 import type { Modifier } from "./input.js";
 import { focusedFieldOf, refusalPage } from "./playwrightDriver.js";
-import { isLoopbackHost } from "./rules.js";
+import { routedFor } from "./rules.js";
 import { DEFAULT_VIEWPORT, type Viewport } from "./types.js";
 
 /** Camoufox 156 takes about eight seconds to start on this Mac (152 took under one). */
@@ -317,8 +317,6 @@ class CamoufoxPage implements DriverPage {
   playwright(): Page { return this.page; }
 }
 
-const ROUTED_BY_DEFAULT = (url: URL): boolean => url.protocol === "file:" || isLoopbackHost(url.hostname);
-
 class CamoufoxBrowser implements DriverBrowser {
   private readonly wrappers = new WeakMap<Page, CamoufoxPage>();
   /** The blank page the browser starts with: the first tab, rather than a second page. */
@@ -334,11 +332,18 @@ class CamoufoxBrowser implements DriverBrowser {
 
   /** `windows`: every page has a window of its own (not headless). */
   constructor(private readonly context: BrowserContext, private readonly guard: RequestGuard, private readonly log: (line: string) => void,
-              private readonly routed: (url: URL) => boolean = ROUTED_BY_DEFAULT, readonly windows = false) {
+              private readonly ports: () => readonly number[] = () => [], readonly windows = false) {
     this.spare = context.pages();
     for (const page of this.spare) this.ours.add(page);
     context.on("close", () => this.exit());
     context.browser()?.on("disconnected", () => this.exit());
+  }
+
+  /** Whether the guard sees a request to `url` (rules.ts `routedFor`). */
+  private routed(url: URL): boolean {
+    let ports: readonly number[] = [];
+    try { ports = this.ports(); } catch { /* none known */ }
+    return routedFor(ports)(url);
   }
 
   async init(): Promise<void> {
@@ -492,12 +497,12 @@ type Firefox = { launchPersistentContext(dir: string, opts: Record<string, unkno
 export function camoufoxDriver(opts: CamoufoxDriverOptions): BrowserDriver {
   const log = opts.log ?? console.error;
   return {
-    async launch({ profileDir, guard, routed }: LaunchOptions): Promise<DriverBrowser> {
+    async launch({ profileDir, guard, ownPorts }: LaunchOptions): Promise<DriverBrowser> {
       closeCamoufoxOf(profileDir);
       notePlaywrightInUse(opts.playwright);
       const { firefox } = opts.playwright.require("playwright-core") as { firefox: Firefox };
       const context = await firefox.launchPersistentContext(profileDir, camoufoxLaunchOptions(opts));
-      const browser = new CamoufoxBrowser(context, guard, log, routed, !opts.headless);
+      const browser = new CamoufoxBrowser(context, guard, log, ownPorts, !opts.headless);
       try {
         await browser.init();
       } catch (err) {

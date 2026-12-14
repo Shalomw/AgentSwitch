@@ -94,14 +94,15 @@ export type JsonRpcMessage = {
   readonly error?: unknown;
 };
 
-/** One connection's MCP engine (Playwright MCP, agentMcp.ts; a fake in the tests). */
+/** One connection's MCP engine (Playwright MCP, agentMcp.ts, in the browser's own process: worker/remote.ts; a fake in
+ *  the tests). */
 export interface EngineConnection {
   /** A message from the agent, after this module's checks. */
   receive(message: JsonRpcMessage): void;
   /** The tab the agent's next call acts on (Playwright MCP's current tab); null before it has one. */
-  currentTab(): string | null;
+  currentTab(): Promise<string | null>;
   /** The tab at `index` of the agent's own list (`browser_tabs` select and close). */
-  tabAt(index: number): string | null;
+  tabAt(index: number): Promise<string | null>;
   /** Where `target` (a snapshot ref or a selector) is on the current tab, in the page's CSS pixels, with how far the
    *  page is scrolled there where that is known; null when unknown. */
   box(target: string): Promise<MeasuredBox | null>;
@@ -120,6 +121,9 @@ export type EngineOptions = {
   readonly outputDir: string;
   /** A message for the agent. */
   readonly send: (message: JsonRpcMessage) => void;
+  /** The engine went away by itself (the browser's process ended): the connection is over, and the agent's bridge
+   *  connects again. */
+  readonly ended?: () => void;
 };
 export type AgentEngine = (opts: EngineOptions) => Promise<EngineConnection>;
 
@@ -357,7 +361,7 @@ export class BrowserAgents {
     const conn: Connection = { id: connId, session, outputDir, out: send, onEnd, engine: null, pending: new Map(), queued: new Set(), cancelled: new Set(), waits: new Map(), listing: new Set(), abandoned: new Set(), closed: false };
     session.connections.set(connId, conn);
     try {
-      conn.engine = await this.opts.engine({ owner: session.owner, outputDir, send: (m) => this.fromEngine(conn, m) });
+      conn.engine = await this.opts.engine({ owner: session.owner, outputDir, send: (m) => this.fromEngine(conn, m), ended: () => { void this.closeConnection(conn); } });
     } catch (err) {
       session.connections.delete(connId);
       rmSync(outputDir, { recursive: true, force: true });
@@ -475,20 +479,20 @@ export class BrowserAgents {
     let box: MeasuredBox | null = null;
     let exposed: readonly string[] = [];
     for (;;) {
-      if (!(await this.free(conn, id, this.reachOf(engine, owner, tool, args)))) {
+      if (!(await this.free(conn, id, await this.reachOf(engine, owner, tool, args)))) {
         if (!conn.cancelled.delete(id)) this.send(conn, failure(id, USER_HOLDS_TAB));
         return;
       }
       if (conn.closed) return;
       if (tool === "browser_close") break;
-      const reached = this.targetOf(engine, tool, args);
+      const reached = await this.targetOf(engine, tool, args);
       box = reached && element ? await this.boxOf(engine, element) : null;
       exposed = (await engine.settle?.().catch(() => null)) ?? [];
       if (conn.closed) return;
-      if (!this.reachOf(engine, owner, tool, args).some((tab) => this.heldNow(tab))) break;
+      if (!(await this.reachOf(engine, owner, tool, args)).some((tab) => this.heldNow(tab))) break;
     }
     if (tool === "browser_close") { await this.closeAll(conn, id, owner); return; }
-    const target = this.targetOf(engine, tool, args);
+    const target = await this.targetOf(engine, tool, args);
     if (LOG_TOOLS.has(tool) && target && exposed.includes(target)) { this.send(conn, failure(id, HELD_LOGS_REFUSED)); return; }
     // An upload's files, checked again now (the wait above may have been long) and handed over as copies.
     let handed = request;
@@ -507,7 +511,7 @@ export class BrowserAgents {
       if (typeof swapped === "string") { this.send(conn, failure(id, swapped)); return; }
       if (swapped) handed = { ...handed, params: { ...(handed.params as object), arguments: swapped } };
     }
-    const before = engine.currentTab();
+    const before = await engine.currentTab();
     if (target) {
       this.quietly(() => this.opts.host.setStatus(target, "busy"));
       // The box with where the page stood when it was measured: the host moves it as the page scrolls (actionBox.ts).
@@ -522,7 +526,7 @@ export class BrowserAgents {
     } finally {
       if (pointing) this.quietly(() => this.opts.host.agentDone(owner));
     }
-    const after = conn.closed ? null : engine.currentTab();
+    const after = conn.closed ? null : await engine.currentTab().catch(() => null);
     // Playwright MCP brings the tab it selects to the front of Chrome's window.
     if (tool === "browser_tabs" && args.action === "select" && after) this.quietly(() => this.opts.host.fronted(after));
     for (const tab of new Set([target, after])) if (tab && this.opts.host.get(tab)) this.quietly(() => this.opts.host.setStatus(tab, "idle"));
@@ -659,7 +663,7 @@ export class BrowserAgents {
 
   /** The tab the call acts on (for its status and overlay): Playwright MCP's current tab, or the one `browser_tabs`
    *  selects or closes; null for one it opens or lists. */
-  private targetOf(engine: EngineConnection, tool: string, args: Args): string | null {
+  private async targetOf(engine: EngineConnection, tool: string, args: Args): Promise<string | null> {
     if (tool !== "browser_tabs") return engine.currentTab();
     if (args.action !== "select" && args.action !== "close") return null;
     return typeof args.index === "number" ? engine.tabAt(args.index) : engine.currentTab();
@@ -667,11 +671,11 @@ export class BrowserAgents {
 
   /** Every tab the call may act on, which nobody may hold when it starts: the target; when the engine cannot tell it
    *  (no current tab known, an index it does not have), every tab of the agent's; for `browser_close`, all of them. */
-  private reachOf(engine: EngineConnection, owner: TabOwner, tool: string, args: Args): string[] {
+  private async reachOf(engine: EngineConnection, owner: TabOwner, tool: string, args: Args): Promise<string[]> {
     const all = () => this.opts.host.tabsOf(owner).map((t) => t.id);
     if (tool === "browser_close") return all();
     if (tool === "browser_tabs" && args.action !== "select" && args.action !== "close") return [];
-    return [this.targetOf(engine, tool, args) ?? all()].flat();
+    return [(await this.targetOf(engine, tool, args)) ?? all()].flat();
   }
 
   private heldNow(tab: string): boolean {

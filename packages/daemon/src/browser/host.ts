@@ -43,10 +43,6 @@ const LOOKUP_TIMEOUT_MS = 2_000;
 /** Every address `hostname` resolves to. */
 const lookupAll = async (hostname: string): Promise<readonly string[]> => (await lookup(hostname, { all: true, verbatim: true })).map((a) => a.address);
 
-/** The URL patterns Chrome blocks itself for AgentSwitch's own ports on this Mac's loopback names (redirects too). */
-export function ownPortPatterns(ports: readonly number[]): string[] {
-  return ports.flatMap((port) => ["127.*", "localhost", "*.localhost", "[::1]", "0.0.0.0"].map((host) => `*://${host}:${port}/*`));
-}
 
 /** A hold ends after this long without input from the holder (browser-v0 §1). */
 /** How long a still picture of a tab serves (the Mac's list asks every few seconds while it shows the tab). */
@@ -592,7 +588,7 @@ export class BrowserHost {
     let browser: DriverBrowser;
     try {
       this.opts.prepareProfile?.(dir);
-      browser = await this.opts.driver.launch({ profileDir: dir, guard: (req) => this.guard(req), routed: (url) => this.routed(url), blocked: () => ownPortPatterns(this.ownPorts()) });
+      browser = await this.opts.driver.launch({ profileDir: dir, guard: (req) => this.guard(req), ownPorts: () => this.ownPorts() });
     } catch (err) {
       this.log(`browser: Chrome did not start: ${String((err as Error)?.message ?? err)}`);
       throw new BrowserError("unavailable", launchFailure(err));
@@ -649,14 +645,6 @@ export class BrowserHost {
   private cancelIdleClose(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
-  }
-
-  /** The requests the guard sees: every `file:` one, every one to this Mac's loopback names, and every one to a port of
-   *  AgentSwitch's under any name (it may resolve to this Mac). */
-  private routed(url: URL): boolean {
-    if (url.protocol === "file:") return true;
-    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
-    return isLoopbackHost(url.hostname) || this.ownPorts().includes(portOf(url));
   }
 
   /** Every `file:` request and every request to this Mac, from any tab: own ports never, however the host is named

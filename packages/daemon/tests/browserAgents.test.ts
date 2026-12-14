@@ -65,8 +65,8 @@ class FakeConnection implements EngineConnection {
   }
 
   calls(): string[] { return this.received.filter((m) => m.method === "tools/call").map((m) => (m.params as { name: string }).name); }
-  currentTab(): string | null { return this.current; }
-  tabAt(index: number): string | null { return this.tabs[index] ?? null; }
+  async currentTab(): Promise<string | null> { return this.current; }
+  async tabAt(index: number): Promise<string | null> { return this.tabs[index] ?? null; }
   /** While set, finding an element's box waits for it (a screen may take the tab meanwhile). */
   boxGate: Promise<void> | null = null;
   async box(target: string) {
@@ -513,7 +513,7 @@ describe("holds the bridge used to miss (review, 2026-10-02)", () => {
     const tab = engines[0]!.current!;
     host.take(tab, "phone-1");
     const second = await connect(agents, s);   // its engine knows no current tab yet
-    expect(engines[1]!.currentTab()).toBeNull();
+    expect(await engines[1]!.currentTab()).toBeNull();
     const snap = second.call("browser_network_requests");
     await new Promise((r) => setTimeout(r, 30));
     expect(engines[1]!.calls()).toEqual([]);

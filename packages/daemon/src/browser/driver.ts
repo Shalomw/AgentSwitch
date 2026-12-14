@@ -125,11 +125,11 @@ export type LaunchOptions = {
   /** The persistent profile (`$AGENTSWITCH_HOME/browser-profiles/main`). */
   readonly profileDir: string;
   readonly guard: RequestGuard;
-  /** Which requests go past the guard (default: `file:` and this Mac's loopback names). */
-  readonly routed?: (url: URL) => boolean;
-  /** URL patterns Chrome itself refuses on every page, redirects included (CDP `Network.setBlockedURLs`): AgentSwitch's
-   *  own ports on this Mac's loopback names. Read again as they change. */
-  readonly blocked?: () => readonly string[];
+  /** AgentSwitch's own ports now (default: none). Requests go past the guard when they are `file:`, to this Mac's
+   *  loopback names, or to one of these ports under any name (rules.ts `routedFor`); Chrome itself refuses these ports
+   *  on the loopback names on every page, redirects included (CDP `Network.setBlockedURLs`, rules.ts
+   *  `ownPortPatterns`). Read again as they change: a value, so a browser in a process of its own can be sent it. */
+  readonly ownPorts?: () => readonly number[];
 };
 
 export interface BrowserDriver {

@@ -17,7 +17,7 @@ import type { BrowserContext, CDPSession, ElementHandle, Frame, Page, Request, R
 import type { BrowserDriver, DriverBrowser, DriverCookie, DriverPage, FocusedField, GuardDecision, LaunchOptions, PageEvents, RequestGuard, ScreencastParams } from "./driver.js";
 import type { InputMethod } from "./driver.js";
 import { bundledPlaywright, notePlaywrightInUse, type PlaywrightCopy } from "./engine/loader.js";
-import { isLoopbackHost } from "./rules.js";
+import { ownPortPatterns, routedFor } from "./rules.js";
 import { viewAt } from "./screencast.js";
 import { DEFAULT_VIEWPORT, type Viewport } from "./types.js";
 
@@ -287,9 +287,6 @@ async function insertInto(frame: Frame, frames: readonly string[], handle: Eleme
 /** How often the patterns Chrome blocks are compared with AgentSwitch's ports now (servers come and go). */
 const BLOCKED_REFRESH_MS = 2_000;
 
-/** What goes past the guard when the host does not say: `file:` and this Mac's loopback names. */
-const ROUTED_BY_DEFAULT = (url: URL): boolean => url.protocol === "file:" || isLoopbackHost(url.hostname);
-
 class PlaywrightBrowser implements DriverBrowser {
   private readonly wrappers = new WeakMap<Page, PlaywrightPage>();
   private readonly byTarget = new Map<string, PlaywrightPage>();
@@ -304,7 +301,7 @@ class PlaywrightBrowser implements DriverBrowser {
   scaledViews = true;
 
   constructor(private readonly context: BrowserContext, private readonly guard: RequestGuard, private readonly log: (line: string) => void,
-              private readonly routed: (url: URL) => boolean = ROUTED_BY_DEFAULT, private readonly blocked: () => readonly string[] = () => []) {
+              private readonly ports: () => readonly number[] = () => []) {
     this.spare = context.pages();
     context.on("close", () => this.exit());
     context.browser()?.on("disconnected", () => this.exit());
@@ -312,7 +309,14 @@ class PlaywrightBrowser implements DriverBrowser {
 
   /** The patterns Chrome blocks now. */
   blockedNow(): readonly string[] {
-    try { return this.blocked(); } catch { return []; }
+    try { return ownPortPatterns(this.ports()); } catch { return []; }
+  }
+
+  /** Whether the guard sees a request to `url` (rules.ts `routedFor`). */
+  private routed(url: URL): boolean {
+    let ports: readonly number[] = [];
+    try { ports = this.ports(); } catch { /* none known */ }
+    return routedFor(ports)(url);
   }
 
   async init(): Promise<void> {
@@ -436,7 +440,7 @@ export function playwrightDriver(opts: PlaywrightDriverOptions = {}): BrowserDri
   const log = opts.log ?? console.error;
   const size = opts.viewport ?? DEFAULT_VIEWPORT;
   return {
-    async launch({ profileDir, guard, routed, blocked }: LaunchOptions): Promise<DriverBrowser> {
+    async launch({ profileDir, guard, ownPorts }: LaunchOptions): Promise<DriverBrowser> {
       const copy = (opts.playwright ?? bundledPlaywright)();
       notePlaywrightInUse(copy);
       const { chromium } = copy.require("playwright-core") as typeof import("playwright-core");
@@ -453,7 +457,7 @@ export function playwrightDriver(opts: PlaywrightDriverOptions = {}): BrowserDri
         handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
         timeout: LAUNCH_TIMEOUT_MS,
       });
-      const browser = new PlaywrightBrowser(context, guard, log, routed, blocked);
+      const browser = new PlaywrightBrowser(context, guard, log, ownPorts);
       try {
         await browser.init();
       } catch (err) {
