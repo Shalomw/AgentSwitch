@@ -68,8 +68,6 @@ export class ProfileBrowsers {
   }
 
   private async shut(browser: SharedBrowser): Promise<void> {
-    await browser.agents.shutdown().catch(() => undefined);
-    await browser.host.shutdown().catch(() => undefined);
-    await browser.stop().catch(() => undefined);
+    await browser.shutdown().catch(() => undefined);
   }
 }

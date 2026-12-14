@@ -146,7 +146,7 @@ async function main(): Promise<void> {
 
   stop();
   await host.shutdown();
-  await api.stop();
+  await api.shutdown();
   await forwarder.stop().catch(() => undefined);
 }
 

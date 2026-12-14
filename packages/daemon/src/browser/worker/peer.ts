@@ -15,8 +15,8 @@ export interface Channel {
   onMessage(listener: (message: Wire) => void): void;
   /** Called once, when the other side is gone (its process ended, the channel was closed). */
   onClose(listener: () => void): void;
-  /** Ends the channel from this side (the browser's process is stopped). */
-  close(): void;
+  /** Ends the channel from this side: the browser's process is stopped, and this resolves once it has exited. */
+  close(): Promise<void>;
 }
 
 /** What a call that was under way, or made after, gets once the other side is gone. */
@@ -38,6 +38,7 @@ export class Peer {
   private readonly listeners = new Map<string, Handler>();
   private readonly closers: (() => void)[] = [];
   private gone = false;
+  private closing: Promise<void> | null = null;
 
   constructor(private readonly channel: Channel, private readonly log: (line: string) => void = console.error) {
     channel.onMessage((message) => this.receive(message));
@@ -74,10 +75,16 @@ export class Peer {
     else this.closers.push(listener);
   }
 
-  /** Ends the channel from this side: every call under way is given up. */
-  close(): void {
-    if (this.gone) return;
-    try { this.channel.close(); } finally { this.ended(); }
+  /** Ends the channel from this side: every call under way is given up at once; resolves once the other side has
+   *  gone (its process exited). Again: the same. */
+  close(): Promise<void> {
+    if (!this.closing) {
+      let closing: Promise<void>;
+      try { closing = this.channel.close(); } catch (err) { closing = Promise.reject(err as Error); }
+      this.closing = closing.catch((err: unknown) => this.log(`browser process: did not end: ${firstLine(err)}`));
+    }
+    this.ended();
+    return this.closing;
   }
 
   private receive(message: Wire): void {
@@ -154,7 +161,7 @@ export function channelPair(): [Channel, Channel] {
     },
     onMessage: (listener) => { end.listeners.push(listener); },
     onClose: (listener) => { end.closers.push(listener); },
-    close: () => { shut(end); shut(end.other!); },
+    close: async () => { shut(end); shut(end.other!); },
   });
   return [channel(a), channel(b)];
 }

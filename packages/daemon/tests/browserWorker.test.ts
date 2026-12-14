@@ -13,7 +13,8 @@ import type { AgentEngine, EngineConnection, EngineOptions, JsonRpcMessage } fro
 import { bundledPlaywright, playwrightIn } from "../src/browser/engine/loader.js";
 import { BrowserHost } from "../src/browser/host.js";
 import { AGENT_FILE_REFUSAL, type FileRules } from "../src/browser/rules.js";
-import { YOU, type BrowserEvent, type TabOwner } from "../src/browser/types.js";
+import { sharedBrowser } from "../src/browser/setup.js";
+import { BrowserError, YOU, type BrowserEvent, type TabOwner } from "../src/browser/types.js";
 import { selfCheckApart } from "../src/browser/worker/check.js";
 import { channelPair, Peer, PeerGone, type Channel } from "../src/browser/worker/peer.js";
 import { forkBrowserProcess } from "../src/browser/worker/process.js";
@@ -274,6 +275,37 @@ describe("the browser there, driven from here", () => {
   });
 });
 
+describe("shutting it down", () => {
+  it("is bounded, and done once: a browser whose start is never answered, in a process that answers nothing, is given up with the process (review #1384)", async () => {
+    const sides: Channel[] = [];
+    const worker = new BrowserWorker({ log: () => undefined, stopMs: 50, start: () => { const [service, side] = channelPair(); sides.push(side); return service; } });
+    const browser = sharedBrowser({ home: mkdtempSync(join(home, "shut-")), userHome: home, protected: rules.protected, ownPorts: () => [], worker, closeMs: 50,
+      own: { name: "codex.x1", forwarder: { start: async () => ({ server: "http://127.0.0.1:1", username: "a", password: "b" }) } } });
+    const opening = browser.host.open(YOU, "https://a.example/").then(() => null, (err: unknown) => err);
+    await vi.waitFor(() => expect(worker.running).toBe(true));
+    let ended = false;
+    sides[0]!.onClose(() => { ended = true; });
+    const started = Date.now();
+    const first = browser.shutdown();
+    expect(browser.shutdown()).toBe(first);
+    await first;
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(worker.running).toBe(false);
+    await vi.waitFor(() => expect(ended).toBe(true));
+    expect(await opening).toBeInstanceOf(BrowserError);
+    await expect(worker.driver(async () => CHROME).launch({ profileDir: home, guard: async () => ({ action: "continue" }) })).rejects.toThrow("stopped");
+  });
+
+  it("in order when it answers: the browser there is closed before its process ends", async () => {
+    const w = world();
+    await w.host.open(YOU, "https://a.example/");
+    await w.host.shutdown();
+    expect(w.fake.browser.closed).toBe(true);
+    await w.worker.stop();
+    expect(w.worker.running).toBe(false);
+  });
+});
+
 describe("the agents' engine there", () => {
   it("knows the host's tabs as they open, are held and close, and its page there; answers the bridge's questions", async () => {
     const w = world();
@@ -343,6 +375,16 @@ const loadedBy = (folder: string): number => Number(readFileSync(join(folder, "l
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 describe("the real process", () => {
+  it("stopping it resolves once it has exited", async () => {
+    const channel = forkBrowserProcess("browser", { execArgv: TSX, log: () => undefined });
+    const peer = new Peer(channel, () => undefined);
+    await expect(peer.call("engine.currentTab", 1)).rejects.toThrow("the agent's connection is closed");
+    expect(alive(channel.pid!)).toBe(true);
+    await peer.close();
+    expect(alive(channel.pid!)).toBe(false);
+    await peer.close();
+  }, 30_000);
+
   it("starts under tsx, and the agents' Playwright MCP answers from it", async () => {
     const worker = new BrowserWorker({ start: () => forkBrowserProcess("browser", { execArgv: TSX, log: () => undefined }), log: () => undefined });
     cleanups.push(() => worker.stop());

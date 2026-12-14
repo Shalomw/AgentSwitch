@@ -140,10 +140,10 @@ async function main(): Promise<void> {
     let refused = false;
     try { later.identity.upstream(); } catch { refused = true; }
     check(refused, "a proxy whose password is not to be had lets nothing out");
-    await later.stop();
+    await later.shutdown();
   } finally {
     await host.shutdown().catch(() => undefined);
-    await api.stop().catch(() => undefined);
+    await api.shutdown().catch(() => undefined);
   }
 }
 

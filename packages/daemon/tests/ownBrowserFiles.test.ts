@@ -38,11 +38,12 @@ it("removes one profile's folders, and nothing for a name that is no profile's k
 
 it("a removed profile's browser is stopped before its folders are deleted", async () => {
   const order: string[] = [];
-  const browser = { agents: { shutdown: async () => { order.push("agents"); } }, host: { shutdown: async () => { order.push("host"); } }, stop: async () => { order.push("stop"); } };
+  // Its one shutdown (setup.ts): the agents, the tabs and the browser, its process, its forwarder.
+  const browser = { shutdown: async () => { order.push("shutdown"); } };
   const fleet = new ProfileBrowsers(() => browser as never, { address: async () => ({}) as never }, () => ({ proxy: null }), (key) => order.push(`forget ${key}`));
   fleet.of("claude-code.gone000000");
   await fleet.remove("claude-code.gone000000");
-  expect(order).toEqual(["agents", "host", "stop", "forget claude-code.gone000000"]);
+  expect(order).toEqual(["shutdown", "forget claude-code.gone000000"]);
   expect(fleet.get("claude-code.gone000000")).toBeNull();
   await fleet.remove("claude-code.never00000");
   expect(order.at(-1)).toBe("forget claude-code.never00000");

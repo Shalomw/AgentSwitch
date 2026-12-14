@@ -72,7 +72,7 @@ async function main(): Promise<void> {
     await conn.close();
   } finally {
     await browser.host.shutdown();
-    await browser.stop();
+    await browser.shutdown();
     site.close();
     rmSync(home, { recursive: true, force: true });
   }

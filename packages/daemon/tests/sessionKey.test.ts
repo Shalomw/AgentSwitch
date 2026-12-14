@@ -49,7 +49,7 @@ function world() {
   const browser = sharedBrowser({ home, userHome, driver, ownPorts: () => [4711], protected: { roots: [], exempt: [] },
     own: { name: `claude-code.${profile.id}`, forwarder: { start: async () => ({ server: "http://127.0.0.1:1", username: "agentswitch", password: "x" }) },
       launched: () => keys.launched("claude-code", profile.id) } });
-  closers.push(async () => { await browser.agents.shutdown(); await browser.host.shutdown(); await browser.stop(); });
+  closers.push(() => browser.shutdown());
   const keys: SessionKeys = new SessionKeys({ store, resolve: g.resolve, browser: (_agent, id) => (id === profile.id ? browser.host : null), now: () => 2_000_000 });
   const stored = () => JSON.parse(readFileSync(join(home, "profiles", "profiles.json"), "utf8")).agents["claude-code"].profiles[0] as Record<string, unknown>;
   return { root, home, userHome, store, profile, driver, browser, keys, gate: g, stored };

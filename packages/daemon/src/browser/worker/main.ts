@@ -29,7 +29,7 @@ function parentChannel(): Channel {
     send(message: Wire): void { send(message, undefined, undefined, (err: Error | null) => { if (err && process.connected) log(`browser process: a message not sent: ${err.message}`); }); },
     onMessage(listener: (message: Wire) => void): void { process.on("message", (message) => listener(message as Wire)); },
     onClose(listener: () => void): void { process.once("disconnect", listener); },
-    close(): void { if (process.connected) process.disconnect(); },
+    async close(): Promise<void> { if (process.connected) process.disconnect(); },
   };
 }
 

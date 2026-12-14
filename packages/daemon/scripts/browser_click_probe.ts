@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   }
   console.log(`the button says: ${await page.locator("#b").textContent()}`);
   await host.shutdown();
-  await api.stop();
+  await api.shutdown();
   await forwarder.stop().catch(() => undefined);
 }
 

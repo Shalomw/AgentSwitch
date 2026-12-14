@@ -33,6 +33,8 @@ export type BrowserWorkerOptions = {
   readonly start: () => Channel;
   readonly log?: (line: string) => void;
   readonly portsEveryMs?: number;
+  /** How long the process is given to close what runs there when it is stopped, before it is ended anyway. */
+  readonly stopMs?: number;
 };
 
 export class BrowserWorker {
@@ -64,14 +66,15 @@ export class BrowserWorker {
   /** The agents' engine, there. */
   readonly engine: AgentEngine = (opts) => this.connect().engine(opts);
 
-  /** Closes what runs there, then ends the process; nothing starts it again. */
-  async stop(): Promise<void> {
+  /** Closes what runs there (for `ms` at most), then ends the process and waits for it to exit; nothing starts it
+   *  again. Every call under way there is given up (a browser still starting among them). */
+  async stop(ms: number = this.opts.stopMs ?? STOP_MS): Promise<void> {
     this.stopped = true;
     this.unwatch?.();
     this.unwatch = null;
     const link = this.link;
     this.link = null;
-    await link?.stop(STOP_MS);
+    await link?.stop(ms);
   }
 
   private connect(): Link {
@@ -187,12 +190,13 @@ class Link {
   dropConnection(id: number): void { this.connections.delete(id); }
 
   async stop(ms: number): Promise<void> {
-    if (!this.peer.alive) return;
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); timer.unref?.(); });
-    await Promise.race([this.peer.call<void>("stop").catch(() => undefined), late]);
-    clearTimeout(timer);
-    this.peer.close();
+    if (this.peer.alive) {
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+      await Promise.race([this.peer.call<void>("stop").catch(() => undefined), late]);
+      clearTimeout(timer);
+    }
+    await this.peer.close();
   }
 
   private sendPorts(): void {

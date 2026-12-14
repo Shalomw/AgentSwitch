@@ -28,12 +28,12 @@ export function selfCheckApart(root: string, opts: CheckApartOptions = {}): Upda
     if (signal.aborted) return fail("已取消。");
     const peer = new Peer(start(), opts.log);
     let late = false;
-    const timer = setTimeout(() => { late = true; peer.close(); }, opts.checkMs ?? CHECK_MS);
+    const timer = setTimeout(() => { late = true; void peer.close(); }, opts.checkMs ?? CHECK_MS);
     timer.unref?.();
     let grace: NodeJS.Timeout | undefined;
     const cancel = (): void => {
       peer.emit("abort");
-      grace = setTimeout(() => peer.close(), opts.graceMs ?? CANCEL_GRACE_MS);
+      grace = setTimeout(() => { void peer.close(); }, opts.graceMs ?? CANCEL_GRACE_MS);
       grace.unref?.();
     };
     signal.addEventListener("abort", cancel, { once: true });
@@ -47,7 +47,8 @@ export function selfCheckApart(root: string, opts: CheckApartOptions = {}): Upda
       clearTimeout(timer);
       clearTimeout(grace);
       signal.removeEventListener("abort", cancel);
-      peer.close();
+      // The check's process is gone by the time it is answered.
+      await peer.close();
     }
   };
 }

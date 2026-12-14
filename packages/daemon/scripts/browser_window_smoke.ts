@@ -107,7 +107,7 @@ async function main(): Promise<void> {
   check(host.list().filter((t) => t.owner.kind === "terminal").length === 1, "the agent's tab still the agent's");
 
   await host.shutdown();
-  await api.stop();
+  await api.shutdown();
 }
 
 main().catch((err) => { failures.push(String(err)); console.error(err); }).finally(() => {

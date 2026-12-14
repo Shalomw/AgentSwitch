@@ -29,6 +29,11 @@ import { BrowserWorker } from "./worker/remote.js";
 /** The persistent profile people and the terminals' agents share (browser-v0 §4.3). */
 export const MAIN_PROFILE = "main";
 
+/** How long a browser is given to close in order (the agents' connections, the tabs, the browser) when the service
+ *  stops it; after that its process is given `LATE_STOP_MS` to close what it has, and is ended (review #1384). */
+const CLOSE_MS = 10_000;
+const LATE_STOP_MS = 2_000;
+
 /** What the API serves the browser from (api/browser.ts). */
 export type SharedBrowser = {
   readonly host: BrowserHost;
@@ -47,8 +52,10 @@ export type SharedBrowser = {
   readonly windows: () => boolean;
   /** What it shows can be seen on this Mac as it is — windows of its own (Camoufox's, or a profile's Chrome). */
   readonly visible: () => boolean;
-  /** Stops what the browser was given besides itself (the forwarder, the browser's own process). */
-  readonly stop: () => Promise<void>;
+  /** Stops it all, once (again: the same): the agents' connections, the tabs and the browser, for `CLOSE_MS` at most,
+   *  then its own process (waited for until it has exited, a browser still starting given up with it), then the
+   *  forwarder. About 15 s at the very most. */
+  readonly shutdown: () => Promise<void>;
   /** The fingerprint Camoufox is started with and the proxy its traffic leaves through (§7.2 第 5 条). */
   readonly identity: BrowserIdentity;
 };
@@ -78,6 +85,8 @@ export type SharedBrowserOptions = {
   /** People's fill through the gate (fill.ts `gateFill`); absent: fill answers that the gate is not there. */
   readonly fill?: FillResolver;
   readonly holdWaitMs?: number;
+  /** Tests: how long `shutdown` waits for the browser to close in order. */
+  readonly closeMs?: number;
   /** Tests: how `lsof` and `ps` are run. */
   readonly exec?: Run;
   readonly afterExit?: () => void;
@@ -147,12 +156,25 @@ export function sharedBrowser(opts: SharedBrowserOptions): SharedBrowser {
     ...(opts.holdWaitMs !== undefined ? { holdWaitMs: opts.holdWaitMs } : {}),
   });
   agentsLate = agents;
+  let closing: Promise<void> | null = null;
+  const shutdown = async (): Promise<void> => {
+    const orderly = (async () => { await agents.shutdown(); await host.shutdown(); })()
+      .then(() => true, (err: unknown) => { console.error(`browser: did not close in order: ${String((err as Error)?.message ?? err).split("\n")[0]}`); return true; });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), opts.closeMs ?? CLOSE_MS); });
+    const inOrder = await Promise.race([orderly, late]);
+    clearTimeout(timer);
+    // A browser still starting, or a process that does not answer: given up with the process.
+    if (!inOrder) console.error(`browser: did not close within ${(opts.closeMs ?? CLOSE_MS) / 1000} s; its process is ended`);
+    await worker?.stop(inOrder ? undefined : Math.min(LATE_STOP_MS, opts.closeMs ?? CLOSE_MS));
+    await shared?.stop();
+  };
   return {
     host, audit, agents, home: userHome, ...(opts.fill ? { fill: opts.fill } : {}),
     engine: () => chosen?.engine() ?? "chrome",
     windows: () => chosen?.engine() === "camoufox" && opts.headless === false,
     visible: () => opts.headless === false && (chosen?.engine() === "camoufox" || !!opts.own),
-    stop: async () => { await shared?.stop(); await worker?.stop(); },
+    shutdown: () => closing ??= shutdown(),
     identity,
     servers: () => listLocalServers({ ports: opts.ownPorts(), pid: process.pid, home: userHome }, ...(opts.exec ? [opts.exec] : [])),
   };
