@@ -238,6 +238,7 @@ struct RoomPage: View {
                     }
                 // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
                 case "roomtopics": model.focus = 33
+                case "roomswipe": model.focus = 38
                 case "roomadd": adding = true
                 case "roomnotes": notes = true
                 case "roomboard": board = true
@@ -702,8 +703,14 @@ struct RoomMessageRow: View {
     /// Marked `forMe` and on the screen two seconds: seen, its amber fades (user #991).
     var seen: (() -> Void)? = nil
     @Environment(\.interfaceLook) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
+    /// Dragged to the left to answer it, as Telegram's (user #991): how far, and whether the drag is a sideways one.
+    @State private var swipe: CGFloat = 0
+    @State private var sideways: Bool?
+    /// The drag that answers when let go.
+    private static let swipeAnswers: CGFloat = 60
 
     private static let faceSide: CGFloat = 30
     /// Folded to this many lines when longer.
@@ -735,9 +742,19 @@ struct RoomMessageRow: View {
                     if let topic, let openTopic { RoomTopicFoot(info: topic, detail: detail) { openTopic(m.seq) } }
                 }
             }
+            .offset(x: swipe)
             .padding(.horizontal, 14)
             .padding(.top, row.continues ? (look.isClassic ? 3 : 2) : 12)
             .padding(.bottom, 2)
+            .overlay(alignment: .trailing) { if swipe < 0 { swipeArrow } }
+            .simultaneousGesture(swipeToAnswer, including: canSwipe ? .all : .subviews)
+            .sensoryFeedback(.impact(weight: .light), trigger: swipe <= -Self.swipeAnswers) { _, now in now }
+            #if DEBUG
+            // `-uiDemoScreen roomswipe`: the last message pulled past where it answers, held there.
+            .onAppear {
+                if DemoRooms.isDemo, UserDefaults.standard.string(forKey: "uiDemoScreen") == "roomswipe", m.seq == 38 { swipe = -Self.swipeAnswers - 6 }
+            }
+            #endif
             .background(flashing ? Theme.signal.opacity(0.14) : forMe && look.isClassic ? Theme.waiting.opacity(0.09) : Color.clear)
             .overlay(alignment: .leading) { if forMe { Theme.waiting.frame(width: 3) } }
             .modifier(SeenAfter(on: forMe && seen != nil, seconds: 2) { seen?() })
@@ -756,6 +773,47 @@ struct RoomMessageRow: View {
                 }
             }
         }
+    }
+
+    /// Answered by a drag: not a deleted message, nor where there is no Reply.
+    private var canSwipe: Bool { reply != nil && !row.message.deleted }
+
+    /// To the left only (a drag to the right is the system's way back), and only when more sideways than up or down
+    /// (the timeline's scroll keeps those): it follows the finger, past `swipeAnswers` it gives way less; let go there,
+    /// the message is answered; short of it, it springs back.
+    private var swipeToAnswer: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { drag in
+                let t = drag.translation
+                if sideways == nil { sideways = abs(t.width) > abs(t.height) * 1.5 && t.width < 0 }
+                guard sideways == true else { return }
+                let pulled = min(0, t.width)
+                swipe = pulled > -Self.swipeAnswers ? pulled : -Self.swipeAnswers + (pulled + Self.swipeAnswers) * 0.3
+            }
+            .onEnded { _ in
+                let answers = sideways == true && swipe <= -Self.swipeAnswers
+                sideways = nil
+                withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.75)) { swipe = 0 }
+                if answers { reply?() }
+            }
+    }
+
+    /// Shown as the message is pulled: the reply arrow, coming in with the pull, full at `swipeAnswers`.
+    private var swipeArrow: some View {
+        let part = min(1, -swipe / Self.swipeAnswers)
+        return Group {
+            if look.isClassic {
+                Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30).background(Circle().fill(part >= 1 ? Theme.signal : Theme.inkDim.opacity(0.6)))
+            } else {
+                PixelSprite(rows: RoomArt.reply, pixel: 2.5, color: part >= 1 ? Theme.signal : Theme.inkDim)
+                    .frame(width: 30, height: 30)
+            }
+        }
+        .scaleEffect(0.6 + 0.4 * part)
+        .opacity(Double(part))
+        .padding(.trailing, 12)
+        .accessibilityHidden(true)
     }
 
     /// What a message says, with its files, on a block of its own as wide as it is (user #487, #498, #644, as on the
