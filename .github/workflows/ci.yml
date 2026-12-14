@@ -168,10 +168,13 @@ jobs:
       - run: xcodebuild -version && brew install xcodegen
       - name: AgentSwitchKit
         run: swift test
-      # `swift test` writes Package.resolved without the app's pins (README); the app builds from the committed one.
-      - run: git checkout -- Package.resolved
       - name: build-sim.sh
         run: scripts/build-sim.sh
+      # Every package the app uses is in this repository (project.yml: AgentSwitchKit, the Mac's vendored SwiftTerm),
+      # so nothing is pinned and no Package.resolved is written. One written or changed by the steps above: a package
+      # from outside came in — its pins are reviewed and committed with it (README).
+      - name: Package.resolved as committed
+        run: git status --porcelain --untracked-files=all -- Package.resolved | { ! grep . ; }
 
   android-app:
     name: Android · kit tests, app tests, debug and release builds
