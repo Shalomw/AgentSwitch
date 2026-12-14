@@ -237,23 +237,30 @@ struct RoomTopicListPanel: View {
         let info: RoomTopicInfo
         let title: String
         let task: RoomTask?
+        /// A chain of answers said in the room, no topic hanging from it (user #1508, lead #1514): not followed nor
+        /// closed — the user's if they took part in it, new to them past where they read the room to.
+        var thread = false
         var id: Int { n }
+        var following: Bool { thread ? info.people.contains(Room.you) : info.following }
     }
 
     private var items: [Item] {
-        room.topics.map { n, info in
+        func title(_ n: Int, _ info: RoomTopicInfo, _ task: RoomTask?) -> String {
             let root = room.messages.first { $0.seq == n }
-            let task = room.tasks.first { $0.topic == n }
-            let title = task.map(\.title) ?? (root != nil ? RoomTopicPeek.title(root, n: n, room: room) : (info.title ?? "#\(n)"))
-            return Item(n: n, info: info, title: title, task: task)
+            return task.map(\.title) ?? (root != nil ? RoomTopicPeek.title(root, n: n, room: room) : (info.title ?? "#\(n)"))
         }
-        .sorted { ($0.info.last?.at ?? 0) > ($1.info.last?.at ?? 0) }
+        let topics = room.topics.map { n, info in
+            let task = room.tasks.first { $0.topic == n }
+            return Item(n: n, info: info, title: title(n, info, task), task: task)
+        }
+        let threads = room.threads.map { n, info in Item(n: n, info: info, title: title(n, info, nil), task: nil, thread: true) }
+        return (topics + threads).sorted { ($0.info.last?.at ?? 0) > ($1.info.last?.at ?? 0) }
     }
 
     private func passes(_ item: Item) -> Bool {
         switch filter {
         case .all: true
-        case .following: item.info.following
+        case .following: item.following
         case .tasks: item.task != nil
         case .closed: item.info.closed != nil
         }
@@ -287,7 +294,7 @@ struct RoomTopicListPanel: View {
             .padding(.horizontal, 12).padding(.bottom, 8)
             HairRule(color: Look.line)
             if shown.isEmpty {
-                Text(items.isEmpty ? "这个群还没有话题。在一条消息上点「回复到话题」就开了一个。" : "没有这样的话题")
+                Text(items.isEmpty ? "这个群还没有话题。回复一条消息，或在消息上点「回复到话题」，就有了一个。" : "没有这样的话题")
                     .font(.system(size: 12)).foregroundStyle(Look.faint).multilineTextAlignment(.center)
                     .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -331,6 +338,13 @@ private struct RoomTopicListRow: View {
     @State private var hovering = false
     @Environment(\.interfaceLook) private var look
 
+    /// New to the user: a topic's own mark; a chain's, past where the room is read to.
+    private var news: Bool {
+        guard item.thread else { return item.info.news }
+        guard let last = item.info.last, item.info.replies > 0 else { return false }
+        return last.from != Room.you && last.seq > room.room.readSeq
+    }
+
     private var line: String {
         guard let last = item.info.last else { return "还没有回复" }
         let who = last.from == Room.you ? youWord : "@" + last.from
@@ -342,16 +356,19 @@ private struct RoomTopicListRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 8) {
-                Circle().fill(item.info.news ? Color.signal : Color.clear).frame(width: 7, height: 7).padding(.top, 6)
+                Circle().fill(news ? Color.signal : Color.clear).frame(width: 7, height: 7).padding(.top, 6)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).font(.system(size: 13, weight: item.info.news ? .semibold : .regular)).foregroundStyle(item.info.closed == nil ? Look.ink : Look.ink2)
+                    Text(item.title).font(.system(size: 13, weight: news ? .semibold : .regular)).foregroundStyle(item.info.closed == nil ? Look.ink : Look.ink2)
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 6) {
                         if let task = item.task {
                             RoomTaskStateChip(state: task.state.rawValue)
                             if let owner = task.owner { Text("@" + owner).font(.system(size: 11)).foregroundStyle(Look.ink2).fixedSize() }
                         }
-                        if item.info.following, item.task == nil {
+                        if item.thread {
+                            // Said in the room, every one of it (the panel's 群里 on each).
+                            RoomAsideLabel(word: "群里", help: "一串回复：每条都在群里说的，大家都看得到")
+                        } else if item.info.following, item.task == nil {
                             Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Look.faint)
                         }
                         Text(line).font(.system(size: 11.5)).foregroundStyle(Look.faint).lineLimit(1).truncationMode(.tail)

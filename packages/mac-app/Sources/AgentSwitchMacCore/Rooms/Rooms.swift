@@ -961,8 +961,12 @@ public struct Room: Decodable, Equatable, Sendable {
     public let stage: [StageItem]
     /// The room's topics, by the number of the message each hangs from (user #568).
     public let topics: [Int: RoomTopicInfo]
+    /// The room's chains of answers no topic hangs from, by the message each begins with (user #1508: 有回复的消息就算
+    /// 一个话题; lead #1514): listed with the topics, opened as one — all of them said in the room. A service before
+    /// it: none.
+    public let threads: [Int: RoomTopicInfo]
 
-    private enum CodingKeys: String, CodingKey { case room, seats, messages, receipts, notes, tasks, claims, folder, reads, taskStats, stage, topics }
+    private enum CodingKeys: String, CodingKey { case room, seats, messages, receipts, notes, tasks, claims, folder, reads, taskStats, stage, topics, threads }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -979,7 +983,11 @@ public struct Room: Decodable, Equatable, Sendable {
         taskStats = Dictionary(uniqueKeysWithValues: stats.compactMap { k, v in Int(k).map { ($0, v) } })
         stage = ((try? c.decodeIfPresent([StageLenient].self, forKey: .stage)) ?? []).compactMap(\.value)
         let topics = (try? c.decodeIfPresent([String: RoomTopicInfo].self, forKey: .topics)) ?? [:]
-        self.topics = Dictionary(uniqueKeysWithValues: topics.compactMap { k, v in Int(k).map { ($0, v) } })
+        let byN = Dictionary(uniqueKeysWithValues: topics.compactMap { k, v in Int(k).map { ($0, v) } })
+        self.topics = byN
+        let threads = (try? c.decodeIfPresent([String: RoomTopicInfo].self, forKey: .threads)) ?? [:]
+        // One a topic hangs from is listed as that topic (lead #1514 lists it once; kept so whatever the service says).
+        self.threads = Dictionary(uniqueKeysWithValues: threads.compactMap { k, v in Int(k).flatMap { byN[$0] == nil ? ($0, v) : nil } })
     }
 
     /// The tasks in the order they are read: being done, to do, done (the last finished first).
@@ -1002,8 +1010,9 @@ public struct Room: Decodable, Equatable, Sendable {
     /// What a member says it is changing now.
     public func claim(of handle: String) -> RoomClaim? { claims.first { $0.handle == handle } }
 
-    public init(room: Head, seats: [RoomSeat], messages: [RoomMessage], receipts: [String: [String: String]] = [:], notes: RoomNotes? = nil, stage: [StageItem] = [], topics: [Int: RoomTopicInfo] = [:], tasks: [RoomTask] = []) {
+    public init(room: Head, seats: [RoomSeat], messages: [RoomMessage], receipts: [String: [String: String]] = [:], notes: RoomNotes? = nil, stage: [StageItem] = [], topics: [Int: RoomTopicInfo] = [:], threads: [Int: RoomTopicInfo] = [:], tasks: [RoomTask] = []) {
         self.topics = topics
+        self.threads = threads
         self.stage = stage
         self.notes = notes
         self.tasks = tasks

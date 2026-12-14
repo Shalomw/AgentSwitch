@@ -102,6 +102,28 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual([1, 2, 3].map(before.threadRoot(of:)), [1, 2, 2])
     }
 
+    func testTheChainsOfAnswersAreListedApartFromTheTopics() throws {
+        // lead #1514: `threads` beside `topics`, the same fields; one a topic hangs from is that topic.
+        let json = """
+        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":9,"readSeq":9},"seats":[],"messages":[],
+         "topics":{"2":{"replies":1,"people":["web"]}},
+         "threads":{"1":{"kind":"thread","replies":2,"last":{"seq":4,"from":"web","at":4000},"people":["you","daemon","web"],"title":"今晚能发吗？","recent":[{"seq":4,"from":"web","text":"可以","at":4000}]},
+                    "2":{"kind":"thread","replies":5},"x":{"replies":1}}}
+        """
+        let room = try JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        XCTAssertEqual(Array(room.topics.keys), [2])
+        XCTAssertEqual(Array(room.threads.keys), [1])
+        XCTAssertEqual(room.threads[1]?.replies, 2)
+        XCTAssertEqual(room.threads[1]?.last, .init(seq: 4, from: "web", at: 4000))
+        XCTAssertEqual(room.threads[1]?.people, ["you", "daemon", "web"])
+        XCTAssertEqual(room.threads[1]?.title, "今晚能发吗？")
+        XCTAssertEqual(room.threads[1]?.recent.map(\.text), ["可以"])
+        let before = try JSONDecoder().decode(Room.self, from: Data("""
+        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":0,"readSeq":0},"seats":[],"messages":[]}
+        """.utf8))
+        XCTAssertEqual(before.threads, [:], "a service before it: none")
+    }
+
     func testAChainLeadingUpIsKeptInThePanel() throws {
         let m = { (seq: Int, reply: Int?, topic: Int?) in try JSONDecoder().decode(RoomMessage.self, from: Data("{\"seq\":\(seq),\"from\":\"web\",\"to\":[],\"text\":\"t\",\"at\":\(seq)\(reply.map { ",\"replyTo\":\($0)" } ?? "")\(topic.map { ",\"topic\":\($0)" } ?? "")}".utf8)) }
         // An older service's whole page: #1 the topic, #2 answers it, #3 answers #2, #4 is said in it, #5 answers #4;

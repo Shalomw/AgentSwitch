@@ -161,7 +161,7 @@ extension RoomsDemo {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         func at(_ minutes: Int64) -> Int64 { now - minutes * 60_000 }
         let json = """
-        {"room":{"id":"chain","name":"发布","topic":"接口上线","paused":false,"lastSeq":5,"readSeq":5},
+        {"room":{"id":"chain","name":"发布","topic":"接口上线","paused":false,"lastSeq":6,"readSeq":6},
          "seats":[
           {"handle":"you","kind":"user","terminal":null,"face":null,"joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":null,"card":null},
           {"handle":"daemon","kind":"session","terminal":"t1","avatar":{"pixel":null,"classic":{"kind":"emoji","emoji":"🦊","bg":2}},"face":{"rows":["#.#.#",".###.","##.##",".#.#.","#...#"],"color":0},"joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":"idle",
@@ -174,6 +174,10 @@ extension RoomsDemo {
           {"seq":3,"from":"daemon","to":["you"],"replyTo":1,"thread":1,"text":"@you 接口这边可以，还差网页复测。","at":\(at(20))},
           {"seq":4,"from":"web","to":["daemon","you"],"replyTo":3,"thread":1,"text":"@daemon 复测过了，可以发。","at":\(at(12))},
           {"seq":5,"from":"daemon","to":[],"text":"磁盘告警阈值的事明天再说。","at":\(at(3))}],
+         "topics":{"2":{"replies":1,"last":{"seq":6,"from":"daemon","at":\(at(8))},"people":["web","daemon"],"following":false,"seen":6,"title":"@daemon 页面的改动我先合进去了。",
+           "recent":[{"seq":6,"from":"daemon","text":"好，我这边接口不用动。","at":\(at(8))}]}},
+         "threads":{"1":{"kind":"thread","replies":2,"last":{"seq":4,"from":"web","at":\(at(12))},"people":["you","daemon","web"],"title":"@daemon @web 今晚能发吗？",
+           "recent":[{"seq":3,"from":"daemon","text":"@you 接口这边可以，还差网页复测。","at":\(at(20))},{"seq":4,"from":"web","text":"@daemon 复测过了，可以发。","at":\(at(12))}]}},
          "receipts":{},"reads":{},"notes":null,
          "folder":"/Users/you/Library/Application Support/AgentSwitch/room-files/chain","tasks":[],"claims":[]}
         """
@@ -183,6 +187,8 @@ extension RoomsDemo {
     /// The chain's panel open, as from the message given (`chain`): the topic the room says it is in, its messages kept as
     /// `topicMessages` keeps them.
     @MainActor static var openFrom: Int?
+    /// The channel's topics at its side (`chain`): its topic and its chain listed together (lead #1514).
+    @MainActor static var listOpen = false
 
     /// A made-up room for the design preview (`MainWindowPreview`): four sessions in their states, a reply, a message
     /// for the user not yet seen, and receipts still open.

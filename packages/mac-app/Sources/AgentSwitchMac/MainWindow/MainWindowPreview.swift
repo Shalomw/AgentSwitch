@@ -172,7 +172,7 @@ enum MainWindowPreview {
     static func renderChain(model: AppModel, into directory: URL) async throws {
         let look = InterfaceLook.current.isClassic ? "classic" : "pixel"
         RoomsDemo.instead = .chain
-        defer { RoomsDemo.instead = nil; RoomsDemo.openFrom = nil; UserDefaults.standard.removeObject(forKey: RoomTimeline.key) }
+        defer { RoomsDemo.instead = nil; RoomsDemo.openFrom = nil; RoomsDemo.listOpen = false; UserDefaults.standard.removeObject(forKey: RoomTimeline.key) }
         for timeline in ["stack", "table"] {
             UserDefaults.standard.set(timeline, forKey: RoomTimeline.key)
             for (tail, system) in [("", NSAppearance(named: .aqua)), ("-dark", NSAppearance(named: .darkAqua))] {
@@ -180,6 +180,10 @@ enum MainWindowPreview {
                 try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1180, height: 760), to: directory.appendingPathComponent("chain-\(look)-\(timeline)-1-timeline\(tail).png"))
                 RoomsDemo.openFrom = 4
                 try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1440, height: 760), to: directory.appendingPathComponent("chain-\(look)-\(timeline)-2-panel\(tail).png"))
+                RoomsDemo.openFrom = nil
+                RoomsDemo.listOpen = true
+                try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1440, height: 760), to: directory.appendingPathComponent("chain-\(look)-\(timeline)-3-list\(tail).png"))
+                RoomsDemo.listOpen = false
             }
         }
     }

@@ -674,6 +674,7 @@ private struct RoomView: View {
         .onAppear {
             if RoomTopicDesign.on { model.show(demoFollowed: RoomTopicDesign.followed); model.topicList = RoomTopicDesign.list; model.topicsPage = RoomTopicDesign.page }
             if RoomTopicDesign.on, let n = RoomTopicDesign.open, let t = RoomTopicDesign.thread(n) { model.showTopic(demo: n, thread: t.0.messages) }
+            if RoomsDemo.listOpen { model.topicList = true }
             if let from = RoomsDemo.openFrom { let n = model.topicFor(from); model.showTopic(demo: n, thread: RoomThread.keep(room.messages, of: n)) }
         }
         #endif
@@ -910,7 +911,8 @@ private struct RoomView: View {
     /// one menu. Members are the window bar's 👥.
     /// 话题 and how many are open: the list at the side; out with nothing open over it, it goes in again.
     private var topicsButton: some View {
-        let open = room.topics.values.filter { $0.closed == nil }.count
+        // The chains of answers listed with them count too (lead #1514); new in those is the room's own news.
+        let open = room.topics.values.filter { $0.closed == nil }.count + room.threads.count
         let news = room.topics.values.contains(where: \.news)
         let shown = model.topicList && model.openTopic == nil
         return Button {
