@@ -1103,7 +1103,10 @@ private struct RoomView: View {
             view = AnyView(RoomMessageRow(row: row, room: room, actions: RoomRowActions())
                 .overlay(alignment: .bottomTrailing) { Text("发送中…").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.trailing, 14).padding(.bottom, 3) }
                 .opacity(flight == nil ? 1 : 0))
-        case .typing: view = AnyView(RoomTypingRows(seats: model.typing).padding(.bottom, 2))
+        // Measured as the stack's are (user #1033): the message flying from the box lands over them, and with them
+        // left out it landed lower than its row, which then jumped up into place.
+        case .typing: view = AnyView(RoomTypingRows(seats: model.typing).padding(.bottom, 2)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 })
         }
         return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look))
     }
