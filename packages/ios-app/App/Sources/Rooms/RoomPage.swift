@@ -788,10 +788,11 @@ struct RoomPage: View {
         .accessibilityValue(badge.news ? "有新回复" : "")
     }
 
-    /// The topic a message's talk is in (user #782): the one it is said in, the chain of answers it is in (user #1493:
-    /// opened from any of them, the first one's), or its own — as far as the page goes (`RoomChains.root`).
+    /// The topic a message's talk is in (user #782): its own where it is a topic of its own (review #1857), the one it
+    /// is said in, the chain of answers it is in (user #1493: opened from any of them, the first one's) — as far as the
+    /// page goes (`RoomChains.opened`); the page then takes the service's `root`.
     private func topicRoot(of m: RoomMessage, detail: RoomDetail) -> Int {
-        RoomChains.root(of: m.seq, topics: detail.topics) { $0 == m.seq ? m : model.message($0) }
+        RoomChains.opened(m, in: detail) { model.message($0) }
     }
 
     /// A `#n` tapped (lead #1582): the message where it is — in its topic, the topic's page opened at it; in the room's

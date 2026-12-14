@@ -915,6 +915,14 @@ public enum RoomChains {
         return out
     }
 
+    /// The talk a message of the room's timeline opens (「在话题里回复」): its own where it is a topic of its own — one
+    /// hangs from it, or it has a status (review #1857: a reply #2 with its own, though its chain is #1's) — and the
+    /// one it was said in is not; else as `root` reckons. The same talk as the topic list opens.
+    public static func opened(_ m: RoomMessage, in detail: RoomDetail, message: (Int) -> RoomMessage?) -> Int {
+        if m.topic == nil, detail.topics[m.seq] != nil || detail.topicStatus(m.seq) != nil { return m.seq }
+        return root(of: m.seq, topics: detail.topics) { $0 == m.seq ? m : message($0) }
+    }
+
     /// The first message of the conversation `at` is in, as the service reads it (`threadOf`): the topic it was said in,
     /// the chain it is in, else its own — from `at` as given among `messages` (review #1695).
     public static func head(of at: Int, in messages: [RoomMessage]) -> Int {

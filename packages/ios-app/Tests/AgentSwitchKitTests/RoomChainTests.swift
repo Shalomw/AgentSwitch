@@ -101,4 +101,27 @@ final class RoomChainTests: XCTestCase {
         XCTAssertEqual(RoomChains.head(of: 34, in: topic), 34)
         XCTAssertEqual(RoomChains.head(of: 99, in: topic), 99)   // not given: its own
     }
+
+    /// From the timeline, a reply that is a topic of its own opens its own (review #1857), as the topic list does: one
+    /// hangs from it, or it has a status — though the service puts it in #1's chain; one of its replies, #2's.
+    func testAReplyThatIsATopicOfItsOwnOpensItsOwn() throws {
+        let d = try detail(#"""
+        {"room":{"id":"r1","name":"演示组"},"seats":[],
+         "messages":[{"seq":1,"from":"dev","text":"根"},{"seq":2,"from":"you","text":"答","replyTo":1,"thread":1},
+                     {"seq":3,"from":"dev","text":"再答","replyTo":1,"thread":1},{"seq":7,"from":"dev","text":"话题里","topic":2}],
+         "topics":{"1":{"replies":1},"2":{"replies":1}}}
+        """#)
+        let message = { (n: Int) in d.messages.first { $0.seq == n } }
+        XCTAssertEqual(RoomChains.opened(d.messages[1], in: d, message: message), 2)
+        XCTAssertEqual(RoomChains.opened(d.messages[2], in: d, message: message), 1)
+        XCTAssertEqual(RoomChains.opened(d.messages[3], in: d, message: message), 2)
+        XCTAssertTrue(RoomTopicList.items(d).contains { $0.n == 2 })   // the list opens 2 as well
+        // A status of its own, nothing hanging from it.
+        let status = try detail(#"""
+        {"room":{"id":"r1","name":"演示组"},"seats":[],
+         "messages":[{"seq":1,"from":"dev","text":"根"},{"seq":2,"from":"you","text":"答","replyTo":1,"thread":1}],
+         "tasks":[{"n":1,"title":"卡片","state":"doing","topic":2}]}
+        """#)
+        XCTAssertEqual(RoomChains.opened(status.messages[1], in: status) { n in status.messages.first { $0.seq == n } }, 2)
+    }
 }
