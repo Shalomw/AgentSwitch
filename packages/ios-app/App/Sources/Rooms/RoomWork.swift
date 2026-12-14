@@ -254,6 +254,8 @@ struct RoomFilesSheet: View {
     @State private var files: RoomFiles?
     @State private var error: String?
     @State private var preview: URL?
+    /// A Markdown file tapped: shown rendered (user #1764).
+    @State private var markdown: RoomMarkdownOpen?
     /// The file being fetched for the viewer, by where it is under the folder.
     @State private var opening: String?
 
@@ -307,6 +309,7 @@ struct RoomFilesSheet: View {
             .refreshable { await load() }
             .quickLookPreview($preview)
             .onChange(of: preview) { old, new in if new == nil, let old { RoomFileStore.forget(old) } }
+            .sheet(item: $markdown) { RoomMarkdownSheet(first: $0.ref, folder: $0.folder).followsLook() }
         }
         .presentationDetents([.medium, .large])
         .task { await load() }
@@ -316,6 +319,11 @@ struct RoomFilesSheet: View {
     private func show(_ file: RoomFile, in folder: String) {
         guard opening == nil else { return }
         guard file.size <= RoomFiles.maxFileBytes else { error = "文件超过 25 MB，手机上不预览。"; return }
+        if MarkdownFile.isMarkdown(file.path) {
+            // Shown rendered (user #1764).
+            markdown = RoomMarkdownOpen(ref: RoomFileRef(room: room, path: RoomFiles.whole(file.path, in: folder), folder: folder), folder: folder)
+            return
+        }
         opening = file.path
         Task {
             defer { opening = nil }

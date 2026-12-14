@@ -225,6 +225,8 @@ struct RoomMessageFiles: View {
     @State private var preview: URL?
     @State private var opening: String?
     @State private var problem: String?
+    /// A Markdown file tapped: shown rendered (user #1764).
+    @State private var markdown: RoomMarkdownOpen?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -242,12 +244,14 @@ struct RoomMessageFiles: View {
         .padding(.bottom, 2)
         .quickLookPreview($preview)
         .onChange(of: preview) { old, new in if new == nil, let old { RoomFileStore.forget(old) } }
+        .sheet(item: $markdown) { RoomMarkdownSheet(first: $0.ref, folder: $0.folder).followsLook() }
     }
 
     /// `drawn`: it is on the page as a picture, so this phone can read it.
     private func open(_ ref: RoomFileRef, drawn: Bool) {
         guard !swiping() else { return }
         if drawn, let viewPicture { viewPicture(ref.path); return }
+        if MarkdownFile.isMarkdown(ref.path) { markdown = RoomMarkdownOpen(ref: ref, folder: folder); return }
         guard opening == nil else { return }
         opening = ref.path
         problem = nil
@@ -483,4 +487,11 @@ struct RoomAttachmentStrip: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.name)
     }
+}
+
+/// A room's Markdown file to be shown rendered (user #1764): the file, and the shared folder its links are looked for in.
+struct RoomMarkdownOpen: Identifiable {
+    let ref: RoomFileRef
+    let folder: String
+    var id: String { ref.key }
 }

@@ -4,7 +4,7 @@ import QuickLook
 import SwiftUI
 
 /// A file of the Mac's, opened from the browser (docs/files-v0.md §5 预览): a text file's first 64 KB shown here
-/// (monospaced, long lines wrapped, numbered in the pixel look); a picture's small copy, then `Open Preview`
+/// (monospaced, long lines wrapped, numbered in the pixel look), a Markdown one rendered (user #1764); a picture's small copy, then `Open Preview`
 /// fetches the whole of it for the system's Quick Look, as for a PDF and the rest; a file over 25 MB is not fetched.
 /// Under it `Add to Reply` (`Add to Reply…` on the Files tab) and `Copy Path`; in the bar `Share` (fetched, then the
 /// system's share sheet: Save to Files keeps it on the phone) and `⋯` with `Rename…` and `Move to Trash` (files-v0 §12.3).
@@ -24,6 +24,9 @@ struct FilePreviewPage: View {
     @State private var downloading: Double?
     @State private var quickLook: URL?
     @State private var copied = false
+    /// A Markdown file's whole text, to be shown rendered (user #1764); nil for another, or one too large.
+    @State private var markdown: String?
+    @State private var show = MarkdownShow.rendered
 
     private var mac: String { model.profile?.name ?? "Mac" }
     private var tooLarge: Bool { (details?.size ?? 0) > AgentSwitchAPI.maxFileDownload }
@@ -42,6 +45,7 @@ struct FilePreviewPage: View {
                     }
                 }
                 // Share (HIG Activity views: the Share button opens the system's sheet), and what else may be done to it.
+                if markdown != nil { ToolbarItem(placement: .primaryAction) { MarkdownShowPicker(show: $show) } }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { session.share([path], model.fileSource) } label: {
                         if look.isClassic { Image(systemName: "square.and.arrow.up") } else { PixelSprite(rows: PixelArt.share, pixel: 2, color: Theme.ink, strength: 1, shadow: false) }
@@ -84,29 +88,13 @@ struct FilePreviewPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// The text a line to a row, long lines wrapped to the page's width (a minified file is one line);
-    /// in the pixel look each row's number beside its first row, in a column as wide as the largest number.
-    private func textView(_ p: MacFilePreview) -> some View {
-        let body = p.text.hasSuffix("\n") ? String(p.text.dropLast()) : p.text
-        let lines = body.split(separator: "\n", omittingEmptySubsequences: false)
-        let digits = String(lines.count).count
-        return ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                    HStack(alignment: .top, spacing: 12) {
-                        if !look.isClassic {
-                            Text(String(repeating: " ", count: digits - String(i + 1).count) + String(i + 1)).code(11.5).foregroundStyle(Theme.inkDim)
-                        }
-                        Text(line.isEmpty ? " " : String(line)).code(11.5).foregroundStyle(Theme.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                    }
-                }
-                if p.truncated {
-                    Text("仅显示前 64 KB（共 \(FileSize.short(p.size))）。").font(.footnote).foregroundStyle(.secondary)
-                        .padding(.top, Theme.Space.m)
-                }
-            }
-            .padding(Theme.Space.m)
+    /// The text, or a Markdown file rendered (user #1764) — its whole read where it is not over a megabyte, the source
+    /// a switch away; a larger one, its first 64 KB as text.
+    @ViewBuilder private func textView(_ p: MacFilePreview) -> some View {
+        if let markdown, show == .rendered {
+            MarkdownFileBody(text: markdown, path: path) { session.stack.append(.file($0)) }
+        } else {
+            SourceLines(text: markdown ?? p.text, cut: markdown == nil && p.truncated ? "Only the first 64 KB of \(FileSize.short(p.size)) is shown." : nil)
         }
     }
 
@@ -178,13 +166,25 @@ struct FilePreviewPage: View {
             let d = try await source.fileDetails(path)
             details = d
             switch d.type {
-            case .text: preview = try await source.filePreview(path)
+            case .text:
+                let got = try await source.filePreview(path)
+                preview = got
+                if MarkdownFile.isMarkdown(path), d.size <= MarkdownFile.renderedUpTo { markdown = got.truncated ? await whole(source) : got.text }
             case .image: thumbnail = (try? await source.fileThumbnail(path)).flatMap(UIImage.init(data:))
             default: break
             }
         } catch {
             if let r = FileRefusal.of(error), r != .notText { refusal = r } else { failure = error.localizedDescription }
         }
+    }
+
+    /// A Markdown file's whole text, read into the app's caches and the copy let go; nil where it could not be read
+    /// (its first 64 KB shown as text then).
+    private func whole(_ source: any MacFileSource) async -> String? {
+        guard let url = try? Self.cacheURL(path) else { return nil }
+        defer { Self.letGo(url) }
+        guard (try? await source.downloadFile(path, to: url) { _ in }) != nil, let data = try? Data(contentsOf: url) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// The whole file into the app's caches (emptied at each start), then the system's Quick Look.

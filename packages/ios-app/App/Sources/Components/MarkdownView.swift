@@ -17,8 +17,14 @@ struct MarkdownView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// A Markdown file's page (user #1764): its links to other Markdown files beside it kept, for the page to open.
+    @Entry var markdownFileLinks = false
+}
+
 private struct BlockView: View {
     let block: MarkdownBlock
+    @Environment(\.markdownFileLinks) private var fileLinks
 
     var body: some View {
         switch block {
@@ -49,7 +55,7 @@ private struct BlockView: View {
 
     /// Inline Markdown with its code on the code wash.
     private func inline(_ text: String) -> AttributedString {
-        Markdown.inline(text).codeWashed()
+        Markdown.inline(text, keeping: MarkdownFile.links(fileLinks)).codeWashed()
     }
 
     private static func headingFont(_ level: Int) -> Font {
@@ -66,6 +72,7 @@ private struct BlockView: View {
 struct MarkdownTable: View {
     let header: [String]
     let rows: [[String]]
+    @Environment(\.markdownFileLinks) private var fileLinks
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -87,7 +94,7 @@ struct MarkdownTable: View {
         .overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1))
     }
 
-    private func inline(_ text: String) -> AttributedString { Markdown.inline(text).codeWashed() }
+    private func inline(_ text: String) -> AttributedString { Markdown.inline(text, keeping: MarkdownFile.links(fileLinks)).codeWashed() }
 }
 
 #Preview {

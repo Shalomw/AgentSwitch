@@ -28,13 +28,14 @@ public enum Markdown {
 
     /// Inline Markdown of one block; the text as is when it does not parse. Only http(s) links stay links: a model
     /// could otherwise put this app's own `agentswitch://pair` link (or any other scheme) behind friendly text.
-    public static func inline(_ text: String) -> AttributedString {
+    /// `keeping`: other links kept than the web's — a Markdown file's to another beside it (MarkdownFile, user #1764).
+    public static func inline(_ text: String, keeping: ((URL) -> Bool)? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
         let source = cjkEmphasis(text)
         var out = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
         for run in out.runs {
-            if let link = run.link, !isWebLink(link) { out[run.range].link = nil }
+            if let link = run.link, !isWebLink(link), !(keeping?(link) ?? false) { out[run.range].link = nil }
         }
         out = relinked(out)
         if source != text {

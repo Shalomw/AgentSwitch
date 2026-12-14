@@ -40,8 +40,17 @@ struct DemoFiles: MacFileSource {
 
     ## 运行
 
-        npm install
-        npm test
+    ```sh
+    npm install
+    npm test
+    ```
+
+    | 包 | 做什么 |
+    |---|---|
+    | daemon | Mac 上的服务 |
+    | ios-app | iPhone 应用 |
+
+    > 设计见 [文件 v0](docs/files-v0.md)，网站见 [example.com](https://example.com)。
     """
     private static let pkg = """
     {

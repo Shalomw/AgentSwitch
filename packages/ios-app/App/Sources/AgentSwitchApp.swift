@@ -53,7 +53,7 @@ struct AgentSwitchApp: App {
             case "newterminal", "newterminalbypass", "newterminalprofile", "newterminalfolder": model.tab = .terminals; model.openTerminalRequest = "new"
             // The Files tab (docs/files-v0.md §5) on the made-up disk (DemoFiles): its pages in FilesTab.demo.
             case "files", "filesopen", "filespreview", "filespreviewlong", "filesimage", "filesselect", "fileschoose", "filessensitive",
-                 "filesnew", "filesnameerror", "filestrash", "filestrashbusy", "filesselectbar", "filesshare", "filesupload", "filesclash":
+                 "filesnew", "filesnameerror", "filestrash", "filestrashbusy", "filesselectbar", "filesshare", "filesupload", "filesclash", "filesmarkdown":
                 model.tab = .terminals; model.filesShown = true; model.files.openRequest = DemoFiles.project
             case "fileshome", "filesscoped": model.tab = .terminals; model.filesShown = true; model.files.openRequest = DemoFiles.home
             // `Show in Files` for a session whose folder is gone: its nearest level still there (files-v0 §12.4).
