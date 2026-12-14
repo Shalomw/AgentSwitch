@@ -192,11 +192,14 @@ struct RoomsTab: View {
 
     private func pin(_ room: RoomSummary, _ on: Bool) {
         guard let api = model.api else { return }
+        let ticket = model.rooms.turn.ticket
         Task {
             do {
                 try await api.updateRoom(room.id, pinned: on)
-                await model.rooms.refresh(api)
+                await model.rooms.refresh(api, ticket: ticket)
             } catch {
+                // Another Mac chosen meanwhile: not its error (review #1037 §5).
+                guard model.rooms.turn.isNow(ticket) else { return }
                 model.rooms.error = "\(on ? "置顶" : "取消置顶")失败：\(error.localizedDescription)"
             }
         }
@@ -205,6 +208,7 @@ struct RoomsTab: View {
     /// The picked archive's bytes sent to this node; the new room opened.
     private func importRoom(_ url: URL) {
         guard let api = model.api else { return }
+        let ticket = model.rooms.turn.ticket
         importedSays = ""
         Task {
             let open = url.startAccessingSecurityScopedResource()
@@ -212,11 +216,14 @@ struct RoomsTab: View {
             do {
                 let archive = try Data(contentsOf: url)
                 let done = try await api.importRoom(archive)
-                await model.rooms.refresh(api)
+                // Brought into the Mac before: said and opened only while it is the one shown.
+                guard model.rooms.turn.isNow(ticket) else { importedSays = nil; return }
+                await model.rooms.refresh(api, ticket: ticket)
                 importedSays = RoomCarry.imported(done, at: nil)
                 path = [.room(done.room.id)]
             } catch {
                 importedSays = nil
+                guard model.rooms.turn.isNow(ticket) else { return }
                 model.rooms.error = "导入 \(url.lastPathComponent) 失败：\(error.localizedDescription)"
             }
         }

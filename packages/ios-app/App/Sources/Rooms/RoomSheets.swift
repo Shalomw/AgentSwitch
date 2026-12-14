@@ -564,6 +564,8 @@ struct RoomSessionsSheet: View {
 
     private func go() async {
         guard let api = app.api else { error = "未连接 Mac。"; return }
+        // The Mac it was asked of: another chosen meanwhile, nothing of this one is opened nor said (review #1037 §5).
+        let ticket = app.rooms.turn.ticket
         working = true
         defer { working = false }
         do {
@@ -572,7 +574,8 @@ struct RoomSessionsSheet: View {
                 let made = try await api.createRoom(name: name.trimmingCharacters(in: .whitespaces), topic: topic.trimmingCharacters(in: .whitespacesAndNewlines),
                                                     terminals: terminals.map(\.id).filter(picked.contains))
                 let problems = made.problems + (await start(in: made.room.id, api: api))
-                await app.rooms.refresh(api)
+                guard app.rooms.turn.isNow(ticket) else { dismiss(); return }
+                await app.rooms.refresh(api, ticket: ticket)
                 // The room is made; a session that could not be seated is said on the Rooms page, not lost.
                 if !problems.isEmpty { app.banner = problems.joined(separator: "\n") }
                 dismiss()
@@ -583,10 +586,12 @@ struct RoomSessionsSheet: View {
                     do { try await api.seat(id, in: room); picked.remove(id) } catch { problems.append(error.localizedDescription) }
                 }
                 problems += await start(in: room, api: api)
+                guard app.rooms.turn.isNow(ticket) else { dismiss(); return }
                 done(room)
                 if problems.isEmpty { dismiss() } else { error = problems.joined(separator: "\n") }
             }
         } catch {
+            guard app.rooms.turn.isNow(ticket) else { dismiss(); return }
             self.error = error.localizedDescription
         }
     }

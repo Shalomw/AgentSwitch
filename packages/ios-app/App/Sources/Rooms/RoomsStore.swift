@@ -17,8 +17,8 @@ final class RoomsStore {
     /// The list shown is the one kept from an earlier run (ResponseCache), from then; nil once a read came.
     private(set) var keptAt: Date?
     @ObservationIgnored private var etag: String?
-    /// Bumped by `reset` (another Mac): a read that started before it is dropped.
-    @ObservationIgnored private var generation = 0
+    /// Moved on by `reset` (another Mac): a read or an action that started before it keeps nothing (review #1037 §5).
+    @ObservationIgnored let turn = MacTurn()
 
     static let pollInterval: Duration = .seconds(3)
     static let backgroundInterval: Duration = .seconds(20)
@@ -44,13 +44,16 @@ final class RoomsStore {
     /// Items not there at the last read: the app tells of them (a notification while it is not in front).
     @ObservationIgnored var newAttention: ((@MainActor ([RoomAttentionItem]) -> Void))?
 
-    /// The items read again; `always`: even when the list's count has not changed (their page is open).
-    func refreshAttention(_ api: AgentSwitchAPI?, always: Bool = false) async {
-        guard let api, !unsupported else { return }
+    /// The items read again; `always`: even when the list's count has not changed (their page is open). `ticket`: the
+    /// Mac's, taken where the read began (`turn`).
+    func refreshAttention(_ api: AgentSwitchAPI?, always: Bool = false, ticket: Int? = nil) async {
+        let asked = ticket ?? turn.ticket
+        guard let api, !unsupported, turn.isNow(asked) else { return }
         guard always || attentionAt != attentionCount else { return }
         let count = attentionCount
         do {
             let items = try await api.roomAttention().items
+            guard turn.isNow(asked) else { return }
             attention = items
             attentionAt = count
             let ids = Set(items.map(\.id))
@@ -62,42 +65,43 @@ final class RoomsStore {
             attentionSeen = ids
         } catch {
             // A Mac from before 等你处理: nothing to show.
-            if case APIError.http(let status, _) = error, status == 404 || status == 403 { attention = []; attentionAt = count }
+            if turn.isNow(asked), case APIError.http(let status, _) = error, status == 404 || status == 403 { attention = []; attentionAt = count }
         }
     }
 
-    func refresh(_ api: AgentSwitchAPI?) async {
-        guard let api else { return }
-        let asked = generation
+    /// The list read again. `ticket`: the Mac's, taken where what asks for it began — before its first wait (`turn`).
+    func refresh(_ api: AgentSwitchAPI?, ticket: Int? = nil) async {
+        let asked = ticket ?? turn.ticket
+        guard let api, turn.isNow(asked) else { return }
         if list == nil, let kept = api.cached(["rooms"], as: RoomList.self) {
             list = kept.value
             keptAt = kept.at
         }
         do {
             let fresh = try await api.rooms(etag: etag)
-            guard asked == generation else { return }
+            guard turn.isNow(asked) else { return }
             if let fresh { list = fresh.list; etag = fresh.etag; ChannelsWidgetFeed.save(fresh.list) }
             keptAt = nil
             unsupported = false
             error = nil
             // Read again when the count changed — and when the list did while something waits: one item can take
             // another's place with the count the same.
-            if attentionAt != attentionCount || (fresh != nil && attentionCount > 0) { await refreshAttention(api) }
+            if attentionAt != attentionCount || (fresh != nil && attentionCount > 0) { await refreshAttention(api, ticket: asked) }
             await refreshTopics(api, asked: asked)
         } catch is RoomsUnsupported {
-            guard asked == generation else { return }
+            guard turn.isNow(asked) else { return }
             unsupported = true
             list = RoomList(rooms: [])
             etag = nil
             error = nil
         } catch {
-            if asked == generation { self.error = error.localizedDescription }
+            if turn.isNow(asked) { self.error = error.localizedDescription }
         }
     }
 
     /// The followed topics read again, unless unchanged; a Mac before them has none.
     private func refreshTopics(_ api: AgentSwitchAPI, asked: Int) async {
-        guard let got = try? await api.followedTopics(etag: topicsEtag), asked == generation else { return }
+        guard let got = try? await api.followedTopics(etag: topicsEtag), turn.isNow(asked) else { return }
         topics = got.topics
         topicsEtag = got.etag
     }
@@ -105,7 +109,7 @@ final class RoomsStore {
     /// The followed topics read again: the Topics page shown or pulled.
     func refreshTopics(_ api: AgentSwitchAPI?) async {
         guard let api else { return }
-        await refreshTopics(api, asked: generation)
+        await refreshTopics(api, asked: turn.ticket)
     }
 
     /// A reply to a followed topic from its card on the Topics page (user #833): to the topic only, not the room as
@@ -117,12 +121,13 @@ final class RoomsStore {
             #endif
             throw APIError.transport("未连接 Mac。")
         }
+        let asked = turn.ticket
         try await api.say(text, in: topic.room, topic: topic.n)
-        await refreshTopics(api, asked: generation)
+        await refreshTopics(api, asked: asked)
     }
 
     func reset() {
-        generation += 1
+        turn.next()
         topics = []
         topicsEtag = nil
         ChannelsWidgetFeed.forget()
