@@ -80,20 +80,20 @@ public enum PushWords {
         return s
     }
 
-    /// Why the address can not be saved; nil when it can. `https://` only, but for this Mac itself
+    /// Why the address can not be saved; nil when it can (in the service's words, packages/daemon/src/push/settings.ts). `https://` only, but for this Mac itself
     /// (127.0.0.1, localhost, ::1), where `http://` is let through for trying a relay out.
     public static func relayProblem(_ relay: String) -> String? {
         let s = normalized(relay)
         if s.isEmpty { return "请填写中转服务器地址。" }
         guard let url = URLComponents(string: s), let scheme = url.scheme?.lowercased(), let host = url.host, !host.isEmpty else {
-            return "中转服务器地址无效。"
+            return "中转服务器地址不是一个网址。"
         }
-        if url.user != nil || url.password != nil { return "中转服务器地址不能包含用户名或密码。" }
-        if url.query != nil || url.fragment != nil { return "中转服务器地址不能包含 ? 或 # 之后的部分。" }
+        if url.user != nil || url.password != nil { return "中转服务器地址里不能带用户名或密码。" }
+        if url.query != nil || url.fragment != nil { return "中转服务器地址里不能带 ? 或 #。" }
         switch scheme {
         case "https": return nil
-        case "http": return isLocal(host) ? nil : "中转服务器必须使用 https://（只有本机地址可以用 http://）。"
-        default: return "中转服务器必须使用 https://。"
+        case "http": return isLocal(host) ? nil : "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。"
+        default: return "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。"
         }
     }
 

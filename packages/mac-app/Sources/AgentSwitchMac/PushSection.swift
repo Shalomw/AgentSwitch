@@ -163,8 +163,9 @@ struct PushSection: View {
             do {
                 try await client.savePushSettings(update)
                 busy = false
-                if update.relay != nil { relay = update.relay ?? relay }
                 await refresh()
+                // The address as the service keeps it (its host in lower case, no default port): not shown as changed.
+                if update.relay != nil, let kept = settings?.relay { relay = kept }
             } catch {
                 busy = false
                 problem = Self.said(error)
