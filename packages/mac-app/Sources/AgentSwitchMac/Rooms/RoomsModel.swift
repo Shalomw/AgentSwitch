@@ -212,10 +212,13 @@ final class RoomsModel {
 
     func loadFollowed() async {
         guard !demo else { return }
-        if let answer = try? await client().followedTopics(version: followedVersion) {
-            followedVersion = answer.version
-            if answer.value != followed { followed = answer.value }
-        }
+        // Asked by the polling, the Topics page and following alike: the slower answer does not undo the newer, nor
+        // one from a node left (review #1220).
+        let ask = asks.ask()
+        // "Nothing new" counts as an answer; a failure says nothing (as before).
+        guard let reply = try? await Optional(client().followedTopics(version: followedVersion)), asks.take(ask, for: "followed"), let answer = reply else { return }
+        followedVersion = answer.version
+        if answer.value != followed { followed = answer.value }
     }
 
     /// A followed topic taken from the list: its channel, the topic open at the side.
