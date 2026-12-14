@@ -93,6 +93,17 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(RoomSeat.youWord, "You")
         YourName.note(nil, mac: "mac-a")
         XCTAssertNil(YourName.of("mac-a"))
+        // A room kept on the phone says an old name: not over one the Mac said, cleared or not (review #1159).
+        YourName.note("旧名", mac: "mac-a", kept: true)
+        XCTAssertNil(YourName.of("mac-a"), "the Mac said it has none")
+        YourName.note("新名", mac: "mac-b")
+        YourName.note("旧名", mac: "mac-b", kept: true)
+        XCTAssertEqual(YourName.of("mac-b"), "新名")
+        // Before the Mac has said anything, the kept one is shown, and gives way to the Mac's.
+        YourName.note("旧名", mac: "mac-c", kept: true)
+        XCTAssertEqual(YourName.of("mac-c"), "旧名")
+        YourName.note("新名", mac: "mac-c")
+        XCTAssertEqual(YourName.of("mac-c"), "新名")
     }
 
     /// Topics (the Mac's #568): read off the room and its messages, a topic's foot keeps the next message apart, and

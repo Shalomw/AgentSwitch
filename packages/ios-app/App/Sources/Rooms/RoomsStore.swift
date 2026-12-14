@@ -195,13 +195,15 @@ final class RoomPageModel {
         self.detail = detail
         self.mac = mac
         seenAtOpen = detail?.room.readSeq
-        noteYourName(detail)
+        noteYourName(detail, kept: true)
     }
 
     /// The name the user goes by (user #591) is the same in every room of a Mac: whichever is read says it — for the
     /// Mac it is on, whatever is shown when it comes (review #1037).
-    private func noteYourName(_ detail: RoomDetail?) {
-        if let you = detail?.seat(RoomSeat.you) { YourName.note(you.name, mac: mac) }
+    /// `kept`: the room as the phone kept it, not as the Mac says it now — its name does not undo one the Mac said since
+    /// (review #1159).
+    private func noteYourName(_ detail: RoomDetail?, kept: Bool) {
+        if let you = detail?.seat(RoomSeat.you) { YourName.note(you.name, mac: mac, kept: kept) }
     }
 
     /// Words, or pictures alone.
@@ -267,7 +269,7 @@ final class RoomPageModel {
             let reading = CACurrentMediaTime()
             let kept = api.cached(["rooms", id], as: RoomDetail.self)
             OpenClock.mark("kept room read in \(OpenClock.ms(since: reading))ms, \(kept.map { "\($0.value.messages.count) messages" } ?? "none")")
-            if let kept { take(kept.value) }
+            if let kept { take(kept.value, kept: true) }
         }
         do {
             let asking = CACurrentMediaTime()
@@ -326,9 +328,9 @@ final class RoomPageModel {
         return try await api.roomMessages(id, query: q, limit: 100).messages
     }
 
-    private func take(_ fresh: RoomDetail) {
+    private func take(_ fresh: RoomDetail, kept: Bool = false) {
         if seenAtOpen == nil { seenAtOpen = fresh.room.readSeq }
-        noteYourName(fresh)
+        noteYourName(fresh, kept: kept)
         detail = fresh
     }
 
