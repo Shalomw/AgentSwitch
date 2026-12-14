@@ -328,6 +328,34 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     expect(store.get(room.id).topics[2]?.closed?.text).toBe("好了");
   });
 
+  it("two replies of one chain each with a status, the first with none: the first's goes to the chain's first, the other stays whole (review #1811)", () => {
+    const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
+    let store = new RoomStore(home, () => Date.now());
+    const room = store.create({ name: "r" });
+    store.post(room.id, { from: "you", text: "a" });               // #1
+    store.post(room.id, { from: "you", text: "b", replyTo: 1 });   // #2
+    store.post(room.id, { from: "you", text: "c", replyTo: 2 });   // #3
+    store.post(room.id, { from: "you", text: "in 2", topic: 1 });  // #4: #2's topic, as before
+    store.post(room.id, { from: "you", text: "in 3", topic: 1 });  // #5: #3's
+    const raw = new DatabaseSync(join(home, "rooms.db"));
+    for (const [seq, topic] of [[4, 2], [5, 3]] as const) {
+      const m = store.messages(room.id).find((x) => x.seq === seq)!;
+      raw.prepare("UPDATE messages SET topic = ?, body = ? WHERE room = ? AND seq = ?").run(topic, JSON.stringify({ ...m, topic }), room.id, seq);
+    }
+    const state = JSON.parse((raw.prepare("SELECT state FROM rooms WHERE id = ?").get(room.id) as { state: string }).state) as Record<string, unknown>;
+    const tasks = [2, 3].map((topic) => ({ n: topic - 1, title: `${topic}的`, state: "doing", by: "you", createdAt: topic, updatedAt: topic, topic }));
+    const topics = { "2": { closed: { at: 2, by: "you", text: "二结了" } }, "3": { closed: { at: 3, by: "you", text: "三结了" } } };
+    raw.prepare("UPDATE rooms SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, tasks, topics, lastTask: 2 }), room.id);
+    raw.exec("PRAGMA user_version = 0");
+    raw.close();
+    store = new RoomStore(home, () => Date.now());
+    // #2's went to #1; #3's, a status beside it now, stays #3's — its message with it.
+    expect(store.get(room.id).tasks.map((t) => [t.title, t.topic])).toEqual([["2的", 1], ["3的", 3]]);
+    expect([store.get(room.id).topics[1]?.closed?.text, store.get(room.id).topics[3]?.closed?.text]).toEqual(["二结了", "三结了"]);
+    expect(store.messages(room.id).filter((m) => m.seq >= 4).map((m) => m.topic)).toEqual([1, 3]);
+    expect(Object.keys(store.topicsOf(room.id)).sort()).toEqual(["1", "3"]);
+  });
+
   it("what was kept of a reply with nothing said in its topic goes to the chain's first too; nothing is kept where no topic hangs (review #1733)", () => {
     const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
     let store = new RoomStore(home, () => Date.now());

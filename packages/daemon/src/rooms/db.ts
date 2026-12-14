@@ -325,9 +325,12 @@ export class RoomDb {
           .filter((m) => !bothTracked((state.get(m.room) as { state: string } | undefined)?.state ?? "{}", m.src, m.dst));
         if (!moves.length) break;
         for (const m of moves) {
+          // As the state is now: a move before this one may have given the first a status (review #1811: two replies
+          // of one chain each with its own, the second's messages went and its status stayed).
+          const s = state.get(m.room) as { state: string } | undefined;
+          if (s && bothTracked(s.state, m.src, m.dst)) continue;
           move.run(m.dst, m.dst, m.room, m.src);
           rethread.run(m.dst, m.room, m.src);
-          const s = state.get(m.room) as { state: string } | undefined;
           if (s) put.run(this.moveTopic(s.state, m.src, m.dst), m.room);
           done.push({ room: m.room, from: m.src, to: m.dst });
         }
