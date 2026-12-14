@@ -55,11 +55,12 @@ public enum LiveSummary {
     /// A face as 25 bits and its colour; a member without one, its letter on the colour its handle picks. `letter`: only
     /// the handle's first letter is kept (where the name is said beside it, or not at all).
     ///
-    /// A chosen avatar (user #432): a 5 × 5 one drawn is its bits; a 16 × 16 character or an emoji is a picture the app
-    /// draws into the app group (`picture`), named in the state.
+    /// Every member is a picture the app draws into the app group as the rooms draw it (`picture`; user #432, #944: the
+    /// island's room picture as the Mac's), named in the state when it is there; the bits and the letter are drawn where
+    /// it is not.
     static func avatar(_ handle: String, _ face: RoomFace?, _ chosen: RoomAvatar? = nil, look: Look = Look(), letter: Bool = false) -> LiveState.Avatar {
         let name = letter ? String(handle.prefix(1)) : clip(handle, handleChars)
-        let pic = picture(chosen, classic: look.classic).map(\.name).flatMap { look.drawn.contains($0) ? $0 : nil }
+        let pic = Optional(picture(handle, face, chosen, classic: look.classic).name).flatMap { look.drawn.contains($0) ? $0 : nil }
         var face = face
         if !look.classic, case .face(_, let drawn)? = chosen?.pixel { face = drawn }
         guard let face else { return LiveState.Avatar(handle: name, bits: nil, color: handle.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 10, pic: pic) }
@@ -68,24 +69,48 @@ public enum LiveSummary {
         return LiveState.Avatar(handle: name, bits: bits, color: face.color, pic: pic)
     }
 
-    /// What of a chosen avatar is drawn as a picture in this look, and its name: the classic look's emoji, the pixel
-    /// look's 16 × 16 character. Nil where the look draws a face (or nothing was chosen).
-    public static func picture(_ chosen: RoomAvatar?, classic: Bool) -> (name: String, avatar: RoomAvatar)? {
+    /// A member as the rooms draw it (the app's `RoomFaceView`): its handle, its face, what it chose.
+    public struct Drawing: Sendable {
+        public let handle: String
+        public let face: RoomFace?
+        public let avatar: RoomAvatar?
+        public var you: Bool { handle == RoomSeat.you }
+    }
+
+    /// The picture of a member in this look, and its name — made from what is drawn, so two members drawn alike share
+    /// one. The classic look: the chosen emoji, else the handle's two letters on its face's colour (as the rooms' list and
+    /// the Mac's island). The pixel look: the chosen 16 × 16 character, else the chosen 5 × 5 face, else its own.
+    public static func picture(_ handle: String, _ face: RoomFace?, _ chosen: RoomAvatar?, classic: Bool) -> (name: String, drawing: Drawing) {
+        let drawing = Drawing(handle: handle, face: face, avatar: chosen)
+        let what: String
         if classic {
-            guard let c = chosen?.classic else { return nil }
-            return (LivePictures.name(for: "v1|c|\(c.emoji)|\(c.bg)"), RoomAvatar(classic: c))
+            if let c = chosen?.classic { what = "c|\(c.emoji)|\(c.bg)" }
+            else if drawing.you { what = "y|c" }
+            else { what = "i|\(RoomAvatar.initials(handle))|\(face?.color ?? -1)" }
+        } else {
+            switch chosen?.pixel {
+            case .grid(_, let palette, let rows)?: what = "g|\(palette.joined(separator: ","))|\(rows.joined(separator: "/"))"
+            case .face(_, let drawn)?: what = "f|\(drawn.color)|\(drawn.rows.joined(separator: "/"))"
+            case nil: what = drawing.you ? "y|p" : "f|\(face?.color ?? -1)|\(face?.rows.joined(separator: "/") ?? "-")"
+            }
         }
-        guard case .grid(let id, let palette, let rows)? = chosen?.pixel else { return nil }
-        return (LivePictures.name(for: "v1|g|\(palette.joined(separator: ","))|\(rows.joined(separator: "/"))"),
-                RoomAvatar(pixel: .grid(id: id, palette: palette, rows: rows)))
+        // v2: drawn at 3× (v1, at 2×, only the chosen ones).
+        return (LivePictures.name(for: "v2|" + what), drawing)
     }
 
     /// Every picture the activity may name for this feed in this look, by name.
-    public static func pictures(_ feed: LiveFeed?, classic: Bool) -> [String: RoomAvatar] {
+    public static func pictures(_ feed: LiveFeed?, classic: Bool) -> [String: Drawing] {
         guard let feed else { return [:] }
-        let chosen = feed.seats.values.map(\.avatar) + feed.rooms.flatMap { [$0.last?.avatar] + $0.faces.prefix(roomFaces).map(\.avatar) }
-        var all: [String: RoomAvatar] = [:]
-        for avatar in chosen { if let p = picture(avatar, classic: classic) { all[p.name] = p.avatar } }
+        var members: [(String, RoomFace?, RoomAvatar?)] = feed.seats.values.map { ($0.handle, $0.face, $0.avatar) }
+        for room in feed.rooms {
+            if let last = room.last, last.from != RoomSeat.you { members.append((last.from, last.face, last.avatar)) }
+            members += room.faces.prefix(roomFaces).map { ($0.handle, $0.face, $0.avatar) }
+        }
+        var all: [String: Drawing] = [:]
+        for (handle, face, chosen) in members {
+            let p = picture(handle, face, chosen, classic: classic)
+            all[p.name] = p.drawing
+        }
         return all
     }
 

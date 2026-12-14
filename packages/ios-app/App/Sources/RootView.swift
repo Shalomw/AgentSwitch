@@ -18,11 +18,12 @@ struct RootView: View {
         })
     }
 
-    /// `-uiDemoScreen widgets` or `widgetslock`: the Channels widget's views alone (ChannelsWidgetDemo).
+    /// `-uiDemoScreen widgets` or `widgetslock`: the Channels widget's views alone (ChannelsWidgetDemo); `island`: the
+    /// Live Activity's (LiveIslandDemoView).
     private static var widgetsDemo: String? {
         #if DEBUG
         let s = UserDefaults.standard.string(forKey: "uiDemoScreen")
-        return UserDefaults.standard.bool(forKey: "uiDemo") && (s == "widgets" || s == "widgetslock") ? s : nil
+        return UserDefaults.standard.bool(forKey: "uiDemo") && (s == "widgets" || s == "widgetslock" || s == "island") ? s : nil
         #else
         return nil
         #endif
@@ -37,7 +38,7 @@ struct RootView: View {
             LockView().followsLook()
         } else if Self.widgetsDemo != nil {
             #if DEBUG
-            ChannelsWidgetDemo(lock: Self.widgetsDemo == "widgetslock")
+            if Self.widgetsDemo == "island" { LiveIslandDemoView() } else { ChannelsWidgetDemo(lock: Self.widgetsDemo == "widgetslock") }
             #endif
         } else {
             Group {

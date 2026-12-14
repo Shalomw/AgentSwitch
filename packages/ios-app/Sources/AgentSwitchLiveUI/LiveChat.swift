@@ -42,8 +42,8 @@ public struct LiveAvatar: View {
         let color = LiveLook.faceColor(avatar.color)
         Group {
             if let picture = LiveAvatar.picture(avatar.pic) {
-                // The member's chosen avatar as the app drew it (user #432); the face where it is not there.
-                picture.resizable().interpolation(.none).scaledToFill().background(Color.white.opacity(0.1))
+                // The member as the app drew it, as the rooms do (user #432, #944); the face where it is not there.
+                picture.resizable().interpolation(.high).scaledToFill().background(Color.white.opacity(0.1))
             } else if avatar.bits != nil {
                 Canvas { context, size in
                     let cell = (size.width * 0.62 / 5).rounded(.down)
@@ -101,7 +101,11 @@ struct LiveRoomPicture: View {
     }
 
     @ViewBuilder private func tile(_ faces: [LiveState.Avatar], _ i: Int, _ cell: CGFloat) -> some View {
-        if i < faces.count {
+        if i < faces.count, let picture = LiveAvatar.picture(faces[i].pic) {
+            // Whole, as the Mac's island draws a room (user #944): the rooms' picture of the member in its square.
+            picture.resizable().interpolation(.high).scaledToFit().frame(width: cell, height: cell)
+                .clipShape(RoundedRectangle(cornerRadius: cell * 0.22, style: .continuous))
+        } else if i < faces.count {
             LiveAvatar(avatar: faces[i], side: cell * 1.3).frame(width: cell, height: cell).clipped()
         } else {
             Color.white.opacity(0.08).frame(width: cell, height: cell)

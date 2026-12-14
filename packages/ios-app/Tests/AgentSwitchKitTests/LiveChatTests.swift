@@ -91,7 +91,7 @@ final class LiveChatTests: XCTestCase {
         let member = (0..<6).map { RoomFace(rows: ["#####", "#####", "#####", "#####", "#####"], color: $0) }
         // Every one with a chosen avatar drawn as a picture: its name rides too (user #432).
         let chosen = (0..<6).map { RoomAvatar(classic: RoomClassicAvatar(emoji: "🦊", bg: $0)) }
-        let drawn = Set(chosen.compactMap { LiveSummary.picture($0, classic: true)?.name })
+        let drawn = Set(chosen.map { LiveSummary.picture("x", nil, $0, classic: true).name })
         let rooms = (0..<6).map { i in
             LiveFeed.Room(id: String(repeating: "r", count: 30) + "\(i)", name: long, unread: 120, forYou: true, questions: 2, working: 3,
                           last: .init(seq: 1, from: long, text: long, at: now, toYou: true, face: member[i], avatar: chosen[i]),
@@ -137,35 +137,53 @@ final class LivePictureTests: XCTestCase {
     private let emoji = RoomAvatar(classic: RoomClassicAvatar(emoji: "🦊", bg: 4))
 
     func testWhatIsDrawnAsAPictureInEachLook() throws {
-        let pixel = try XCTUnwrap(LiveSummary.picture(grid, classic: false))
-        XCTAssertEqual(pixel.name.count, 12)
-        XCTAssertEqual(pixel.name, LiveSummary.picture(grid, classic: false)?.name, "the same picture, the same name")
-        XCTAssertNil(LiveSummary.picture(grid, classic: true), "no emoji chosen: the classic look draws a face")
-        XCTAssertNotEqual(LiveSummary.picture(emoji, classic: true)?.name, pixel.name)
-        XCTAssertNil(LiveSummary.picture(emoji, classic: false))
-        XCTAssertNil(LiveSummary.picture(nil, classic: false))
-        // A 5 × 5 face chosen rides as bits.
-        let drawn = RoomAvatar(pixel: .face(id: nil, face: RoomFace(rows: ["#....", ".....", ".....", ".....", "....#"], color: 7)))
-        let a = LiveSummary.avatar("cat", RoomFace(rows: ["#####"], color: 1), drawn)
+        let face = RoomFace(rows: ["#.#.#", ".....", "..#..", ".....", "#.#.#"], color: 3)
+        func name(_ handle: String, _ face: RoomFace?, _ chosen: RoomAvatar?, classic: Bool) -> String { LiveSummary.picture(handle, face, chosen, classic: classic).name }
+        let pixel = name("cat", face, grid, classic: false)
+        XCTAssertEqual(pixel.count, 12)
+        XCTAssertEqual(pixel, name("cat", face, grid, classic: false), "the same picture, the same name")
+        XCTAssertEqual(pixel, name("dog", nil, grid, classic: false), "the 16 × 16 character is what is drawn, whoever it is")
+        XCTAssertNotEqual(name("cat", face, emoji, classic: true), pixel)
+        // No avatar chosen (user #944): the classic look draws the handle's two letters on its face's colour, as the rooms do.
+        let letters = name("代码审计", face, nil, classic: true)
+        XCTAssertEqual(letters, name("代码", face, grid, classic: true), "the same two letters and colour: one picture")
+        XCTAssertNotEqual(letters, name("代码审计", RoomFace(rows: face.rows, color: 4), nil, classic: true), "another colour")
+        XCTAssertNotEqual(letters, name("lead", face, nil, classic: true))
+        XCTAssertNotEqual(letters, name("代码审计", face, nil, classic: false), "the pixel look draws the face")
+        XCTAssertEqual(LiveSummary.picture("代码审计", face, nil, classic: true).drawing.handle, "代码审计")
+        // The pixel look: a chosen 5 × 5 face over its own; the emoji is the classic look's only.
+        let chosenFace = RoomAvatar(pixel: .face(id: nil, face: RoomFace(rows: ["#....", ".....", ".....", ".....", "....#"], color: 7)))
+        XCTAssertNotEqual(name("cat", face, chosenFace, classic: false), name("cat", face, nil, classic: false))
+        XCTAssertEqual(name("cat", face, emoji, classic: false), name("cat", face, nil, classic: false))
+        XCTAssertEqual(name("you", nil, nil, classic: true), name("you", face, nil, classic: true), "the user's mark")
+        XCTAssertTrue(LiveSummary.picture("you", nil, nil, classic: true).drawing.you)
+        // A 5 × 5 face chosen rides as bits too: drawn where the picture is not there.
+        let a = LiveSummary.avatar("cat", RoomFace(rows: ["#####"], color: 1), chosenFace)
         XCTAssertNil(a.pic)
         XCTAssertEqual(a.color, 7)
         XCTAssertTrue(a.lit(0, 0) && a.lit(4, 4) && !a.lit(1, 0))
     }
 
     func testTheStateNamesThePicturesTheAppDraws() throws {
+        let face = RoomFace(rows: ["#####", ".....", ".....", ".....", "....."], color: 2)
         let seat = LiveFeed.Seat(room: "r1", roomName: "Launch", handle: "cat", avatar: grid)
         let room = LiveFeed.Room(id: "r1", name: "Launch", unread: 1, last: .init(seq: 1, from: "fox", text: "hi", at: Date(), avatar: emoji),
-                                 faces: [.init(handle: "cat", avatar: grid), .init(handle: "fox", avatar: emoji)])
+                                 faces: [.init(handle: "cat", avatar: grid), .init(handle: "fox", avatar: emoji), .init(handle: "owl", face: face)])
         let feed = LiveFeed(rooms: [room], seats: ["t1": seat], now: Date())
-        XCTAssertEqual(Set(LiveSummary.pictures(feed, classic: false).keys), [LiveSummary.picture(grid, classic: false)!.name])
-        XCTAssertEqual(Set(LiveSummary.pictures(feed, classic: true).keys), [LiveSummary.picture(emoji, classic: true)!.name])
-        let fox = try XCTUnwrap(LiveSummary.picture(emoji, classic: true)?.name)
-        let state = try XCTUnwrap(LiveSummary.state(terminals: [], feed: feed, classic: true, drawn: [fox]))
+        let cat = LiveSummary.picture("cat", nil, grid, classic: true).name, fox = LiveSummary.picture("fox", nil, emoji, classic: true).name
+        let owl = LiveSummary.picture("owl", face, nil, classic: true).name
+        // Every member, whether or not it chose an avatar (user #944).
+        XCTAssertEqual(Set(LiveSummary.pictures(feed, classic: true).keys), [cat, fox, owl])
+        XCTAssertEqual(Set(LiveSummary.pictures(feed, classic: false).keys),
+                       Set(["cat", "fox", "owl"].map { h in LiveSummary.picture(h, h == "owl" ? face : nil, h == "cat" ? grid : h == "fox" ? emoji : nil, classic: false).name }))
+        XCTAssertEqual(LiveSummary.pictures(feed, classic: true)[owl]?.handle, "owl")
+        let state = try XCTUnwrap(LiveSummary.state(terminals: [], feed: feed, classic: true, drawn: [fox, owl]))
         XCTAssertEqual(state.roomList.first?.last?.face?.pic, fox)
-        XCTAssertEqual(state.roomList.first?.faces.map(\.pic), [nil, fox])
+        XCTAssertEqual(state.roomList.first?.faces.map(\.pic), [nil, fox, owl], "only what was drawn is named")
+        XCTAssertEqual(state.roomList.first?.faces.last?.bits, 0b11111, "the face rides too")
         // No app group (a free signature without it): nothing drawn, nothing named — the faces as before.
         let bare = try XCTUnwrap(LiveSummary.state(terminals: [], feed: feed, classic: true))
-        XCTAssertEqual(bare.roomList.first?.faces.map(\.pic), [nil, nil])
+        XCTAssertEqual(bare.roomList.first?.faces.map(\.pic), [nil, nil, nil])
         XCTAssertNil(LivePictures.url("../x", in: URL(fileURLWithPath: "/tmp")), "only a name the app made")
     }
 
