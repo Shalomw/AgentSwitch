@@ -117,12 +117,13 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
  "look":{"classic":false,"pictures":["…"]}, "alerts":{"needsYou":true,"mentions":true}}
 ```
 
-- 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址, relayPin?}`（句柄只对领它的那个中转有效）。
+- 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址, relayPin}`（句柄只对领它的那个中转有效）。
   Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
-- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"relayPin"?:"<64 位小写 hex>","newPermit"?:true}`。
-  `relayPin`：只在 relay 方式、且中转用自己的证书时有（§3.1）。和配对时 Mac 的指纹同一算法：证书 DER 的 SHA-256。
-  手机领许可（`/v1/phones`）和作废许可（`/v1/phones/revoke`）只连出示这张证书的中转；没有 `relayPin` 就按系统信任。
-  手机把它和许可存在一起，按 Mac 最后一次给的为准。老版本 Mac 不给这个字段。
+- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"relayPin":"<64 位小写 hex>"|null,"newPermit"?:true}`。
+  `relayPin`：relay 方式、且中转用自己的证书时是它的指纹（§3.1），否则是 null（按系统信任）。和配对时 Mac 的指纹同一算法：证书 DER 的 SHA-256。
+  409 里的是 `relay` 那个地址记下的指纹，没有就是 null。
+  手机领许可（`/v1/phones`）和作废许可（`/v1/phones/revoke`）只连出示这张证书的中转；null 就按系统信任。
+  手机把它和许可存在一起，按 Mac 最后一次给的为准。总会写出这个字段（null 也写）：老版本 Mac 没有它，手机就保留原来记的（ios #1743）。
   `newPermit`：中转不认这台手机做的句柄（400 `bad-handle`），手机要先领新许可、用它重做句柄再登记。
   Mac 记下被拒的许可（句柄里的 `<phone>`），和句柄一起加密存盘；登记了别的许可做的句柄、或换了中转才不再说。
   拒绝若发生在两步登记之间，第二步的回答也会带 `newPermit`。

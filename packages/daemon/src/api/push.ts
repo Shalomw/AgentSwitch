@@ -94,7 +94,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     let relay: string | undefined;
     if (r.relay !== undefined || handles) {
       try { relay = r.relay === undefined ? undefined : relayAddress(r.relay); } catch { relay = undefined; }
-      if (relay === undefined || relay !== choice.relay) return c.json({ error: "这些推送许可不是这台 Mac 的中转服务器的。", relay: choice.relay, ...(choice.relay && choice.pin ? { relayPin: choice.pin } : {}) }, 409);
+      if (relay === undefined || relay !== choice.relay) return c.json({ error: "这些推送许可不是这台 Mac 的中转服务器的。", relay: choice.relay, relayPin: choice.relay ? choice.pin : null }, 409);
     }
     const t = push.targets.register(caller.deviceId, {
       ...(key !== undefined ? { key } : {}),
@@ -106,8 +106,9 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
       ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}) } } : {}),
     });
     // `newPermit`: the relay did not take a handle the phone made — it gets a new permit before it makes them again.
-    // `relayPin`: the relay's own certificate, the one the phone gets its permit from and gives it up to.
+    // `relayPin`: the relay's own certificate, the one the phone gets its permit from and gives it up to; null — the
+    // system's trust — said, not left out: a Mac before said nothing, and the phone keeps what it had (ios #1743).
     const relayed = choice.mode === "relay";
-    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), ...(relayed && choice.pin ? { relayPin: choice.pin } : {}), ...(t.newPermit && relayed ? { newPermit: true } : {}) });
+    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), relayPin: relayed ? choice.pin : null, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
   });
 }
