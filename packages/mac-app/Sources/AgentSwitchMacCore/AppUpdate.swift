@@ -119,10 +119,11 @@ public enum AppUpdate {
     /// apps run from now (the old copy quits once the new one's daemon answers). True when it was removed.
     /// `identity`: the bundle decided on (`identity(_:)`); another one under the name since stays.
     @discardableResult
-    public static func removePrevious(nextTo app: URL, running: [URL], identity: String? = nil) throws -> Bool {
+    public static func removePrevious(nextTo app: URL, running: [URL], identity: String?) throws -> Bool {
         let previous = app.deletingLastPathComponent().appendingPathComponent(previousName)
         guard FileManager.default.fileExists(atPath: previous.path) else { return false }
-        if let identity, self.identity(previous) != identity { return false }
+        // Not known which file it was decided on: nothing is taken.
+        guard let identity, self.identity(previous) == identity else { return false }
         // AgentSwitch's own bundle only, not whatever else bears the name (review #950).
         guard isOurs(previous) else { return false }
         let path = previous.standardizedFileURL.resolvingSymlinksInPath().path

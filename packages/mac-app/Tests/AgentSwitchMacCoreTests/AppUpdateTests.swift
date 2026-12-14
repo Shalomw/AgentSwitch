@@ -57,12 +57,13 @@ final class AppUpdateTests: XCTestCase {
     func testTheSetAsideBundleGoesOnceNothingRunsFromIt() throws {
         let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
         let previous = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
-        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app, previous]))
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app, previous], identity: AppUpdate.identity(previous)))
         XCTAssertEqual(mark(AppUpdate.previousName), "old")
-        XCTAssertTrue(try AppUpdate.removePrevious(nextTo: app, running: [app]))
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: nil))
+        XCTAssertTrue(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: AppUpdate.identity(previous)))
         XCTAssertNil(mark(AppUpdate.previousName))
         XCTAssertEqual(mark("AgentSwitch.app"), "new")
-        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app]))
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: "1/1"))
     }
 
     func testASetAsideBundleReplacedSinceItWasDecidedOnStays() throws {
@@ -83,7 +84,7 @@ final class AppUpdateTests: XCTestCase {
         let other = dir.appendingPathComponent(AppUpdate.previousName)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         try "mine".write(to: other.appendingPathComponent("mark"), atomically: true, encoding: .utf8)
-        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app]))
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: AppUpdate.identity(other)))
         XCTAssertEqual(mark(AppUpdate.previousName), "mine")
     }
 
