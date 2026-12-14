@@ -556,6 +556,8 @@ final class RoomsModel {
         kept = [:]
         you.forget()
         asks.forget()
+        followed = []
+        followedVersion = nil
         rooms = []
         pictures = [:]
         asked = []
