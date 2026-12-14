@@ -192,6 +192,11 @@ enum DesignPreview {
                     try await PushPreview.render(model: model, into: directory)
                     exit(0)
                 }
+                if UserDefaults.standard.string(forKey: "designPreviewOnly") == "markdown" {
+                    // A Markdown file as it reads (user #1764): rendered, its source, a large one.
+                    try await MarkdownDocPreview.render(model: model, into: directory)
+                    exit(0)
+                }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "storage" {
                     // 设置 › Storage (docs/files-v0.md §17) over made-up figures: the page, and a room's files with a pick.
                     try await StoragePreview.render(model: model, into: directory)

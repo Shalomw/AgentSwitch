@@ -54,6 +54,7 @@ struct MarkdownBlockView: View {
     let size: CGFloat
     let lineSpacing: CGFloat
     @Environment(\.interfaceLook) private var look
+    @Environment(\.markdownBase) private var base
 
     var body: some View {
         switch block {
@@ -128,10 +129,16 @@ struct MarkdownBlockView: View {
 
     /// Inline Markdown with its code on the code wash.
     private func inline(_ text: String) -> AttributedString {
-        DispatchMarkdown.inline(text).codeWashed()
+        DispatchMarkdown.inline(text, base: base).codeWashed()
     }
 
     private func paragraph(_ text: AttributedString) -> some View {
         Text(text).font(.system(size: size)).lineSpacing(lineSpacing).fixedSize(horizontal: false, vertical: true)
     }
+}
+
+extension EnvironmentValues {
+    /// The folder of the Markdown file shown (user #1764): its links by place to other Markdown files are kept, as
+    /// file URLs, for the page's `openURL` to open; nil elsewhere (only web links).
+    @Entry var markdownBase: URL? = nil
 }

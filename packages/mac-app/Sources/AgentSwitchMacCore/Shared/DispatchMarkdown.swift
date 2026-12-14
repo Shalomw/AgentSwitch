@@ -31,13 +31,16 @@ public enum DispatchMarkdown {
 
     /// Inline Markdown of one block; the text as is when it does not parse. Only http(s) links stay links: a model
     /// could otherwise put this app's own `agentswitch://pair` link (or any other scheme) behind friendly text.
-    public static func inline(_ text: String) -> AttributedString {
+    /// `base`: the folder of the Markdown file shown (user #1764) — a link to another Markdown file beside it, by its
+    /// place (`other.md`, `../docs/a.md#part`), stays, as that file's file URL.
+    public static func inline(_ text: String, base: URL? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
         let source = cjkEmphasis(singleTildes(text))
         var out = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
         for run in out.runs {
-            if let link = run.link, !isWebLink(link) { out[run.range].link = nil }
+            guard let link = run.link, !isWebLink(link) else { continue }
+            out[run.range].link = base.flatMap { markdownFile(link, from: $0) }
         }
         if source.contains(zeroWidthSpace), !text.contains(zeroWidthSpace) {
             while let space = out.range(of: zeroWidthSpace) { out.removeSubrange(space) }
@@ -104,6 +107,16 @@ public enum DispatchMarkdown {
             out = regex.stringByReplacingMatches(in: out, range: NSRange(out.startIndex..., in: out), withTemplate: template)
         }
         return out
+    }
+
+    /// A link by place to a Markdown file, from the folder `base` (a file URL): that file's URL, its `#part` let go;
+    /// nil for anything else (a scheme of its own, another kind of file, nothing after the place).
+    public static func markdownFile(_ link: URL, from base: URL) -> URL? {
+        guard link.scheme == nil, let place = link.path.removingPercentEncoding ?? Optional(link.path), !place.isEmpty,
+              MarkdownFile.named(place) else { return nil }
+        let folder = base.hasDirectoryPath ? base : base.appendingPathComponent("", isDirectory: true)
+        let target = place.hasPrefix("/") ? URL(fileURLWithPath: place) : URL(fileURLWithPath: place, relativeTo: folder)
+        return target.standardizedFileURL
     }
 
     public static func isWebLink(_ url: URL) -> Bool {
@@ -289,5 +302,27 @@ struct DispatchBlockParser {
             if ch == " " { n += 1 } else if ch == "\t" { n += 4 } else { break }
         }
         return n
+    }
+}
+
+/// A Markdown file shown as it reads (user #1764: 打开 md 文件时显示渲染后的效果), with its source a switch away.
+public enum MarkdownFile {
+    /// Past this the source is shown, not laid out (lead #1765: 免得卡住).
+    public static let renderLimit: Int64 = 1_048_576
+    /// What of a larger one's source is shown.
+    public static let sourceLimit = 256 * 1024
+
+    /// `.md` or `.markdown`, any case.
+    public static func named(_ name: String) -> Bool {
+        ["md", "markdown"].contains((name as NSString).pathExtension.lowercased())
+    }
+
+    /// Bytes as text: UTF-8 (a character cut at the end let go), else Latin-1; nil for none.
+    public static func text(_ data: Data) -> String? {
+        if let s = String(data: data, encoding: .utf8) { return s }
+        for cut in 1...3 where data.count > cut {
+            if let s = String(data: data.dropLast(cut), encoding: .utf8) { return s }
+        }
+        return String(data: data, encoding: .isoLatin1)
     }
 }

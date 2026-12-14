@@ -77,7 +77,9 @@ struct FilesPreview: View {
 
     @ViewBuilder
     private func content(path: String, entry: FileEntry) -> some View {
-        if let text = files.remoteText {
+        if MarkdownFile.named(entry.name) {
+            FilesMarkdownPane(files: files, path: path, size: entry.size)
+        } else if let text = files.remoteText {
             FilesTextView(preview: text, numbered: !look.isClassic)
         } else if files.local, files.details[path]?.type == .image, let image = NSImage(contentsOfFile: path) {
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).padding(8)
@@ -91,6 +93,41 @@ struct FilesPreview: View {
                 Text("无法在此预览，按空格用 Quick Look 打开。").font(.system(size: 11.5)).foregroundStyle(Look.ink2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// A Markdown file, as it reads (user #1764): this Mac's read from disk, another node's through its service — whole
+/// up to `MarkdownFile.renderLimit`, its start (the text preview) past it. A link to another Markdown file beside it
+/// selects that one in the column.
+private struct FilesMarkdownPane: View {
+    let files: FilesColumn
+    let path: String
+    let size: Int64
+    @State private var read: (text: String?, size: Int64, problem: String?) = (nil, 0, nil)
+
+    var body: some View {
+        MarkdownDocView(text: read.text, size: max(read.size, size), problem: read.problem,
+                        base: URL(fileURLWithPath: FilesPath.parent(of: path) ?? "/", isDirectory: true),
+                        open: { files.show(file: $0.path) }, compact: true)
+            .task(id: path) {
+                read = (nil, 0, nil)
+                read = await load()
+            }
+    }
+
+    private func load() async -> (text: String?, size: Int64, problem: String?) {
+        if files.local { return await MarkdownDocRead.local(URL(fileURLWithPath: path)) }
+        let client = files.client()
+        do {
+            if size > MarkdownFile.renderLimit {
+                let start = try await client.fileTextPreview(path: path)
+                return (start.text, start.size, nil)
+            }
+            guard let text = MarkdownFile.text(try await client.fileContent(path: path)) else { return (nil, size, "这个文件不是文本。") }
+            return (text, size, nil)
+        } catch {
+            return (nil, size, "读不到这个文件：\(error.localizedDescription)")
         }
     }
 }

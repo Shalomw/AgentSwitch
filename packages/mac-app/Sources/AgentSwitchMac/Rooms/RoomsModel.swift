@@ -657,6 +657,15 @@ final class RoomsModel {
     /// The file shown in a preview (Quick Look) now.
     /// Its copy's folder is let go when the preview closes (review #1153).
     var previewing: URL? { didSet { if previewing == nil { shownCopy = nil; previewRound += 1 } } }
+    /// A Markdown file a message came with, shown as it reads (user #1764) rather than in Quick Look: read from
+    /// `local` (this Mac's file, or the copy fetched); its links by place lead from `path`, where it is on its node.
+    var markdownShown: RoomMarkdown? { didSet { if markdownShown == nil { shownCopy = nil; previewRound += 1 } } }
+    struct RoomMarkdown: Identifiable, Equatable {
+        let id = UUID()
+        let name: String
+        let local: URL
+        let path: String
+    }
     /// Counts the previews asked for, and their closings: only the latest one asked, not closed meanwhile, is shown.
     @ObservationIgnored private var previewRound = 0
     /// The folder of the copy shown, held from before it is fetched until the preview closes or another is shown (review #1140).
@@ -1006,7 +1015,17 @@ final class RoomsModel {
         guard FileManager.default.fileExists(atPath: path) else { problem = "文件不在了：\(path)"; return }
         previewRound += 1  // a fetch still on its way is not shown over it
         shownCopy = nil
-        previewing = URL(fileURLWithPath: path)
+        if MarkdownFile.named(path) {
+            markdownShown = RoomMarkdown(name: (path as NSString).lastPathComponent, local: URL(fileURLWithPath: path), path: path)
+        } else {
+            previewing = URL(fileURLWithPath: path)
+        }
+    }
+
+    /// A link in a Markdown file shown to another one beside it (user #1764): shown in its place, fetched first when
+    /// it is on another node.
+    func openMarkdownLink(_ url: URL) {
+        if onThisMac { preview(file: url.path) } else { fetch(file: url.path, as: .preview) }
     }
 
     /// What a file of a room on another node is fetched for (user #255, #258: 点开就下载).
@@ -1054,7 +1073,7 @@ final class RoomsModel {
                 case .open: NSWorkspace.shared.open(target)
                 case .preview:
                     shownCopy = claim
-                    previewing = target
+                    if MarkdownFile.named(name) { markdownShown = RoomMarkdown(name: name, local: target, path: path) } else { previewing = target }
                 case .saveAs: NSWorkspace.shared.activateFileViewerSelecting([target])
                 }
             } catch {

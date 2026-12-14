@@ -27,6 +27,12 @@ extension DaemonClient {
         try decode(FileTextPreview.self, try await call("GET", "/files/preview?path=\(Self.query(path))"))
     }
 
+    /// `GET /files/content`, kept in memory: a Markdown file of another node shown whole (user #1764), one no larger
+    /// than `MarkdownFile.renderLimit`.
+    public func fileContent(path: String) async throws -> Data {
+        try await call("GET", "/files/content?path=\(Self.query(path))", accept: "*/*", timeout: 60)
+    }
+
     /// `GET /files/thumbnail`: a picture's small copy (JPEG on a Mac).
     public func fileThumbnail(path: String) async throws -> Data {
         try await call("GET", "/files/thumbnail?path=\(Self.query(path))", accept: "image/*")

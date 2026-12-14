@@ -17,8 +17,10 @@ struct ProseText: NSViewRepresentable {
     func makeNSView(context: Context) -> ProseTextView { ProseTextView() }
 
     func updateNSView(_ view: ProseTextView, context: Context) {
+        view.opener = context.environment.openURL
         view.set(ProseTextView.Content(blocks: blocks, size: size, color: color, lineSpacing: lineSpacing,
-                                       blockSpacing: blockSpacing, classic: InterfaceLook.current.isClassic))
+                                       blockSpacing: blockSpacing, classic: InterfaceLook.current.isClassic,
+                                       base: context.environment.markdownBase))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ProseTextView, context: Context) -> CGSize? {
@@ -39,9 +41,19 @@ final class ProseTextView: NSTextView {
         let blockSpacing: CGFloat
         /// The look in force: the colours are the look's.
         let classic: Bool
+        /// A Markdown file's folder (`markdownBase`): its links by place to other Markdown files stay.
+        var base: URL? = nil
     }
 
     private var content: Content?
+    /// Where a link clicked goes: the page's `openURL` (a Markdown file's preview opens one beside it in place);
+    /// the system's otherwise, as before.
+    var opener: OpenURLAction?
+
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+        if let url, let opener { opener(url) } else { super.clicked(onLink: link, at: charIndex) }
+    }
 
     init() {
         let storage = NSTextStorage()
@@ -179,10 +191,10 @@ final class ProseTextView: NSTextView {
             switch block {
             case .heading(let level, let text):
                 let font = NSFont.systemFont(ofSize: level == 1 ? c.size + 3 : level == 2 ? c.size + 1 : c.size, weight: .semibold)
-                out.append(inline(text, font: font, color: ink, wash: wash))
+                out.append(inline(text, font: font, color: ink, wash: wash, base: c.base))
                 before = 2
             case .paragraph(let text):
-                out.append(inline(text, font: body, color: ink, wash: wash))
+                out.append(inline(text, font: body, color: ink, wash: wash, base: c.base))
             case .listItem(let depth, let ordinal, let text):
                 let marker = ordinal.map { "\($0)." } ?? "•"
                 let markerFont = NSFont.monospacedDigitSystemFont(ofSize: c.size, weight: .regular)
@@ -191,13 +203,13 @@ final class ProseTextView: NSTextView {
                 rest = first + Double(ceil(width)) + 6
                 tabs = [NSTextTab(textAlignment: .left, location: rest)]
                 out.append(NSAttributedString(string: marker + "\t", attributes: [.font: markerFont, .foregroundColor: quiet]))
-                out.append(inline(text, font: body, color: ink, wash: wash))
+                out.append(inline(text, font: body, color: ink, wash: wash, base: c.base))
             case .quote(let text):
                 // The bar (2 pt) and 8 pt to the words, as MarkdownBlocks' HStack.
                 first = 10
                 rest = 10
                 mark = ProseTextView.quote
-                out.append(inline(text, font: body, color: quiet, wash: wash))
+                out.append(inline(text, font: body, color: quiet, wash: wash, base: c.base))
             case .rule:
                 mark = ProseTextView.rule
                 out.append(NSAttributedString(string: "\u{00A0}", attributes: [.font: NSFont.systemFont(ofSize: 1)]))
@@ -231,8 +243,8 @@ final class ProseTextView: NSTextView {
 
     /// One block's inline Markdown (DispatchMarkdown.inline: web links only) in AppKit's attributes: bold, italic,
     /// struck through, code in the fixed-width face on the code wash, links.
-    static func inline(_ text: String, font: NSFont, color: NSColor, wash: NSColor) -> NSAttributedString {
-        let parsed = DispatchMarkdown.inline(text)
+    static func inline(_ text: String, font: NSFont, color: NSColor, wash: NSColor, base: URL? = nil) -> NSAttributedString {
+        let parsed = DispatchMarkdown.inline(text, base: base)
         let out = NSMutableAttributedString()
         let fonts = NSFontManager.shared
         for run in parsed.runs {

@@ -38,6 +38,7 @@ struct RoomsPage: View {
             .environment(\.youWord, model.youWord)
             .followsWindow()
             .quickLookPreview($model.previewing)
+            .sheet(item: $model.markdownShown) { doc in RoomMarkdownSheet(model: model, doc: doc) }
             .task(id: "\(shown)|\(state.nodeId ?? "")") {
                 let node = state.nodeId
                 model.client = { [app] in app.client(on: node) }
@@ -1923,5 +1924,31 @@ private struct PastTheEnd: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// A Markdown file a message came with, as it reads (user #1764, lead #1765): its name, `Rendered / Source`, `Done`.
+private struct RoomMarkdownSheet: View {
+    let model: RoomsModel
+    let doc: RoomsModel.RoomMarkdown
+    @Environment(\.dismiss) private var dismiss
+    @State private var read: (text: String?, size: Int64, problem: String?) = (nil, 0, nil)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(doc.name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            HairRule(color: Look.line)
+            MarkdownDocView(text: read.text, size: read.size, problem: read.problem,
+                            base: URL(fileURLWithPath: (doc.path as NSString).deletingLastPathComponent, isDirectory: true),
+                            open: { model.openMarkdownLink($0) })
+        }
+        .frame(minWidth: 560, idealWidth: 720, minHeight: 420, idealHeight: 640)
+        .background(Look.ground)
+        .task(id: doc.id) { read = await MarkdownDocRead.local(doc.local) }
     }
 }

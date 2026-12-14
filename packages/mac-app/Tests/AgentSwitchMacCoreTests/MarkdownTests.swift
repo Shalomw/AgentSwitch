@@ -121,4 +121,15 @@ final class DispatchMarkdownTests: XCTestCase {
         let link = DispatchMarkdown.inline("见 https://a.com/~u/x 和 ~/b")
         XCTAssertEqual(link.runs.compactMap(\.link).map(\.absoluteString), ["https://a.com/~u/x"])
     }
+
+    func testAMarkdownFilesLinksByPlaceToOtherMarkdownFilesStay() {
+        // user #1764: a link to another Markdown file beside the one shown opens it; anything else by place does not.
+        let base = URL(fileURLWithPath: "/docs/guide", isDirectory: true)
+        let text = DispatchMarkdown.inline("[a](notes.md) [b](../c.markdown#part) [c](pic.png) [d](https://x.com/a.md) [e](agentswitch://pair) [f](/abs/z.MD)", base: base)
+        XCTAssertEqual(text.runs.compactMap(\.link).map { $0.isFileURL ? $0.path : $0.absoluteString },
+                       ["/docs/guide/notes.md", "/docs/c.markdown", "https://x.com/a.md", "/abs/z.MD"])
+        XCTAssertEqual(DispatchMarkdown.inline("[a](notes.md)").runs.compactMap(\.link), [], "no file shown: web links only")
+        XCTAssertTrue(MarkdownFile.named("README.MD") && MarkdownFile.named("a.markdown") && !MarkdownFile.named("a.mdx"))
+        XCTAssertEqual(MarkdownFile.text(Data("中文".utf8).dropLast(1)), "中")
+    }
 }
