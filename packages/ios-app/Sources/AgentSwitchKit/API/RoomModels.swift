@@ -915,6 +915,13 @@ public enum RoomChains {
         return out
     }
 
+    /// The first message of the conversation `at` is in, as the service reads it (`threadOf`): the topic it was said in,
+    /// the chain it is in, else its own — from `at` as given among `messages` (review #1695).
+    public static func head(of at: Int, in messages: [RoomMessage]) -> Int {
+        guard let m = messages.first(where: { $0.seq == at }) else { return at }
+        return m.topic ?? m.thread ?? at
+    }
+
     /// A topic's messages as its page shows them: the one it hangs from, those said in it, every answer whose chain
     /// leads up to it, and what is said in a topic hanging from one of those (the service gives those too, lead
     /// #1504) — not the rest of a page a service before gives.

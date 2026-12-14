@@ -314,7 +314,9 @@ struct RoomPage: View {
     private var topicListPage: some View {
         RoomTopicListPage(model: model) { seq in
             topicList = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { go(to: seq) }
+            // Counted now: a `#n` tapped meanwhile is the one gone to (review #1696).
+            let jump = model.jump()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if model.still(jump) { go(to: seq, jump: jump) } }
         }
         .followsLook()
     }
@@ -794,17 +796,23 @@ struct RoomPage: View {
 
     /// A `#n` tapped (lead #1582): the message where it is — in its topic, the topic's page opened at it; in the room's
     /// talk, scrolled to, the pages above read first. One the room does not have says so.
-    private func go(to seq: Int) {
+    /// Only the last `#n` asked for goes on (review #1696): `jump`, the one counted when it was asked, if not now.
+    private func go(to seq: Int, jump: Int? = nil) {
+        let jump = jump ?? model.jump(), api = app.api
         Task {
-            guard let m = await model.find(seq, api: app.api), !m.deleted else {
-                app.banner = "没有 #\(seq) 这条消息"
-                return
-            }
-            if let topic = m.topic, !m.alsoRoom {
-                topicFocus = seq
-                openTopic = topic
-            } else if let said = await model.reveal(seq, api: app.api) {
-                app.banner = said
+            let found = await model.find(seq, api: api)
+            guard model.still(jump) else { return }
+            switch found {
+            case .failed: app.banner = "没能读到 #\(seq)，稍后再试"
+            case .none: app.banner = "没有 #\(seq) 这条消息"
+            case .message(let m) where m.deleted: app.banner = "#\(seq) 已删除"
+            case .message(let m):
+                if let topic = m.topic, !m.alsoRoom {
+                    topicFocus = seq
+                    openTopic = topic
+                } else if let said = await model.reveal(seq, api: api, jump: jump) {
+                    app.banner = said
+                }
             }
         }
     }

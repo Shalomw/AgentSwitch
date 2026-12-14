@@ -284,7 +284,15 @@ extension AgentSwitchAPI {
     /// messages (user #1493, lead #1504: `topic` any one of the chain). A service before topics answers with
     /// the room's last page: what is of this one only.
     public func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
-        RoomChains.keep((try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(topic))]) as RoomMessagePage).messages, of: topic)
+        try await conversation(topic, in: room).messages
+    }
+
+    /// The conversation message `at` is in, the page of it around `at` (the service's reckoning, review #1614, #1695):
+    /// its first message — the topic `at` was said in, the chain it is in, else its own — and what the page shows of it.
+    public func conversation(_ at: Int, in room: String) async throws -> (head: Int, messages: [RoomMessage]) {
+        let got = (try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(at))]) as RoomMessagePage).messages
+        let head = RoomChains.head(of: at, in: got)
+        return (head, RoomChains.keep(got, of: head))
     }
 
     /// The topics the user follows in every room (user #782), the unread first; nil: unchanged since `etag`. A service

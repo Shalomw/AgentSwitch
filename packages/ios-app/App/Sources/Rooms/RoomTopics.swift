@@ -243,9 +243,16 @@ final class RoomTopicModel {
     private(set) var sending = false
     var error: String?
 
-    init(room: String, n: Int) {
+    /// Read around this message, not the latest of the talk (a `#n` followed into a long one, review #1695): the
+    /// page with it in, until something is said here.
+    private(set) var around: Int?
+    /// The talk's first message as the service gave it last.
+    private(set) var head: Int?
+
+    init(room: String, n: Int, around: Int? = nil) {
         self.room = room
         self.n = n
+        self.around = around
     }
 
     var canSend: Bool { !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -260,14 +267,34 @@ final class RoomTopicModel {
             return
         }
         do {
-            let got = try await api.topicMessages(n, in: room)
-            thread = got
+            var got = try await api.conversation(around ?? n, in: room)
+            if let at = around, !got.messages.contains(where: { $0.seq == at }) {
+                // Not in this talk after all: its latest read, and said so.
+                around = nil
+                got = try await api.conversation(n, in: room)
+                self.error = "话题里找不到 #\(at)"
+            } else {
+                error = nil
+            }
+            head = got.head
+            thread = got.messages
             loaded = true
-            error = nil
-            if let last = got.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(n, in: room, seen: last) }
+            if let last = got.messages.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(n, in: room, seen: last) }
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Message `seq` of this talk, not on the page read, brought in: the page around it read (review #1695). False where
+    /// it is of another talk (the page read stays), nil where it could not be read.
+    func bring(_ seq: Int, api: AgentSwitchAPI?) async -> Bool? {
+        guard let api else { return false }
+        guard let got = try? await api.conversation(seq, in: room) else { return nil }
+        guard got.messages.contains(where: { $0.seq == seq }), got.head == head || got.head == n else { return false }
+        around = seq
+        head = got.head
+        thread = got.messages
+        return true
     }
 
     /// The reply goes; the box is emptied once the Mac has it.
@@ -287,6 +314,8 @@ final class RoomTopicModel {
             _ = try await api.say(text, in: room, topic: n, alsoRoom: alsoRoom)
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
             error = nil
+            // What was said is at the talk's end: its latest read again.
+            around = nil
         } catch {
             self.error = error.localizedDescription
         }
@@ -331,7 +360,7 @@ struct RoomTopicPage: View {
     init(room: RoomPageModel, n: Int, focus: Int? = nil, leave: ((Int) -> Void)? = nil) {
         self.room = room
         self.leave = leave
-        _model = State(initialValue: RoomTopicModel(room: room.id, n: n))
+        _model = State(initialValue: RoomTopicModel(room: room.id, n: n, around: focus))
         _focus = State(initialValue: focus)
     }
 
@@ -359,7 +388,15 @@ struct RoomTopicPage: View {
                            deleted: Set((model.thread + room.shown).lazy.filter(\.deleted).map(\.seq)))
         })
         .modifier(RoomRefTaps { seq in
-            if model.thread.contains(where: { $0.seq == seq }) { focus = seq } else { leave?(seq) }
+            if model.thread.contains(where: { $0.seq == seq }) { focus = seq; return }
+            // One of this talk not on the page read (a long one, review #1695): that page read; else the room's.
+            Task {
+                switch await model.bring(seq, api: app.api) {
+                case true?: focus = seq
+                case false?: leave?(seq)
+                case nil: app.banner = "没能读到 #\(seq)，稍后再试"
+                }
+            }
         })
         .fullScreenCover(item: $viewing) { set in
             if let detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }

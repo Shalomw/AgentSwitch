@@ -329,27 +329,41 @@ final class RoomPageModel {
         detail?.message(seq) ?? older.first { $0.seq == seq }
     }
 
-    /// A message by number, wherever it is — this page's, or asked of the Mac (a topic's reply, one far above); nil when
-    /// the room has none.
-    func find(_ seq: Int, api: AgentSwitchAPI?) async -> RoomMessage? {
-        if let m = message(seq) { return m }
+    /// A message looked for by number: had, none in the room, or not to be read now (review #1696).
+    enum Found { case message(RoomMessage), none, failed }
+
+    /// A message by number, wherever it is — this page's, or asked of the Mac (a topic's reply, one far above).
+    func find(_ seq: Int, api: AgentSwitchAPI?) async -> Found {
+        if let m = message(seq) { return .message(m) }
         #if DEBUG
-        if api == nil, DemoRooms.isDemo { return [34, 31].flatMap(DemoRooms.topicThread).first { $0.seq == seq } }
+        if api == nil, DemoRooms.isDemo { return [34, 31].flatMap(DemoRooms.topicThread).first { $0.seq == seq }.map(Found.message) ?? .none }
         #endif
-        guard let api, let page = try? await api.roomMessages(id, before: seq + 1, limit: 1) else { return nil }
-        return page.messages.first { $0.seq == seq }
+        guard let api else { return .failed }
+        guard let page = try? await api.roomMessages(id, before: seq + 1, limit: 1) else { return .failed }
+        return page.messages.first { $0.seq == seq }.map(Found.message) ?? .none
     }
+
+    /// The `#n` jumps asked for, counted (review #1696): only the last one asked goes on — one answered after a later
+    /// one was asked neither scrolls, opens nor says anything.
+    private(set) var jumps = 0
+    /// A jump asked for now: its count, to be checked with `still`.
+    func jump() -> Int { jumps += 1; return jumps }
+    func still(_ jump: Int) -> Bool { jump == jumps }
 
     /// Bring a message into view: the pages above read until it is there (a few at most). What stopped it, when it is
     /// not there after all (review #1616): nil once it is.
+    /// Asked for as jump `jump` (`self.jump()`; nil: a jump of its own): given up, saying nothing, once another is.
     @discardableResult
-    func reveal(_ seq: Int, api: AgentSwitchAPI?) async -> String? {
+    func reveal(_ seq: Int, api: AgentSwitchAPI?, jump: Int? = nil) async -> String? {
+        let jump = jump ?? self.jump()
         if !(shown.contains { $0.seq == seq }), let api {
             var tries = 0
             var failed = false
             while tries < Self.revealPages, let top = shown.first?.seq, top > seq {
                 tries += 1
-                guard let page = try? await api.roomMessages(id, before: top, limit: 200, main: true) else { failed = true; break }
+                let page = try? await api.roomMessages(id, before: top, limit: 200, main: true)
+                guard still(jump) else { return nil }
+                guard let page else { failed = true; break }
                 guard !page.messages.isEmpty else { break }
                 older = (page.messages + older).sorted { $0.seq < $1.seq }
             }
@@ -357,6 +371,7 @@ final class RoomPageModel {
                 return failed ? "没能往前读到 #\(seq)，稍后再试" : tries >= Self.revealPages ? "#\(seq) 太早了：往前读了 \(Self.revealPages * 200) 条还没到，可以搜它的字" : "群里没有 #\(seq)"
             }
         }
+        guard still(jump) else { return nil }
         focus = seq
         return nil
     }

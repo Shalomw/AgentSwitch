@@ -89,4 +89,16 @@ final class RoomChainTests: XCTestCase {
         // A service before chains: none.
         XCTAssertTrue(try detail(#"{"room":{"id":"r1","name":"演示组"},"seats":[]}"#).threads.isEmpty)
     }
+
+    /// Opened from any of its messages (review #1695): the talk the service gave, kept whole — [1, 2, 3] from #2 is all
+    /// three, not #2 alone; a reply of a topic is its topic's.
+    func testAConversationReadFromOneOfItsMessagesIsItsFirstOnes() {
+        let chain = [m(1), m(2, replyTo: 1, thread: 1), m(3, "you", replyTo: 2, thread: 1)]
+        XCTAssertEqual(RoomChains.head(of: 2, in: chain), 1)
+        XCTAssertEqual(RoomChains.keep(chain, of: RoomChains.head(of: 2, in: chain)).map(\.seq), [1, 2, 3])
+        let topic = [m(34), m(40, topic: 34), m(41, topic: 34)]
+        XCTAssertEqual(RoomChains.head(of: 41, in: topic), 34)
+        XCTAssertEqual(RoomChains.head(of: 34, in: topic), 34)
+        XCTAssertEqual(RoomChains.head(of: 99, in: topic), 99)   // not given: its own
+    }
 }
