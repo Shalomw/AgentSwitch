@@ -77,6 +77,7 @@ describe("what may go", () => {
     const { home, place } = setUp({ releaseBusy: () => busy });
     expect(await place("release-update").measure()).toEqual({ bytes: 150, items: 2 });
     expect(() => place("release-update").clear()).toThrow(StorageRefusal);
+    expect(() => place("release-update").clear()).toThrow(expect.objectContaining({ code: "updating" }));
     expect(existsSync(join(home, "release-update", "AgentSwitch-mac-arm64.zip"))).toBe(true);
     busy = false;
     expect(place("release-update").clear()).toEqual({ bytes: 150, items: 2 });
@@ -99,6 +100,7 @@ describe("what may go", () => {
     const { attachRoot, home, place } = setUp({ terminalsSettled: () => settled });
     expect(() => place("attachments").clear()).toThrow(StorageRefusal);
     expect(() => place("terminal-files").clear()).toThrow(StorageRefusal);
+    expect(() => place("attachments").clear()).toThrow(expect.objectContaining({ code: "starting" }));
     expect(existsSync(join(attachRoot, "bbbbbbbb"))).toBe(true);
     expect(existsSync(join(home, "terminals", "dddddddd"))).toBe(true);
     settled = true;
@@ -112,6 +114,7 @@ describe("what may go", () => {
     try {
       const cleared = place("attachments").clear();
       expect(cleared.left).toContain("读不出");
+      expect(cleared.held).toEqual([{ code: "unsure", count: 1 }]);
       expect(existsSync(join(attachRoot, "bbbbbbbb", "b.png"))).toBe(true);
     } finally {
       chmodSync(join(home, "terminals", "bbbbbbbb"), 0o755);
@@ -126,6 +129,7 @@ describe("what may go", () => {
     expect(cleared.items).toBe(2);   // dddddddd, and the link (not what it points at)
     expect(existsSync(join(outside, "keep.bin"))).toBe(true);
     expect(cleared.left).toContain("不保存会话图片");
+    expect(cleared.held).toEqual([{ code: "no-copies", count: 1 }]);
     expect(existsSync(join(attachRoot, "bbbbbbbb", "b.png"))).toBe(true);
     expect(existsSync(join(attachRoot, "dddddddd"))).toBe(false);
   });
@@ -135,6 +139,7 @@ describe("what may go", () => {
     const cleared = place("attachments").clear();
     expect(cleared.items).toBe(1);
     expect(cleared.left).toContain("1 个");
+    expect(cleared.held).toEqual([{ code: "pictures", count: 1 }]);
     expect(existsSync(join(attachRoot, "bbbbbbbb", "b.png"))).toBe(true);
   });
 
@@ -380,6 +385,9 @@ describe("over the API", () => {
     expect(res.status).toBe(200);
     const done = await res.json() as { results: { key: string; bytes: number }[] };
     expect(done.results).toEqual([{ key: "release-update", bytes: 100, items: 1 }, { key: "uploads", bytes: 0, items: 0 }]);
+    // Said by code too, for the client's own language (user #1752): a place this node has not.
+    const absent = await (await app.request("/storage/clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ keys: ["kept-pictures"] }) })).json() as { results: unknown[] };
+    expect(absent.results).toEqual([{ key: "kept-pictures", bytes: 0, items: 0, error: "这台节点没有这一项", code: "absent" }]);
     const bad = await app.request("/storage/clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ keys: ["vault"] }) });
     expect(bad.status).toBe(400);
   });

@@ -21,8 +21,12 @@ export const STORAGE_KEYS: readonly StorageKey[] = ["release-update", "attachmen
 export type StorageGroup = "cache" | "orphan";
 
 export type Measured = { readonly bytes: number; readonly items: number };
-/** What a clearing did; `left`: why some of it stayed. */
-export type Cleared = Measured & { readonly left?: string };
+/** Why some of a clearing stayed, for a client to say in its own language (user #1752): `pictures` — a terminal's
+ *  attachments hold pictures no copy could be kept of; `no-copies` — the same where this node keeps no copies;
+ *  `unsure` — a terminal not known to be done with; `trash` — not taken by the Trash. */
+export type HeldCode = "pictures" | "no-copies" | "unsure" | "trash";
+/** What a clearing did; `left`: why some of it stayed (in Chinese; `held` says it by code and count). */
+export type Cleared = Measured & { readonly left?: string; readonly held?: readonly { readonly code: HeldCode; readonly count: number }[] };
 
 export type StoragePlace = {
   readonly key: StorageKey;
@@ -36,7 +40,11 @@ export type StoragePlace = {
   clear(): Cleared;
 };
 
-export class StorageRefusal extends Error {}
+/** Why a place may not be cleared now: `starting` — the service still taking its terminals up again; `updating` — an
+ *  update downloading or waiting to be installed. */
+export class StorageRefusal extends Error {
+  constructor(message: string, readonly code: "starting" | "updating") { super(message); }
+}
 
 /** How many entries one measure walks at most: a folder past it is counted so far. */
 const MAX_ENTRIES = 200_000;
@@ -175,19 +183,19 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
       try { return now() - lstatSync(join(dir!, name)).mtimeMs > STALE_UPLOAD_MS; } catch { return false; }
     });
   };
-  const settled = (): void => { if (!d.terminalsSettled()) throw new StorageRefusal("服务刚启动，终端还在接回，稍后再清理。"); };
+  const settled = (): void => { if (!d.terminalsSettled()) throw new StorageRefusal("服务刚启动，终端还在接回，稍后再清理。", "starting"); };
 
   const places: StoragePlace[] = [
     {
-      key: "release-update", group: "cache", label: "下载的更新包", note: "安装完成后就用不到了；下次更新会重新下载。",
+      key: "release-update", group: "cache", label: "已下载的更新", note: "安装完成后不再需要，下次更新时重新下载。",
       measure: async () => measureAll(releaseFiles()),
       clear: () => {
-        if (d.releaseBusy()) throw new StorageRefusal("更新正在下载或等待安装，装好后再清理。");
+        if (d.releaseBusy()) throw new StorageRefusal("更新正在下载或等待安装，装好后再清理。", "updating");
         return removeAll(releaseFiles());
       },
     },
     {
-      key: "attachments", group: "orphan", label: "已结束终端收到的附件", note: "终端已经不在了，发给它的图片和文件没人再用。",
+      key: "attachments", group: "orphan", label: "已关闭终端的附件", note: "终端已关闭，发给它的图片和文件不再使用。",
       measure: async () => measureAll(attachments().going),
       clear: () => {
         settled();
@@ -202,29 +210,30 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
           ? `${unkept} 个终端的附件里有图片没能留副本，先没删。`
           : `${unkept} 个终端的附件里有图片；这台节点不保存会话图片的副本，删了旧会话里就看不到这些图片，先没删。`;
         const left = [...(unkept ? [why] : []), ...(found.unsure ? [unsureLeft(found.unsure)] : [])];
-        return left.length ? { ...done, left: left.join("") } : done;
+        const held = [...(unkept ? [{ code: d.keepPicturesIn ? "pictures" as const : "no-copies" as const, count: unkept }] : []), ...(found.unsure ? [{ code: "unsure" as const, count: found.unsure }] : [])];
+        return left.length ? { ...done, left: left.join(""), held } : done;
       },
     },
     {
-      key: "uploads", group: "orphan", label: "没发出去的上传", note: "选了文件但一天内没有发出去。",
+      key: "uploads", group: "orphan", label: "未发送的上传", note: "选择后一天内未发送的文件。",
       measure: async () => measureAll(staleUploads()),
       clear: () => removeAll(staleUploads()),
     },
     {
-      key: "terminal-files", group: "orphan", label: "已结束终端的设置文件", note: "终端已经不在了。",
+      key: "terminal-files", group: "orphan", label: "已关闭终端的配置文件", note: "终端已关闭。",
       measure: async () => measureAll(terminalFiles().going),
       clear: () => {
         settled();
         const found = terminalFiles();
         const done = removeAll(found.going);
-        return found.unsure ? { ...done, left: unsureLeft(found.unsure) } : done;
+        return found.unsure ? { ...done, left: unsureLeft(found.unsure), held: [{ code: "unsure", count: found.unsure }] } : done;
       },
     },
   ];
   if (d.orphanRoomFolders && d.sweepRoomFolders) {
     const orphans = d.orphanRoomFolders, sweep = d.sweepRoomFolders;
     places.push({
-      key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "移到废纸篓，需要时还能从那里找回。",
+      key: "room-folders", group: "orphan", label: "已删除群的共享文件夹", note: "移到废纸篓，可从废纸篓恢复。",
       measure: async () => measureAll(orphans()),
       clear: () => {
         const before = orphans();
@@ -233,14 +242,14 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
         // What went is what is no longer there (one the Trash could not take stays).
         const left = new Set(orphans());
         const gone = before.filter((p) => !left.has(p));
-        return { bytes: gone.reduce((n, p) => n + (sizes.get(p) ?? 0), 0), items: gone.length, ...(left.size ? { left: `${left.size} 个没能移到废纸篓，留在原处。` } : {}) };
+        return { bytes: gone.reduce((n, p) => n + (sizes.get(p) ?? 0), 0), items: gone.length, ...(left.size ? { left: `${left.size} 个没能移到废纸篓，留在原处。`, held: [{ code: "trash", count: left.size }] } : {}) };
       },
     });
   }
   if (d.pictures) {
     const pictures = d.pictures;
     places.push({
-      key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来。",
+      key: "kept-pictures", group: "cache", label: "会话图片副本", note: "清除后，原图已删除的旧会话中的图片将无法显示。",
       measure: async () => {
         const dir = pictures.folder();
         if (!dir) return { bytes: 0, items: 0 };

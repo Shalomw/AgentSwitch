@@ -51,14 +51,16 @@ export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy
   app.post("/storage/clear", async (c) => {
     const body = await parseBody(c, z.object({ keys: z.array(z.enum(STORAGE_KEYS as [StorageKey, ...StorageKey[]])).min(1).max(STORAGE_KEYS.length) }));
     if (!body.ok) return c.json({ error: body.error }, 400);
-    if (clearing) return c.json({ error: "正在清理，请稍后再试" }, 409);
+    if (clearing) return c.json({ error: "正在清理，请稍后再试", code: "clearing" }, 409);
     clearing = true;
     try {
-      const results: (Cleared & { key: StorageKey; error?: string })[] = [];
-      for (const key of body.data.keys) if (!places.some((p) => p.key === key)) results.push({ key, bytes: 0, items: 0, error: "这台节点没有这一项" });
+      // `code` with an error, for a client to say it in its own language (user #1752): `absent`, `starting`,
+      // `updating`, `failed`.
+      const results: (Cleared & { key: StorageKey; error?: string; code?: string })[] = [];
+      for (const key of body.data.keys) if (!places.some((p) => p.key === key)) results.push({ key, bytes: 0, items: 0, error: "这台节点没有这一项", code: "absent" });
       for (const place of inClearingOrder(places, body.data.keys)) {
         try { results.push({ key: place.key, ...place.clear() }); }
-        catch (err) { results.push({ key: place.key, bytes: 0, items: 0, error: err instanceof StorageRefusal ? err.message : "清理失败" }); }
+        catch (err) { results.push({ key: place.key, bytes: 0, items: 0, ...(err instanceof StorageRefusal ? { error: err.message, code: err.code } : { error: "清理失败", code: "failed" }) }); }
       }
       return c.json({ results, report: await report() });
     } finally {
