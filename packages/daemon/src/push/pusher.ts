@@ -47,6 +47,9 @@ export type PusherOptions = {
   /** This node's own `GET /live` (no other node's: each pushes its own). */
   readonly snapshot: () => LiveSnapshot;
   readonly rooms?: PushRooms;
+  /** This Mac as its phones know it (its certificate's fingerprint): told in each notification, so that one from a Mac
+   *  not the current is opened on its own Mac (review #1616). */
+  readonly mac?: () => string | null;
   readonly send?: RelaySend;
   readonly now?: () => number;
   readonly log?: (line: string) => void;
@@ -63,6 +66,10 @@ type Alert = {
   readonly terminal?: string;
   readonly room?: string;
   readonly seq?: number;
+  /** The topic the message is in (the number it hangs from): opened there (review #1616). */
+  readonly topic?: number;
+  /** The Mac it is from (its fingerprint). */
+  readonly mac?: string;
   readonly at: number;
   /** What the thread and the replacing go by (opaque outside). */
   readonly thread: string;
@@ -168,8 +175,9 @@ export class Pusher {
   private fresh(snap: LiveSnapshot): Alert[] {
     const out: Alert[] = [];
     const first = this.needsSeen === null;
+    const mac = this.o.mac?.() ?? null;
     const waits = new Map(snap.rows.filter((r) => r.needsYou && !r.node).map((r) => [`${r.id}.${r.ask?.id ?? r.startedAt}`, r] as const));
-    if (!first) for (const [k, r] of waits) if (!this.needsSeen!.has(k)) out.push(needsAlert(r, k));
+    if (!first) for (const [k, r] of waits) if (!this.needsSeen!.has(k)) out.push(needsAlert(r, k, mac));
     this.needsSeen = new Set(waits.keys());
     for (const room of this.o.rooms?.list() ?? []) {
       const after = this.lastSeq.get(room.id);
@@ -178,7 +186,7 @@ export class Pusher {
       if (last !== undefined) this.lastSeq.set(room.id, Math.max(after ?? 0, last));
       else if (after === undefined) this.lastSeq.set(room.id, 0);
       if (after === undefined) continue;
-      for (const m of got) if (!m.deleted && m.from !== "you" && this.o.rooms!.forYou(room.id, m)) out.push(mentionAlert(room, m));
+      for (const m of got) if (!m.deleted && m.from !== "you" && this.o.rooms!.forYou(room.id, m)) out.push(mentionAlert(room, m, mac));
     }
     return out;
   }
@@ -362,18 +370,18 @@ type Delivered = "sent" | "gone" | "changed" | "refused" | "again";
 
 const wants = (t: PushTarget, a: Alert): boolean => a.kind === "needsYou" ? t.alerts.needsYou !== false : t.alerts.mentions !== false;
 
-function needsAlert(r: LiveRow, key: string): Alert {
+function needsAlert(r: LiveRow, key: string, mac: string | null): Alert {
   return {
     kind: "needsYou", title: clip(r.title, TITLE), ...(r.model ? { subtitle: clip(r.model, TITLE) } : {}), body: clip(r.step, BODY),
-    terminal: r.id, at: r.startedAt, thread: `thread.${r.id}`, collapse: `needs.${key}`,
+    terminal: r.id, ...(mac ? { mac } : {}), at: r.startedAt, thread: `thread.${r.id}`, collapse: `needs.${key}`,
   };
 }
 
-function mentionAlert(room: { readonly id: string; readonly name: string }, m: Message): Alert {
+function mentionAlert(room: { readonly id: string; readonly name: string }, m: Message, mac: string | null): Alert {
   const text = m.deleted ? "" : clip(readable(plain(m.text)), BODY);
   return {
     kind: "mention", title: clip(room.name, TITLE), subtitle: `@${m.from}`, body: text || (m.files?.length ? "[文件]" : ""),
-    room: room.id, seq: m.seq, at: m.at, thread: `thread.${room.id}`, collapse: `mention.${room.id}.${m.seq}`,
+    room: room.id, seq: m.seq, ...(m.topic !== undefined ? { topic: m.topic } : {}), ...(mac ? { mac } : {}), at: m.at, thread: `thread.${room.id}`, collapse: `mention.${room.id}.${m.seq}`,
   };
 }
 

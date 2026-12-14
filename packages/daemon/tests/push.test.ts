@@ -224,7 +224,7 @@ describe("what is pushed when", () => {
   const row = (id: string, o: Partial<LiveRow> = {}): LiveRow => ({ id, kind: "terminal", title: `term ${id}`, step: "运行 npm test", doing: "Run", model: "Claude Code", agent: "claude-code", startedAt: 1_765_400_000_000, needsYou: false, ask: null, ...o });
   const waiting = (id: string, ask = "p1"): LiveRow => row(id, { needsYou: true, step: "Bash: rm -rf build", doing: "Allow?", ask: { kind: "permission", id: ask } as unknown as LiveRow["ask"] });
 
-  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer> } = {}) {
+  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string } = {}) {
     let now = 1_765_400_000_000;
     let rows: LiveRow[] = [];
     const messages = new Map<string, Message[]>([["r1", []]]);
@@ -245,7 +245,7 @@ describe("what is pushed when", () => {
     };
     const snapshot = (): LiveSnapshot => ({ rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: [] });
     const pusher = new Pusher({
-      settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {},
+      settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {}, ...(o.mac ? { mac: () => o.mac! } : {}),
       send: async (relay, request) => { relays.push(relay); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
     });
     return {
@@ -306,6 +306,18 @@ describe("what is pushed when", () => {
     w.say({ text: "又一条" });
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
+  });
+
+  it("a notification says the Mac it is from, and the topic a message is in: opened there (review #1616)", async () => {
+    const w = world({ handles: { alert: true }, mac: "f00d".repeat(16) });
+    await w.pusher.look();
+    w.say({ text: "话题里的", topic: 1 });
+    w.set([waiting("t1")]);
+    await w.pusher.look();
+    expect(w.sent.map((r) => opened(r))).toEqual([
+      expect.objectContaining({ kind: "needsYou", terminal: "t1", mac: "f00d".repeat(16) }),
+      expect.objectContaining({ kind: "mention", room: "r1", seq: 1, topic: 1, mac: "f00d".repeat(16) }),
+    ]);
   });
 
   it("the card: its state when it changed, the same again after eight minutes, ended when there is nothing", async () => {

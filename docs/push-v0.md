@@ -67,7 +67,8 @@ AAD       = UTF-8 "agentswitch.push.v1." + 用途                     ← 用途
  "e2e":{"v":1,"k":"<kid>","s":"<sealed>"}}
 ```
 
-- 明文（用途 alert）：`{"kind":"needsYou"|"mention","title":"…","subtitle"?:"…","body":"…","terminal"?:"<id>","room"?:"<id>","seq"?:n,"at":<毫秒>}`
+- 明文（用途 alert）：`{"kind":"needsYou"|"mention","title":"…","subtitle"?:"…","body":"…","terminal"?:"<id>","room"?:"<id>","seq"?:n,"topic"?:n,"mac"?:"<证书指纹>","at":<毫秒>}`
+  - `mac`：发这条的 Mac（手机配对时记的证书指纹），点开时先切到那台 Mac；`topic`：消息在话题里时，话题挂的那条的编号。
 - 等你处理：time-sensitive；@你：active。
 - `thread-id` = HMAC-SHA256(E2E 钥匙, "thread." + 终端或群 id) 的前 16 位 hex；`apns-collapse-id` 同法取 "needs.<终端>.<请求 id>" / "mention.<群>.<seq>"。外面看不出是哪个终端或群，同一件事只响一次。
 - 通知扩展：解开后换上标题、副标题、正文；解不开就保持“有新提醒”。App 在前台、正看着那个终端或群时不弹（willPresent）。
