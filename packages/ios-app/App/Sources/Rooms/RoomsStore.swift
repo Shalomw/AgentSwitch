@@ -274,7 +274,11 @@ final class RoomPageModel {
     var shown: [RoomMessage] {
         guard let detail else { return [] }
         guard let first = detail.messages.first?.seq else { return older }
+        #if DEBUG
+        return older.filter { $0.seq < first } + detail.messages + demoSaid
+        #else
         return older.filter { $0.seq < first } + detail.messages
+        #endif
     }
 
     /// The room's messages as far as they are read: those the picture viewer pages through.
@@ -326,6 +330,20 @@ final class RoomPageModel {
     /// The user's words go — the pictures picked first, each put into the room's shared folder, and the message then
     /// comes with where they are. The box is emptied once the Mac has it, and the room is read again at once; when
     /// something fails the words and the pictures stay, and one already on the Mac is not put there again.
+    /// The message the user just sent: it flies from the box to its row once the room has it (user #995).
+    var sent: Int?
+
+    #if DEBUG
+    /// The sample screens (`-uiDemoScreen roomsend`): a message said as if the Mac had taken it.
+    func demoSend(_ text: String) {
+        let seq = (shown.last?.seq ?? 0) + 1
+        sent = seq
+        demoSaid.append(RoomMessage(seq: seq, from: RoomSeat.you, replyTo: replyTo, text: text, at: Int64(Date().timeIntervalSince1970 * 1000)))
+        replyTo = nil
+    }
+    private(set) var demoSaid: [RoomMessage] = []
+    #endif
+
     func send(_ api: AgentSwitchAPI?) async {
         guard let api, canSend else { return }
         let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -343,7 +361,8 @@ final class RoomPageModel {
                 paths.append(put.path)
             }
             uploading = nil
-            try await api.say(text, in: id, replyTo: replyTo, files: paths)
+            let said = try await api.say(text, in: id, replyTo: replyTo, files: paths)
+            sent = said.message.seq
             draft = ""
             attachments = []
             attachTokens.clear()

@@ -55,6 +55,18 @@ struct RoomPage: View {
     @State private var visibleHeight: CGFloat = 0
     /// A message marked for a moment, once brought into view.
     @State private var flash: Int?
+    /// The message just sent on its way from the box to its row, over both (user #995, the Mac's RoomFlight): its row
+    /// waits unseen where it lands, measured in the page.
+    @State private var flight: Flight?
+    @State private var writerHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    struct Flight: Equatable {
+        let row: RoomRow
+        var landed = false
+        /// Where its row is in the page, once laid out.
+        var lands: CGRect?
+    }
     /// Where the page was asked to open (等你处理): a task, a message, a member's card; taken once.
     @State private var opening: RoomRoute.Open?
     /// The box has the keyboard. A plain state: the box is UIKit's text view (it takes pasted pictures), which SwiftUI's
@@ -103,7 +115,17 @@ struct RoomPage: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let detail {
                 RoomWriter(model: model, seats: detail.seats, writing: $writing) { Task { await model.send(app.api) } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { writerHeight = $0 }
             }
+        }
+        // Over the box too, so what flies from it is drawn whole (the Mac's #783: risen inside the timeline, it was cut).
+        .overlay(alignment: .topLeading) { flying }
+        .coordinateSpace(name: "roomPage")
+        // The message answered stands out a moment as the box says whom it answers (user #995).
+        .onChange(of: model.replyTo) { _, n in
+            guard let n else { return }
+            flash = n
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { withAnimation(.easeOut(duration: 0.4)) { if flash == n { flash = nil } } }
         }
         .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarWhenPushed(tabTitle == nil)
@@ -239,6 +261,11 @@ struct RoomPage: View {
                 // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
                 case "roomtopics": model.focus = 33
                 case "roomswipe": model.focus = 38
+                // Answered, then said (user #995): 回复 … slides in and the message answered stands out; the message
+                // flies from the box to its row.
+                case "roomsend":
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.replyTo = 38 }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { model.demoSend("好，我先把 PROCESS-NAME 的规则去掉，再拉一次配置。") }
                 case "roomadd": adding = true
                 case "roomnotes": notes = true
                 case "roomboard": board = true
@@ -526,6 +553,12 @@ struct RoomPage: View {
                                        topicOf: { topicRoot(of: $0, detail: detail) },
                                        viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $0), into: $viewing) },
                                        seen: { withAnimation(.easeOut(duration: 0.8)) { _ = seenForMe.insert(m.seq) } })
+                            .opacity(flight?.row.id == row.id ? 0 : 1)
+                            .background {
+                                if flight?.row.id == row.id {
+                                    Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("roomPage")) } action: { flight?.lands = $0 }
+                                }
+                            }
                             .id(row.id)
                         }
                     }
@@ -548,6 +581,7 @@ struct RoomPage: View {
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.last?.seq) {
                 if atEnd || messages.last?.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
+                if let sent = model.sent, messages.last?.seq == sent, let row = rows.last, row.id == sent { fly(row) }
             }
             .onChange(of: model.focus) { _, seq in
                 guard let seq else { return }
@@ -567,6 +601,35 @@ struct RoomPage: View {
                         .padding(.trailing, Theme.Space.l)
                 }
             }
+        }
+    }
+
+    /// The user's message, from over the box to its row at the timeline's end; none where motion is turned down.
+    private func fly(_ row: RoomRow) {
+        model.sent = nil
+        guard !reduceMotion else { return }
+        flight = Flight(row: row)
+        Task { @MainActor in
+            // Drawn where it starts once its row is laid out (what it lands on), then sent on its way.
+            for _ in 0..<10 where flight?.lands == nil { try? await Task.sleep(for: .milliseconds(16)) }
+            guard flight?.row.id == row.id, flight?.lands != nil else { flight = nil; return }
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { flight?.landed = true }
+            try? await Task.sleep(for: .milliseconds(420))
+            if flight?.row.id == row.id { flight = nil }
+        }
+    }
+
+    @ViewBuilder private var flying: some View {
+        if let flight, let lands = flight.lands, let detail = model.detail {
+            RoomMessageRow(row: flight.row, detail: detail, handles: RoomText.handles(of: detail.seats), quoted: flight.row.message.replyTo.flatMap { model.message($0) },
+                           forMe: false, flashing: false, openCard: { _ in }, reply: nil, mention: { _ in }, openFile: { _ in }, jump: { _ in },
+                           poke: { _ in }, delete: nil)
+                .frame(width: lands.width, alignment: .topLeading)
+                .scaleEffect(flight.landed ? 1 : 0.94, anchor: .bottomLeading)
+                .opacity(flight.landed ? 1 : 0.4)
+                .offset(x: lands.minX, y: flight.landed ? lands.minY : lands.minY + writerHeight * 0.7)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -992,6 +1055,7 @@ private struct RoomWriter: View {
     let send: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pickingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var pickingFiles = false
@@ -1003,7 +1067,7 @@ private struct RoomWriter: View {
         let offers = RoomMention.query(model.draft).map { RoomMention.offers($0, seats: seats) } ?? []
         VStack(alignment: .leading, spacing: 6) {
             if !offers.isEmpty { picker(offers) }
-            if let n = model.replyTo { replying(n) }
+            if let n = model.replyTo { replying(n).transition(.move(edge: .bottom).combined(with: .opacity)) }
             if model.sendError != nil { ErrorText(message: $model.sendError) }
             RoomAttachmentStrip(model: model)
             HStack(alignment: .bottom, spacing: 6) {
@@ -1049,6 +1113,8 @@ private struct RoomWriter: View {
         }
         .padding(.horizontal, Theme.Space.l)
         .padding(.vertical, Theme.Space.s)
+        // 回复 … slides in over the box (user #995).
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.8), value: model.replyTo)
         .background(alignment: .top) {
             VStack(spacing: 0) { Theme.line.frame(height: 1); Theme.base }.ignoresSafeArea(.container, edges: .bottom)
         }
