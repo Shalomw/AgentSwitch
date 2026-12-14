@@ -27,7 +27,6 @@ What the phone makes for the Live Activity from what the service sends, one case
   (`some-agent` → `Some-agent`, `question-and-tools.json`), where the service's row says the id as it is.
 - A message on show (`input.message`) is the phone's alone: the service pushes none, so those two cases are for the
   phone's side.
-
 - Dates are seconds since 2001-01-01: `ms / 1000 - 978307200`, in that order, as doubles. Swift and JavaScript write a
   double the same way here (shortest form; no exponent at these sizes).
 - `JSONEncoder` writes `/` as `\/`; other characters, emoji and CJK included, are written as they are.
