@@ -156,11 +156,11 @@ final class FilesTests: XCTestCase {
         XCTAssertTrue(order.take(c, as: ["/tmp", "/tmp"]))
         // review #1892: where the viewer starts ("") came back as /docs after /docs by its path, newer: dropped, and
         // nothing written under "" either.
-        let start = order.ask(), docs = order.ask()
+        let early = order.ask(), start = order.ask(), docs = order.ask()
         XCTAssertTrue(order.take(docs, as: ["/docs", "/docs"]))
         XCTAssertFalse(order.take(start, as: ["", "/docs"]))
-        let later = order.ask()
-        XCTAssertTrue(order.take(later, as: [""]), "\"\" kept nothing of the dropped one")
+        // Asked before the dropped one: taken only if nothing of that one was written under "" (review #1901).
+        XCTAssertTrue(order.take(early, as: ["", "/other"]), "\"\" kept nothing of the dropped one")
         // Other folders are their own.
         let x = order.ask(), y = order.ask()
         XCTAssertTrue(order.take(y, as: ["/y"]))
