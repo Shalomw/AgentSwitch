@@ -63,7 +63,7 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
 
 ## 3. 手机本地造密文（已移除）
 
-> 2026-11-25 起手机不再造密文（`fd3477e5`，用户 #369、#385）：Sodium 和“封装密文”页都删了，要加密的值（如代理密码）交给节点，由它的 gate 加密（`POST /vault/seal`），手机只拿到密文。下面是当时的设计，留作记录。
+> 2026-11-25 起手机不再造密文（`fd3477e5`，用户 #369、#385）：Sodium 和“封装密文”页都删了，要加密的值（如代理密码）交给节点，节点用自己的 vault 密钥加密（`POST /vault/seal`），手机只拿到密文。Android 同样不再造密文。下面是当时的设计，留作记录。
 
 与 `secret-gate enc` 逐字节兼容：明文载荷是 JSON `{"v":<值>,"host":[...],"use":["http"],"label":"<label>","kind":"secret"|"totp","seed_import_hosts":[]}`，用 libsodium `crypto_box_seal` 加密到 gate 公钥，输出 `enc:v1:` + base64url（无填充）。客户端先按 gate 的规则校验（label 形如 `^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`，host 小写、可带端口、可 `*.` 通配，`totp` 值须是 base32），最终仍以 gate 解密时的校验为准。测试用 Python gate 解开 Swift 造的密文来证明兼容。
 
@@ -132,7 +132,7 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
 
 ## 5. iPhone 应用（本轮做骨架）
 
-- SwiftUI，iOS 17+，Swift 6，xcodegen 生成工程；纯逻辑放在可在 macOS 上 `swift test` 的 `AgentSwitchKit` 包里（接口模型、配对链接解析、地址选择、SSE 解析）。手机不做加密，也不手写密码学：要加密的值交给节点的 gate（§3）。只用仓库里的包，没有外部依赖（审计 #1069）。
+- SwiftUI，iOS 17+，Swift 6，xcodegen 生成工程；纯逻辑放在可在 macOS 上 `swift test` 的 `AgentSwitchKit` 包里（接口模型、配对链接解析、地址选择、SSE 解析）。手机不做加密，也不手写密码学：要加密的值交给节点（§3）。只用仓库里的包，没有外部依赖（审计 #1069）。
 - 构建环境：Xcode 26.4（iOS 26.4 SDK）；部署目标 iOS 17，可装到 iOS 27 的手机上。用 iOS 27 SDK 构建需要 Xcode 27。模拟器构建需要安装 iOS 模拟器运行时（约 8.5 GB）。
 - **配对**：相机扫码或粘贴链接 → 钉住指纹调 `/pair` → 令牌存 Keychain（仅本机、解锁后可用），服务器信息存本地。
 - **两个标签页（2026-09-28）**：`Dispatch`（调度：现在的对话首页；2026-10-02 由 `Tasks` 改名，dispatch-v0 §0）与 `Terminals`（手动：AgentSwitch 的终端，terminal-v0 §1）。终端屏幕用 SwiftTerm（固定 1.18.x；构建需 Xcode 的 Metal Toolchain）。「设置 › 编码会话」移到 terminals 里。视觉按 ui-v0 §7。2026-10-02 加第三个标签页 `Browser`（Mac 上服务持有的浏览器，browser-v0 §1）：像素地球图标（2026-10-03 重画得更干净），按持有者分组的标签列表与本地服务、新标签、实时画面（点击、滚动、右键、本地缩放）、接手与交还、打字与密文填入；角标是等你的 agent 标签数。
@@ -219,14 +219,14 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
   | 发现 Mac | Bonjour（`NWBrowser`） | 系统的服务发现（`NsdManager`），同一个 `_agentswitch._tcp` 与 TXT `fp` |
   | 网络变化 | `NWPathMonitor` | `ConnectivityManager`（包含 VPN：Tailscale 是 VPN） |
   | 设备令牌 | Keychain（仅本机、解锁后可用） | Android Keystore 造并保管的 AES-256-GCM 密钥封存，密文放在应用自己的偏好文件里；应用不参与备份与换机迁移 |
-  | 造密文 | swift-sodium | lazysodium 的 Android 版（同一个 libsodium 的 `crypto_box_seal`），不手写密码学；测试里由 Python gate 解开 Kotlin 造的密文（`CrossLanguageTests`，按需开启） |
+  | 造密文 | 不做，交给节点（`POST /vault/seal`，2026-11-25 起，§3） | 同左（原来的 lazysodium 和 `CrossLanguageTests` 已一起删掉） |
   | 扫码 | AVFoundation | CameraX 取画面，ZXing 认码。不用 Google Play 服务：没有它的手机也能用。只认 `agentswitch://` 开头的码 |
   | 终端屏幕 | SwiftTerm | Termux 的 `terminal-emulator` 与 `terminal-view`（Apache 2.0）。和 iPhone 一样只显示：不接键盘，回复走回复框，按键与滚轮按名字发。它不保留 OSC 8 链接，链接只从屏幕上写出来的地址里认 |
   | 行内 Markdown | Foundation 的解析器 | `kit` 自己的小解析器（粗体、斜体、行内代码、删除线、链接），给出带标记的文字段，由界面画；只放行 http/https，图片不加载，HTML 不解释 |
   | 等宽字 | 系统的 SF Mono | 内置 JetBrains Mono（OFL）。它没有盲文字符，所以转圈是照盲文点阵画的，不靠字体 |
   | 通知 | 本地通知，只在应用运行时发 | 本地通知，Android 13 起要先问权限。有事在进行时应用在后台也继续跟着（见下“后台跟随”），所以离开应用后照样发 |
   | 实时活动 | Live Activity 与灵动岛 | 一条常驻通知，内容是同一份摘要（`LiveSummary`） |
-- **只在一边能跑的坑**：`kit` 的测试跑在 Mac 的 JVM 上，手机上是另一个运行时。2026-11-11 就有一处：`Pattern.UNICODE_CHARACTER_CLASS` 在 JVM 上是必须的，在 Android 上直接抛异常——测试全过，应用一打开 Markdown 就崩。现在这类正则一律经 `support/UnicodePattern.kt` 的 `unicodePattern` 造；调试版另有一个自检页（`--es uiDemoScreen selfcheck`）：在真机或模拟器上把 `kit` 的每个类加载一遍（文件里的正则都在加载时编译），再拿示例数据走几条路径，并用设备上的 libsodium 封一条再解开。新加逻辑后在模拟器上跑一次。
+- **只在一边能跑的坑**：`kit` 的测试跑在 Mac 的 JVM 上，手机上是另一个运行时。2026-11-11 就有一处：`Pattern.UNICODE_CHARACTER_CLASS` 在 JVM 上是必须的，在 Android 上直接抛异常——测试全过，应用一打开 Markdown 就崩。现在这类正则一律经 `support/UnicodePattern.kt` 的 `unicodePattern` 造；调试版另有一个自检页（`--es uiDemoScreen selfcheck`）：在真机或模拟器上把 `kit` 的每个类加载一遍（文件里的正则都在加载时编译），再拿示例数据走几条路径。新加逻辑后在模拟器上跑一次。
 - **Mac 关掉的连接**（2026-11-11）：Mac 的服务在一条连接空闲 5 秒后关掉它（Node 的 `keepAliveTimeout`）；OkHttp 默认把空闲连接留 5 分钟，只在空闲满 10 秒且要发写请求前才细查连接是否还活着，而为了“写请求不重发”它自己的重试是关掉的——于是请求拿到一条对面已经关掉的连接就直接失败，页面上隔一阵闪一下 `Unreachable`，从后台回来必闪。iPhone 的 `URLSession` 自己会换一条连接，所以那边没有。这里三处一起管，都不会把写请求发两遍：空闲连接只留 4 秒，比 Mac 先放手；隔了更久没发请求（手机睡了、应用被系统冻在后台）时，发请求前先把留着的连接清掉；读请求（`GET`、`HEAD`）在连接上失败时换一条新连接再问一次，超时、握手被拒（指纹不符）、地址根本不通不重问。`kit/api/HTTPTransport.kt`，测试 `PinnedTransportTLSTests`。
 - **手机上的 VPN**（2026-11-12，第一次装到真机就撞上）：Android 上的 VPN 应用默认接管所有应用的流量，包括发往 Mac 局域网地址的连接。常年开着 Clash 一类代理的人很多——它把发往 `10.x.x.x` 的连接送去代理节点，节点到不了家里的 Mac：手机和 Mac 明明在同一个 Wi-Fi，配对页却说“无法连接此 Mac”，Mac 这边一个连接都没收到。（iPhone 上这类应用默认不碰局域网，所以那边没有这件事。）Android 允许应用把连接绑到 VPN 底下的那个网络上，只要 VPN 允许绕过，多数都允许。做法（`kit/connection/DirectRoute.kt`、`PinnedSessionTransport`、`platform/AndroidDirectRoute.kt`）：默认网络是 VPN、手机同时连着 Wi-Fi 或以太网、而且要去的是局域网地址（RFC 1918、链路本地、`.local`）时，发请求前先从底下那个网络试一次——连上并完成钉了指纹的握手，不发请求，0.8 秒内；Mac 在那边应答了，这个地址的请求就都走那边（单独一个连接池），60 秒后再确认；没应答就走平常的路，15 秒后再试。**先试而不是认定**：有的 VPN 本身就是去 Mac 所在网络的路（WireGuard 回家、组网），绕过它反而到不了；也可能这个 Wi-Fi 上恰好有别的设备占着同一个地址——握手时指纹对不上，就不当它是 Mac。tailnet 与组网的地址（100.64/10）是 VPN 自己的，不绕。VPN 不允许绕过时这条路走不通，只能在 VPN 应用里把 AgentSwitch 排除或让它放行局域网。
 - **网络不上主线程**（2026-11-12，同一次真机上）：Android 禁止在主线程上做网络操作，而关闭一个应答就是网络操作——TLS 连接关闭时要写一笔，没读完的应答体要读到头。Mac 的两个地址（配对码里的局域网地址和 Bonjour 找到的那个）同时应答探测时，慢的那个被取消，它的应答在调用方的线程上被关闭，调用方在主线程，应用当场退出。模拟器发现不了第二个地址，测不出来。现在传输层的收发整个在 `Dispatchers.IO` 上做，没人等的应答也不在发现这件事的线程上关。
