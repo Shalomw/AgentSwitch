@@ -22,10 +22,16 @@ final class RoomsModel {
     /// The node the rooms are on; nil: this Mac.
     @ObservationIgnored var nodeId: String? { didSet { if nodeId != oldValue { previewRound += 1 } } }
 
+    /// The name the user goes by on this page's node (user #591), the same in every room of it: whichever room is read
+    /// says it; gone with the node (`reset`). Each page its own (audit #1069).
+    private(set) var you = Room.You()
+    /// What the user is called on this page: the name, or "You" (`\.youWord` below the page).
+    var youWord: String { you.word }
+
     private(set) var rooms: [RoomSummary] = []
     private(set) var room: Room? {
         // The name the user goes by (user #591) is the same in every room: whichever is read says it.
-        didSet { if let you = room?.seat(Room.you) { Room.youName = you.name } }
+        didSet { you.read(room) }
     }
     private(set) var rows: [RoomRow] = []
     /// The rooms were read at least once (an empty list is then "no rooms", not "not yet").
@@ -542,6 +548,7 @@ final class RoomsModel {
     /// The node changed: nothing of the one before stays.
     func reset() {
         kept = [:]
+        you.forget()
         rooms = []
         pictures = [:]
         asked = []
@@ -1477,5 +1484,17 @@ final class RoomsModel {
             }
             await load()
         }
+    }
+}
+
+/// What the user is called in the rooms views below a rooms page (`RoomsModel.youWord`): the page's node's own name.
+private struct YouWordKey: EnvironmentKey {
+    static let defaultValue = "You"
+}
+
+extension EnvironmentValues {
+    var youWord: String {
+        get { self[YouWordKey.self] }
+        set { self[YouWordKey.self] = newValue }
     }
 }

@@ -36,6 +36,8 @@ struct RoomSearchBar: View {
 /// What the search found, newest first: who, when, its task, and its words around what was asked for, lit. A click
 /// goes to it in the timeline; one older than the timeline holds opens here whole.
 struct RoomSearchResults: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     let room: Room
     @Environment(\.interfaceLook) private var look
@@ -68,7 +70,7 @@ struct RoomSearchResults: View {
         return Button { model.go(to: m.seq) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(m.from == Room.you ? Room.youWord : m.from).mono(12.5, weight: .semibold).foregroundStyle(Look.ink)
+                    Text(m.from == Room.you ? youWord : m.from).mono(12.5, weight: .semibold).foregroundStyle(Look.ink)
                     Text(TimeText.at(m.date)).mono(11).foregroundStyle(Look.faint)
                     if let n = m.task { Text("T\(n)").mono(11).foregroundStyle(Look.ink2) }
                     // What it answers (user #554: 当前的方案好像都直接忽略掉了引用来源).
@@ -188,6 +190,8 @@ struct RoomAttentionEntry: View {
 /// library), one for the classic (an emoji on a ground of a face colour); each goes back to its own with Reset. The
 /// session's, in every room.
 struct RoomAvatarSheet: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     @State private var classicTab = false
     @State private var bg = 0
@@ -199,7 +203,7 @@ struct RoomAvatarSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text(seat?.isUser == true ? "\(Room.youWord) · Name & Avatar" : "Avatar · @\(model.avatarSeat ?? "")").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
+                Text(seat?.isUser == true ? "\(youWord) · Name & Avatar" : "Avatar · @\(model.avatarSeat ?? "")").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
                 Spacer()
                 RoomFaceView(seat: seat, side: 30).environment(\.interfaceLook, .pixel)
                 RoomFaceView(seat: seat, side: 30).environment(\.interfaceLook, .classic)

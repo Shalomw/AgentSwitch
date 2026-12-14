@@ -323,6 +323,8 @@ struct RoomTopicListPanel: View {
 }
 
 private struct RoomTopicListRow: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     let item: RoomTopicListPanel.Item
     let room: Room
     let action: () -> Void
@@ -331,7 +333,7 @@ private struct RoomTopicListRow: View {
 
     private var line: String {
         guard let last = item.info.last else { return "还没有回复" }
-        let who = last.from == Room.you ? Room.youWord : "@" + last.from
+        let who = last.from == Room.you ? youWord : "@" + last.from
         let when = TimeText.at(Date(timeIntervalSince1970: Double(last.at) / 1000))
         if let closed = item.info.closed { return "结论：" + closed.text }
         return "\(item.info.replies) 条回复 · 最后 \(who) · \(when)"

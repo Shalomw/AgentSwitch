@@ -151,6 +151,8 @@ struct RoomTopicFooter: View {
 /// One of a topic's last replies under the message it hangs from: who, and their words in a line; a click opens the
 /// topic.
 struct RoomTopicReplyLine: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     let reply: RoomTopicInfo.Reply
     /// The channel it is in, when it is the one read (its members' faces); nil on the Topics page.
     let room: Room?
@@ -168,7 +170,7 @@ struct RoomTopicReplyLine: View {
         Button(action: open) {
             HStack(spacing: 6) {
                 RoomFaceView(seat: room?.seat(reply.from), side: 16, cell: 2.4)
-                Text(reply.from == Room.you ? Room.youWord : reply.from).font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
+                Text(reply.from == Room.you ? youWord : reply.from).font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
                 // Its Markdown as it reads (`code`, **bold**), not its marks.
                 Text((try? AttributedString(markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words))
                     .font(.system(size: 12.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
@@ -203,9 +205,10 @@ struct RoomFromTopicLine: View {
 
 extension RoomTopicPeek {
     /// What the timeline shows of the topic hanging from `root`.
-    static func of(_ info: RoomTopicInfo, root: RoomMessage, room: Room) -> RoomTopicPeek {
+    /// `you`: what the user is called on the room's node (`\.youWord`).
+    static func of(_ info: RoomTopicInfo, root: RoomMessage, room: Room, you: String) -> RoomTopicPeek {
         let lastAt = info.last.map { TimeText.at(Date(timeIntervalSince1970: Double($0.at) / 1000)) } ?? ""
-        return RoomTopicPeek(replies: info.replies, faces: info.people.filter { $0 != Room.you || info.people.count == 1 }, last: info.last.map { $0.from == Room.you ? Room.youWord : $0.from } ?? "", lastAt: lastAt,
+        return RoomTopicPeek(replies: info.replies, faces: info.people.filter { $0 != Room.you || info.people.count == 1 }, last: info.last.map { Room.word($0.from, you: you, at: false) } ?? "", lastAt: lastAt,
                              unread: info.news ? 1 : 0, task: taskOf(root, room: room),
                              following: info.following, closed: info.closed?.text, recent: info.recent)
     }
@@ -228,6 +231,8 @@ extension RoomTopicPeek {
 /// A topic at the side of the room: its first message, the replies under it, the box to answer in. A task's topic
 /// has its state, owner and what it waits for at the top. Closed, it says what it came to; a reply opens it again.
 struct RoomTopicPanel: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     let room: Room
     let n: Int
@@ -240,7 +245,7 @@ struct RoomTopicPanel: View {
     private var root: RoomMessage? { model.topicThread.first { $0.seq == n } ?? room.messages.first { $0.seq == n } }
     /// The room with the topic's messages: its reads kept (user #707: 0/1 已读 on what had been read).
     private var thread: Room { room.with(messages: model.topicThread) }
-    private var peek: RoomTopicPeek? { info.flatMap { i in root.map { RoomTopicPeek.of(i, root: $0, room: room) } } }
+    private var peek: RoomTopicPeek? { info.flatMap { i in root.map { RoomTopicPeek.of(i, root: $0, room: room, you: youWord) } } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -318,14 +323,14 @@ struct RoomTopicPanel: View {
                     Menu {
                         Button("没人负责") { model.setTask(task.n, owner: nil) }
                         Divider()
-                        Button(Room.youWord) { model.setTask(task.n, owner: Room.you) }
+                        Button(youWord) { model.setTask(task.n, owner: Room.you) }
                         ForEach(room.sessions, id: \.handle) { seat in Button("@\(seat.handle)") { model.setTask(task.n, owner: seat.handle) } }
                     } label: {
                         HStack(spacing: 5) {
                             Text("负责").font(.system(size: 11.5)).foregroundStyle(Look.faint)
                             if let owner = task.owner {
                                 RoomFaceView(seat: room.seat(owner), side: 16, cell: 2.4)
-                                Text(owner == Room.you ? Room.youWord : "@" + owner).font(.system(size: 12)).foregroundStyle(Look.ink)
+                                Text(owner == Room.you ? youWord : "@" + owner).font(.system(size: 12)).foregroundStyle(Look.ink)
                             } else {
                                 Text("没人").font(.system(size: 12)).foregroundStyle(Look.faint)
                             }
@@ -343,7 +348,7 @@ struct RoomTopicPanel: View {
                 Menu {
                     Button("设为待办") { model.track(topic: n, owner: nil) }
                     Divider()
-                    Button("交给 \(Room.youWord)") { model.track(topic: n, owner: Room.you) }
+                    Button("交给 \(youWord)") { model.track(topic: n, owner: Room.you) }
                     ForEach(room.sessions, id: \.handle) { seat in Button("交给 @\(seat.handle)") { model.track(topic: n, owner: seat.handle) } }
                 } label: {
                     HStack(spacing: 4) {

@@ -57,6 +57,35 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(RoomRow.rows(room).map(\.answers), [0, 0, 0, 2, 0, 0, 0])
     }
 
+    /// Audit #1069: the user's name is each node's own — two nodes read in turn say their own, and a node let go
+    /// leaves nothing behind.
+    func testTheUsersNameIsEachNodesOwn() throws {
+        func room(_ name: String?) throws -> Room {
+            let named = name.map { "\"\($0)\"" } ?? "null"
+            return try JSONDecoder().decode(Room.self, from: Data("""
+            {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":0,"readSeq":0},
+             "seats":[{"handle":"you","kind":"user","joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"name":\(named)}],"messages":[]}
+            """.utf8))
+        }
+        var mac = Room.You(), studio = Room.You()
+        XCTAssertEqual(mac.word, "You")
+        mac.read(try room("Ada"))
+        studio.read(try room("Bo"))
+        mac.read(try room("Ada"))
+        XCTAssertEqual(mac.word, "Ada")
+        XCTAssertEqual(studio.word, "Bo")
+        studio.read(nil)
+        XCTAssertEqual(studio.word, "Bo", "no room read: the name stays")
+        studio.read(try room(nil))
+        XCTAssertEqual(studio.word, "You", "the node says no name")
+        mac.forget()
+        XCTAssertEqual(mac.word, "You", "another node next: nothing of this one's")
+        XCTAssertEqual(Room.youWord("  "), "You")
+        XCTAssertEqual(Room.word("you", you: "Ada"), "Ada")
+        XCTAssertEqual(Room.word("web", you: "Ada"), "@web")
+        XCTAssertEqual(Room.word("web", you: "Ada", at: false), "web")
+    }
+
     func testTopicsRelayedAndTheUsersNameAreRead() throws {
         let json = """
         {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":5,"readSeq":5},
@@ -164,8 +193,9 @@ final class RoomsTests: XCTestCase {
         [{"id":"a","name":"登录","topic":"先定接口","paused":true,"createdAt":1,"members":3,"faces":[],"last":{"seq":1,"from":"you","text":"@daemon 好\\n第二行","at":5},"unread":2,"forYou":true},
          {"id":"b","name":"空","topic":"还没说话","paused":false,"createdAt":1,"members":1,"faces":[],"last":null,"unread":0,"forYou":false}]
         """.utf8))
-        XCTAssertEqual(list[0].lastLine, "You: @daemon 好")
-        XCTAssertEqual(list[1].lastLine, "还没说话")
+        XCTAssertEqual(list[0].lastLine(you: "You"), "You: @daemon 好")
+        XCTAssertEqual(list[0].lastLine(you: "Ann"), "Ann: @daemon 好")
+        XCTAssertEqual(list[1].lastLine(you: "You"), "还没说话")
         XCTAssertTrue(list[0].forYou && list[0].paused)
     }
 
@@ -190,12 +220,13 @@ final class RoomsTests: XCTestCase {
         XCTAssertTrue(room.receipts(of: 9).isEmpty)
         XCTAssertTrue(room.receipts(of: 3).isEmpty)
         // One that waits for a seat that must mend says the seat's state; one that can not be given says why.
-        XCTAssertEqual(RoomText.receipt(.queued, to: room.seat("gate"), handle: "gate", classic: false), "… gate · Reconnecting")
-        XCTAssertEqual(RoomText.receipt(.ended, to: room.seat("web"), handle: "web", classic: false), "× web · Signed Out")
-        XCTAssertEqual(RoomText.receipt(.delivered, to: room.seat("daemon"), handle: "daemon", classic: false), "✓ daemon · Delivered")
-        XCTAssertEqual(RoomText.receipt(.queued, to: room.seat("daemon"), handle: "daemon", classic: true), "… daemon · Queued")
-        XCTAssertEqual(RoomText.receipt(.ended, to: nil, handle: "gone", classic: false), "× gone · Ended")
-        XCTAssertEqual(RoomText.receipt(.sent, to: nil, handle: "you", classic: false), "· You · Sent")
+        XCTAssertEqual(RoomText.receipt(.queued, to: room.seat("gate"), handle: "gate", classic: false, you: "You"), "… gate · Reconnecting")
+        XCTAssertEqual(RoomText.receipt(.ended, to: room.seat("web"), handle: "web", classic: false, you: "You"), "× web · Signed Out")
+        XCTAssertEqual(RoomText.receipt(.delivered, to: room.seat("daemon"), handle: "daemon", classic: false, you: "You"), "✓ daemon · Delivered")
+        XCTAssertEqual(RoomText.receipt(.queued, to: room.seat("daemon"), handle: "daemon", classic: true, you: "You"), "… daemon · Queued")
+        XCTAssertEqual(RoomText.receipt(.ended, to: nil, handle: "gone", classic: false, you: "You"), "× gone · Ended")
+        XCTAssertEqual(RoomText.receipt(.sent, to: nil, handle: "you", classic: false, you: "You"), "· You · Sent")
+        XCTAssertEqual(RoomText.receipt(.sent, to: nil, handle: "you", classic: false, you: "Ann"), "· Ann · Sent")
         XCTAssertTrue(RoomText.failed(.ended))
         XCTAssertFalse(RoomText.failed(.queued))
     }
@@ -327,8 +358,9 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(room.messages[0].files, ["/w/api.md", "/w/a b.txt"])
         XCTAssertEqual(room.messages[1].files, [])
         XCTAssertEqual(room.notes, RoomNotes(text: "接口：expiresAt（毫秒）", at: 1500, by: "old"))
-        XCTAssertEqual(room.notes?.who, "@old")
-        XCTAssertEqual(RoomNotes(text: "x", at: 0, by: "you").who, "You")
+        XCTAssertEqual(room.notes?.who(you: "You"), "@old")
+        XCTAssertEqual(RoomNotes(text: "x", at: 0, by: "you").who(you: "You"), "You")
+        XCTAssertEqual(RoomNotes(text: "x", at: 0, by: "you").who(you: "Ann"), "Ann")
 
         // A service from before these: no rounds, no notes, no files, and a seat that does not say needs nothing.
         let older = try self.room()

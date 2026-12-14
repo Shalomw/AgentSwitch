@@ -452,7 +452,8 @@ public struct RoomNotes: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case text, at, by }
     public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
-    public var who: String { by == Room.you ? Room.youWord : "@\(by)" }
+    /// Who wrote them: `you` is what the user is called on the node the room is on (`Room.youWord`).
+    public func who(you: String) -> String { by == Room.you ? you : "@\(by)" }
 }
 
 /// Where a message is on its way to a seat (§5); a seat that has dealt with it has none.
@@ -583,10 +584,11 @@ public struct RoomSummary: Decodable, Equatable, Sendable, Identifiable {
     }
 
     /// The list's second line: who said the last thing and what, on one line; the topic before anything is said.
-    public var lastLine: String {
+    /// `you`: what the user is called on the node the list is from (`Room.youWord`).
+    public func lastLine(you: String) -> String {
         guard let last else { return topic }
         let text = last.text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
-        return "\(last.from == Room.you ? Room.youWord : last.from): \(text)"
+        return "\(last.from == Room.you ? you : last.from): \(text)"
     }
 }
 
@@ -850,10 +852,31 @@ public struct FollowedTopic: Decodable, Equatable, Sendable, Identifiable {
 public struct Room: Decodable, Equatable, Sendable {
     public static let you = "you"
     public static let all = "all"
-    /// The name the user goes by (user #591), as the service last said it; nil: "You". Set where rooms are read.
-    nonisolated(unsafe) public static var youName: String?
-    /// What the user is called on the screens: their name, or "You".
-    public static var youWord: String { youName ?? "You" }
+    /// What the user is called on the screens: the name they go by on the node the rooms are on (user #591), as its
+    /// service last said it, or "You". Each rooms page keeps its node's own (audit #1069: one for the whole app mixed
+    /// one node's up with another's).
+    public static func youWord(_ name: String?) -> String {
+        guard let name, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return "You" }
+        return name
+    }
+
+    /// What the user is called on one node's rooms (user #591): the name its service last said, kept by that node's
+    /// rooms page alone — another node's never mixed in (audit #1069) — and let go with the node.
+    public struct You: Equatable, Sendable {
+        public private(set) var name: String?
+        public init() {}
+        /// A room read: the user's seat in it says the name (the same in every room of the node).
+        public mutating func read(_ room: Room?) {
+            if let seat = room?.seat(Room.you) { name = seat.name }
+        }
+        public mutating func forget() { name = nil }
+        public var word: String { Room.youWord(name) }
+    }
+
+    /// A handle as the screens say it: the user's name for `you`, else `@handle` (`at`) or the handle itself.
+    public static func word(_ handle: String, you: String, at: Bool = true) -> String {
+        handle == Room.you ? you : at ? "@" + handle : handle
+    }
 
     public struct Head: Decodable, Equatable, Sendable {
         public let id: String
@@ -1011,14 +1034,14 @@ public enum RoomText {
     /// A receipt's line under a message: `… daemon · Queued`. One that waits for a seat that must mend first says the
     /// seat's state in its place (`gate · Reconnecting`); one that can not be given says why when the seat's state
     /// tells (`web · Signed Out`), else `Ended`.
-    public static func receipt(_ receipt: RoomReceipt, to seat: RoomSeat?, handle: String, classic: Bool) -> String {
+    public static func receipt(_ receipt: RoomReceipt, to seat: RoomSeat?, handle: String, classic: Bool, you: String) -> String {
         let word: String
         if let state = seat?.state, receipt == .ended ? (state == .signedOut || state == .blocked) : (receipt != .delivered && state.holds) {
             word = state.word
         } else {
             word = receipt.word
         }
-        return "\(receipt.tick) \(handle == Room.you ? Room.youWord : handle) · \(classic ? ClassicWords.word(word, in: .classic) : word)"
+        return "\(receipt.tick) \(handle == Room.you ? you : handle) · \(classic ? ClassicWords.word(word, in: .classic) : word)"
     }
 
     /// A receipt that says something went wrong (red); the others are quiet.

@@ -34,6 +34,8 @@ struct RoomsPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Look.ground)
             .tint(.brand)
+            // What the user is called on this page's node, for every view below it (audit #1069).
+            .environment(\.youWord, model.youWord)
             .followsWindow()
             .quickLookPreview($model.previewing)
             .task(id: "\(shown)|\(state.nodeId ?? "")") {
@@ -379,6 +381,8 @@ private struct NoticeBand: ViewModifier {
 // MARK: - the rooms
 
 private struct RoomsList: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     @Environment(\.interfaceLook) private var look
 
@@ -450,7 +454,7 @@ private struct RoomsList: View {
         let waiting = model.attention.map { item in RoomMention(id: item.id, room: item.roomName, line: item.line, open: { $0.open(attention: item) }) }
         let held = Set(model.attention.map(\.room))
         let said = model.rooms.filter { $0.forYou && $0.unread > 0 && !held.contains($0.id) }.map { room in
-            RoomMention(id: "said|\(room.id)", room: room.name, line: room.lastLine, open: { $0.selected = room.id })
+            RoomMention(id: "said|\(room.id)", room: room.name, line: room.lastLine(you: youWord), open: { $0.selected = room.id })
         }
         return waiting + said
     }
@@ -529,6 +533,8 @@ private struct RoomMentionRow: View {
 }
 
 private struct RoomListRow: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     let room: RoomSummary
     let current: Bool
     /// Something in it the user has not seen, or that waits for them.
@@ -568,7 +574,7 @@ private struct RoomListRow: View {
                 if room.rounds != nil, room.unread == 0, !room.paused { BlinkingSquare().help("会话之间已经往返多次，没有你参与。") }
                 if room.unread > 0 { count }
             }
-            .help(room.lastLine)
+            .help(room.lastLine(you: youWord))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, look.isClassic ? 10 : 12)
             .padding(.vertical, look.isClassic ? 6 : 7)
@@ -599,6 +605,8 @@ private struct RoomListRow: View {
 // MARK: - a room
 
 private struct RoomView: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     let room: Room
     let home: String
@@ -972,7 +980,7 @@ private struct RoomView: View {
                 if model.redactOn { Button("Words…") { model.open(.words) } }
                 // The room's own password book, a window of its own (user #416).
                 Button("Passwords…") { PasswordsOpener.showRoom(model.nodeId, room.room.id, room.room.name) }
-                Button(room.notes == nil ? "Notes…" : "Notes · \(room.notes!.who)…") { model.open(.notes) }
+                Button(room.notes == nil ? "Notes…" : "Notes · \(room.notes!.who(you: youWord))…") { model.open(.notes) }
                 Picker("Layout", selection: $layoutWord) {
                     ForEach(RoomLayout.allCases, id: \.rawValue) { layout in Text(layout.title).tag(layout.rawValue) }
                 }
@@ -1075,7 +1083,7 @@ private struct RoomView: View {
         var a = a
         let m = row.message
         if m.topic == nil, let info = room.topics[m.seq], info.replies > 0 || info.closed != nil {
-            a.topic = RoomTopicPeek.of(info, root: m, room: room)
+            a.topic = RoomTopicPeek.of(info, root: m, room: room, you: youWord)
             // Its answers in the room are in the same panel (user #724): counted with the topic's, every one of them —
             // the panel counts the one right under it too, and the two numbers are to agree (user #765).
             a.topic?.replies += room.messages.lazy.filter { $0.replyTo == m.seq && $0.topic != m.seq }.count
@@ -1109,7 +1117,8 @@ private struct RoomView: View {
         case .typing: view = AnyView(RoomTypingRows(seats: model.typing).padding(.bottom, 2)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 })
         }
-        return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look))
+        // The table's rows are hosted apart: what the page knows goes down to them by hand.
+        return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look).environment(\.youWord, youWord))
     }
 
     private var table: some View {
@@ -1293,6 +1302,8 @@ private struct RoomView: View {
 /// The input (§10): the terminal's reply field, the names offered over it while an `@` is being typed, the message
 /// being answered above it, and the key that sends.
 private struct RoomWriter: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     let room: Room
     @Environment(\.interfaceLook) private var look
@@ -1305,7 +1316,7 @@ private struct RoomWriter: View {
             if let reply = model.replyTo, let quoted = room.messages.first(where: { $0.seq == reply }) {
                 HStack(spacing: 8) {
                     LookGlyph(glyph: "↩", symbol: "arrowshape.turn.up.left", size: 13)
-                    Text("Reply to \(quoted.from == Room.you ? Room.youWord : quoted.from)").mono(12)
+                    Text("Reply to \(quoted.from == Room.you ? youWord : quoted.from)").mono(12)
                     // Its Markdown drawn, as in the line above a reply: the marks themselves were shown here (user #463).
                     let handles = Set(room.seats.map(\.handle))
                     Text(RoomRich.text(RoomText.quoteHead(quoted.text, handles: handles, limit: 120), handles: handles, look: look, size: 12)).lineLimit(1).truncationMode(.tail)
@@ -1483,6 +1494,8 @@ private struct RoomMembers: View {
 /// The room's pinned notes (§9): one text every member reads and writes whole — what was agreed. The user edits it
 /// here; a session writes it with its tool. Who wrote it last and when stands under the title.
 private struct RoomNotesSheet: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     @State private var text = ""
     @Environment(\.interfaceLook) private var look
@@ -1493,7 +1506,7 @@ private struct RoomNotesSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("Notes").mono(look.isClassic ? 14 : 12.5, weight: .semibold).foregroundStyle(Look.ink)
-                if let notes { Text("\(notes.who) · \(TimeText.at(notes.date))").mono(11.5).foregroundStyle(Look.faint) }
+                if let notes { Text("\(notes.who(you: youWord)) · \(TimeText.at(notes.date))").mono(11.5).foregroundStyle(Look.faint) }
                 Spacer()
             }
             .padding(.horizontal, 16).padding(.vertical, 12)

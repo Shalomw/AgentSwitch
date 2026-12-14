@@ -44,6 +44,8 @@ enum RoomSpan: Hashable {
 
 /// The search's narrowing, beside its field: whose words, when, and the answers to one message when that is asked.
 struct RoomSearchFilters: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     let room: Room
     @State private var custom = false
@@ -59,10 +61,10 @@ struct RoomSearchFilters: View {
                 Button("Anyone") { model.searchFrom = nil }
                 Divider()
                 ForEach(room.seats.filter { seat in seat.here || room.messages.contains { $0.from == seat.handle } }) { seat in
-                    Button(seat.isUser ? Room.youWord : "@\(seat.handle)") { model.searchFrom = seat.handle }
+                    Button(seat.isUser ? youWord : "@\(seat.handle)") { model.searchFrom = seat.handle }
                 }
             } label: {
-                Text(model.searchFrom.map { $0 == Room.you ? Room.youWord : "@\($0)" } ?? "Anyone").font(.system(size: 12.5))
+                Text(model.searchFrom.map { $0 == Room.you ? youWord : "@\($0)" } ?? "Anyone").font(.system(size: 12.5))
             }
             .menuStyle(.borderlessButton).fixedSize()
             .help("只看某一个人的发言")
@@ -118,6 +120,8 @@ struct RoomPictureSet: Equatable {
 /// A picture over the room, large, with ‹ › to the one sent before and after it (the arrow keys too), how far along
 /// it is, who sent it and when; Esc or a click beside it closes it.
 struct RoomPictureViewer: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     let set: RoomPictureSet
     @FocusState private var focused: Bool
@@ -134,7 +138,7 @@ struct RoomPictureViewer: View {
                         .padding(.horizontal, 72)
                     HStack(spacing: 10) {
                         if item.seq > 0 {
-                            Text(item.from == Room.you ? Room.youWord : "@\(item.from)").font(.system(size: 12.5, weight: .semibold))
+                            Text(item.from == Room.you ? youWord : "@\(item.from)").font(.system(size: 12.5, weight: .semibold))
                             Text(TimeText.at(item.at)).font(.system(size: 12))
                             Button("#\(item.seq)") { model.viewing = nil; model.go(to: item.seq) }.buttonStyle(.plain).font(.system(size: 12)).help("跳到这条消息")
                         }

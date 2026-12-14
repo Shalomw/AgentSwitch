@@ -9,6 +9,8 @@ import SwiftUI
 /// The topics with a status as a board (user #633; #837: no tasks, only topics): a column for each state, a card for
 /// each — a card opens it at the side; dragged to another column, its state changes; its menu, whose it is.
 struct RoomTasksSheet: View {
+    /// What the user is called on this page's node (audit #1069).
+    @Environment(\.youWord) var youWord
     @Bindable var model: RoomsModel
     @State private var title = ""
     @State private var owner: String?
@@ -102,7 +104,7 @@ struct RoomTasksSheet: View {
             HStack(spacing: 5) {
                 if let owner = task.owner {
                     RoomFaceView(seat: room.seat(owner), side: 16, cell: 2.4)
-                    Text(owner == Room.you ? Room.youWord : "@" + owner).font(.system(size: 11)).foregroundStyle(Look.ink2).lineLimit(1)
+                    Text(owner == Room.you ? youWord : "@" + owner).font(.system(size: 11)).foregroundStyle(Look.ink2).lineLimit(1)
                 } else {
                     Text("没人负责").font(.system(size: 11)).foregroundStyle(Look.faint)
                 }
@@ -135,7 +137,7 @@ struct RoomTasksSheet: View {
             Menu("Owner") {
                 Button("Nobody") { model.setTask(task.n, owner: nil) }
                 Divider()
-                Button(Room.youWord) { model.setTask(task.n, owner: Room.you) }
+                Button(youWord) { model.setTask(task.n, owner: Room.you) }
                 ForEach(room.sessions, id: \.handle) { seat in Button("@\(seat.handle)") { model.setTask(task.n, owner: seat.handle) } }
             }
             Divider()
@@ -155,12 +157,12 @@ struct RoomTasksSheet: View {
         Menu {
             Button("Nobody") { set(nil) }
             Divider()
-            Button(Room.youWord) { set(Room.you) }
+            Button(youWord) { set(Room.you) }
             ForEach(room?.sessions ?? [], id: \.handle) { seat in
                 Button("@\(seat.handle)") { set(seat.handle) }
             }
         } label: {
-            Text(owner.map { $0 == Room.you ? Room.youWord : "@\($0)" } ?? "Nobody").mono(12).foregroundStyle(owner == nil ? Look.faint : Look.ink).lineLimit(1)
+            Text(owner.map { $0 == Room.you ? youWord : "@\($0)" } ?? "Nobody").mono(12).foregroundStyle(owner == nil ? Look.faint : Look.ink).lineLimit(1)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
