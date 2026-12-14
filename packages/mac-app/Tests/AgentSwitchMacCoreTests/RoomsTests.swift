@@ -127,6 +127,21 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(before.threads, [:], "a service before it: none")
     }
 
+    func testAMessageNamedByNumberIsFound() {
+        // lead #1582: `#n` standing alone — not after a letter, digit, /, _ or &, not followed by a letter or digit.
+        func ns(_ s: String) -> [Int] { RoomText.numbers(s).map(\.n) }
+        XCTAssertEqual(ns("见 #1572 和 #1573。"), [1572, 1573])
+        XCTAssertEqual(ns("#12"), [12])
+        XCTAssertEqual(ns("（#12）、#7，#8:"), [12, 7, 8])
+        XCTAssertEqual(ns("C#2 issue#5 http://x.y/a/#123 &#123; a_#9 9#9"), [])
+        XCTAssertEqual(ns("#12a #0 #"), [])
+        XCTAssertEqual(ns("见#1572的，回#3了"), [1572, 3], "Chinese right against it is the words around it")
+        XCTAssertEqual(ns("##12"), [12])
+        XCTAssertEqual(ns("#12345678901"), [], "not a message's number")
+        let found = RoomText.numbers("回 #3")
+        XCTAssertEqual(found.map(\.range), [2..<4])
+    }
+
     func testAChainLeadingUpIsKeptInThePanel() throws {
         let m = { (seq: Int, reply: Int?, topic: Int?) in try JSONDecoder().decode(RoomMessage.self, from: Data("{\"seq\":\(seq),\"from\":\"web\",\"to\":[],\"text\":\"t\",\"at\":\(seq)\(reply.map { ",\"replyTo\":\($0)" } ?? "")\(topic.map { ",\"topic\":\($0)" } ?? "")}".utf8)) }
         // An older service's whole page: #1 the topic, #2 answers it, #3 answers #2, #4 is said in it, #5 answers #4;

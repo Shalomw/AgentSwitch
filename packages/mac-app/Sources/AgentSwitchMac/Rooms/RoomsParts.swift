@@ -606,6 +606,7 @@ struct RoomMessageText: View {
     var bold = false
     var lineSpacing: CGFloat = 4
     @Environment(\.interfaceLook) private var look
+    @Environment(\.roomNumbers) private var numbers
 
     var body: some View {
         let segments = RoomText.segments(text)
@@ -646,7 +647,7 @@ struct RoomMessageText: View {
     }
 
     private func words(_ words: String, limit: Int?) -> some View {
-        Text(RoomRich.text(words, handles: handles, look: look, size: size, tinted: tinted, bold: bold))
+        Text(RoomRich.numbered(RoomRich.text(words, handles: handles, look: look, size: size, tinted: tinted, bold: bold), numbers))
             .font(.system(size: Look.scaled(size), weight: bold ? .semibold : .regular))
             .lineSpacing(lineSpacing)
             .foregroundStyle(Look.ink)
@@ -656,7 +657,40 @@ struct RoomMessageText: View {
     }
 }
 
+/// The messages of the room a text is drawn in that `#n` may link to (lead #1582): up to its last, not one known
+/// deleted. Not set (a page of several rooms' words): no `#n` is a link.
+struct RoomNumbers: Equatable {
+    let last: Int
+    let gone: Set<Int>
+
+    init(_ room: Room) {
+        last = room.room.lastSeq
+        gone = Set(room.messages.lazy.filter(\.deleted).map(\.seq))
+    }
+
+    func has(_ n: Int) -> Bool { n <= last && !gone.contains(n) }
+
+    static let scheme = "agentswitch-message"
+    static func url(_ n: Int) -> URL? { URL(string: "\(scheme):\(n)") }
+    /// The number a link of these names; nil: another link.
+    static func number(_ url: URL) -> Int? { url.scheme == scheme ? Int(url.absoluteString.dropFirst(scheme.count + 1)) : nil }
+}
+
+extension EnvironmentValues {
+    @Entry var roomNumbers: RoomNumbers? = nil
+}
+
 enum RoomRich {
+    /// The `#n` links of a message's words kept where the room has n (`numbers`), the rest plain words again.
+    static func numbered(_ text: AttributedString, _ numbers: RoomNumbers?) -> AttributedString {
+        var out = text
+        for r in text.runs {
+            guard let url = r.link, let n = RoomNumbers.number(url) else { continue }
+            if numbers?.has(n) != true { out[r.range].link = nil }
+        }
+        return out
+    }
+
     /// A message's text as it is drawn: code in fixed-width letters on a wash, an `@name` bold in the pixel look and in
     /// the accent in the classic one — never a status colour — and the user's own name alone on a ground.
     static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size base: CGFloat = 13.5, tinted: Bool = true, bold: Bool = false) -> AttributedString {
@@ -743,6 +777,13 @@ enum RoomRich {
                 run[r.range].link = nil
                 let end = run.characters.index(r.range.lowerBound, offsetBy: address.count)
                 run[r.range.lowerBound..<end].link = URL(string: address)
+            }
+            // A message named by number, `#1572`, a link to it (lead #1582) — not in code, not in a link already.
+            for (range, n) in RoomText.numbers(String(run.characters)) {
+                let lo = run.characters.index(run.characters.startIndex, offsetBy: range.lowerBound)
+                let hi = run.characters.index(lo, offsetBy: range.count)
+                guard !run[lo..<hi].runs.contains(where: { $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true }) else { continue }
+                run[lo..<hi].link = RoomNumbers.url(n)
             }
             for r in run.runs where r.inlinePresentationIntent?.contains(.code) == true {
                 run[r.range].font = .system(size: size * 0.88, design: .monospaced)

@@ -670,6 +670,9 @@ private struct RoomView: View {
         .animation(.easeOut(duration: 0.2), value: model.stageShown)
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
         .onChange(of: topicOrderWord) { model.relayout() }
+        // `#n` in what is said here a link to that message (lead #1582): the timeline, its topics, the drawer.
+        .environment(\.roomNumbers, RoomNumbers(room))
+        .environment(\.openURL, numberLinks)
         #if DEBUG
         .onAppear {
             if RoomTopicDesign.on { model.show(demoFollowed: RoomTopicDesign.followed); model.topicList = RoomTopicDesign.list; model.topicsPage = RoomTopicDesign.page }
@@ -1124,7 +1127,17 @@ private struct RoomView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 })
         }
         // The table's rows are hosted apart: what the page knows goes down to them by hand.
-        return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look).environment(\.youWord, youWord))
+        return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look).environment(\.youWord, youWord)
+            .environment(\.roomNumbers, RoomNumbers(room)).environment(\.openURL, numberLinks))
+    }
+
+    /// A `#n` link clicked: to that message; any other link as it opens.
+    private var numberLinks: OpenURLAction {
+        OpenURLAction { [model] url in
+            guard let n = RoomNumbers.number(url) else { return .systemAction }
+            model.goTo(number: n)
+            return .handled
+        }
     }
 
     private var table: some View {

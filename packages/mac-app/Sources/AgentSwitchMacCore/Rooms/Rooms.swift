@@ -1096,6 +1096,28 @@ enum RoomJSON {
 // MARK: - what the page decides
 
 public enum RoomText {
+    /// The messages a text names by number (user 21:14, lead #1582: 消息里的编号找不到，要做成超链接): each `#n` standing
+    /// alone — not after a letter, a digit, `/`, `_` or `&` (`C#`, an address's `/#123`, `&#123;`), not followed by a
+    /// letter or a digit — as where it stands, counted in characters, and n. Latin letters: Chinese right against it is
+    /// words around it (`见#1572的`). Code is the caller's to leave out.
+    public static func numbers(_ text: String) -> [(range: Range<Int>, n: Int)] {
+        let chars = Array(text)
+        var out: [(Range<Int>, Int)] = []
+        func word(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber) }
+        func joins(_ c: Character) -> Bool { word(c) || c == "/" || c == "_" || c == "&" }
+        var i = 0
+        while i < chars.count {
+            guard chars[i] == "#", i == 0 || !joins(chars[i - 1]) else { i += 1; continue }
+            var j = i + 1
+            while j < chars.count, chars[j].isASCII, chars[j].isNumber { j += 1 }
+            if j > i + 1, j - i <= 10, j == chars.count || !word(chars[j]), let n = Int(String(chars[(i + 1)..<j])), n > 0 {
+                out.append((i..<j, n))
+            }
+            i = max(j, i + 1)
+        }
+        return out
+    }
+
     /// A receipt's line under a message: `… daemon · Queued`. One that waits for a seat that must mend first says the
     /// seat's state in its place (`gate · Reconnecting`); one that can not be given says why when the seat's state
     /// tells (`web · Signed Out`), else `Ended`.
@@ -1567,6 +1589,12 @@ public extension DaemonClient {
     func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
         // A service before 1.5.8 knows no `topic` and answers with the room's last page (user #675): its own only.
         RoomThread.keep(try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(topic)", timeout: 10)).messages, of: topic)
+    }
+
+    /// One message of a room by its number (lead #1582: `#n` clicked, n older than the page the room has), wherever it
+    /// was said — its talk or a topic; nil: none such (deleted ones come as they are).
+    func roomMessage(_ n: Int, in room: String) async throws -> RoomMessage? {
+        try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?before=\(n + 1)&limit=1", timeout: 10)).messages.first { $0.seq == n }
     }
 
     /// A topic closed with what it came to (`closed` "" opens it again), followed or not, read this far.

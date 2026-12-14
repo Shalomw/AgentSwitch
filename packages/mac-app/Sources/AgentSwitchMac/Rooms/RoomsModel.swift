@@ -143,6 +143,7 @@ final class RoomsModel {
         didSet {
             guard openTopic != oldValue else { return }
             topicOpenings += 1
+            topicLit = nil
             topicThread = []
             topicDraft = ""
             topicFiles = []
@@ -328,7 +329,7 @@ final class RoomsModel {
     var searchSpan: RoomSpan = .any { didSet { if searching { Task { await runSearch() } } } }
     var searchReplies: Int? { didSet { if searching { Task { await runSearch() } } } }
     /// Anything to search by: words, a member, a time or a message's answers.
-    var searchAsks: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || searchFrom != nil || searchSpan != .any || searchReplies != nil }
+    var searchAsks: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || searchFrom != nil || searchSpan != .any || searchReplies != nil || (opened != nil && found.count == 1 && found[0].seq == opened) }
 
     func closeSearch() { searching = false; query = ""; found = []; opened = nil; searchFrom = nil; searchSpan = .any; searchReplies = nil }
 
@@ -386,6 +387,34 @@ final class RoomsModel {
 
     /// Go to a message: in the timeline when it is loaded (the task narrowing let go when it hides it), else opened
     /// in the results.
+    /// A message of the topic open at the side gone to (`#n` clicked, lead #1582): brought into sight there and lit.
+    var topicLit: Int?
+
+    /// `#n` in a message's words clicked (user 21:14, lead #1582): the timeline's brought into sight; one said in a
+    /// topic, that topic opened at it; one the room has not loaded, asked for — in a topic, opened there; an older one of
+    /// the talk, whole in the search (the timeline holds the last page alone).
+    func goTo(number n: Int) {
+        guard let room, let id = selected else { return }
+        if let m = room.messages.first(where: { $0.seq == n }), m.topic == nil || m.alsoRoom { go(to: n); return }
+        if openTopic != nil, topicThread.contains(where: { $0.seq == n }) { topicLit = n; return }
+        guard !demo else { return }
+        Task {
+            do {
+                let found = try await client().roomMessage(n, in: id)
+                guard selected == id else { return }
+                guard let m = found, !m.deleted else { problem = "#\(n) 不在这个群里，或已经删除。"; return }
+                if let topic = m.topic {
+                    if openTopic == topic { await loadTopic() } else { openTopic = topic }
+                    topicLit = n
+                } else {
+                    searching = true
+                    self.found = [m]
+                    opened = n
+                }
+            } catch { problem = Self.say(error) }
+        }
+    }
+
     func go(to seq: Int) {
         guard let room else { return }
         guard let message = room.messages.first(where: { $0.seq == seq }) else { opened = seq; return }

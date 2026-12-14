@@ -244,6 +244,16 @@ struct RoomTopicPanel: View {
     private var info: RoomTopicInfo? { room.topics[n] }
     /// A chain of answers no topic hangs from yet (lead #1548): nothing to follow (the service counts the user's by
     /// who began it or answered) nor to end — its state can be set, and a reply here makes it a topic.
+    /// A message of it gone to: brought to the middle, lit a moment (as the timeline's).
+    private func light(_ seq: Int, _ proxy: ScrollViewProxy) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(seq, anchor: .center) }
+            try? await Task.sleep(for: .seconds(1.6))
+            withAnimation(.easeOut(duration: 0.4)) { if model.topicLit == seq { model.topicLit = nil } }
+        }
+    }
+
     private var isThread: Bool { room.threads[n] != nil && room.topics[n] == nil }
     private var root: RoomMessage? { model.topicThread.first { $0.seq == n } ?? room.messages.first { $0.seq == n } }
     /// The room with the topic's messages: its reads kept (user #707: 0/1 已读 on what had been read).
@@ -259,7 +269,8 @@ struct RoomTopicPanel: View {
                     VStack(alignment: .leading, spacing: 0) {
                         let rows = RoomRow.rows(thread, task: nil)
                         if let first = rows.first {
-                            RoomMessageRow(row: first, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }, threadRoot: n))
+                            RoomMessageRow(row: first, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }, lit: model.topicLit == first.id, threadRoot: n))
+                                .id(first.id)
                         }
                         HStack(spacing: 8) {
                             Text("\(max(rows.count - 1, 0)) 条回复").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Look.faint)
@@ -269,13 +280,20 @@ struct RoomTopicPanel: View {
                         ForEach(rows.dropFirst()) { row in
                             // An answer said in the room, or a reply sent there as well: marked 群里.
                             let m = row.message
-                            RoomMessageRow(row: row, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }, threadRoot: n, inRoom: m.topic == nil || m.alsoRoom))
+                            RoomMessageRow(row: row, room: thread, actions: RoomRowActions(card: { if $0 != Room.you { model.card = $0 } }, lit: model.topicLit == row.id, threadRoot: n, inRoom: m.topic == nil || m.alsoRoom))
+                                .id(row.id)
                         }
                         Color.clear.frame(height: 1).id("topicEnd")
                     }
                     .padding(.bottom, 10)
                 }
-                .onChange(of: model.topicThread.last?.seq) { DispatchQueue.main.async { proxy.scrollTo("topicEnd", anchor: .bottom) } }
+                .onChange(of: model.topicThread.last?.seq) {
+                    // A message gone to by its number (lead #1582) is brought into sight, not the end.
+                    if let lit = model.topicLit, model.topicThread.contains(where: { $0.seq == lit }) { light(lit, proxy) }
+                    else { DispatchQueue.main.async { proxy.scrollTo("topicEnd", anchor: .bottom) } }
+                }
+                .onChange(of: model.topicLit) { if let lit = model.topicLit, model.topicThread.contains(where: { $0.seq == lit }) { light(lit, proxy) } }
+                .onAppear { if let lit = model.topicLit, model.topicThread.contains(where: { $0.seq == lit }) { light(lit, proxy) } }
             }
             HairRule(color: look.isClassic ? .clear : Look.line)
             if let closed = info?.closed { closedLine(closed) }
