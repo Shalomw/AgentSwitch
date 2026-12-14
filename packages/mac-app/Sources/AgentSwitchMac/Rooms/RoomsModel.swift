@@ -152,7 +152,8 @@ final class RoomsModel {
             // its own, which the message cannot tell). From a service that names none: as the room's page has the
             // one opened (review #1716), else as the load's.
             topicRoot = nil
-            topicOwned = nil
+            // As the room has them when it is opened: a status taken away by the room's very next answer counts.
+            topicOwned = room.map { Set($0.tasks.compactMap(\.topic)) }
             topicGuess = openTopic.flatMap { n in room?.messages.first { $0.seq == n }.map { $0.topic ?? $0.thread ?? n } }
             topicThread = []
             topicDraft = ""
@@ -258,8 +259,8 @@ final class RoomsModel {
     private(set) var topicRoot: Int?
     /// The open topic's first as the room's page has the one opened: for a service that does not name it.
     @ObservationIgnored private var topicGuess: Int?
-    /// Of the open topic and its first, those with a task (a status) of their own, as the room last said: when that
-    /// changes, which conversation it is may have (review #1863), so it is read again.
+    /// The topics with a task (a status) of their own as the room last said, from the topic's opening on: when those
+    /// of the open topic and its first change, which conversation it is may have (review #1863), so it is read again.
     @ObservationIgnored private var topicOwned: Set<Int>?
     /// Counts the topic's loads asked for (`loadTopic`).
     @ObservationIgnored private var topicLoads = 0

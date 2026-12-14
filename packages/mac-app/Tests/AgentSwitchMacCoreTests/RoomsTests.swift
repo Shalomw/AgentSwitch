@@ -111,6 +111,8 @@ final class RoomsTests: XCTestCase {
         let first = RoomThread.owned(own, heads: [2], before: nil)
         XCTAssertEqual(first.owned, [2])
         XCTAssertFalse(first.moved)
+        // Another topic's status does not count.
+        XCTAssertFalse(RoomThread.owned(own, heads: [2], before: [2, 9]).moved)
         let gone = RoomThread.owned(now, heads: [2], before: first.owned)
         XCTAssertEqual(now.room.lastSeq, own.room.lastSeq)
         XCTAssertEqual(gone.owned, [])

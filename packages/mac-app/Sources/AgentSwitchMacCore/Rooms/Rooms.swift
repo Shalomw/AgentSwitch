@@ -1841,12 +1841,12 @@ public struct RoomTopicPage: Sendable, Equatable {
 }
 
 public enum RoomThread {
-    /// Of `heads` (a topic open and its first), those with a task (a status) of their own in `room`, and whether that
-    /// is not as `before` said (review #1863: a reply's status taken away makes it the chain's again — its last message
-    /// the same, the topic is read again all the same). Nothing before: not moved.
+    /// The topics with a task (a status) of their own in `room`, and whether, of `heads` (a topic open and its first),
+    /// they are not those `before` had (review #1863: a reply's status taken away makes it the chain's again — its last
+    /// message the same, the topic is read again all the same). Nothing before: not moved.
     public static func owned(_ room: Room, heads: Set<Int>, before: Set<Int>?) -> (owned: Set<Int>, moved: Bool) {
-        let owned = Set(room.tasks.compactMap(\.topic)).intersection(heads)
-        return (owned, before.map { $0 != owned } ?? false)
+        let owned = Set(room.tasks.compactMap(\.topic))
+        return (owned, before.map { $0.intersection(heads) != owned.intersection(heads) } ?? false)
     }
 
     public static func keep(_ messages: [RoomMessage], of topic: Int, head known: Int? = nil) -> [RoomMessage] {
