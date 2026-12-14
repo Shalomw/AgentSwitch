@@ -111,10 +111,16 @@ final class RoomPresenceTests: XCTestCase {
         let again = try await api.lastTurn(harness: "codex", session: "s1", previous: whole, pageSize: 20)
         XCTAssertEqual(again, whole)
         XCTAssertEqual(transport.requests.count, 4)
+        // Joined, still within what one reading may hold (review #1225): past it, the oldest go and it says so.
+        let small = try await api.lastTurn(harness: "codex", session: "s1", previous: whole, pageSize: 20, pages: 2)
+        XCTAssertEqual(small.items.count, 40)
+        XCTAssertEqual(small.items.last?.id, "46")
+        XCTAssertTrue(small.cut)
+        XCTAssertEqual(transport.requests.count, 5)
         // Not over another session's.
         let other = TurnRead(harness: "codex", session: "s0", items: whole.items, cut: false)
         _ = try await api.lastTurn(harness: "codex", session: "s1", previous: other, pageSize: 20)
-        XCTAssertEqual(transport.requests.count, 7)
+        XCTAssertEqual(transport.requests.count, 8)
 
         let cut = try await api.lastTurn(harness: "codex", session: "s1", pageSize: 20, pages: 2)
         XCTAssertTrue(cut.cut)

@@ -110,7 +110,10 @@ extension AgentSwitchAPI {
         var page = try await sessionRecord(harness: harness, id: session, limit: pageSize)
         if !page.items.contains(where: { $0.kind == .user }), let previous, previous.isOf(harness: harness, session: session),
            let first = page.items.first, let at = previous.items.firstIndex(where: { $0.id == first.id }) {
-            return TurnRead(harness: harness, session: session, items: Array(previous.items[..<at]) + page.items, cut: previous.cut)
+            // Kept within what one reading may hold, the card left open as long as it is (review #1225).
+            let joined = Array(previous.items[..<at]) + page.items
+            let most = pageSize * pages
+            return TurnRead(harness: harness, session: session, items: Array(joined.suffix(most)), cut: previous.cut || joined.count > most)
         }
         var items = page.items
         var read = 1
