@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
@@ -184,6 +184,29 @@ describe("the engine's folder (docs/browser-v0.md §7.3; review #1069 §2, §3)"
     one(store, "camoufox", "two", "156.0.1-beta.39");
     expect(store.installed("camoufox")?.version).toBe("156.0.1-beta.39");
     expect(store.sweep()).toHaveLength(1);
+  });
+
+  it("a name that is one kept but for its case sweeps nothing: one file on a disk that does not tell case apart (review #1195)", () => {
+    const spoils: [string, (store: EngineStore) => void][] = [
+      ["the list's folder", (store) => {
+        const list = JSON.parse(readFileSync(join(store.root, "active.json"), "utf8"));
+        list.camoufox.folder = list.camoufox.folder.replace("beta", "Beta");
+        writeFileSync(join(store.root, "active.json"), JSON.stringify(list));
+      }],
+      ["a copy's folder", (store) => renameSync(store.dir("camoufox"), store.dir("camoufox").replace("beta", "Beta"))],
+      ["a part's folder", (store) => renameSync(join(store.root, "camoufox"), join(store.root, "CAMOUFOX"))],
+      ["the list", (store) => renameSync(join(store.root, "active.json"), join(store.root, "ACTIVE.JSON"))],
+    ];
+    const all = (dir: string): string[] => readdirSync(dir, { recursive: true }).map(String).sort();
+    for (const [what, spoil] of spoils) {
+      const store = new EngineStore(root());
+      one(store, "camoufox", "one", "156.0.1-beta.39");
+      mkdirSync(join(store.root, "incoming-camoufox-1a2b"));
+      spoil(store);
+      const before = all(store.root);
+      expect(store.sweep(), what).toEqual([]);
+      expect(all(store.root), what).toEqual(before);
+    }
   });
 
   it("a list naming a folder outside its part is not followed", () => {

@@ -119,7 +119,10 @@ export class EngineStore {
     return this.active()[part] !== undefined;
   }
 
+  /** The folder is there, spelt as the list spells it: on a disk that does not tell case apart, `Beta` would be
+   *  found for `beta` by its path, and then taken for another folder by its name (review #1195). */
   private present(part: EnginePart, folder: string): boolean {
+    if (!list(join(this.root, part)).includes(folder)) return false;
     try { return lstatSync(join(this.root, part, folder)).isDirectory(); } catch { return false; }
   }
 
@@ -190,14 +193,24 @@ export class EngineStore {
       const entry = active[part];
       if (entry && !this.present(part, entry.folder)) return [];
     }
-    const removed: string[] = [];
-    const drop = (path: string) => { rmSync(path, RM); removed.push(path); };
-    for (const name of list(this.root)) {
+    // What goes is told by name: a name that is one to keep but for its case (`ACTIVE.JSON`, `CAMOUFOX`, a copy's
+    // folder) is the same file on a disk that does not tell case apart. Then nothing is swept (review #1195).
+    const twin = (name: string, kept: readonly string[]): boolean => kept.some((k) => k !== name && k.toLowerCase() === name.toLowerCase());
+    const going: string[] = [];
+    const top = list(this.root);
+    for (const name of top) {
       if (name === LIST) continue;
-      if (!(ENGINE_PARTS as readonly string[]).includes(name)) { drop(join(this.root, name)); continue; }
+      if (twin(name, [LIST, ...ENGINE_PARTS])) return [];
+      if (!(ENGINE_PARTS as readonly string[]).includes(name)) { going.push(join(this.root, name)); continue; }
       const keep = active[name as EnginePart]?.folder;
-      for (const inner of list(join(this.root, name))) if (inner !== keep) drop(join(this.root, name, inner));
+      for (const inner of list(join(this.root, name))) {
+        if (inner === keep) continue;
+        if (keep !== undefined && twin(inner, [keep])) return [];
+        going.push(join(this.root, name, inner));
+      }
     }
+    const removed: string[] = [];
+    for (const path of going) { rmSync(path, RM); removed.push(path); }
     return removed;
   }
 }
