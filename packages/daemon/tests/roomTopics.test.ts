@@ -306,10 +306,15 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     raw.prepare("UPDATE messages SET topic = 2, body = ? WHERE room = ? AND seq = 3").run(JSON.stringify({ ...m3, topic: 2 }), room.id);
     const state = JSON.parse((raw.prepare("SELECT state FROM rooms WHERE id = ?").get(room.id) as { state: string }).state) as Record<string, unknown>;
     const tasks = [1, 2].map((topic) => ({ n: topic, title: topic === 1 ? "一的" : "二的", state: "doing", by: "you", createdAt: topic, updatedAt: topic, topic }));
-    raw.prepare("UPDATE rooms SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, tasks, lastTask: 2 }), room.id);
+    // Each closed with what it came to (review #1782: the reply's was lost, and its status opened the first's again).
+    const topics = { "1": { closed: { at: 1, by: "you", text: "一结了" } }, "2": { closed: { at: 2, by: "you", text: "二结了" } } };
+    raw.prepare("UPDATE rooms SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, tasks, topics, lastTask: 2 }), room.id);
     raw.exec("PRAGMA user_version = 0");
     raw.close();
     store = new RoomStore(home, () => Date.now());
+    // A topic of its own still, all of it.
+    expect([store.get(room.id).topics[1]?.closed?.text, store.get(room.id).topics[2]?.closed?.text]).toEqual(["一结了", "二结了"]);
+    expect(store.messages(room.id).find((m) => m.seq === 3)?.topic).toBe(2);
     const seat = (): SeatLive | null => ({ state: "busy", card: { agent: "claude-code", name: "t1", cwd: "/w", model: null, profile: null, mode: "default", node: null } });
     const kit = new RoomKit({ store, seat, delivery: new RoomDelivery({ store, seat }) });
     expect(store.statusOf(room.id, 2)?.title).toBe("二的");
@@ -317,7 +322,10 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     expect((await kit.call("t1", "room_topics", { action: "show", n: 2 })).text).toContain("二的");
     expect((await kit.call("t1", "room_topics", { action: "done", n: 2, note: "好了" })).isError).toBeFalsy();
     expect(store.get(room.id).tasks.map((t) => [t.title, t.state])).toEqual([["一的", "doing"], ["二的", "done"]]);
-    expect(store.get(room.id).topics[1]?.closed).toBeUndefined();
+    // Its status said in its own topic: the first's stays closed with what it came to.
+    expect(store.get(room.id).topics[1]?.closed?.text).toBe("一结了");
+    expect(store.messages(room.id).filter((m) => m.text.startsWith("〔状态〕")).map((m) => m.topic)).toEqual([2]);
+    expect(store.get(room.id).topics[2]?.closed?.text).toBe("好了");
   });
 
   it("what was kept of a reply with nothing said in its topic goes to the chain's first too; nothing is kept where no topic hangs (review #1733)", () => {

@@ -44,6 +44,16 @@ export type TopicRow = { readonly replies: number; readonly last: { readonly seq
 /** A room's state as kept, with topic `from`'s moved to `to` (the store's: the states are its own). */
 export type MoveTopic = (state: string, from: number, to: number) => string;
 
+/** Whether a status is given on both: a chain's reply that had one beside its first's own stays a topic of its own,
+ *  all of it — its messages, what is kept of it, its status (review #1686, #1732, #1782: moved, or half moved, the
+ *  reply's conclusion was lost and the first's reopened by the reply's status). */
+export function bothTracked(state: string, a: number, b: number): boolean {
+  try {
+    const tasks = (JSON.parse(state) as { tasks?: { topic?: number }[] }).tasks ?? [];
+    return tasks.some((t) => t.topic === a) && tasks.some((t) => t.topic === b);
+  } catch { return false; }
+}
+
 export class RoomDb {
   private readonly db: DatabaseSync;
   private readonly q: Record<string, StatementSync>;
@@ -310,7 +320,9 @@ export class RoomDb {
     this.tx(() => {
       // A topic's first moved may be one moved again (a chain's reply hanging from another's): until none is left.
       for (let i = 0; i < 8; i++) {
-        const moves = find.all(...(room === undefined ? [] : [room])) as { room: string; src: number; dst: number }[];
+        // Not a reply with a status beside its first's own: that stays a topic of its own (review #1782).
+        const moves = (find.all(...(room === undefined ? [] : [room])) as { room: string; src: number; dst: number }[])
+          .filter((m) => !bothTracked((state.get(m.room) as { state: string } | undefined)?.state ?? "{}", m.src, m.dst));
         if (!moves.length) break;
         for (const m of moves) {
           move.run(m.dst, m.dst, m.room, m.src);

@@ -7,7 +7,7 @@
  *  the receipt goes: a room shows only what has not arrived. */
 
 import { randomBytes } from "node:crypto";
-import { importFiles, RoomDb, type MessageFilter, type StoredMessage, type TopicRow } from "./db.js";
+import { bothTracked, importFiles, RoomDb, type MessageFilter, type StoredMessage, type TopicRow } from "./db.js";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, sep } from "node:path";
@@ -319,9 +319,10 @@ export function handleIn(room: Room, name: string): string {
 }
 
 /** A room's state as kept, with topic `from`'s moved to `to` (review #1614): `to`'s own kept where it has one, those
- *  following either following it, read as far as either was; a status about `from` about `to` — unless `to` has one:
- *  it keeps its own, and `from`'s stays as it was, about the message it was given on (review #1686: both were `to`'s). */
+ *  following either following it, read as far as either was; a status about `from` about `to`. Nothing moved when
+ *  both have a status (`bothTracked`). */
 function moveTopicState(state: string, from: number, to: number): string {
+  if (bothTracked(state, from, to)) return state;
   try {
     const r = JSON.parse(state) as { topics?: Record<string, TopicState>; tasks?: { topic?: number }[] };
     const topics = { ...(r.topics ?? {}) };
@@ -332,8 +333,7 @@ function moveTopicState(state: string, from: number, to: number): string {
       const seen = Math.max(a.seen ?? 0, b?.seen ?? 0);
       topics[String(to)] = { ...a, ...b, ...(followers.length ? { followers } : {}), ...(seen ? { seen } : {}) };
     }
-    const had = r.tasks?.some((t) => t.topic === to) ?? false;
-    return JSON.stringify({ ...r, topics, ...(r.tasks && !had ? { tasks: r.tasks.map((t) => t.topic === from ? { ...t, topic: to } : t) } : {}) });
+    return JSON.stringify({ ...r, topics, ...(r.tasks ? { tasks: r.tasks.map((t) => t.topic === from ? { ...t, topic: to } : t) } : {}) });
   } catch { return state; }
 }
 
@@ -1360,8 +1360,10 @@ export class RoomStore {
     if (o.topic !== undefined) {
       const at = Number.isInteger(o.topic) && o.topic >= 1 && o.topic <= room.lastSeq ? this.messages(id, { after: o.topic - 1, limit: 1 })[0] : undefined;
       if (!at || at.seq !== o.topic) throw new RoomError(400, `There is no #${o.topic} to make a topic of.`);
-      // A reply's topic is its conversation's, from the first message of its chain (user #1493).
-      topic = at.topic ?? at.thread ?? at.seq;
+      // A reply's topic is its conversation's, from the first message of its chain (user #1493) — unless it is a topic
+      // of its own, with a status beside its first's (review #1782: the reply's status said in the first's topic
+      // opened that one again).
+      topic = at.topic ?? (room.tasks.some((t) => t.topic === at.seq) ? at.seq : at.thread ?? at.seq);
     } else if (answered && answered.seq === o.replyTo && answered.topic !== undefined) topic = answered.topic;
     const root = topic === undefined ? undefined : topic === answered?.seq ? answered : this.messages(id, { after: topic - 1, limit: 1 })[0];
     // Said in the room as a reply: one conversation with what it answers, from the first of the chain.
