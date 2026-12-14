@@ -32,7 +32,7 @@ public enum Markdown {
     public static func inline(_ text: String, keeping: ((URL) -> Bool)? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        let source = cjkEmphasis(text)
+        let source = cjkEmphasis(singleTildes(text))
         var out = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
         for run in out.runs {
             if let link = run.link, !isWebLink(link), !(keeping?(link) ?? false) { out[run.range].link = nil }
@@ -40,6 +40,38 @@ public enum Markdown {
         out = relinked(out)
         if source != text {
             while let space = out.range(of: zeroWidthSpace) { out.removeSubrange(space) }
+        }
+        return out
+    }
+
+    /// A lone `~` as it is (lead #1778): `~/a 和 ~/b` is two paths, not struck through between them — only `~~x~~` is.
+    /// Each `~` alone escaped, outside code spans (whose text is shown as is anyway).
+    public static func singleTildes(_ text: String) -> String {
+        guard text.contains("~") else { return text }
+        let chars = Array(text)
+        var out = ""
+        var i = 0
+        func run(_ c: Character, from j: Int) -> Int { var k = j; while k < chars.count, chars[k] == c { k += 1 }; return k - j }
+        while i < chars.count {
+            let c = chars[i]
+            if c == "\\", i + 1 < chars.count {
+                out.append(c); out.append(chars[i + 1]); i += 2
+            } else if c == "`" {
+                // A code span: through the next run of as many backticks; none, the backticks are text.
+                let n = run("`", from: i)
+                var j = i + n, end: Int?
+                while j < chars.count {
+                    if chars[j] == "`" { let m = run("`", from: j); if m == n { end = j + m; break }; j += m } else { j += 1 }
+                }
+                let stop = end ?? i + n
+                out.append(contentsOf: chars[i..<stop]); i = stop
+            } else if c == "~" {
+                let n = run("~", from: i)
+                out += n == 1 ? "\\~" : String(repeating: "~", count: n)
+                i += n
+            } else {
+                out.append(c); i += 1
+            }
         }
         return out
     }

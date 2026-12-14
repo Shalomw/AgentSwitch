@@ -101,7 +101,7 @@ public enum RoomMarkdown {
                     line = rest
                 }
             }
-            var run = (try? AttributedString(markdown: String(line), options: .init(allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            var run = (try? AttributedString(markdown: Markdown.singleTildes(String(line)), options: .init(allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                                                      failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(line)
             if heading {
                 for r in run.runs { run[r.range].inlinePresentationIntent = (r.inlinePresentationIntent ?? []).union(.stronglyEmphasized) }
