@@ -187,6 +187,11 @@ enum DesignPreview {
                     }
                     exit(0)
                 }
+                if UserDefaults.standard.string(forKey: "designPreviewOnly") == "push" {
+                    // Settings › General › Push Notifications over made-up IDs: empty, chosen, refused, imported.
+                    try await PushKeyPreview.render(model: model, into: directory)
+                    exit(0)
+                }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "storage" {
                     // 设置 › Storage (docs/files-v0.md §17) over made-up figures: the page, and a room's files with a pick.
                     try await StoragePreview.render(model: model, into: directory)
