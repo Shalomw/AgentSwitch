@@ -139,3 +139,49 @@ final class FilesDownloadTests: XCTestCase {
         XCTAssertEqual(TerminalAttachments.existing(of: "t1", temporary: folder), TerminalAttachments.folder(of: "t1", temporary: folder))
     }
 }
+
+/// The Files column along with the window (user #1015; review #1070).
+final class FilesFollowingTests: XCTestCase {
+    func testTheColumnGoesAlongWhileItStillShowsThePlaceBefore() {
+        var f = FilesFollowing()
+        f.pages(on: nil)
+        XCTAssertNil(f.at("/r/a", node: nil, open: false, root: "/home"), "closed: nothing moves")
+        XCTAssertEqual(f.followed, "/r/a")
+        // Opened at the channel's folder, then another channel: along.
+        XCTAssertEqual(f.at("/r/b", node: nil, open: true, root: "/r/a"), "/r/b")
+        // The pane in focus on Terminals.
+        XCTAssertEqual(f.at("/p/lumen", node: nil, open: true, root: "/r/b"), "/p/lumen")
+        // A page with no place (Browser) moves nothing and forgets nothing.
+        XCTAssertNil(f.at(nil, node: nil, open: true, root: "/p/lumen"))
+        XCTAssertEqual(f.at("/r/b", node: nil, open: true, root: "/p/lumen"), "/r/b")
+        // The user went elsewhere: it stays, through further changes.
+        XCTAssertNil(f.at("/p/lumen", node: nil, open: true, root: "/Users/you/Desktop"))
+        XCTAssertNil(f.at("/r/a", node: nil, open: true, root: "/Users/you/Desktop"))
+    }
+
+    /// The start still being asked (root nil) is overtaken by the place followed; another channel not read yet keeps
+    /// the place before until it is.
+    func testWhileTheStartIsAskedAndWhileAChannelIsNotReadYet() {
+        var f = FilesFollowing()
+        f.pages(on: nil)
+        XCTAssertEqual(f.at("/r/a", node: nil, open: true, root: nil), "/r/a")
+        XCTAssertNil(f.at(nil, node: nil, open: true, root: "/r/a"), "the next channel not read yet")
+        XCTAssertEqual(f.at("/r/b", node: nil, open: true, root: "/r/a"), "/r/b", "read: along from the one before")
+    }
+
+    /// Another node's pages: the place before was the other node's, and an answer of the node before is not taken.
+    func testAnotherNodeStartsAfreshAndTheSameNodeMadeAgainKeepsItsPlace() {
+        var f = FilesFollowing()
+        f.pages(on: nil)
+        _ = f.at("/r/a", node: nil, open: true, root: "/r/a")
+        f.pages(on: nil)
+        XCTAssertEqual(f.followed, "/r/a", "the window closed and opened on this Mac: the place kept")
+        XCTAssertEqual(f.at("/p/x", node: nil, open: true, root: "/r/a"), "/p/x", "and still followed")
+        f.pages(on: "mini")
+        XCTAssertNil(f.followed)
+        XCTAssertNil(f.at("/r/late", node: nil, open: true, root: "/home/mini"), "a late place of the node before")
+        XCTAssertNil(f.followed)
+        XCTAssertNil(f.at("/home/mini/r/a", node: "mini", open: true, root: "/home/mini"), "a column the user had there stays")
+        XCTAssertEqual(f.at("/home/mini/r/b", node: "mini", open: true, root: "/home/mini/r/a"), "/home/mini/r/b")
+    }
+}

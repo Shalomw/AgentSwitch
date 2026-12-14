@@ -93,6 +93,8 @@ final class FilesColumn {
     var sort: FilesSort = .name { didSet { keep("sort", sort.rawValue) } }
     /// The folder shown (the tree's root, the level the folders show). Nil until the column first opens: home then.
     private(set) var root: String?
+    /// Each place gone to: an answer for one asked before another is not taken for the shown folder.
+    @ObservationIgnored private var goes = 0
     private(set) var expanded: Set<String> = []
     private(set) var recent: [String] = []
 
@@ -206,13 +208,6 @@ final class FilesColumn {
         if open, folder == nil || folder == root { close() } else { show(folder: folder) }
     }
 
-    /// The window went from the place `old` to `new` (another channel, another pane in focus, another page; user
-    /// #1015): the open column goes along while it still shows the place before; one the user took elsewhere stays.
-    func follow(from old: String?, to new: String) {
-        guard open, new != root, root == nil || root == old else { return }
-        go(to: new)
-    }
-
     /// The attachments' folder of the terminal in focus, once something was attached to it (user #1015): this Mac's
     /// own terminals only.
     func attachmentsHere() -> (name: String, folder: String)? {
@@ -265,6 +260,7 @@ final class FilesColumn {
     /// A folder as the shown one (the path row, `../`, a double click, `Open`). Nil: where this viewer starts.
     func go(to folder: String?, history: Bool = true) {
         if folder == root, folder != nil { return refresh(folder!) }
+        goes += 1
         if history, let root { back.append(root); forward = [] }
         root = folder
         selection = []
@@ -276,7 +272,8 @@ final class FilesColumn {
             recent = Array(([folder] + recent.filter { $0 != folder }).prefix(5))
             refresh(folder)
         } else {
-            Task { await load(nil) }
+            let asked = goes
+            Task { await load(nil, asked: asked) }
         }
         keepPlace()
     }
@@ -425,7 +422,9 @@ final class FilesColumn {
     func refresh(_ folder: String) { Task { await load(folder) } }
 
     /// One level read (again): unchanged since the version held, nothing more.
-    private func load(_ folder: String?) async {
+    /// `asked`: for where this viewer starts (`folder` nil), the place asked for then — the start is the shown folder
+    /// only while nothing was gone to since (a channel's folder followed while it was asked; review #1070).
+    private func load(_ folder: String?, asked: Int? = nil) async {
         do {
             let version = folder.flatMap { versions[$0] }
             guard let answer = try await client().fileLevel(path: folder, hidden: true, version: levels[folder ?? ""] == nil ? nil : version) else { return }
@@ -434,7 +433,7 @@ final class FilesColumn {
             versions[level.path] = answer.version
             refusals[level.path] = nil
             if home == nil { home = level.home }
-            if folder == nil {
+            if folder == nil, asked == nil || asked == goes {
                 // Where this viewer starts: the shown folder now.
                 root = level.path
                 recent = Array(([level.path] + recent.filter { $0 != level.path }).prefix(5))

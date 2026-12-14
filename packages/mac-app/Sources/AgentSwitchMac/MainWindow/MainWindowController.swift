@@ -474,25 +474,27 @@ final class MainWindowController: NSObject {
         }
     }
 
-    /// The last place the window was (never nil once there was one): an open column showing it goes along to the next.
-    private var filesFollowed: String?
-    private var filesFollowing = false
+    /// Where the window was, for the Files column to go along (FilesFollowing).
+    private var filesFollowing = FilesFollowing()
+    /// Bumped each time the window's pages are made again (a window closed and opened, another node): a watch of the
+    /// pages before stops, and one of the new ones starts (review #1070).
+    private var filesWatch = 0
 
     /// The open column goes along with the window — another channel, another pane in focus, another page with a place
-    /// of its own — while it still shows the place before; once the user took it elsewhere it stays (`follow`).
+    /// of its own — while it still shows the place before; once the user took it elsewhere it stays.
     private func followFilesPlace() {
-        guard !filesFollowing else { return }
-        filesFollowing = true
-        watchFilesPlace()
+        filesWatch += 1
+        filesFollowing.pages(on: state.nodeId)
+        watchFilesPlace(filesWatch)
     }
 
-    private func watchFilesPlace() {
+    private func watchFilesPlace(_ watch: Int) {
+        guard watch == filesWatch else { return }
         let here = withObservationTracking { filesHere() } onChange: { [weak self] in
-            Task { @MainActor in self?.watchFilesPlace() }
+            Task { @MainActor in self?.watchFilesPlace(watch) }
         }
-        guard let here else { return }
-        files?.follow(from: filesFollowed, to: here)
-        filesFollowed = here
+        guard let files, let to = filesFollowing.at(here, node: state.nodeId, open: files.open, root: files.root) else { return }
+        files.go(to: to)
     }
 
     /// Where `Add to Reply` lands (docs/files-v0.md §4): the pane in focus on Terminals; nothing on the other pages.

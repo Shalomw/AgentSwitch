@@ -115,6 +115,9 @@ final class MainWindowState {
         roomsActivity = .none
         roomsStatus = []
         roomsTitle = nil
+        // The channel shown was the node before's (review #1070): nothing until the new node's page says.
+        shownRoom = nil
+        shownRoomFolder = nil
     }
 
     // MARK: the bar's row
