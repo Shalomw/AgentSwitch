@@ -202,8 +202,12 @@ final class RoomsModel {
             // Read: as far as it goes now.
             if let last = thread.last, last.seq > (room?.topics[n]?.seen ?? 0) { try? await ask.markTopic(n, seen: last.seq, in: id) }
         } catch {
-            // Not loaded: no message is lit there either; one lit since by another click stays.
-            if still() { litWanted = nil; problem = Self.say(error) }
+            // Not loaded: no message is lit there either; one lit since by another click stays. A load for a `#n`
+            // clicked before another says nothing over what that one said (review #1659).
+            guard still() else { return }
+            let stale = litWanted.map { $0.go != numberGoes } ?? false
+            litWanted = nil
+            if !stale { problem = Self.say(error) }
         }
     }
     /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
