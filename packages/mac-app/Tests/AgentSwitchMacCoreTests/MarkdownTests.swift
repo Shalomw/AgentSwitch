@@ -168,6 +168,17 @@ final class DispatchMarkdownTests: XCTestCase {
         XCTAssertEqual(runs("<test~u@example.com> ~/b"), ["test~u@example.com ~/b"], "only web links stay links")
         // Escaped, it is a `~` as Foundation has it; three in a row are as Foundation reads them.
         XCTAssertEqual(runs("\\~a~ b"), ["~a~ b"])
+        // review #1817: a link written out in full keeps its end; the address beside it ends as Foundation has it.
+        XCTAssertEqual(runs("[https://example.org/a~](https://example.org/a~) https://example.org/a~ x ~/b"),
+                       ["https://example.org/a~ -> https://example.org/a~", " ", "https://example.org/a -> https://example.org/a", "~ x ~/b"])
+        let file = DispatchMarkdown.markdown("[a~b](docs/~u.md) ~/c", options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        XCTAssertEqual(file?.runs.compactMap(\.link).map(\.relativeString), ["docs/~u.md"])
+        XCTAssertEqual(file.map { String($0.characters) }, "a~b ~/c")
+        // Written out on its own, an address runs on past a `)` as Foundation has it.
+        XCTAssertEqual(runs("(见 https://a.com/x)~/a和~/b"), ["(见 ", "https://a.com/x)~/a和~/b -> https://a.com/x)~/a%E5%92%8C~/b"])
+        // The stand-in written already (encoded, as an entity): as written, nothing turned into `~`.
+        XCTAssertEqual(runs("~/a 和 [x](https://example.org/%E2%B8%AE)"), ["~/a 和 ", "x -> https://example.org/%E2%B8%AE"])
+        XCTAssertEqual(runs("~/a 和 &#x2E2E;"), ["~/a 和 \u{2E2E}"])
     }
 
     func testAMarkdownFilesLinksByPlaceToOtherMarkdownFilesStay() {

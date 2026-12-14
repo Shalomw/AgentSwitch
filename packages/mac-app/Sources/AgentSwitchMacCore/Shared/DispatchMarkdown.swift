@@ -53,38 +53,59 @@ public enum DispatchMarkdown {
     /// around it reads as before, and nothing Markdown acts on), then put back as `~` in the words and in the links;
     /// nothing is worked out backwards from what came out struck (review #1805, #1806).
     public static func markdown(_ source: String, options: AttributedString.MarkdownParsingOptions) -> AttributedString? {
-        guard source.contains("~"), !source.contains(loneTilde) else { return try? AttributedString(markdown: source, options: options) }
+        guard source.contains("~"), !standInMet(source) else { return try? AttributedString(markdown: source, options: options) }
         guard let read = try? AttributedString(markdown: standIns(source), options: options) else { return nil }
-        // Run by run, each as it was but its words (indexes do not outlive a change: no replacing in place).
+        // Run by run, each as it was but its words and where it leads (indexes do not outlive a change: no replacing
+        // in place).
         var out = AttributedString()
         for run in read.runs {
             let words = String(read[run.range].characters)
-            out.append(AttributedString(words.replacingOccurrences(of: String(loneTilde), with: "~"), attributes: run.attributes))
+            var part = AttributedString(words.replacingOccurrences(of: String(loneTilde), with: "~"), attributes: run.attributes)
+            if let link = run.link, link.absoluteString.contains(loneTildeInLink) {
+                part.link = URL(string: link.absoluteString.replacingOccurrences(of: loneTildeInLink, with: "~")) ?? link
+            }
+            out.append(part)
         }
-        var links: [(Range<AttributedString.Index>, URL)] = []
-        for run in out.runs {
-            guard let link = run.link, link.absoluteString.contains(loneTildeInLink) else { continue }
-            let written = link.absoluteString.replacingOccurrences(of: loneTildeInLink, with: "~")
-            links.append((run.range, URL(string: written) ?? link))
-        }
-        for (range, link) in links.reversed() { addressEnd(of: range, link: link, in: &out) }
         return out
     }
 
     /// A stand-in for a lone `~` while parsing: Unicode punctuation (as `~` counts for emphasis), not one Markdown
-    /// acts on, and not met in real text (one that has it is parsed as written).
+    /// acts on, and not met in real text.
     static let loneTilde: Character = "\u{2E2E}"
     private static let loneTildeInLink = "%E2%B8%AE"
 
-    /// `source` with each `~` that has no `~` beside it as `loneTilde`; not an escaped one (`\~`), nor one in a
-    /// `<…>` autolink (an address with a stand-in in it would no longer be one). One pass.
+    /// The stand-in already in the text, written as itself, escaped in an address or as an entity (`&#x2E2E;`,
+    /// `&#11822;`): the text is parsed as written, so that what was written is not turned into `~` (review #1817).
+    static func standInMet(_ source: String) -> Bool {
+        source.contains(loneTilde) || ["%E2%B8%AE", "&#x2E2E;", "&#11822;"].contains { source.range(of: $0, options: .caseInsensitive) != nil }
+    }
+
+    /// `source` with each `~` that has no `~` beside it as `loneTilde`. Not an escaped one (`\~`), one in a `<…>`
+    /// autolink (an address with a stand-in in it would no longer be one), nor one in a written-out address
+    /// (`https://…`, `www.…`, any case, to a space or a `<`; a link's place or words to its bracket): Foundation reads those as written, where the address
+    /// ends included (`https://a.com/x~` leads to `https://a.com/x`), and strikes nothing there (review #1806, #1817).
+    /// One pass.
     static func standIns(_ source: String) -> String {
         let chars = Array(source)
         var out = ""
         out.reserveCapacity(source.utf8.count)
         var i = 0
+        var address = false
+        // An address that is a link's place (`](https://…)`) or words (`[https://…]`) ends at the bracket closing
+        // it; one written out on its own only at a space or a `<`.
+        var closing: Character?
+        var open = 0
         while i < chars.count {
             let c = chars[i]
+            if address, closing == ")", c == "(" { open += 1 }
+            if address, c == closing { if open == 0 { address = false } else { open -= 1 } }
+            if c.isWhitespace || c == "<" { address = false }
+            if !address, "hHwW".contains(c) {
+                let ahead = String(chars[i..<min(chars.count, i + 8)]).lowercased()
+                address = ahead.hasPrefix("http://") || ahead.hasPrefix("https://") || ahead.hasPrefix("www.")
+                closing = i >= 2 && chars[i - 2] == "]" && chars[i - 1] == "(" ? ")" : i >= 1 && chars[i - 1] == "[" ? "]" : nil
+                open = 0
+            }
             if c == "\\", i + 1 < chars.count { out.append(c); out.append(chars[i + 1]); i += 2; continue }
             // An autolink: `<scheme:…>` or `<a@b>`, no space nor `<` in it (the search ends at either: one pass).
             if c == "<", let close = chars[(i + 1)...].firstIndex(where: { $0 == ">" || $0 == "<" || $0.isWhitespace }), chars[close] == ">",
@@ -93,28 +114,11 @@ public enum DispatchMarkdown {
                 i = close + 1
                 continue
             }
-            let alone = c == "~" && (i == 0 || chars[i - 1] != "~") && (i + 1 == chars.count || chars[i + 1] != "~")
+            let alone = c == "~" && !address && (i == 0 || chars[i - 1] != "~") && (i + 1 == chars.count || chars[i + 1] != "~")
             out.append(alone ? loneTilde : c)
             i += 1
         }
         return out
-    }
-
-    /// A written-out address (`https://a.com/x~`) ends, as Foundation reads it, before the punctuation it ends with,
-    /// `~` among it; with a stand-in there it ran on. Its link is let go of those last characters again.
-    private static func addressEnd(of range: Range<AttributedString.Index>, link: URL, in out: inout AttributedString) {
-        let words = String(out[range].characters)
-        let trailing = words.reversed().prefix { "?!.,:*_~".contains($0) }
-        let address = link.absoluteString
-        guard trailing.contains("~"), address.hasSuffix(String(trailing.reversed())),
-              address == words || address == "http://" + words || address.removingPercentEncoding == words
-                || address.removingPercentEncoding == "http://" + words else {
-            out[range].link = link
-            return
-        }
-        let cut = out.characters.index(range.upperBound, offsetBy: -trailing.count)
-        out[range].link = URL(string: String(address.dropLast(trailing.count))) ?? link
-        out[cut..<range.upperBound].link = nil
     }
 
     private static let zeroWidthSpace = "\u{200B}"
