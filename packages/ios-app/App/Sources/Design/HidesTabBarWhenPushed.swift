@@ -88,6 +88,18 @@ private struct TabBarHider: UIViewControllerRepresentable {
             })
         }
 
+        /// Opened from outside (a Live Activity, a notification: user #966) the page can come in with the tab: the bar
+        /// is not the tab bar controller's to hide yet in `viewWillAppear`, or the page left on the other tab puts it
+        /// back as it goes. Once this page is in and on top, it is away.
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if let found = tabBarController { tabs = found }
+            guard on, let tabs, !tabs.isTabBarHidden, let page, (page.parent as? UINavigationController)?.topViewController === page else { return }
+            tabs.tabBar.transform = .identity
+            tabs.setTabBarHidden(true, animated: false)
+            draw(tabs.tabBar, false)
+        }
+
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             // Only on the way back: a page pushed over this one keeps the bar away.

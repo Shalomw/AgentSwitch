@@ -89,8 +89,14 @@ struct AgentSwitchApp: App {
                 #if DEBUG
                 // Simulator has no camera: `simctl launch <dev> com.agentswitch.ios -pairLink 'agentswitch://pair?p=…'`.
                 .task { if let link = UserDefaults.standard.string(forKey: "pairLink") { model.receivePairingLink(link) } }
-                // Any link without the system's "Open in" prompt: `-openLink agentswitch://terminal/<id>`.
-                .task { if let link = UserDefaults.standard.string(forKey: "openLink"), let url = URL(string: link) { open(url) } }
+                // Any link without the system's "Open in" prompt: `-openLink agentswitch://terminal/<id>`; `-openLinkAfter 4`
+                // opens it that many seconds on, over what a demo screen opened (a Live Activity tapped there, user #966).
+                .task {
+                    guard let link = UserDefaults.standard.string(forKey: "openLink"), let url = URL(string: link) else { return }
+                    let after = UserDefaults.standard.double(forKey: "openLinkAfter")
+                    if after > 0 { try? await Task.sleep(for: .seconds(after)) }
+                    open(url)
+                }
                 // A sample Live Activity for looking at the island and the lock screen: `-liveDemo YES`.
                 .task {
                     guard UserDefaults.standard.bool(forKey: "liveDemo") else { return }
