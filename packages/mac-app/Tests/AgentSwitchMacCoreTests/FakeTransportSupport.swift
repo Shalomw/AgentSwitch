@@ -12,6 +12,8 @@ final class DispatchFakeTransport: HTTPTransport, DispatchStreamingTransport, @u
     private var streams = 0
     private let handler: Handler
     private let streamHandler: StreamHandler?
+    /// Headers every stream's answer has besides `Content-Type` (`Content-Range`).
+    var streamHeaders: [String: String] = [:]
 
     /// A trailing closure is the HTTP handler (`stream` has a default, `handler` does not).
     init(stream: StreamHandler? = nil, handler: @escaping Handler) {
@@ -57,12 +59,12 @@ final class DispatchFakeTransport: HTTPTransport, DispatchStreamingTransport, @u
         let (body, sink) = AsyncThrowingStream<Data, Error>.makeStream()
         for chunk in chunks { sink.yield(chunk) }
         sink.finish(throwing: failure)
-        return (Self.response(request, status), body)
+        return (Self.response(request, status, also: streamHeaders), body)
     }
 
-    static func response(_ request: URLRequest, _ status: Int) -> HTTPURLResponse {
+    static func response(_ request: URLRequest, _ status: Int, also: [String: String] = [:]) -> HTTPURLResponse {
         HTTPURLResponse(url: request.url ?? URL(string: "http://127.0.0.1")!, statusCode: status, httpVersion: "HTTP/1.1",
-                        headerFields: ["Content-Type": "application/json"])!
+                        headerFields: ["Content-Type": "application/json"].merging(also) { _, new in new })!
     }
 }
 

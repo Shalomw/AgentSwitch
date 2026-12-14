@@ -152,6 +152,7 @@ final class RoomsModel {
             // its own, which the message cannot tell). From a service that names none: as the room's page has the
             // one opened (review #1716), else as the load's.
             topicRoot = nil
+            topicOwned = nil
             topicGuess = openTopic.flatMap { n in room?.messages.first { $0.seq == n }.map { $0.topic ?? $0.thread ?? n } }
             topicThread = []
             topicDraft = ""
@@ -206,17 +207,22 @@ final class RoomsModel {
             if let wanted, litWanted.map({ $0.go != numberGoes || $0.n != wanted }) ?? true { return }
             topicThread = thread
             topicAt = wanted ?? page
-            // Its first: as the service names it; from one that names none, from a page that has the one opened, not
-            // from one that has not (review #1744).
-            if known == nil {
-                if let root = got.root { topicRoot = root }
-                else if thread.contains(where: { $0.seq == n }) { topicRoot = topicGuess ?? RoomThread.head(thread, of: n) }
-                else { problem = "没有读到这个话题，请稍后再试。" }
-                // Asked by the one opened, a reply far up a long one: its last page is asked by its first (lead #1681).
-                if wanted == nil, page == nil, got.later, let root = topicRoot, root != n {
-                    await loadTopic()
-                    return
-                }
+            // Its first: as the service names it, each time (review #1863: a reply's own status taken away, it is the
+            // chain's again); none on an empty page, where nothing is written (review #1864). From a service that names
+            // none: from a page that has the one opened, not from one that has not (review #1744).
+            if thread.isEmpty {
+                topicRoot = nil
+                problem = "没有读到这个话题，请稍后再试"
+            } else if let root = got.root {
+                topicRoot = root
+            } else if known == nil {
+                if thread.contains(where: { $0.seq == n }) { topicRoot = topicGuess ?? RoomThread.head(thread, of: n) }
+                else { problem = "没有读到这个话题，请稍后再试" }
+            }
+            // Asked by the one opened, a reply far up a long one: its last page is asked by its first (lead #1681).
+            if known == nil, wanted == nil, page == nil, got.later, let root = topicRoot, root != n {
+                await loadTopic()
+                return
             }
             // A message to light there (`#n`): lit if the load has it, not deleted (review #1639) — and only for the
             // last `#n` clicked, in this topic (review #1647); a click since has its own way.
@@ -252,6 +258,9 @@ final class RoomsModel {
     private(set) var topicRoot: Int?
     /// The open topic's first as the room's page has the one opened: for a service that does not name it.
     @ObservationIgnored private var topicGuess: Int?
+    /// Of the open topic and its first, those with a task (a status) of their own, as the room last said: when that
+    /// changes, which conversation it is may have (review #1863), so it is read again.
+    @ObservationIgnored private var topicOwned: Set<Int>?
     /// Counts the topic's loads asked for (`loadTopic`).
     @ObservationIgnored private var topicLoads = 0
     /// Counts the rooms opened (`selected`): A, B, then A again is another opening (review #1627).
@@ -681,6 +690,8 @@ final class RoomsModel {
         /// The node and room it was opened in: its links lead from there, nowhere else (review #1799).
         let node: String?
         let room: String?
+        /// Read already (another node's, its start asked with `Range`): not read from `local`.
+        var read: MarkdownFile.Read? = nil
     }
     /// Counts the previews asked for, and their closings: only the latest one asked, not closed meanwhile, is shown.
     @ObservationIgnored private var previewRound = 0
@@ -841,10 +852,12 @@ final class RoomsModel {
                     let said = answer.value.messages.last { roots[$0.seq].map(heads.contains) == true }?.seq ?? n
                     let now = max(topicLast, said), before = topicSaid
                     topicSaid = now
+                    let (owned, moved) = RoomThread.owned(answer.value, heads: heads, before: topicOwned)
+                    topicOwned = owned
                     // A page a `#n` was shown on: read again as it is, when something was said (review #1760) — a
-                    // short one shows it; only a read moved, nothing.
-                    if let at = topicAt { if now != before { await loadTopic(page: at) } }
-                    else if now != topicThread.last?.seq { await loadTopic() }
+                    // short one shows it; only a read moved, nothing. A status given or taken away: read again too.
+                    if let at = topicAt { if now != before || moved { await loadTopic(page: at) } }
+                    else if now != topicThread.last?.seq || moved { await loadTopic() }
                 }
             }
             if let room, room.room.id == id, room.room.lastSeq > room.room.readSeq {
@@ -1070,6 +1083,8 @@ final class RoomsModel {
         let name = (path as NSString).lastPathComponent
         let wanted: String
         if let folder = room?.folder, path.hasPrefix(folder + "/") { wanted = String(path.dropFirst(folder.count + 1)) } else { wanted = path }
+        // A Markdown file shown as it reads: its start, as large as is shown, not the whole of it (review #1800).
+        if how == .preview, MarkdownFile.named(name) { return fetchMarkdown(wanted, path: path, name: name, in: id) }
         var target: URL?
         /// A preview's folder, held while it is fetched (Settings › Storage leaves it be).
         var claim: MacCopyClaim?
@@ -1110,6 +1125,26 @@ final class RoomsModel {
             } catch {
                 // A stale preview's failure is not told to the room shown now.
                 if claim != nil, !(selected == id && nodeId == node && previewRound == round) { return }
+                problem = "\(name) 取不下来：\(Self.say(error))"
+            }
+        }
+    }
+
+    /// A Markdown file of a room on another node, shown as it reads: its first `renderLimit` bytes asked for, the
+    /// whole size as the service says; a preview asked after it, closed, or another room's or node's page: not shown.
+    private func fetchMarkdown(_ wanted: String, path: String, name: String, in id: String) {
+        previewRound += 1
+        let node = nodeId, round = previewRound
+        let ask = client()
+        Task {
+            do {
+                let start = try await ask.roomFileStart(wanted, in: id, limit: Int(MarkdownFile.renderLimit))
+                guard selected == id, nodeId == node, previewRound == round else { return }
+                shownCopy = nil
+                markdownShown = RoomMarkdown(name: name, local: URL(fileURLWithPath: path), path: path, node: node, room: id,
+                                             read: MarkdownFile.read(start.data, size: start.size))
+            } catch {
+                guard selected == id, nodeId == node, previewRound == round else { return }
                 problem = "\(name) 取不下来：\(Self.say(error))"
             }
         }

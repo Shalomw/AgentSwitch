@@ -76,9 +76,11 @@ public enum DispatchMarkdown {
     private static let loneTildeInLink = "%E2%B8%AE"
 
     /// The stand-in already in the text, written as itself, escaped in an address or as an entity (`&#x2E2E;`,
-    /// `&#11822;`): the text is parsed as written, so that what was written is not turned into `~` (review #1817).
+    /// `&#11822;`, leading zeros or not): the text is parsed as written, so that what was written is not turned into
+    /// `~` (review #1817, #1848).
     static func standInMet(_ source: String) -> Bool {
-        source.contains(loneTilde) || ["%E2%B8%AE", "&#x2E2E;", "&#11822;"].contains { source.range(of: $0, options: .caseInsensitive) != nil }
+        source.contains(loneTilde) || source.range(of: "%E2%B8%AE", options: .caseInsensitive) != nil
+            || (source.contains("&#") && source.range(of: #"&#(?:[xX]0*2[eE]2[eE]|0*11822);"#, options: .regularExpression) != nil)
     }
 
     /// `source` with each `~` that has no `~` beside it as `loneTilde`. Not an escaped one (`\~`), one in a `<…>`
@@ -140,13 +142,16 @@ public enum DispatchMarkdown {
 
     /// A link by place to a Markdown file, from the folder `base` (a file URL): that file's URL, its `#part` let go;
     /// nil for anything else (a scheme of its own, another kind of file, nothing after the place). By its place from
-    /// there only (lead #1809): not from `/`, nor on a host (`//host/a.md`). Its place read once (review #1798:
+    /// there only (lead #1809): not from `/`, nor on a host (`//host/a.md`); and in that folder or one under it once
+    /// laid out (lead #1871, as the iPhone: `sub/../c.md` is, `../c.md` is not). Its place read once (review #1798:
     /// `a%2520b.md` is the file named `a%20b.md`).
     public static func markdownFile(_ link: URL, from base: URL) -> URL? {
         let place = link.path
         guard link.scheme == nil, link.host == nil, !place.isEmpty, !place.hasPrefix("/"), MarkdownFile.named(place) else { return nil }
-        let folder = base.hasDirectoryPath ? base : base.appendingPathComponent("", isDirectory: true)
-        return URL(fileURLWithPath: place, relativeTo: folder).standardizedFileURL
+        let folder = (base.hasDirectoryPath ? base : base.appendingPathComponent("", isDirectory: true)).standardizedFileURL
+        let target = URL(fileURLWithPath: place, relativeTo: folder).standardizedFileURL
+        let inside = folder.path.hasSuffix("/") ? folder.path : folder.path + "/"
+        return target.path.hasPrefix(inside) ? target : nil
     }
 
     /// Where a link in a Markdown file shown leads that is not a web one: the Markdown file beside it
@@ -156,6 +161,8 @@ public enum DispatchMarkdown {
         if let file = markdownFile(link, from: base) { return file }
         let scheme = link.scheme?.lowercased()
         if scheme == "file" || (scheme == nil && (link.host != nil || link.path.hasPrefix("/") || link.absoluteString.hasPrefix("//"))) { return refusedLink }
+        // By its place, out of the folder (`../c.md`): told about too (lead #1871).
+        if scheme == nil, MarkdownFile.named(link.path) { return refusedLink }
         return nil
     }
 

@@ -108,9 +108,9 @@ private struct FilesMarkdownPane: View {
     @State private var refused: String?
 
     var body: some View {
-        MarkdownDocView(text: read?.text, size: read?.size ?? 0, problem: refused ?? read?.problem,
+        MarkdownDocView(text: read?.text, size: read?.size ?? 0, problem: read?.problem,
                         base: URL(fileURLWithPath: FilesPath.parent(of: path) ?? "/", isDirectory: true),
-                        open: { url in files.show(markdown: url.path) { refused = $0 } }, compact: true)
+                        open: { url in files.show(markdown: url.path) { why in say(why) } }, notice: refused, compact: true)
             // Read again for another file, node, or the same one changed; a read asked before is not shown over it
             // (review #1799).
             .task(id: "\(files.node ?? "")|\(path)|\(entry.mtime)|\(entry.size)") {
@@ -119,6 +119,12 @@ private struct FilesMarkdownPane: View {
                 let got = await load()
                 if !Task.isCancelled { read = got }
             }
+    }
+
+    /// Why a link was not followed, for a while; the file's text stays.
+    private func say(_ why: String) {
+        refused = why
+        Task { try? await Task.sleep(for: .seconds(4)); if refused == why { refused = nil } }
     }
 
     private func load() async -> MarkdownFile.Read {

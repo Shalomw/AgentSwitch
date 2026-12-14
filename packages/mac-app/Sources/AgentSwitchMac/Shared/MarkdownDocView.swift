@@ -16,13 +16,16 @@ struct MarkdownDocView: View {
     let base: URL?
     /// A link to another Markdown file, as a file URL of the node it is on.
     let open: (URL) -> Void
+    /// Why a link clicked was not followed (a file locked, gone): said at the top, the text kept (review #1872).
+    let notice: String?
     /// The column's foot: a smaller text.
     let compact: Bool
     @State private var source: Bool
     /// A link it does not follow was clicked (lead #1809): said at the top for a while.
     @State private var refused = false
 
-    init(text: String?, size: Int64, problem: String? = nil, base: URL? = nil, open: @escaping (URL) -> Void = { _ in }, compact: Bool = false, source: Bool = false) {
+    init(text: String?, size: Int64, problem: String? = nil, base: URL? = nil, open: @escaping (URL) -> Void = { _ in }, notice: String? = nil, compact: Bool = false, source: Bool = false) {
+        self.notice = notice
         self.text = text
         self.size = size
         self.problem = problem
@@ -37,8 +40,8 @@ struct MarkdownDocView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if refused {
-                    Text("只能打开同一文件夹里的相对链接").font(.system(size: 11)).foregroundStyle(Color.failed).lineLimit(2)
+                if let said = refused ? "只能打开同一文件夹里的相对链接" : notice {
+                    Text(said).font(.system(size: 11)).foregroundStyle(Color.failed).lineLimit(2)
                 } else if large {
                     Text("文件较大（\(FilesText.size(size, short: false))），只显示原文的开头").font(.system(size: 11)).foregroundStyle(Look.ink2).lineLimit(2)
                 }

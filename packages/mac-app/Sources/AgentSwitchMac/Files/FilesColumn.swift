@@ -256,17 +256,26 @@ final class FilesColumn {
     }
 
     /// A link in a Markdown file shown to another one (user #1764): selected as a click would select it, shown as it
-    /// reads; one that is not there, locked or not a file is not, and `refused` is told why (review #1800).
+    /// reads; one that is not there, locked or not a file is not, and `refused` is told why (review #1800). Only the
+    /// last link clicked goes on, and only while nothing else was picked, gone to, closed or stopped (review #1872).
     func show(markdown path: String, refused: @escaping (String) -> Void) {
         guard let folder = FilesPath.parent(of: path) else { return refused("读不到这个文件") }
+        links += 1
+        let click = links, mark = moves
         Task {
             await load(folder)
+            guard links == click, moves == mark else { return }
             guard let e = entry(path) else { return refused("这个文件不在了") }
             guard Self.markdown(e) else { return refused(e.locked ? "这个文件不能在这里打开" : "这不是一个普通文件") }
             show(folder: folder)
-            await reveal(path, reading: folder)
+            await reveal(path, reading: folder) { self.links == click }
         }
     }
+    /// Counts the links clicked in a Markdown file shown: only the last one's way is gone.
+    @ObservationIgnored private var links = 0
+    /// Counts what moves the column — a folder gone to, a file picked, closed, stopped: a link's way, or a file shown
+    /// from elsewhere, taken after it is not gone on with (review #1872).
+    @ObservationIgnored private var moves = 0
 
     /// The list takes the keyboard (a row clicked): its keys, and Quick Look's panel, go through it.
     func focusKeys() {
@@ -281,6 +290,7 @@ final class FilesColumn {
     func awaitPlace() { if open { awaitsPlace = true } }
 
     func close() {
+        moves += 1
         awaitsPlace = false
         lookRound += 1
         downloadsClaim = nil
@@ -300,6 +310,7 @@ final class FilesColumn {
 
     /// A folder as the shown one (the path row, `../`, a double click, `Open`). Nil: where this viewer starts.
     func go(to folder: String?, history: Bool = true) {
+        moves += 1
         if folder != nil { awaitsPlace = false }
         if folder == root, folder != nil { return refresh(folder!) }
         goes += 1
@@ -435,6 +446,7 @@ final class FilesColumn {
 
     /// What is selected changed: its details, and another node's file's preview, are asked for.
     private func selected() {
+        moves += 1
         detailing?.cancel()
         remoteText = nil
         remoteImage = nil
@@ -870,18 +882,27 @@ final class FilesColumn {
 
     /// Shown and selected (HIG Undo: show the result): the folders above it open in the tree, its level the shown one
     /// in the folders. `reading`: its folder, read again first.
-    private func reveal(_ path: String, reading folder: String) async {
+    /// `still`: the one who asked still wants it. Nothing moved the column meanwhile either (review #1872).
+    private func reveal(_ path: String, reading folder: String, still: @escaping () -> Bool = { true }) async {
         guard let root, let parent = FilesPath.parent(of: path) else { return }
+        var mark = moves
         await load(folder)
+        guard moves == mark, still() else { return }
         if shown(classic: classic) == .tree, !columns(classic: classic), FilesPath.contains(root, parent) {
             var chain: [String] = []
             var q = parent
             while q != root, FilesPath.contains(root, q) { chain.append(q); guard let up = FilesPath.parent(of: q) else { break }; q = up }
-            for f in chain.reversed() { expanded.insert(f); await load(innerOf(f)) }
+            for f in chain.reversed() {
+                expanded.insert(f)
+                await load(innerOf(f))
+                guard moves == mark, still() else { return }
+            }
             keepPlace()
         } else if parent != root {
             go(to: parent)
+            mark = moves
             await load(parent)
+            guard moves == mark, still() else { return }
         }
         guard let e = entry(path), !e.locked else { return }
         selection = [path]
@@ -927,6 +948,7 @@ final class FilesColumn {
     func endQuickLook() { QLPanelHost.close(for: self) }
 
     func stop() {
+        moves += 1
         polling?.cancel()
         detailing?.cancel()
         endQuickLook()

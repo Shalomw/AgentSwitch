@@ -107,6 +107,15 @@ final class RoomsTests: XCTestCase {
             """.utf8))
         XCTAssertEqual(own.tasks.map(\.topic), [2])
         XCTAssertEqual([1, 2, 3, 4].map(own.threadRoot(of:)), [1, 2, 1, 2])
+        // review #1863: #2 open, its status taken away, the last message the same: read again.
+        let first = RoomThread.owned(own, heads: [2], before: nil)
+        XCTAssertEqual(first.owned, [2])
+        XCTAssertFalse(first.moved)
+        let gone = RoomThread.owned(now, heads: [2], before: first.owned)
+        XCTAssertEqual(now.room.lastSeq, own.room.lastSeq)
+        XCTAssertEqual(gone.owned, [])
+        XCTAssertTrue(gone.moved)
+        XCTAssertFalse(RoomThread.owned(now, heads: [2], before: gone.owned).moved)
         // The page says its first: as it is; one that does not (an older service), its own as before.
         let said = try RoomTopicPage.read(Data(#"{"root":2,"messages":[{"seq":2,"from":"web","to":[],"text":"b","at":2,"replyTo":1,"thread":1},{"seq":4,"from":"web","to":[],"text":"d","at":4,"topic":2}],"more":{"before":false,"after":true}}"#.utf8), of: 4, head: nil)
         XCTAssertEqual([said.root, said.messages.map(\.seq).count, said.later ? 1 : 0], [2, 2, 1])

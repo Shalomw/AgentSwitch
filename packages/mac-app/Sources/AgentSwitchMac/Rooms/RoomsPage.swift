@@ -1950,6 +1950,7 @@ private struct RoomMarkdownSheet: View {
         .frame(minWidth: 560, idealWidth: 720, minHeight: 420, idealHeight: 640)
         .background(Look.ground)
         .task(id: doc.id) {
+            if let got = doc.read { read = got; return }
             let got = await MarkdownDocRead.local(doc.local)
             if !Task.isCancelled { read = got }
         }

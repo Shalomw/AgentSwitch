@@ -31,7 +31,13 @@ extension DaemonClient {
     /// (user #1764; review #1800: not as large as the folder's list said it was). `size`: the whole file's, as the
     /// service says (`Content-Range`; a service that sends it whole: its length). No more than `limit` is read.
     public func fileStart(path: String, limit: Int) async throws -> (data: Data, size: Int64?) {
-        var request = request("GET", "/files/content?path=\(Self.query(path))")
+        try await start(of: "/files/content?path=\(Self.query(path))", limit: limit)
+    }
+
+    /// The first `limit` bytes of what `route` gives, asked with `Range` and read no further; the whole size as said.
+    /// An empty file a service answers with 416 and `bytes */0` (before lead d93789af) is an empty file (review #1873).
+    func start(of route: String, limit: Int) async throws -> (data: Data, size: Int64?) {
+        var request = request("GET", route)
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.setValue("bytes=0-\(max(limit, 1) - 1)", forHTTPHeaderField: "Range")
         request.timeoutInterval = 60
@@ -41,8 +47,10 @@ extension DaemonClient {
             throw DaemonError.unreachable(error.localizedDescription)
         }
         var data = Data()
+        if response.statusCode == 416, response.value(forHTTPHeaderField: "Content-Range") == "bytes */0" { return (Data(), 0) }
         guard (200..<300).contains(response.statusCode) else {
             for try await chunk in body where data.count < 64 * 1024 { data.append(chunk) }
+            if response.statusCode == 404, DaemonClient.jsonError(data) == nil { throw DaemonError.notSupported("GET \(route)") }
             throw DaemonError.http(status: response.statusCode, message: DaemonClient.errorMessage(data))
         }
         for try await chunk in body {

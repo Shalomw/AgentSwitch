@@ -346,6 +346,8 @@ struct RoomTopicPanel: View {
                         Button("去掉状态") { model.deleteTask(task.n) }
                     } label: { RoomTaskStateChip(state: task.state.rawValue, menu: true) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    // Its first not known yet (being read, or an empty page): nothing changed by it (review #1864).
+                    .disabled(model.topicHead == nil)
                     Menu {
                         Button("没人负责") { model.setTask(task.n, owner: nil) }
                         Divider()
@@ -363,6 +365,7 @@ struct RoomTopicPanel: View {
                         }
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .disabled(model.topicHead == nil)
                     .help("交给谁做")
                     if task.state == .blocked, let note = task.note {
                         Text(note).font(.system(size: 11.5)).foregroundStyle(Color.waiting).lineLimit(1).truncationMode(.tail)

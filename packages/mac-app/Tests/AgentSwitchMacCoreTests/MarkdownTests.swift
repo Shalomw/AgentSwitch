@@ -179,6 +179,9 @@ final class DispatchMarkdownTests: XCTestCase {
         // The stand-in written already (encoded, as an entity): as written, nothing turned into `~`.
         XCTAssertEqual(runs("~/a 和 [x](https://example.org/%E2%B8%AE)"), ["~/a 和 ", "x -> https://example.org/%E2%B8%AE"])
         XCTAssertEqual(runs("~/a 和 &#x2E2E;"), ["~/a 和 \u{2E2E}"])
+        // review #1848: with leading zeros too, in the words and in an address.
+        XCTAssertEqual(runs("~/a 和 &#x02E2E; &#011822;"), ["~/a 和 \u{2E2E} \u{2E2E}"])
+        XCTAssertEqual(runs("~/a [x](https://example.org/&#x02E2E;)"), ["~/a ", "x -> https://example.org/%E2%B8%AE"])
     }
 
     func testAMarkdownFileIsReadByTheFileOpened() throws {
@@ -211,12 +214,32 @@ final class DispatchMarkdownTests: XCTestCase {
         XCTAssertEqual(DaemonClient.wholeSize(ranged), 1_200_000)
     }
 
+    func testAnotherNodesMarkdownFileIsAskedForItsStartOnly() async throws {
+        // review #1800, lead bede7bb0: Range up to the limit, no more read than that; the size from Content-Range.
+        let big = DispatchFakeTransport.streaming { _, _ in (206, [Data(repeating: 97, count: 600), Data(repeating: 98, count: 600)], nil) }
+        big.streamHeaders = ["Content-Range": "bytes 0-999/1200000"]
+        let got = try await DaemonClient(port: 4711, transport: big).roomFileStart("docs/a b.md", in: "r1", limit: 1000)
+        XCTAssertEqual([Int64(got.data.count), got.size], [1000, 1_200_000])
+        XCTAssertEqual(big.requests.first?.value(forHTTPHeaderField: "Range"), "bytes=0-999")
+        XCTAssertEqual(big.lines, ["GET /rooms/r1/files/content?path=docs/a%20b.md"])
+        // An empty file an older service refuses the range of (review #1873): empty, not a failure; another 416 is one.
+        let empty = DispatchFakeTransport.streaming { _, _ in (416, [], nil) }
+        empty.streamHeaders = ["Content-Range": "bytes */0"]
+        let none = try await DaemonClient(port: 4711, transport: empty).fileStart(path: "/a.md", limit: 1000)
+        XCTAssertEqual([Int64(none.data.count), none.size], [0, 0])
+        let past = DispatchFakeTransport.streaming { _, _ in (416, [Data(#"{"error":"range"}"#.utf8)], nil) }
+        past.streamHeaders = ["Content-Range": "bytes */5"]
+        do { _ = try await DaemonClient(port: 4711, transport: past).fileStart(path: "/a.md", limit: 1000); XCTFail("a 416 of a file with something in it") } catch {}
+    }
+
     func testAMarkdownFilesLinksByPlaceToOtherMarkdownFilesStay() {
         // user #1764: a link to another Markdown file beside the one shown opens it; anything else by place does not.
         let base = URL(fileURLWithPath: "/docs/guide", isDirectory: true)
-        let text = DispatchMarkdown.inline("[a](notes.md) [b](../c.markdown#part) [c](pic.png) [d](https://x.com/a.md) [e](agentswitch://pair) [f](/abs/z.MD)", base: base)
+        let text = DispatchMarkdown.inline("[a](notes.md) [b](../c.markdown#part) [c](pic.png) [d](https://x.com/a.md) [e](agentswitch://pair) [f](/abs/z.MD) [g](sub/../c.md) [h](sub/d.md) [i](sub/../../e.md)", base: base)
+        // lead #1871: in its folder or one under it once laid out; `../` out of it is told about.
         XCTAssertEqual(text.runs.compactMap(\.link).map { $0.isFileURL ? $0.path : $0.absoluteString },
-                       ["/docs/guide/notes.md", "/docs/c.markdown", "https://x.com/a.md", "agentswitch-refused:link"])
+                       ["/docs/guide/notes.md", "agentswitch-refused:link", "https://x.com/a.md", "agentswitch-refused:link",
+                        "/docs/guide/c.md", "/docs/guide/sub/d.md", "agentswitch-refused:link"])
         // lead #1809, review #1798: from `/`, `file://` and on a host: told about, not followed; a place read once.
         let refused = DispatchMarkdown.inline("[a](/abs/z.md) [b](file:///etc/a.md) [c](//example.invalid/docs.md) [d](a%2520b.md) [e](a%20b.md)", base: base)
         XCTAssertEqual(refused.runs.compactMap(\.link).map { $0.isFileURL ? $0.path : $0.absoluteString },

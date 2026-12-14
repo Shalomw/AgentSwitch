@@ -1734,6 +1734,13 @@ public extension DaemonClient {
         return try await call("GET", "/rooms/\(DaemonClient.segment(room))/files/content?path=\(query)", timeout: 120)
     }
 
+    /// A room's file's first `limit` bytes (`Range`, lead bede7bb0): a Markdown file of a room on another node shown
+    /// (review #1800); the whole size as the service says. A service that sends it whole is read no further either.
+    func roomFileStart(_ path: String, in room: String, limit: Int) async throws -> (data: Data, size: Int64?) {
+        let query = path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+?#"))) ?? ""
+        return try await start(of: "/rooms/\(DaemonClient.segment(room))/files/content?path=\(query)", limit: limit)
+    }
+
     func markRead(_ seq: Int, in room: String) async throws {
         _ = try await call("POST", "/rooms/\(DaemonClient.segment(room))/read", body: try JSONSerialization.data(withJSONObject: ["seq": seq]), timeout: 10)
     }
@@ -1834,6 +1841,14 @@ public struct RoomTopicPage: Sendable, Equatable {
 }
 
 public enum RoomThread {
+    /// Of `heads` (a topic open and its first), those with a task (a status) of their own in `room`, and whether that
+    /// is not as `before` said (review #1863: a reply's status taken away makes it the chain's again — its last message
+    /// the same, the topic is read again all the same). Nothing before: not moved.
+    public static func owned(_ room: Room, heads: Set<Int>, before: Set<Int>?) -> (owned: Set<Int>, moved: Bool) {
+        let owned = Set(room.tasks.compactMap(\.topic)).intersection(heads)
+        return (owned, before.map { $0 != owned } ?? false)
+    }
+
     public static func keep(_ messages: [RoomMessage], of topic: Int, head known: Int? = nil) -> [RoomMessage] {
         let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
         func leads(_ m: RoomMessage, to roots: Set<Int>) -> Bool {
