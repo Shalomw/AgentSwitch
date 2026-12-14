@@ -1659,9 +1659,11 @@ describe("terminals over HTTP", () => {
     const events = follow(base, token, id);
     const screen = () => events.filter((e) => e.event === "snapshot" || e.event === "output").map((e) => e.data.data).join("");
     await until(() => screen().includes("fake agent ready"));
+    // Each its own bytes: the same file again would be the one already there (user #1708).
+    let made = 0;
     const stage = async (name: string) => {
       const form = new FormData();
-      form.append("file", new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }), name);
+      form.append("file", new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, made++])], { type: "image/png" }), name);
       return ((await (await fetch(`${base}/uploads`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: form })).json()) as { files: { id: string }[] }).files[0]!.id;
     };
     const shot = await stage("shot.png"), dropped = await stage("dropped.png");

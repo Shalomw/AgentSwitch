@@ -1,9 +1,10 @@
 /** Upload staging: each upload gets its own directory under $AGENTSWITCH_HOME/uploads/<id>/<name>,
  *  then `moveInto` relocates the chosen ones into a task's <cwd>/in/. Stale staging dirs are swept. */
 
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { extname, join } from "node:path";
+import { sameIn } from "../util/sameFile.js";
 import { contentType, safeName } from "./names.js";
 
 export type Attachment = {
@@ -25,23 +26,6 @@ function freeName(dir: string, name: string): string {
     const candidate = `${stem}-${n}${ext}`;
     if (!existsSync(join(dir, candidate))) return candidate;
   }
-}
-
-/** A file in `dir` itself with these very bytes and the same extension: the one there is, rather than a copy beside it
- *  (user #1708: the same picture pasted again and again stacked up pasted-2, pasted-3…). Only those of the same size
- *  are read. Its name, or null. */
-export function sameIn(dir: string, bytes: Uint8Array, ext: string): string | null {
-  let names: string[];
-  try { names = readdirSync(dir); } catch { return null; }
-  const want = ext.toLowerCase();
-  for (const name of names.sort()) {
-    if (name.startsWith(".") || extname(name).toLowerCase() !== want) continue;
-    try {
-      const at = join(dir, name), st = lstatSync(at);
-      if (st.isFile() && st.size === bytes.length && readFileSync(at).equals(bytes)) return name;
-    } catch { /* gone meanwhile */ }
-  }
-  return null;
 }
 
 export class Uploads {

@@ -11,7 +11,7 @@ import { importFiles, RoomDb, type MessageFilter, type StoredMessage, type Topic
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, sep } from "node:path";
-import { sameIn } from "../files/uploads.js";
+import { sameIn } from "../util/sameFile.js";
 import { faceOf, type Face } from "./face.js";
 import { avatarKeys, type Avatar, type ClassicAvatar, type PixelAvatar } from "./avatars.js";
 import { ALL, freeHandle, handleFrom, mentions, YOU } from "./names.js";

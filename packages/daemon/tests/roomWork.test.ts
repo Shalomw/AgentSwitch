@@ -103,7 +103,9 @@ describe("a file of the shared folder through the service", () => {
     const first = await put("../../photo.png", png);
     expect(first.status).toBe(201);
     expect(first.body).toEqual({ path: join(store.folder(room.id), "photo.png"), name: "photo.png", size: 7 });
-    expect((await put("photo.png", png)).body.name).toBe("photo-2.png");
+    // The same picture again is the one there (user #1708); another of that name goes beside it.
+    expect((await put("photo.png", png)).body.name).toBe("photo.png");
+    expect((await put("photo.png", new Uint8Array([137, 80, 78, 71, 9]))).body.name).toBe("photo-2.png");
     expect((await put("x.png", new Uint8Array())).status).toBe(400);
     const got = await app.request(`/rooms/${room.id}/files/content?path=photo.png`);
     expect(got.status).toBe(200);
