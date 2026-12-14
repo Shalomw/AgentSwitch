@@ -382,7 +382,7 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     const seqs = (n: number) => store.topicPage(room.id, n).messages.map((m) => m.seq);
     // Opened from #2 or from what is said in its topic: #2's, from #2, as its status and close are (topicKey).
     for (const n of [2, 4, 7]) expect(seqs(n), `${n}`).toEqual([2, 4, 6, 7]);
-    expect(store.rootOf(room.id, 7)).toBe(store.topicKey(room.id, 2));
+    expect([store.rootOf(room.id, 7), store.topicPage(room.id, 7).root]).toEqual([store.topicKey(room.id, 2), 2]);
     // #1's: its chain said in the room and its own topic, not #2's.
     for (const n of [1, 3, 5]) expect(seqs(n), `${n}`).toEqual([1, 2, 3, 5]);
     expect(store.find(room.id, { conversation: 1 }, 50).messages.map((m) => m.seq)).toEqual([2, 3, 5]);

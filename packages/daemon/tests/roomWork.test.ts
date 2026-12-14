@@ -1140,7 +1140,8 @@ describe("topics for the screens (user #568)", () => {
     expect(whole.topics).toEqual({});
     expect(whole.threads["1"]).toMatchObject({ kind: "thread", replies: 2, last: { seq: 3, from: "you" }, title: "a" });
     expect(whole.messages.map((m: any) => m.thread ?? null)).toEqual([null, 1, 1]);
-    expect((await call("GET", `/rooms/${room.id}/messages?topic=3`)).body.messages.map((m: any) => m.seq)).toEqual([1, 2, 3]);
+    const page = (await call("GET", `/rooms/${room.id}/messages?topic=3`)).body;
+    expect([page.root, page.messages.map((m: any) => m.seq)]).toEqual([1, [1, 2, 3]]);
   });
 
   it("are posted in, left out of the room's own talk, given whole, closed and followed", async () => {

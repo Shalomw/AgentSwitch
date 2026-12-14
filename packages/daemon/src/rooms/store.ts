@@ -1459,13 +1459,13 @@ export class RoomStore {
 
   /** A conversation as `topicMessages`, a page of it: opened from one of its messages, that one among them, with those
    *  around it (review #1614); `before`/`after`: the page before or after those numbers. Whether there is more. */
-  topicPage(id: string, n: number, page: { readonly before?: number | undefined; readonly after?: number | undefined } = {}, limit = TOPIC_ANSWERS): { readonly messages: Message[]; readonly more: { readonly before: boolean; readonly after: boolean } } {
+  topicPage(id: string, n: number, page: { readonly before?: number | undefined; readonly after?: number | undefined } = {}, limit = TOPIC_ANSWERS): { readonly root: number; readonly messages: Message[]; readonly more: { readonly before: boolean; readonly after: boolean } } {
     this.get(id);
     // Opened from any message of a conversation, the whole of it (user #1497) — topics begun before from a reply of the
     // chain (each was its own then) said with it.
     const head = this.rootOf(id, n);
     const got = this.db.conversation(id, head, page.before !== undefined || page.after !== undefined ? page : { around: n }, limit, this.apart(id, head));
-    return { messages: parsed(got.rows), more: { before: got.before, after: got.after } };
+    return { root: head, messages: parsed(got.rows), more: { before: got.before, after: got.after } };
   }
 
   /** Every topic of the room with its replies and its state. */
