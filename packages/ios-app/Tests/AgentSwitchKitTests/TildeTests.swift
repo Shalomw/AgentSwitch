@@ -59,7 +59,20 @@ final class TildeTests: XCTestCase {
                                          "https://example.org/x~ → https://example.org/x~"])
             XCTAssertEqual(links(render("<https://example.org/x~> 和 ~/b")), ["https://example.org/x~ → https://example.org/x~"])
             XCTAssertEqual(links(render("见 https://example.org/~u。和 ~/b")), ["https://example.org/~u → https://example.org/~u"])
+            // A space before a written address is not its end (review #1842): linked whole, its words whole.
+            for written in ["[主页~]( https://example.org/a~ )", "[https://example.org/a~]( https://example.org/a~ )", "[主页~](<https://example.org/a~>)"] {
+                let label = String(written.dropFirst().prefix { $0 != "]" })
+                XCTAssertEqual(links(render(written + " ~/b")), ["\(label) → https://example.org/a~"], written)
+            }
         }
+    }
+
+    /// The stand-ins made `~` again a run at a time, not read from the start for each (review #1841).
+    func testManyTildesAreQuick() {
+        let text = String(repeating: "~/a ", count: 1600)
+        let start = Date()
+        XCTAssertEqual(String(Markdown.inline(text).characters), text)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
     }
 
     /// A `<…>` address is the parser's whole, a `~` in it as written: an email's is not cut at it (review #1826).

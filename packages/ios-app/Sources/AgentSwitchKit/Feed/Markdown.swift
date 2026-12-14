@@ -62,8 +62,10 @@ public enum Markdown {
         let chars = Array(text)
         var out = ""
         var i = 0
-        /// Inside a link's address written out (`](…)`): how many brackets are open in it.
+        /// Inside a link's address written out (`](…)`): how many brackets are open in it; `begun`, past the space
+        /// before it (`]( https://…)`, review #1842); `angled`, one in `<…>` (`](<a b>)`), which runs to its `>`.
         var inLink: Int?
+        var begun = false, angled = false
         func run(_ c: Character, from j: Int) -> Int { var k = j; while k < chars.count, chars[k] == c { k += 1 }; return k - j }
         while i < chars.count {
             let c = chars[i]
@@ -84,12 +86,20 @@ public enum Markdown {
             } else if c == "~" {
                 let n = run("~", from: i)
                 if n == 1 { out.append(inLink == nil ? marks.word : marks.inLink) } else { out += String(repeating: "~", count: n) }
+                if inLink != nil { begun = true }
                 i += n
             } else {
-                if let open = inLink {
-                    if c == "(" { inLink = open + 1 } else if c == ")" { inLink = open == 0 ? nil : open - 1 } else if c.isWhitespace && open == 0 { inLink = nil }
+                if angled {
+                    if c == ">" { angled = false; inLink = nil }
+                } else if let open = inLink {
+                    if c.isWhitespace && !begun {
+                        // The space before the address is not its end.
+                    } else if c == "<" && !begun {
+                        angled = true
+                    } else if c == "(" { inLink = open + 1 } else if c == ")" { inLink = open == 0 ? nil : open - 1 } else if c.isWhitespace && open == 0 { inLink = nil }
+                    if !c.isWhitespace { begun = true }
                 } else if c == "]", i + 1 < chars.count, chars[i + 1] == "(" {
-                    out.append("]("); i += 2; inLink = 0; continue
+                    out.append("]("); i += 2; inLink = 0; begun = false; continue
                 }
                 out.append(c); i += 1
             }
@@ -169,13 +179,14 @@ public enum Markdown {
             }
             if address != link.absoluteString { out[range].link = URL(string: address) }
         }
-        for mark in [marks.inLink, marks.word] {
-            while let at = out.characters.firstIndex(of: mark) {
-                let range = at..<out.characters.index(after: at)
-                out.replaceSubrange(range, with: AttributedString("~", attributes: out[range].runs.first?.attributes ?? AttributeContainer()))
-            }
+        // The words, a run at a time with its look (review #1841: a stand-in at a time read the text again from its start).
+        guard out.characters.contains(where: { $0 == marks.inLink || $0 == marks.word }) else { return out }
+        var words = AttributedString()
+        for run in out.runs {
+            let text = String(out[run.range].characters.map { $0 == marks.inLink || $0 == marks.word ? "~" : $0 })
+            words += AttributedString(text, attributes: run.attributes)
         }
-        return out
+        return words
     }
 
     private static let zeroWidthSpace = "\u{200B}"
