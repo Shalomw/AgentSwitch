@@ -60,7 +60,7 @@ struct FilePreviewPage: View {
             }
             .quickLookPreview($quickLook)
             // The copy was for looking at only (files-v0 §12.3; the Mac keeps the file, Share keeps one on the phone).
-            .onChange(of: quickLook) { old, new in if new == nil, let old { try? FileManager.default.removeItem(at: old.deletingLastPathComponent()) } }
+            .onChange(of: quickLook) { old, new in if new == nil, let old { Self.letGo(old) } }
             .task { await load() }
     }
 
@@ -190,23 +190,42 @@ struct FilePreviewPage: View {
     /// The whole file into the app's caches (emptied at each start), then the system's Quick Look.
     private func openPreview() async {
         guard let source = model.fileSource, !tooLarge else { return }
+        var file: URL?
         do {
-            let file = try Self.cacheURL(path)
+            let url = try Self.cacheURL(path)
+            file = url
             downloading = 0
             defer { downloading = nil }
-            try await source.downloadFile(path, to: file) { p in Task { @MainActor in downloading = p } }
+            try await source.downloadFile(path, to: url) { p in Task { @MainActor in downloading = p } }
+            try Self.stillThere(url)
             failure = nil
-            quickLook = file
+            quickLook = url
         } catch {
+            if let file { Self.letGo(file) }
             failure = FileRefusal.of(error)?.sentence(mac: mac) ?? error.localizedDescription
         }
     }
 
+    /// Where the whole of `path` is put for the system's viewer — its folder held in use (`PhoneStorage.hold`) before
+    /// it is made, so Settings › Storage clearing meanwhile leaves it (review #1116, #1299). Let go with `letGo`.
     static func cacheURL(_ path: String) throws -> URL {
         let digest = SHA256.hash(data: Data(path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let dir = try FileCache.root().appendingPathComponent("mac", isDirectory: true).appendingPathComponent(digest, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        PhoneStorage.hold(dir)
+        do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch { PhoneStorage.release(dir); throw error }
         return dir.appendingPathComponent(MacPath.name(path))
+    }
+
+    /// Done with a file `cacheURL` gave: its folder gone, no longer held.
+    static func letGo(_ file: URL) {
+        let dir = file.deletingLastPathComponent()
+        try? FileManager.default.removeItem(at: dir)
+        PhoneStorage.release(dir)
+    }
+
+    /// Checked before it is shown: a file not there is said so, not handed to the viewer (review #1116).
+    static func stillThere(_ file: URL) throws {
+        guard FileManager.default.fileExists(atPath: file.path) else { throw APIError.transport("文件在打开前被清掉了，请再打开一次。") }
     }
 
     private func give() {

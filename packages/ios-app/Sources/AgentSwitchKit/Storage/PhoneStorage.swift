@@ -50,8 +50,49 @@ public enum PhoneStorage {
         return total
     }
 
-    /// Gone, each folder whole.
-    public static func clear(_ folders: [URL]) {
-        for folder in folders { try? FileManager.default.removeItem(at: folder) }
+    /// Gone, each folder whole — but what is in use (`hold`) and the folders it is in stay (review #1116, #1299): a
+    /// file downloading or shown in the system's viewer, a room's export on its way to the share sheet.
+    public static func clear(_ folders: [URL]) { clear(folders, keeping: Array(held.value.keys)) }
+
+    static func clear(_ folders: [URL], keeping: [String]) {
+        for folder in folders { remove(folder, keeping: keeping) }
+    }
+
+    private static func remove(_ url: URL, keeping: [String]) {
+        let path = key(url)
+        let inside = keeping.filter { $0 == path || $0.hasPrefix(path + "/") }
+        if inside.isEmpty { try? FileManager.default.removeItem(at: url); return }
+        // Itself in use: left whole.
+        if inside.contains(path) { return }
+        for child in (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [] {
+            remove(child, keeping: inside)
+        }
+    }
+
+    // MARK: - in use
+
+    private static let held = LockedBox<[String: Int]>([:])
+
+    /// `url` — a file or a folder, there yet or not — is in use until `release`: a clearing leaves it.
+    public static func hold(_ url: URL) { held.withLock { $0[key(url), default: 0] += 1 } }
+
+    public static func release(_ url: URL) {
+        let k = key(url)
+        held.withLock { held in
+            guard let n = held[k] else { return }
+            held[k] = n > 1 ? n - 1 : nil
+        }
+    }
+
+    /// One path for one place: its folder's links followed (`/var` is `/private/var`), whether it is there yet or not.
+    static func key(_ url: URL) -> String {
+        // The nearest folder that is there, with its links followed; the rest of the path as it is.
+        var base = url.standardizedFileURL
+        var rest: [String] = []
+        while !FileManager.default.fileExists(atPath: base.path), base.path != "/" {
+            rest.insert(base.lastPathComponent, at: 0)
+            base = base.deletingLastPathComponent()
+        }
+        return rest.reduce(base.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }.path
     }
 }

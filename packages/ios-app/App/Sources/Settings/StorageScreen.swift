@@ -40,7 +40,9 @@ struct StorageView: View {
                     LabeledContent(Self.title(part)) { size(sizes[part]) }
                 }
                 Button("Clear Caches…", role: .destructive) { asking = .phone }
-                    .disabled(clearing || phoneTotal == 0)
+                    // Not by the disk alone: the rooms' pictures held in memory and the system's URL cache count
+                    // nothing here and go too (review #1116).
+                    .disabled(clearing)
             } header: {
                 SectionLabel("This iPhone")
             }

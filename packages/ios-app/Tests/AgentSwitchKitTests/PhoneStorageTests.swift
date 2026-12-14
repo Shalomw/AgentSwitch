@@ -53,4 +53,49 @@ final class PhoneStorageTests: XCTestCase {
         XCTAssertEqual(PhoneStorage.bytes([root.appendingPathComponent("none")]), 0)
         PhoneStorage.clear([root.appendingPathComponent("none")])
     }
+
+    /// What is in use stays (review #1116, #1299): a file downloading for the viewer, the viewer's picture, an export
+    /// on its way to the share sheet; the rest of the same folders goes, and once let go, it goes too.
+    func testWhatIsInUseStaysThroughAClearing() throws {
+        let caches = root.appendingPathComponent("Caches"), temp = root.appendingPathComponent("tmp")
+        try put("Caches/agentswitch-files/mac/ab/notes.md", 5_000)
+        try put("Caches/agentswitch-files/mac/cd/old.pdf", 5_000)
+        try put("tmp/record-pictures/Image 1.png", 2_000)
+        try put("tmp/record-pictures/Image 2.png", 2_000)
+        try put("tmp/room-export-1/设计.agentswitch-room", 1_000)
+        let downloading = caches.appendingPathComponent("agentswitch-files/mac/ab", isDirectory: true)
+        let shown = temp.appendingPathComponent("record-pictures/Image 1.png")
+        let export = temp.appendingPathComponent("room-export-1", isDirectory: true)
+        // Not there yet: held all the same.
+        let coming = caches.appendingPathComponent("agentswitch-files/mac/ef", isDirectory: true)
+        for url in [downloading, shown, export, coming] { PhoneStorage.hold(url) }
+        defer { for url in [downloading, shown, export, coming] { PhoneStorage.release(url) } }
+
+        let all = PhoneStorage.folders(.files, caches: caches, temp: temp) + PhoneStorage.folders(.temporary, caches: caches, temp: temp)
+        PhoneStorage.clear(all)
+        let fm = FileManager.default
+        XCTAssertTrue(fm.fileExists(atPath: downloading.appendingPathComponent("notes.md").path))
+        XCTAssertFalse(fm.fileExists(atPath: caches.appendingPathComponent("agentswitch-files/mac/cd").path))
+        XCTAssertTrue(fm.fileExists(atPath: shown.path))
+        XCTAssertFalse(fm.fileExists(atPath: temp.appendingPathComponent("record-pictures/Image 2.png").path))
+        XCTAssertTrue(fm.fileExists(atPath: export.appendingPathComponent("设计.agentswitch-room").path))
+        // Written into after the clearing: its folder is still there to take it.
+        try fm.createDirectory(at: coming, withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 10).write(to: coming.appendingPathComponent("late.txt"))
+
+        // Let go: the next clearing takes it.
+        PhoneStorage.release(downloading)
+        PhoneStorage.clear(all)
+        XCTAssertFalse(fm.fileExists(atPath: downloading.path))
+        XCTAssertTrue(fm.fileExists(atPath: shown.path))
+        PhoneStorage.hold(downloading)
+    }
+
+    func testOnePlaceHasOneKeyThroughTheSystemsLinks() {
+        let tmp = URL(fileURLWithPath: "/var/folders/x/not-there/a.png")
+        XCTAssertEqual(PhoneStorage.key(tmp), PhoneStorage.key(URL(fileURLWithPath: "/private/var/folders/x/not-there/a.png")))
+        // There, and not yet: the same place under the same folder.
+        let there = root.appendingPathComponent("a", isDirectory: true)
+        XCTAssertEqual(PhoneStorage.key(there.appendingPathComponent("b.png")) , PhoneStorage.key(root) + "/a/b.png")
+    }
 }

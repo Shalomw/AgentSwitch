@@ -499,10 +499,18 @@ struct RoomPage: View {
             do {
                 let archive = try await api.exportRoom(model.id)
                 let folder = FileManager.default.temporaryDirectory.appending(path: "room-export-\(UUID().uuidString)")
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let file = folder.appending(path: RoomCarry.archiveName(name))
-                try archive.write(to: file, options: [.atomic, .completeFileProtection])
-                exported = file
+                // In use until the share sheet is done (`endExport`): Settings › Storage leaves it (review #1116).
+                PhoneStorage.hold(folder)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let file = folder.appending(path: RoomCarry.archiveName(name))
+                    try archive.write(to: file, options: [.atomic, .completeFileProtection])
+                    exported = file
+                } catch {
+                    try? FileManager.default.removeItem(at: folder)
+                    PhoneStorage.release(folder)
+                    throw error
+                }
             } catch {
                 model.error = "导出失败：\(error.localizedDescription)"
             }
@@ -511,7 +519,10 @@ struct RoomPage: View {
     }
 
     private func endExport() {
-        if let exported { try? FileManager.default.removeItem(at: exported.deletingLastPathComponent()) }
+        if let exported {
+            try? FileManager.default.removeItem(at: exported.deletingLastPathComponent())
+            PhoneStorage.release(exported.deletingLastPathComponent())
+        }
         exported = nil
     }
 

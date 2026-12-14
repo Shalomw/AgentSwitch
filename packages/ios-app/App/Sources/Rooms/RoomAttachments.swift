@@ -133,6 +133,18 @@ final class RoomFileStore {
     /// The file whole, in the app's caches (emptied at each start), for the system's viewer.
     func file(_ ref: RoomFileRef, api: AgentSwitchAPI?, files: (any MacFileSource)?) async throws -> URL {
         let url = try FilePreviewPage.cacheURL(ref.key)
+        // Held until the viewer closes (`forget`); let go here when it never opens.
+        do {
+            let got = try await fetch(ref, to: url, api: api, files: files)
+            try FilePreviewPage.stillThere(got)
+            return got
+        } catch {
+            FilePreviewPage.letGo(url)
+            throw error
+        }
+    }
+
+    private func fetch(_ ref: RoomFileRef, to url: URL, api: AgentSwitchAPI?, files: (any MacFileSource)?) async throws -> URL {
         #if DEBUG
         if api == nil, DemoRooms.isDemo, let data = DemoRooms.bytes(ref.path) {
             try data.write(to: url, options: [.atomic, .completeFileProtection])
@@ -189,7 +201,7 @@ final class RoomFileStore {
     }
 
     /// What Quick Look was given is deleted once it closes: the copy was for looking at only.
-    static func forget(_ url: URL) { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    static func forget(_ url: URL) { FilePreviewPage.letGo(url) }
 }
 
 /// The files a message came with, and those its words name (RoomTextFiles), under its words: pictures drawn, the rest

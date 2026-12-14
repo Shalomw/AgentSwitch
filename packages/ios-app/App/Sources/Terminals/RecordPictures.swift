@@ -55,7 +55,12 @@ final class RecordPictureStore {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("record-pictures", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("Image \(n + 1).\(RecordDisplay.pictureExtension(data))")
-        do { try data.write(to: url, options: .atomic) } catch { return nil }
+        // In use until the viewer closes (the caller lets it go): Settings › Storage leaves it (review #1116, #1299).
+        PhoneStorage.hold(url)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch { PhoneStorage.release(url); return nil }
         return url
     }
 
@@ -116,6 +121,7 @@ struct RecordPictures: View {
             if count > Self.shown { Text("+\(count - Self.shown)").mono(11).foregroundStyle(.secondary).frame(height: height) }
         }
         .quickLookPreview($preview)
+        .onChange(of: preview) { old, _ in if let old { PhoneStorage.release(old) } }
     }
 
     private func open(_ n: Int) {
