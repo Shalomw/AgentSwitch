@@ -533,6 +533,80 @@ describe("what is pushed when", () => {
     }
   });
 
+  it("a key changed in a registration's first step while a push was out: the old handle given up, what came meanwhile waits for the next handle (review #1643)", async () => {
+    const NEW_KEY = Buffer.alloc(32, 4);
+    const outs: ((a: RelayAnswer) => void)[] = [];
+    const w = world({ handles: { alert: true }, answer: () => new Promise<RelayAnswer>((r) => { outs.push(r); }) });
+    await w.pusher.look();
+    w.set([waiting("t1")]);
+    const out = w.pusher.look();
+    w.targets.register("p1", { key: { id: kidOf(NEW_KEY), secret: NEW_KEY } });
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    await w.pusher.look();
+    outs[0]!({ status: 410, body: { error: "expired" } });
+    await out;
+    expect(w.targets.get("p1")!.alert).toBeNull();
+    await w.pusher.look();
+    w.targets.register("p1", { relay: RELAY, alert: handle(5) });
+    const next = w.pusher.look();
+    outs.at(-1)!({ status: 200, body: { sent: true } });
+    await next;
+    expect(w.sent.map((r) => r.handle)).toEqual([handle(1), handle(5)]);
+    expect(opened(w.sent[1]!, NEW_KEY).terminal).toBe("t2");
+  });
+
+  it("what waits for a handle the phone has not registered again within ten minutes is let go (review #1643)", async () => {
+    let answer: RelayAnswer = { status: 410, body: { error: "expired" } };
+    const w = world({ handles: { alert: true }, answer: () => answer });
+    await w.pusher.look();
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    await w.pusher.look();
+    answer = { status: 200, body: { sent: true } };
+    w.later(9 * 60_000);
+    await w.pusher.look();
+    w.later(60_000);
+    w.targets.register("p1", { relay: RELAY, alert: handle(5) });
+    await w.pusher.look();
+    expect(w.sent.map((r) => r.handle)).toEqual([handle(1)]);
+  });
+
+  it("the relay changed and back while a push was out: the rest of the old batch never goes, not even to the same relay again (review #1643)", async () => {
+    const outs: ((a: RelayAnswer) => void)[] = [];
+    const w = world({ handles: { alert: true }, answer: () => new Promise<RelayAnswer>((r) => { outs.push(r); }) });
+    await w.pusher.look();
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    const out = w.pusher.look();
+    w.settings.set({ mode: "relay", relay: "https://other.example.com" });
+    w.targets.register("p1", { relay: "https://other.example.com", alert: handle(6) });
+    w.settings.set({ mode: "relay", relay: RELAY });
+    w.targets.register("p1", { relay: RELAY, alert: handle(7) });
+    w.set([waiting("t1"), waiting("t2", "p2"), waiting("t3", "p3")]);
+    await w.pusher.look();
+    outs[0]!({ status: 200, body: { sent: true } });
+    await out;
+    const next = w.pusher.look();
+    outs.at(-1)!({ status: 200, body: { sent: true } });
+    await next;
+    expect(w.sent.map((r) => opened(r).terminal)).toEqual(["t1", "t3"]);
+    expect(w.sent.map((r) => r.handle)).toEqual([handle(1), handle(7)]);
+  });
+
+  it("a card's end the relay refused: the activity is not taken as ended — the next state goes to it, no card started beside it; the end not tried again (review #1644)", async () => {
+    let answer: RelayAnswer = { status: 200, body: { sent: true } };
+    const w = world({ handles: { activity: true, start: true }, answer: () => answer });
+    w.set([row("t1")]);
+    await w.pusher.look();
+    answer = { status: 413, body: { error: "too-big" } };
+    w.set([]);
+    await w.pusher.look();
+    await w.pusher.look();
+    answer = { status: 200, body: { sent: true } };
+    w.set([waiting("t2")]);
+    await w.pusher.look();
+    const events = w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
+    expect(events).toEqual([[handle(2), "update"], [handle(2), "end"], [handle(2), "update"]]);
+  });
+
   it("a Live Activity ended is not pushed to again; a new one is told its state at once (review #1610)", async () => {
     const w = world({ handles: { activity: true, start: true } });
     w.set([row("t1")]);

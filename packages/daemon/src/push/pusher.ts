@@ -27,6 +27,8 @@ const TITLE = 40, BODY = 180;
 const ALERTS_AT_ONCE = 5;
 /** Notifications waiting to be told a phone, at most (while the relay is out of reach). */
 const QUEUED = 20;
+/** A notification not told this long after it came is let go (its handle waited for, the relay out of reach). */
+const QUEUED_MS = 10 * 60_000;
 const BACKOFF_MS = [2_000, 10_000, 60_000];
 const SEND_MS = 10_000;
 
@@ -78,7 +80,7 @@ type Alert = {
 
 /** A notification waiting to be told a phone: how often the relay has put it off, and when it is tried again (review
  *  #1634: its own count and wait, not the phone's — the next one starts afresh). */
-type Queued = { readonly alert: Alert; readonly made: string; tries: number; at: number };
+type Queued = { readonly alert: Alert; readonly made: string; readonly came: number; tries: number; at: number };
 
 /** How long something is waited for, for a relay and key (`made`). */
 type Wait = { readonly made: string; readonly at: number; readonly tries: number };
@@ -91,10 +93,10 @@ type Card = {
   readonly json: string | null; readonly at: number; readonly needs: ReadonlySet<string>; readonly startedAt: number;
 };
 
-/** What a phone is pushed to by: the relay and the key. Its queue, its waiting out the relay and its card belong to one
- *  such; an answer to a push made for another touches nothing of this one's (review #1622). A new handle with the
- *  same relay and key is the same. */
-const madeFor = (t: PushTarget): string => `${t.relay ?? ""} ${t.key?.id ?? ""}`;
+/** What a phone is pushed to by: the relay and the key, as changed so many times. Its queue, its waiting out the relay
+ *  and its card belong to one such; an answer to a push made for another touches nothing of this one's (review #1622),
+ *  even after going back to the same relay and key (#1643). A new handle with the same relay and key is the same. */
+const madeFor = (t: PushTarget): string => `${t.generation} ${t.relay ?? ""} ${t.key?.id ?? ""}`;
 
 export class Pusher {
   private readonly o: PusherOptions;
@@ -196,7 +198,7 @@ export class Pusher {
     const wanted = t.alert ? fresh.filter((a) => wants(t, a)) : [];
     if (!wanted.length) return;
     const q = this.queued.get(t.deviceId) ?? [];
-    q.push(...wanted.map((alert) => ({ alert, made: madeFor(t), tries: 0, at: 0 })));
+    q.push(...wanted.map((alert) => ({ alert, made: madeFor(t), came: this.now(), tries: 0, at: 0 })));
     q.splice(0, Math.max(0, q.length - QUEUED));
     this.queued.set(t.deviceId, q);
   }
@@ -209,11 +211,13 @@ export class Pusher {
         const now = this.current(t, relay);
         if (!now) return;
         const q = this.queued.get(t.deviceId) ?? [];
-        // What was queued for another relay or key, what the phone no longer wants told, anything without its handle
-        // for notifications: let go.
-        const made = madeFor(now);
-        for (let i = q.length - 1; i >= 0; i--) if (q[i]!.made !== made || !(now.alert && wants(now, q[i]!.alert))) q.splice(i, 1);
+        // What was queued for another relay or key, what the phone no longer wants told, what waited too long: let go.
+        const made = madeFor(now), late = this.now() - QUEUED_MS;
+        for (let i = q.length - 1; i >= 0; i--) if (q[i]!.made !== made || !wants(now, q[i]!.alert) || q[i]!.came <= late) q.splice(i, 1);
         if (!q.length) { this.queued.delete(t.deviceId); break; }
+        // Its handle given up: what was queued waits for the one the phone registers next, rather than being lost
+        // (review #1643: between the two steps of a registration, and the phone told nothing of them meanwhile).
+        if (!now.alert) break;
         const item = q[0]!, a = item.alert;
         // The oldest waiting out the relay: those after it wait with it, to come in order; the card does not.
         if (item.at > this.now() || this.waits(this.held, now)) break;
@@ -227,8 +231,8 @@ export class Pusher {
         if (at >= 0) q.splice(at, 1);
         // Given up: the next is tried now, as if the one before had been sent.
         if (r === "again") { this.log(`push: a notification given up after ${item.tries} tries`); continue; }
-        // Its handle is no more: what waited with it goes; the phone registers a new one.
-        if (r === "gone") { for (let i = q.length - 1; i >= 0; i--) if (q[i]!.made === made) q.splice(i, 1); break; }
+        // Its handle is no more: the rest waits for the phone's next.
+        if (r === "gone") break;
       }
       const now = this.current(t, relay);
       if (now && !this.waits(this.held, now) && !this.waits(this.cardWaits, now)) await this.card(now, relay, snap);
@@ -301,8 +305,9 @@ export class Pusher {
         if (was.json === null) return;
         const ended = await this.cardPush(t, relay, "activity", activity.handle, livePush(key, "end", { rows: [], running: 0, waiting: 0 }, now, 5));
         if (ended === "again" || ended === "changed") return;
-        // Ended (or no more): that activity is done with, whatever comes next.
-        if (this.still(t)) this.ended.set(t.deviceId, activity.id);
+        // Ended (or its handle no more): that activity is done with, whatever comes next. Refused: not ended — the
+        // next state goes to it again, no card started beside it; the end is not tried again (review #1644).
+        if (ended !== "refused" && this.still(t)) this.ended.set(t.deviceId, activity.id);
         keep({ json: null, at: now, needs, startedAt: was.startedAt });
         return;
       }

@@ -29,6 +29,9 @@ export type PushTarget = Secret & {
   readonly updatedAt: number;
   readonly lastPushAt: number | null;
   readonly lastError: string | null;
+  /** Its relay or key changed this many times (in memory): what was made for one is not for the next — not even when
+   *  it comes back to the same relay and key (review #1643). New handles with the same relay and key are the same. */
+  readonly generation: number;
   /** The relay did not take a handle of this phone's (`bad-handle`: its permit from before the relay's keys changed,
    *  review #1615): the phone is to get a new permit before it makes handles again. Until it registers a handle. */
   readonly newPermit: boolean;
@@ -64,6 +67,7 @@ export class PushTargets {
   private readonly held = new Map<string, Secret>();
   /** The phones whose permit the relay did not take (in memory: a handle made with it again is refused again). */
   private readonly newPermit = new Set<string>();
+  private readonly generations = new Map<string, number>();
   private readonly sealer: Sealer | null;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
@@ -93,6 +97,8 @@ export class PushTargets {
     };
     const look = r.look ?? old.look;
     const alerts = r.alerts ?? old.alerts;
+    const sameKey = secret.key === old.key || (!!secret.key && !!old.key && secret.key.id === old.key.id && secret.key.secret.equals(old.key.secret));
+    if (!was || secret.relay !== old.relay || !sameKey) this.moved(deviceId);
     if (r.alert || r.start || r.activity) this.newPermit.delete(deviceId);
     this.db.prepare(`INSERT INTO push_targets (device_id, sealed, look, alerts, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(device_id) DO UPDATE SET sealed = excluded.sealed, look = excluded.look, alerts = excluded.alerts, updated_at = excluded.updated_at`)
@@ -131,6 +137,7 @@ export class PushTargets {
     for (const t of this.all()) {
       if (t.relay === relay || (!t.alert && !t.start && !t.activity)) continue;
       this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(t.deviceId, { ...pick(t), alert: null, start: null, activity: null }), t.deviceId);
+      this.moved(t.deviceId);
       any = true;
     }
     if (any) this.changed();
@@ -184,8 +191,11 @@ export class PushTargets {
       lastPushAt: r.last_push_at === null || r.last_push_at === undefined ? null : Number(r.last_push_at),
       lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
       newPermit: this.newPermit.has(String(r.device_id)),
+      generation: this.generations.get(String(r.device_id)) ?? 0,
     };
   }
+
+  private moved(deviceId: string): void { this.generations.set(deviceId, (this.generations.get(deviceId) ?? 0) + 1); }
 
   private changed(): void {
     for (const l of this.listeners) { try { l(); } catch { /* a listener's own trouble */ } }
