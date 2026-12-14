@@ -509,18 +509,21 @@ struct RoomSessionsSheet: View {
         fresh.append(NewSession(folder: folder, agent: agent, profile: fresh.last?.agent == agent ? fresh.last?.profile : nil))
     }
 
-    /// The new sessions started and seated in `room`; what went wrong with any of them, in words.
-    private func start(in room: String, api: AgentSwitchAPI) async -> [String] {
+    /// The new sessions started and seated in `room`; what went wrong with any of them, in words. `profiles`: the Mac's,
+    /// taken when it was asked; another Mac chosen meanwhile, no more is started (review #1136).
+    private func start(in room: String, api: AgentSwitchAPI, profiles: [String: ProfileChoices], ticket: Int) async -> [String] {
         var problems: [String] = []
         for one in starting {
+            guard app.rooms.turn.isNow(ticket) else { break }
             do {
-                let profile = one.profile ?? app.terminals.profiles[one.agent].flatMap { $0.several ? $0.offered?.id : nil }
+                let profile = one.profile ?? profiles[one.agent].flatMap { $0.several ? $0.offered?.id : nil }
                 let made = try await api.createTerminal(NewTerminalRequest(harness: one.agent, cwd: one.folder.trimmingCharacters(in: .whitespaces), mode: "bypass", profile: profile))
+                guard app.rooms.turn.isNow(ticket) else { break }
                 _ = try await api.seat(made.id, in: room)
                 fresh.removeAll { $0.id == one.id }
             } catch { problems.append("\(one.folder)：\(error.localizedDescription)") }
         }
-        if !problems.isEmpty { await app.refreshTerminals() }
+        if !problems.isEmpty, app.rooms.turn.isNow(ticket) { await app.refreshTerminals() }
         return problems
     }
 
@@ -566,6 +569,7 @@ struct RoomSessionsSheet: View {
         guard let api = app.api else { error = "未连接 Mac。"; return }
         // The Mac it was asked of: another chosen meanwhile, nothing of this one is opened nor said (review #1037 §5).
         let ticket = app.rooms.turn.ticket
+        let profiles = app.terminals.profiles
         working = true
         defer { working = false }
         do {
@@ -573,9 +577,11 @@ struct RoomSessionsSheet: View {
             case .create:
                 let made = try await api.createRoom(name: name.trimmingCharacters(in: .whitespaces), topic: topic.trimmingCharacters(in: .whitespacesAndNewlines),
                                                     terminals: terminals.map(\.id).filter(picked.contains))
-                let problems = made.problems + (await start(in: made.room.id, api: api))
+                let problems = made.problems + (await start(in: made.room.id, api: api, profiles: profiles, ticket: ticket))
                 guard app.rooms.turn.isNow(ticket) else { dismiss(); return }
                 await app.rooms.refresh(api, ticket: ticket)
+                // Another Mac chosen while the list was read: nothing of this one is opened (review #1136).
+                guard app.rooms.turn.isNow(ticket) else { dismiss(); return }
                 // The room is made; a session that could not be seated is said on the Rooms page, not lost.
                 if !problems.isEmpty { app.banner = problems.joined(separator: "\n") }
                 dismiss()
@@ -583,9 +589,10 @@ struct RoomSessionsSheet: View {
             case .add(let room, _):
                 var problems: [String] = []
                 for id in terminals.map(\.id) where picked.contains(id) {
+                    guard app.rooms.turn.isNow(ticket) else { break }
                     do { try await api.seat(id, in: room); picked.remove(id) } catch { problems.append(error.localizedDescription) }
                 }
-                problems += await start(in: room, api: api)
+                problems += await start(in: room, api: api, profiles: profiles, ticket: ticket)
                 guard app.rooms.turn.isNow(ticket) else { dismiss(); return }
                 done(room)
                 if problems.isEmpty { dismiss() } else { error = problems.joined(separator: "\n") }

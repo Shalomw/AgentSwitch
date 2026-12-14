@@ -18,7 +18,8 @@ enum SettingsRoute: Hashable {
     case password(PasswordEntry)
     /// What this phone keeps, and clearing it (user #1032).
     case storage
-    case storageRoom(StorageReport.Room)
+    /// A room's files on the Mac of `ticket` (`RoomsStore.turn`).
+    case storageRoom(StorageReport.Room, ticket: Int)
 }
 
 /// The Settings tab (app-v0 §5, docs/ui-v0.md): the Mac and its connection on top; the look (Appearance, docs/ui-v0.md
@@ -106,6 +107,8 @@ struct SettingsView: View {
             .task(id: connected) { await loadProxies() }
             .refreshable { await loadProxies() }
             // Back from a proxy's page: what it changed is on its row.
+            // Another Mac: none of this one's pages stay open (review #1149: Storage would clear the other's).
+            .onChange(of: model.profile?.fingerprint) { path = [] }
             .onChange(of: path) { old, new in
                 if new.isEmpty, !old.isEmpty { Task { await loadProxies() } }
             }
@@ -127,7 +130,7 @@ struct SettingsView: View {
         case .passwords: PasswordsView()
         case .password(let entry): PasswordDetailView(entry: entry)
         case .storage: StorageView()
-        case .storageRoom(let room): RoomStorageView(room: room)
+        case .storageRoom(let room, let ticket): RoomStorageView(room: room, ticket: ticket)
         }
     }
 

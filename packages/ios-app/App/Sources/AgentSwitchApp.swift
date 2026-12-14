@@ -7,6 +7,10 @@ struct AgentSwitchApp: App {
     @State private var model = AgentSwitchApp.makeModel()
 
     init() {
+        #if DEBUG
+        // The sample screens touch nothing real (review #1150).
+        if UserDefaults.standard.bool(forKey: "uiDemo") { return }
+        #endif
         FileCache.clear()   // downloaded files are for looking at now, not kept on the phone
     }
 

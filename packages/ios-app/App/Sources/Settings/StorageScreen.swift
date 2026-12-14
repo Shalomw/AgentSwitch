@@ -11,6 +11,9 @@ struct StorageView: View {
     @Environment(AppModel.self) private var model
     @State private var sizes: [PhoneStorage.Part: Int64] = [:]
     @State private var report: StorageReport?
+    /// The Mac the report is from (review #1149): its ticket (`RoomsStore.turn`) and the way to it, what a clearing is
+    /// sent by — never to a Mac chosen after.
+    @State private var from: (ticket: Int, api: AgentSwitchAPI)?
     /// The Mac's service has no `/storage`.
     @State private var older = false
     @State private var problem: String?
@@ -48,6 +51,8 @@ struct StorageView: View {
         .refreshable { await load() }
         // Back from a room's files, some of them deleted: read again.
         .onAppear { if report != nil { Task { await loadMac() } } }
+        // Another Mac: nothing of this one's stays to be cleared.
+        .onChange(of: model.profile?.fingerprint) { forgetMac(); Task { await loadMac() } }
         .confirmationDialog(question.title, isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible,
                             presenting: asking) { ask in
             Button(goWord(ask), role: .destructive) { Task { await clear(ask) } }
@@ -69,7 +74,7 @@ struct StorageView: View {
         if let report {
             Section {
                 ForEach(report.roomsBySize) { room in
-                    NavigationLink(value: SettingsRoute.storageRoom(room)) {
+                    NavigationLink(value: SettingsRoute.storageRoom(room, ticket: from?.ticket ?? model.rooms.turn.ticket)) {
                         LabeledContent(room.name) { Text(StorageWords.room(room)).mono(13).foregroundStyle(.secondary) }
                     }
                 }
@@ -166,15 +171,32 @@ struct StorageView: View {
         if DemoRooms.isDemo { if report == nil { report = DemoStorage.report }; return }
         #endif
         guard let api = model.api else { return }
+        let ticket = model.rooms.turn.ticket
+        // What is shown is another Mac's: not kept while this one is read.
+        if let from, from.ticket != ticket { forgetMac() }
         do {
-            report = try await api.storage()
+            let got = try await api.storage()
+            guard model.rooms.turn.isNow(ticket) else { return }
+            report = got
+            from = (ticket, api)
             problem = nil
             older = false
         } catch APIError.http(let status, _) where status == 404 {
+            guard model.rooms.turn.isNow(ticket) else { return }
             older = true
         } catch {
+            guard model.rooms.turn.isNow(ticket) else { return }
             problem = "读不到存储统计：\(error.localizedDescription)"
         }
+    }
+
+    private func forgetMac() {
+        report = nil
+        from = nil
+        older = false
+        problem = nil
+        said = []
+        if case .places? = asking { asking = nil }
     }
 
     private func measurePhone() async {
@@ -197,15 +219,17 @@ struct StorageView: View {
             #if DEBUG
             if DemoRooms.isDemo { said = DemoStorage.cleared(places, from: &report); return }
             #endif
-            guard let api = model.api else { return }
+            // Sent to the Mac the rows are from, and only while it is still the one (review #1149).
+            guard let from, model.rooms.turn.isNow(from.ticket) else { forgetMac(); await loadMac(); return }
             do {
-                let done = try await api.clearStorage(places.map(\.key))
+                let done = try await from.api.clearStorage(places.map(\.key))
+                guard model.rooms.turn.isNow(from.ticket) else { return }
                 report = done.report
                 said = [StorageWords.freed(done.freed)] + done.problems(labels: Dictionary(uniqueKeysWithValues: places.map { ($0.key, $0.label) }))
             } catch APIError.http(_, let message) {
-                said = [message]
+                if model.rooms.turn.isNow(from.ticket) { said = [message] }
             } catch {
-                said = ["没清理：\(error.localizedDescription)"]
+                if model.rooms.turn.isNow(from.ticket) { said = ["没清理：\(error.localizedDescription)"] }
             }
         case .phone:
             let before = phoneTotal
@@ -228,11 +252,17 @@ struct StorageView: View {
 /// 30 Days` — several deleted at once, each one's outcome shown; the page before reads the Mac again when back.
 struct RoomStorageView: View {
     let room: StorageReport.Room
+    /// The Mac the room is on (review #1149): its files are read and deleted only while it is the one.
+    let ticket: Int
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var files: RoomFiles?
     @State private var picked = Set<String>()
+    /// The list could not be read.
     @State private var problem: String?
+    /// The last deleting: what it freed, which stayed and why, or why none went (review #1150: kept apart from the list).
     @State private var results: RoomFilesRemoved?
+    @State private var refused: String?
     @State private var asking = false
     @State private var working = false
 
@@ -246,6 +276,7 @@ struct RoomStorageView: View {
             }
             .disabled(files == nil || working)
             if let problem { Section { Text(problem).font(.footnote).foregroundStyle(Theme.failed) } }
+            if let refused { Section { Text(refused).font(.footnote).foregroundStyle(Theme.failed) } }
             if let results {
                 Section {
                     Text(StorageWords.freed(results.freed)).font(.footnote)
@@ -258,7 +289,7 @@ struct RoomStorageView: View {
                 if let files {
                     ForEach(files.files) { file in row(file) }
                     if files.files.isEmpty { Text("共享文件夹是空的。").foregroundStyle(.secondary) }
-                    if files.more { Text("只列出了最近的文件；删掉一些以后会列出更早的。").font(.footnote).foregroundStyle(.secondary) }
+                    if files.more { Text("仅列出部分文件，快捷选择只作用于当前列表。").font(.footnote).foregroundStyle(.secondary) }
                 } else if problem == nil {
                     BrailleSpinner(color: .secondary)
                 }
@@ -274,6 +305,8 @@ struct RoomStorageView: View {
             }
         }
         .task { await load() }
+        // Another Mac: nothing picked here stays (the page goes as Settings' path is emptied).
+        .onChange(of: model.profile?.fingerprint) { picked = []; asking = false; dismiss() }
         .confirmationDialog(StorageWords.removeQuestion(count: picked.count, bytes: pickedBytes).title, isPresented: $asking, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await remove() } }
         } message: {
@@ -308,8 +341,16 @@ struct RoomStorageView: View {
             return
         }
         #endif
-        guard let api = model.api else { return }
-        do { files = try await api.roomFiles(room.id); problem = nil } catch { problem = "读不到共享文件夹：\(error.localizedDescription)" }
+        guard let api = model.api, model.rooms.turn.isNow(ticket) else { return }
+        do {
+            let got = try await api.roomFiles(room.id)
+            guard model.rooms.turn.isNow(ticket) else { return }
+            files = got
+            problem = nil
+        } catch {
+            guard model.rooms.turn.isNow(ticket) else { return }
+            problem = "读不到共享文件夹：\(error.localizedDescription)"
+        }
         picked = picked.filter { p in files?.files.contains { $0.path == p } ?? false }
     }
 
@@ -319,14 +360,18 @@ struct RoomStorageView: View {
         #if DEBUG
         if DemoRooms.isDemo { files = RoomFiles(folder: files?.folder ?? "", files: (files?.files ?? []).filter { !picked.contains($0.path) }); picked = []; return }
         #endif
-        guard let api = model.api else { return }
+        results = nil
+        refused = nil
+        guard let api = model.api, model.rooms.turn.isNow(ticket) else { picked = []; return }
         do {
-            results = try await api.removeRoomFiles(Array(picked).sorted(), in: room.id)
+            let done = try await api.removeRoomFiles(Array(picked).sorted(), in: room.id)
+            guard model.rooms.turn.isNow(ticket) else { return }
+            results = done
             picked = []
         } catch APIError.http(let status, _) where status == 404 {
-            problem = "Mac 需要更新到新版本，才能在这里删除群文件。"
+            refused = "Mac 需要更新到新版本，才能在这里删除群文件。"
         } catch {
-            problem = "没删除：\(error.localizedDescription)"
+            refused = "没删除：\(error.localizedDescription)"
         }
         await load()
     }

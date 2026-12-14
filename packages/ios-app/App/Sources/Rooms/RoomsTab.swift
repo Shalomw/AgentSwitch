@@ -100,7 +100,7 @@ struct RoomsTab: View {
                 }
             }
             // Another Mac: its rooms, from the list.
-            .onChange(of: model.profile?.fingerprint) { path = [] }
+            .onChange(of: model.profile?.fingerprint) { path = []; importedSays = nil }
         }
         .sheet(isPresented: $creating) {
             RoomSessionsSheet(purpose: .create) { made in path = [.room(made)] }.followsLook()
@@ -219,6 +219,8 @@ struct RoomsTab: View {
                 // Brought into the Mac before: said and opened only while it is the one shown.
                 guard model.rooms.turn.isNow(ticket) else { importedSays = nil; return }
                 await model.rooms.refresh(api, ticket: ticket)
+                // Nor when another was chosen while the list was read (review #1136).
+                guard model.rooms.turn.isNow(ticket) else { importedSays = nil; return }
                 importedSays = RoomCarry.imported(done, at: nil)
                 path = [.room(done.room.id)]
             } catch {
