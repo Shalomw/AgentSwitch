@@ -242,6 +242,9 @@ struct RoomTopicPanel: View {
     private static var boxHeight: CGFloat { ComposeField.minHeight + 12 }
 
     private var info: RoomTopicInfo? { room.topics[n] }
+    /// A chain of answers no topic hangs from yet (lead #1548): nothing to follow (the service counts the user's by
+    /// who began it or answered) nor to end — its state can be set, and a reply here makes it a topic.
+    private var isThread: Bool { room.threads[n] != nil && room.topics[n] == nil }
     private var root: RoomMessage? { model.topicThread.first { $0.seq == n } ?? room.messages.first { $0.seq == n } }
     /// The room with the topic's messages: its reads kept (user #707: 0/1 已读 on what had been read).
     private var thread: Room { room.with(messages: model.topicThread) }
@@ -292,17 +295,19 @@ struct RoomTopicPanel: View {
                 Text("话题").mono(12, weight: .semibold).foregroundStyle(Look.faint)
                 Text(RoomTopicPeek.title(root, n: n, room: room)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
                 Spacer(minLength: 4)
-                let following = peek?.following ?? false
-                Button { model.followTopic(!following) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: following ? "bell.fill" : "bell").font(.system(size: 10.5))
-                        Text(following ? "已关注" : "关注").font(.system(size: 11.5))
+                if !isThread {
+                    let following = peek?.following ?? false
+                    Button { model.followTopic(!following) } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: following ? "bell.fill" : "bell").font(.system(size: 10.5))
+                            Text(following ? "已关注" : "关注").font(.system(size: 11.5))
+                        }
+                        .foregroundStyle(Look.ink2)
                     }
-                    .foregroundStyle(Look.ink2)
+                    .buttonStyle(.plain)
+                    .help("关注的话题有新回复时提醒你")
                 }
-                .buttonStyle(.plain)
-                .help("关注的话题有新回复时提醒你")
-                if info?.closed == nil {
+                if !isThread, info?.closed == nil {
                     Button { model.closingTopic.toggle(); conclusion = "" } label: { Text("结束").font(.system(size: 11.5)).foregroundStyle(Look.ink2) }
                         .buttonStyle(.plain).help("写一句结论，结束这个话题：群里只留一行")
                 }
@@ -368,7 +373,7 @@ struct RoomTopicPanel: View {
                     Text("只有参与的人会收到这里的消息；@ 别人会把他拉进来").font(.system(size: 11.5)).foregroundStyle(Look.faint)
                 }
             }
-            if model.closingTopic {
+            if model.closingTopic, !isThread {
                 HStack(spacing: 6) {
                     RoomField(prompt: "结论，一句话", text: $conclusion, submit: { if !conclusion.trimmingCharacters(in: .whitespaces).isEmpty { model.closeTopic(conclusion) } })
                     Button { model.closeTopic(conclusion) } label: { BracketLabel(word: "Close Topic", key: "↩") }
