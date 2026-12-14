@@ -320,7 +320,12 @@ public enum PushPermitStore {
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
-    public static func remove(_ relay: String) { SecItemDelete(query(relay) as CFDictionary) }
+    /// Gone, or never there: true.
+    @discardableResult
+    public static func remove(_ relay: String) -> Bool {
+        let status = SecItemDelete(query(relay) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
 
     /// Every relay the phone has a permit with.
     public static func relays() -> [String] {

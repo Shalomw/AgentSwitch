@@ -151,8 +151,13 @@ final class PushRegistrar {
                     continue
                 }
                 if PushRevokeStore.add(.init(relay: relay, permit: permit, since: now)) {
-                    PushPermitStore.remove(relay)
-                    done.insert(relay)
+                    // Not let go of until it is gone from the kept ones: else given to another Mac, put aside.
+                    if PushPermitStore.remove(relay) {
+                        done.insert(relay)
+                    } else {
+                        Self.log.error("a relay permit put aside could not be removed; tried again")
+                        left.append(relay)
+                    }
                 } else {
                     Self.log.error("a relay permit could not be put aside to revoke; tried again")
                     left.append(relay)
@@ -225,7 +230,12 @@ final class PushRegistrar {
         if forgetting.values.contains(where: { $0.contains(relay) }) { throw PushRegister.Stopped() }
         if let kept = PushPermitStore.load(relay), !renew || made.recently(relay, now: now) { return (kept, false) }
         let permit = try await PushRelay.permit(relay)
-        PushPermitStore.save(permit, for: relay)
+        // Not kept: no handles made with it — the next would be made with another — and put aside to be revoked.
+        guard PushPermitStore.save(permit, for: relay) else {
+            PushRevokeStore.add(.init(relay: relay, permit: permit, since: now))
+            log.error("a relay permit could not be kept")
+            throw PushRelay.Failure.answer
+        }
         made.mark(relay, now: now)
         log.notice("relay permit received\(renew ? " (anew)" : "", privacy: .public)")
         return (permit, renew)
