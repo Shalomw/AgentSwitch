@@ -105,7 +105,7 @@ struct RoomPage: View {
             HairRule()
             // Who is here and what each is at, under the room's name (#1045); a face opens its card.
             if let detail, !detail.strip.isEmpty {
-                RoomMemberStrip(seats: detail.strip) { members = MembersRequest(card: $0) }
+                RoomMemberStrip(room: detail.room.id, seats: detail.strip) { members = MembersRequest(card: $0) }
                 HairRule()
             }
             // No word any more of sessions going back and forth without the user (§7, user #575): the Mac says none.
