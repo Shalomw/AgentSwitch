@@ -135,8 +135,8 @@ public enum LiveSummary {
             case nil: what = drawing.you ? "y|p" : "f|\(face?.color ?? -1)|\(face?.rows.joined(separator: "/") ?? "-")"
             }
         }
-        // v2: drawn at 3× (v1, at 2×, only the chosen ones).
-        return (LivePictures.name(for: "v2|" + what), drawing)
+        // v3: 8 bits in sRGB (user #1418; v2 as the renderer made it, which an iPhone's lock screen drew blank; v1 at 2×).
+        return (LivePictures.name(for: "v3|" + what), drawing)
     }
 
     /// Every picture the activity may name for this feed in this look, by name.

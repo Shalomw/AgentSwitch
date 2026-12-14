@@ -28,6 +28,15 @@ enum LiveIslandDemo {
         let drawn = LivePictureDrawer.draw(LiveSummary.pictures(feed, classic: classic), classic: classic, prune: false)
         return LiveSummary.state(terminals: [], feed: feed, now: now, classic: classic, drawn: drawn)?.looking(classic: classic)
     }
+
+    /// The same rooms with a member at work in one (`-liveDemo YES -liveDemoChat pictures`): a real activity whose faces
+    /// are the pictures in the app group, for looking at what the widget extension draws of them.
+    static func seated(classic: Bool, now: Date = Date()) -> LiveState? {
+        guard let rooms = state(classic: classic, now: now)?.roomList, let room = rooms.first, let face = room.faces.dropFirst().first else { return nil }
+        let row = LiveState.Row(id: "demo-seat", title: "ops", step: "运行 npm test", model: "Claude Code", startedAt: now.addingTimeInterval(-14),
+                                needsYou: false, doing: "Run", seat: .init(room: room.id, roomName: room.name, face: face))
+        return LiveState(rows: [row], running: 1, waiting: 0, rooms: rooms).looking(classic: classic)
+    }
 }
 
 /// `-uiDemo YES -uiDemoScreen island`: the expanded island and the lock screen card of `LiveIslandDemo`, in the look

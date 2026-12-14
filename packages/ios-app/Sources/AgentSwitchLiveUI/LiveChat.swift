@@ -1,10 +1,5 @@
 import AgentSwitchLive
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#elseif canImport(AppKit)
-import AppKit
-#endif
 
 // The rooms in the Live Activity (2026-12-11, user #418: 聊天风格的群聊列表和群消息弹窗 改进胶囊里和iPhone的灵动岛里; the Mac's
 // capsule card, LiveChat.swift there). Drawn as a chat app's: faces in circles, names in full weight, what was said in the
@@ -66,16 +61,11 @@ public struct LiveAvatar: View {
 }
 
 extension LiveAvatar {
-    /// The picture the app drew into the app group, if it is there.
+    /// The picture the app drew into the app group, if it is there and has something on it — redrawn in the form the
+    /// widget is sure to draw (`LivePicture`, user #1418).
     static func picture(_ name: String?, in folder: URL? = LivePictures.folder) -> Image? {
-        guard let name, let url = LivePictures.url(name, in: folder), let data = try? Data(contentsOf: url) else { return nil }
-        #if canImport(UIKit)
-        return UIImage(data: data).map { Image(uiImage: $0) }
-        #elseif canImport(AppKit)
-        return NSImage(data: data).map { Image(nsImage: $0) }
-        #else
-        return nil
-        #endif
+        guard let name, let url = LivePictures.url(name, in: folder), let image = LivePicture.read(url) else { return nil }
+        return Image(decorative: image, scale: LivePicture.scale)
     }
 }
 

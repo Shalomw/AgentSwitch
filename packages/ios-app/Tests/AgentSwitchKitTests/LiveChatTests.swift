@@ -250,6 +250,35 @@ final class LivePictureTests: XCTestCase {
         XCTAssertNotNil(LiveAvatar.picture("abc123", in: folder))
         XCTAssertNil(LiveAvatar.picture("missing", in: folder))
         XCTAssertNil(LiveAvatar.picture(nil, in: folder))
+        // Nothing on it (user #1418: drawn blank on the lock screen): none, so the face is drawn.
+        let clear = NSImage(size: NSSize(width: 4, height: 4), flipped: false) { _ in true }
+        let blank = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(clear.tiffRepresentation))?.representation(using: .png, properties: [:]))
+        try blank.write(to: folder.appendingPathComponent("blank1.png"))
+        XCTAssertNil(LiveAvatar.picture("blank1", in: folder))
+    }
+
+    /// The pictures the widget draws (user #1418): 96 px, 8 bits a channel in sRGB, from a picture of any size, depth and
+    /// colour space; one with nothing on it is not written.
+    func testAPictureIsWrittenAndReadInTheOneFormTheWidgetDraws() throws {
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.extendedDisplayP3))
+        let deep = try XCTUnwrap(CGContext(data: nil, width: 200, height: 200, bitsPerComponent: 16, bytesPerRow: 200 * 8, space: p3,
+                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue
+                                                       | CGBitmapInfo.byteOrder16Little.rawValue))
+        deep.setFillColor(CGColor(red: 0.2, green: 0.5, blue: 0.9, alpha: 1))
+        deep.fillEllipse(in: CGRect(x: 20, y: 20, width: 160, height: 160))
+        let png = try XCTUnwrap(LivePicture.png(try XCTUnwrap(deep.makeImage())))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("live-pictures-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("deep1.png")
+        try png.write(to: url)
+        let read = try XCTUnwrap(LivePicture.read(url))
+        XCTAssertEqual([read.width, read.height, read.bitsPerComponent], [96, 96, 8])
+        XCTAssertEqual(read.colorSpace?.name, CGColorSpace.sRGB)
+
+        let empty = try XCTUnwrap(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32, space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        XCTAssertNil(LivePicture.png(try XCTUnwrap(empty.makeImage())), "a blank one is not written")
     }
     #endif
 }

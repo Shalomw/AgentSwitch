@@ -1,7 +1,7 @@
 import AgentSwitchKit
 import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
-import UIKit
 
 /// Draws the members for the Live Activity (user #432, #433: 灵动岛上的头像要和群里的一样; #944: every member, as the Mac's
 /// island — the two letters of one without an avatar too) into the app group's folder, as the rooms draw them, 96 px: the
@@ -10,8 +10,8 @@ import UIKit
 /// signature without it), nothing is drawn and the state names nothing: the activity draws the faces as before.
 @MainActor
 enum LivePictureDrawer {
-    static let side: CGFloat = 32
-    static let scale: CGFloat = 3
+    static let side = CGFloat(LivePicture.pixels) / LivePicture.scale
+    static let scale = LivePicture.scale
 
     /// The names of the pictures now there, after drawing what was missing and taking away the rest (`prune` false: the
     /// rest stays — the island's demo screen, beside what the activity names).
@@ -28,7 +28,8 @@ enum LivePictureDrawer {
                 .environment(\.colorScheme, .dark)
             let renderer = ImageRenderer(content: view)
             renderer.scale = scale
-            if let png = renderer.uiImage?.pngData(), (try? png.write(to: url, options: .atomic)) != nil { there.insert(name) }
+            // 8 bits in sRGB, 96 px (user #1418: the iPhone's lock screen drew these blank); nothing written for a blank one.
+            if let image = renderer.cgImage, let png = LivePicture.png(image), (try? png.write(to: url, options: .atomic)) != nil { there.insert(name) }
         }
         // Only what is in use stays.
         guard prune else { return there }
