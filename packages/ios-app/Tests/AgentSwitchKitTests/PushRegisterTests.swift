@@ -145,6 +145,25 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PushRegister.Answer.self, from: Data(#"{"mode":"phone","relay":null,"pushing":false}"#.utf8)).newPermit, false)
     }
 
+    /// Refused between the two steps (review #1653): the second step's answer says it, and the handles are made again
+    /// once with a new permit — not more.
+    func testANewPermitSaidAfterTheSecondStep() async throws {
+        let replies: [(Int, String)] = [(200, #"{"mode":"relay","relay":"https://relay.example","pushing":true}"#),
+                                        (200, #"{"mode":"relay","relay":"https://relay.example","pushing":true,"newPermit":true}"#),
+                                        (200, #"{"mode":"relay","relay":"https://relay.example","pushing":true,"newPermit":true}"#)]
+        let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        var renewed: [Bool] = []
+        let answer = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
+                                                 tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, renew in
+            renewed.append(renew)
+            return self.permit
+        }
+        XCTAssertEqual(renewed, [false, true])
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(answer?.newPermit, true)
+    }
+
     /// A permit put aside for a removed Mac (review #1613): let go once the relay has it, or when it never will (a proof
     /// it does not know, an address that is not one); kept for later otherwise, but not past thirty days.
     func testARevocationPutAsideIsTriedUntilItHolds() {

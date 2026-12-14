@@ -153,19 +153,23 @@ public enum PushRegister {
             return nil
         }
         guard var relay = first.throughRelay else { return first }
-        var renew = first.newPermit
-        for _ in 0 ..< 2 {
+        var renew = first.newPermit, renewed = false, moved = false
+        while true {
             let body = try second(relay: relay, permit: try await permit(relay, renew), tokens: tokens, env: env, current: current, card: card, now: now)
+            renewed = renewed || renew
             renew = false
             switch try await api.pushRegister(body) {
-            case .answered(let answer): return answer
+            case .answered(let answer):
+                // Refused between the two steps (review #1653): the handles made again once with a new permit.
+                guard answer.newPermit, !renewed else { return answer }
+                renew = true
             case .unsupported: return first
             case .otherRelay(let now):
-                guard let now, now != relay else { return first }
+                guard !moved, let now, now != relay else { return first }
+                moved = true
                 relay = now
             }
         }
-        return first
     }
 }
 
