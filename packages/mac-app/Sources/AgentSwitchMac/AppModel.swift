@@ -366,7 +366,9 @@ final class AppModel {
         releaseInstance()
         // Off the main thread with a deadline: a move macOS holds must not freeze the app with the services stopped.
         let giveUp = GiveUp()
-        switch await AppUpdate.offMain(wait: AppUpdate.accessWait * 4, { try AppUpdate.swapIn(app: app, running: running, proceed: { giveUp.proceed }) }) {
+        // Looked at again just before the swap: a copy may have started from the set-aside bundle since (review #986).
+        let runningNow = NSWorkspace.shared.runningApplications.compactMap(\.bundleURL)
+        switch await AppUpdate.offMain(wait: AppUpdate.accessWait * 4, { try AppUpdate.swapIn(app: app, running: runningNow, proceed: { giveUp.proceed }) }) {
         case .done: break
         case .failed(let error):
             writeUpdateResult(ok: false, reverted: false, from: from, to: staged, reason: "安装新版本失败：\(error.localizedDescription)")

@@ -45,7 +45,7 @@ final class AppUpdateTests: XCTestCase {
         let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
         _ = try bundle(AppUpdate.previousName, built: "2026-09-24T00:00:00Z", mark: "older")
         _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
-        try AppUpdate.swapIn(app: app)
+        try AppUpdate.swapIn(app: app, running: [])
         XCTAssertEqual(mark("AgentSwitch.app"), "new")
         XCTAssertEqual(mark(AppUpdate.previousName), "old", "the one before it goes")
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("next").path))
@@ -95,7 +95,7 @@ final class AppUpdateTests: XCTestCase {
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         try "mine".write(to: other.appendingPathComponent("mark"), atomically: true, encoding: .utf8)
         XCTAssertNotNil(AppUpdate.previousProblem(nextTo: app, running: []))
-        XCTAssertThrowsError(try AppUpdate.swapIn(app: app))
+        XCTAssertThrowsError(try AppUpdate.swapIn(app: app, running: []))
         XCTAssertEqual(mark(AppUpdate.previousName), "mine")
         XCTAssertEqual(mark("AgentSwitch.app"), "old")
         XCTAssertEqual(mark("next/AgentSwitch.app"), "new")
@@ -112,11 +112,11 @@ final class AppUpdateTests: XCTestCase {
 
     func testASwapThatCannotFinishLeavesTheRunningBundleWhereItWas() throws {
         let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
-        XCTAssertThrowsError(try AppUpdate.swapIn(app: app), "nothing staged")
+        XCTAssertThrowsError(try AppUpdate.swapIn(app: app, running: []), "nothing staged")
         XCTAssertEqual(mark("AgentSwitch.app"), "old")
         _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
-        XCTAssertThrowsError(try AppUpdate.swapIn(app: app), "the folder cannot be changed")
+        XCTAssertThrowsError(try AppUpdate.swapIn(app: app, running: []), "the folder cannot be changed")
         XCTAssertEqual(mark("AgentSwitch.app"), "old")
     }
 
@@ -125,7 +125,7 @@ final class AppUpdateTests: XCTestCase {
         _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
         let giveUp = GiveUp()
         giveUp.now()
-        XCTAssertThrowsError(try AppUpdate.swapIn(app: app, proceed: { giveUp.proceed }))
+        XCTAssertThrowsError(try AppUpdate.swapIn(app: app, running: [], proceed: { giveUp.proceed }))
         XCTAssertEqual(mark("AgentSwitch.app"), "old")
         XCTAssertEqual(mark("next/AgentSwitch.app"), "new")
     }

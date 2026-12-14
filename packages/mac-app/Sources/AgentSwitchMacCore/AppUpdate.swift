@@ -86,7 +86,7 @@ public enum AppUpdate {
     /// held by the privacy checks (2026-09-25). A failure half-way puts the running bundle back where it was.
     /// `proceed` is asked before each move: a step macOS held past the deadline must not go on to move bundles once the
     /// app has given up and started the old copy again.
-    public static func swapIn(app: URL, running: [URL] = [], proceed: @Sendable () -> Bool = { true }) throws {
+    public static func swapIn(app: URL, running: [URL], proceed: @Sendable () -> Bool = { true }) throws {
         let fm = FileManager.default
         let dir = app.deletingLastPathComponent()
         let previous = dir.appendingPathComponent(previousName)
@@ -94,6 +94,7 @@ public enum AppUpdate {
         if fm.fileExists(atPath: previous.path) {
             // Only an AgentSwitch bundle nothing runs from (review #965): anything else there is left, and the swap with it.
             if let problem = previousProblem(nextTo: app, running: running) { throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey: problem]) }
+            guard proceed() else { throw CocoaError(.userCancelled) }
             try fm.removeItem(at: previous)
         }
         guard proceed() else { throw CocoaError(.userCancelled) }
