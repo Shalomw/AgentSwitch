@@ -140,6 +140,8 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(ns("#123456789 #1234567890 #012 #0"), [123456789], "9 digits at most, none leading 0 (lead #1586)")
         XCTAssertEqual(ns("[Image #1] 见 #2，[Image #3 不算括号，Image #4]，[image #5]"), [2, 3, 4, 5], "only `[Image #n]` is a picture's place (lead #1707)")
         XCTAssertEqual(ns("[Image #1][Image #22]"), [])
+        XCTAssertEqual(ns("[Pasted text #1 +12 lines] [Pasted text #2 +1 lines]"), [], "a pasted text's place (lead #1720)")
+        XCTAssertEqual(ns("[Pasted text #3] [Pasted text #4 +x lines] Pasted text #5 +2 lines]"), [3, 4, 5])
         let found = RoomText.numbers("回 #3")
         XCTAssertEqual(found.map(\.range), [2..<4])
     }
