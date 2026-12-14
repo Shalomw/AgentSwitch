@@ -61,16 +61,16 @@ export class RoomDb {
     // A chain of replies is one conversation (user #1493): each reply names the first message of its chain, `thread`.
     // A file of before is given its index and its replies theirs once, together (`user_version` 1) — also one that
     // got the index but not all of them: rooms read in from files after it was made (review #1614).
-    // Then (2) the topics begun from a reply of a chain before chains were one go to its first message (`hoist`).
+    // Then the topics begun from a reply of a chain before chains were one go to its first message (`hoist`); and (3)
+    // every reply's is worked out again from what it answers, not only those without one (review #1690: a service of
+    // before gave the replies to a reply it had not given its own the reply as their first).
     const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (version < 2) {
+    if (version < 3) {
       this.tx(() => {
-        if (version < 1) {
-          this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages (room, json_extract(body, '$.thread'))");
-          this.threads();
-        }
+        this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages (room, json_extract(body, '$.thread'))");
+        this.threads();
         this.hoist();
-        this.db.exec("PRAGMA user_version = 2");
+        this.db.exec("PRAGMA user_version = 3");
       });
     }
     const p = (sql: string): StatementSync => this.db.prepare(sql);
@@ -257,11 +257,10 @@ export class RoomDb {
     } else rows = pick("m.seq > $at", "DESC", 0, take).reverse();
     const first = this.db.prepare(`SELECT m.seq AS seq, m.body AS body FROM messages m WHERE m.room = $room AND m.seq = $head AND m.topic IS NULL`).get({ room, head }) as StoredMessage | undefined;
     const more = (where: string, at: number): boolean => !!this.db.prepare(`SELECT 1 FROM messages m WHERE ${of} AND m.seq <> $head AND ${where} LIMIT 1`).get({ room, head, at });
-    return {
-      rows: [...(first ? [first] : []), ...rows],
-      before: rows.length > 0 && more("m.seq < $at", rows[0]!.seq),
-      after: more("m.seq > $at", rows.at(-1)?.seq ?? head),
-    };
+    // An empty page counts from where it was asked (review #1688: past the last, it said there was more after).
+    const lo = rows[0]?.seq ?? (page.before ?? (page.after !== undefined ? page.after + 1 : head));
+    const hi = rows.at(-1)?.seq ?? (page.after ?? (page.before !== undefined ? page.before - 1 : head));
+    return { rows: [...(first ? [first] : []), ...rows], before: more("m.seq < $at", lo), after: more("m.seq > $at", hi) };
   }
 
   /** A topic's replies, oldest first. */
@@ -271,9 +270,10 @@ export class RoomDb {
     return new Set((this.db.prepare("SELECT DISTINCT topic FROM messages WHERE room = ? AND topic IS NOT NULL").all(room) as { topic: number }[]).map((r) => r.topic));
   }
 
-  /** Each reply said in the room (not in a topic) that does not yet name the first message of its chain is given it
-   *  (`thread`): what it answers, or what that answers, up to one that answers nothing; a reply to a message said in a
-   *  topic, that topic. Those of before this (user #1493), and those of a room brought in; `room`: that room's only. */
+  /** Each reply said in the room (not in a topic) is given the first message of its chain (`thread`): what it answers,
+   *  or what that answers, up to one that answers nothing; a reply to a message said in a topic, that topic. Worked out
+   *  oldest first from what each answers — one named wrong before is put right (review #1690). Those of before this
+   *  (user #1493), and those of a room brought in; `room`: that room's only. */
   threads(room?: string): void {
     const rows = this.db.prepare(`SELECT room, seq, json_extract(body, '$.replyTo') AS r, json_extract(body, '$.thread') AS t, topic FROM messages
       WHERE ${room === undefined ? "" : "room = ? AND "}(json_extract(body, '$.replyTo') IS NOT NULL OR topic IS NOT NULL) ORDER BY room, seq`)
@@ -289,7 +289,7 @@ export class RoomDb {
     this.tx(() => {
       for (const m of rows) {
         let t = m.t;
-        if (m.topic === null && m.r !== null && t === null) { t = rootOf(m.room, m.r); set.run(t, m.room, m.seq); }
+        if (m.topic === null && m.r !== null) { t = rootOf(m.room, m.r); if (t !== m.t) set.run(t, m.room, m.seq); }
         known.set(`${m.room}\u0000${m.seq}`, { r: m.r, t, topic: m.topic });
       }
     });

@@ -215,6 +215,72 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     expect(new RoomStore(home, () => Date.now()).messages(room.id).map((m) => m.topic)).toEqual([undefined, undefined, 1, 1]);
   });
 
+  it("the replies given another first by a service of before are put right: one chain, listed once, read whole (review #1690)", () => {
+    for (const version of [0, 2]) {
+      const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
+      let store = new RoomStore(home, () => Date.now());
+      const room = store.create({ name: "r" });
+      store.post(room.id, { from: "you", text: "a" });                // #1
+      store.post(room.id, { from: "you", text: "b", replyTo: 1 });    // #2: read in from a file, no first
+      store.post(room.id, { from: "you", text: "c", replyTo: 2 });    // #3: given #2 as its first, as 1.5.15 did
+      store.post(room.id, { from: "you", text: "d", replyTo: 3 });    // #4: so too
+      const raw = new DatabaseSync(join(home, "rooms.db"));
+      for (const m of store.messages(room.id).slice(1)) {
+        const { thread: _, ...rest } = m;
+        raw.prepare("UPDATE messages SET body = ? WHERE room = ? AND seq = ?").run(JSON.stringify(m.seq === 2 ? rest : { ...rest, thread: 2 }), room.id, m.seq);
+      }
+      raw.exec(`PRAGMA user_version = ${version}`);
+      raw.close();
+      store = new RoomStore(home, () => Date.now());
+      expect(store.messages(room.id).map((m) => m.thread), `version ${version}`).toEqual([undefined, 1, 1, 1]);
+      expect(Object.keys(store.threadsOf(room.id))).toEqual(["1"]);
+      for (const n of [1, 4]) expect(store.topicMessages(room.id, n).map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    }
+  });
+
+  it("what is kept of a topic is kept by the first message of the chain, whichever of it is named (review #1687)", async () => {
+    const { store, room, kit } = made();
+    store.post(room.id, { from: "you", text: "a" });                // #1
+    store.post(room.id, { from: "web", text: "b", replyTo: 1 });    // #2
+    store.post(room.id, { from: "you", text: "c", replyTo: 2 });    // #3
+    store.topicMark(room.id, 2, { follow: true, seen: 3 });
+    store.closeTopic(room.id, 3, "you", "好了");
+    expect(Object.keys(store.get(room.id).topics)).toEqual(["1"]);
+    expect(store.get(room.id).topics["1"]).toMatchObject({ followers: ["you"], seen: 3, closed: { text: "好了" } });
+    const task = store.addTask(room.id, "web", { title: "做", topic: 2 });
+    expect(task.topic).toBe(1);
+    expect(store.statusOf(room.id, 3)?.n).toBe(task.n);
+    store.closeTopic(room.id, 1, "you", null);
+    // Who may close it is looked at on the first: @web began #2, not #1.
+    expect((await kit.call("t2", "room_update", { what: "close_topic", topic: 2, text: "定了" })).text).toContain("Only @you, who began it");
+    expect((await kit.call("t1", "room_update", { what: "close_topic", topic: 3, text: "定了" })).text).toContain("Topic #1 is closed");
+    // One said in a topic is not where one hangs: refused as before.
+    const inTopic = store.post(room.id, { from: "you", text: "在话题里", topic: 1 });
+    expect(() => store.closeTopic(room.id, inTopic.seq, "you", "x")).toThrow(/not where a topic hangs/);
+  });
+
+  it("a topic moved to the chain's first that has a status of its own: that one stays the first's, the other kept as it was (review #1686)", () => {
+    for (const order of [[2, 1], [1, 2]]) {
+      const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
+      let store = new RoomStore(home, () => Date.now());
+      const room = store.create({ name: "r" });
+      store.post(room.id, { from: "you", text: "a" });               // #1
+      store.post(room.id, { from: "you", text: "b", replyTo: 1 });   // #2
+      store.post(room.id, { from: "you", text: "c", topic: 1 });     // #3: #2's topic, as before
+      const raw = new DatabaseSync(join(home, "rooms.db"));
+      const m3 = store.messages(room.id).at(-1)!;
+      raw.prepare("UPDATE messages SET topic = 2, body = ? WHERE room = ? AND seq = 3").run(JSON.stringify({ ...m3, topic: 2 }), room.id);
+      const state = JSON.parse((raw.prepare("SELECT state FROM rooms WHERE id = ?").get(room.id) as { state: string }).state) as Record<string, unknown>;
+      const tasks = order.map((topic, i) => ({ n: i + 1, title: topic === 1 ? "一的" : "二的", state: "doing", by: "you", createdAt: i, updatedAt: i, topic }));
+      raw.prepare("UPDATE rooms SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, tasks, lastTask: 2 }), room.id);
+      raw.exec("PRAGMA user_version = 0");
+      raw.close();
+      store = new RoomStore(home, () => Date.now());
+      expect(store.statusOf(room.id, 1)?.title, `${order}`).toBe("一的");
+      expect(store.get(room.id).tasks.map((t) => [t.title, t.topic]).sort()).toEqual([["一的", 1], ["二的", 2]]);
+    }
+  });
+
   it("a long one is given a page at a time, the one it was opened from among them (review #1614)", () => {
     const { store, room } = made();
     store.post(room.id, { from: "you", text: "a" });                                                  // #1
@@ -232,6 +298,9 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     const older = store.topicPage(room.id, 1, { before: 7 });
     expect(older.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(older.more).toEqual({ before: false, after: true });
+    // Past either end: nothing more that way (review #1688).
+    expect(store.topicPage(room.id, 1, { after: 505 })).toMatchObject({ messages: [{ seq: 1 }], more: { before: true, after: false } });
+    expect(store.topicPage(room.id, 1, { before: 2 })).toMatchObject({ messages: [{ seq: 1 }], more: { before: false, after: true } });
     // Near the end: what the newer side has not, the older gives.
     const mid = store.topicPage(room.id, 300).messages.map((m) => m.seq);
     expect([mid.length, mid.includes(300), mid[1], mid.at(-1)]).toEqual([500, true, 7, 505]);

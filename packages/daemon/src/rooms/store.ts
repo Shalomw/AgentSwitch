@@ -318,7 +318,8 @@ export function handleIn(room: Room, name: string): string {
 }
 
 /** A room's state as kept, with topic `from`'s moved to `to` (review #1614): `to`'s own kept where it has one, those
- *  following either following it, read as far as either was; a status about `from` about `to`. */
+ *  following either following it, read as far as either was; a status about `from` about `to` — unless `to` has one:
+ *  it keeps its own, and `from`'s stays as it was, about the message it was given on (review #1686: both were `to`'s). */
 function moveTopicState(state: string, from: number, to: number): string {
   try {
     const r = JSON.parse(state) as { topics?: Record<string, TopicState>; tasks?: { topic?: number }[] };
@@ -330,7 +331,8 @@ function moveTopicState(state: string, from: number, to: number): string {
       const seen = Math.max(a.seen ?? 0, b?.seen ?? 0);
       topics[String(to)] = { ...a, ...b, ...(followers.length ? { followers } : {}), ...(seen ? { seen } : {}) };
     }
-    return JSON.stringify({ ...r, topics, ...(r.tasks ? { tasks: r.tasks.map((t) => t.topic === from ? { ...t, topic: to } : t) } : {}) });
+    const had = r.tasks?.some((t) => t.topic === to) ?? false;
+    return JSON.stringify({ ...r, topics, ...(r.tasks && !had ? { tasks: r.tasks.map((t) => t.topic === from ? { ...t, topic: to } : t) } : {}) });
   } catch { return state; }
 }
 
@@ -620,6 +622,14 @@ export class RoomStore {
   threadOf(id: string, n: number): number {
     const m = this.messages(id, { after: n - 1, limit: 1 })[0];
     return m && m.seq === n ? m.topic ?? m.thread ?? n : n;
+  }
+
+  /** Where the state of #n's topic is kept: the first message of the chain of replies it is in, said in the room (review
+   *  #1687: kept by a reply of it, it was another's than the chain's). One said in a topic is its own — not where a
+   *  topic hangs, refused as it was. */
+  chainHead(id: string, n: number): number {
+    const m = this.messages(id, { after: n - 1, limit: 1 })[0];
+    return m && m.seq === n && m.topic === undefined ? m.thread ?? n : n;
   }
 
   /** How many messages answer each of these numbers (user #554: 看某个消息被谁引用回复过). */
@@ -1022,13 +1032,15 @@ export class RoomStore {
 
   /** The status of the topic hanging from #`topic`, if it has one. */
   statusOf(id: string, topic: number): Task | undefined {
-    return this.get(id).tasks.find((t) => t.topic === topic);
+    // Of the chain it is in: by its first message (review #1687).
+    const head = this.chainHead(id, topic);
+    return this.get(id).tasks.find((t) => t.topic === head);
   }
 
   /** A member gives a topic a status (user #837): a new topic, begun with its title, or (`topic`) one already there.
    *  `owner`: whose it is from the start (it stays to do until that seat takes it). */
   addTask(id: string, by: string, o: { readonly title: string; readonly detail?: string; readonly after?: readonly number[]; readonly owner?: string; readonly topic?: number }): Task {
-    if (o.topic !== undefined) return this.trackTopic(id, by, o.topic, o);
+    if (o.topic !== undefined) return this.trackTopic(id, by, this.chainHead(id, o.topic), o);
     const room = this.get(id);
     const seat = this.member(room, by);
     const title = clean(o.title, MAX_TITLE);
@@ -1466,8 +1478,10 @@ export class RoomStore {
   }
 
   /** A topic closed with what it came to, or open again (`text` null): one line in the room's talk while closed. */
-  closeTopic(id: string, topic: number, by: string, text: string | null): Room {
+  closeTopic(id: string, asked: number, by: string, text: string | null): Room {
     const room = this.get(id);
+    // The chain's, by its first message (review #1687: one closed by a reply of it was another).
+    const topic = this.chainHead(id, asked);
     const root = this.messages(id, { after: topic - 1, limit: 1 })[0];
     if (!root || root.seq !== topic || root.topic !== undefined) throw new RoomError(404, `#${topic} is not where a topic hangs from.`);
     const was = room.topics[topic] ?? {};
@@ -1478,8 +1492,9 @@ export class RoomStore {
   }
 
   /** The user follows a topic or not, or has read it this far. */
-  topicMark(id: string, topic: number, o: { readonly follow?: boolean; readonly seen?: number; readonly handle?: string }): Room {
+  topicMark(id: string, asked: number, o: { readonly follow?: boolean; readonly seen?: number; readonly handle?: string }): Room {
     const room = this.get(id);
+    const topic = this.chainHead(id, asked);
     const was = room.topics[topic] ?? {};
     const who = o.handle ?? YOU;
     const followers = o.follow === undefined ? was.followers : o.follow ? [...new Set([...(was.followers ?? []), who])] : (was.followers ?? []).filter((h) => h !== who);

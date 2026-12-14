@@ -458,8 +458,10 @@ export class RoomKit {
         return now.handle === was ? `${who} @${was} already.` : `${who} @${now.handle} in "${room.name}" now (was @${was}; that name still reaches ${target === seat ? "you" : "it"}). A room's nickname only: ${target === seat ? "your session's own name in AgentSwitch is unchanged (room_update session_rename changes that)" : "its session's own name is unchanged"}.`;
       }
       case "close_topic": {
-        const topic = int(args.topic);
-        if (topic === undefined) throw new RoomError(400, "close_topic needs `topic`, the number of the message it hangs from.");
+        const asked = int(args.topic);
+        if (asked === undefined) throw new RoomError(400, "close_topic needs `topic`, the number of the message it hangs from.");
+        // Its conversation's, by the first message, before who may close it is looked at (review #1687).
+        const topic = this.o.store.chainHead(room.id, asked);
         const root = this.o.store.find(room.id, { afterSeq: topic - 1 }, 1).messages.find((m) => m.seq === topic);
         if (root && root.from !== seat.handle && !seat.canAdd) throw new RoomError(403, `Only @${root.from}, who began it, an admin or the user closes topic #${topic}.`);
         this.o.store.closeTopic(room.id, topic, seat.handle, typeof args.text === "string" ? args.text : "");
@@ -756,7 +758,8 @@ export class RoomKit {
     const need = (): number => {
       if (n === undefined) throw new RoomError(400, `room_topics ${action} needs \`n\`, the topic's number (12 for #12).`);
       if (legacy) return n;
-      const task = store.get(room.id).tasks.find((t) => t.topic === n);
+      const head = store.chainHead(room.id, n);
+      const task = store.get(room.id).tasks.find((t) => t.topic === head);
       if (!task) throw new RoomError(404, `#${n} has no status. Give it one: room_topics { action: "track", n: ${n} }.`);
       return task.n;
     };
