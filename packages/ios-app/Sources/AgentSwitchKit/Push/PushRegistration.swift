@@ -124,11 +124,21 @@ public enum PushRegister {
         return body
     }
 
-    /// The second step: the handles for `relay`, made with its permit, good for 30 days from `now`.
-    public static func second(relay: String, permit: PushPermit, tokens: Tokens, env: String, current: Bool, card: Bool = true, now: Date = Date()) throws -> Body {
+    /// Whether the second step has a handle to make: a token to the Mac. None (no device token yet, the card off),
+    /// it only clears the handles, with no permit — none had or made anew for it (review #1668).
+    public static func makes(_ tokens: Tokens, current: Bool, card: Bool = true) -> Bool {
+        tokens.device != nil || (current && card && (tokens.start != nil || tokens.activity != nil))
+    }
+
+    public struct NoPermit: Error, Equatable {}
+
+    /// The second step: the handles for `relay`, made with its permit, good for 30 days from `now` (no permit: only
+    /// where none is made, `makes` false).
+    public static func second(relay: String, permit: PushPermit?, tokens: Tokens, env: String, current: Bool, card: Bool = true, now: Date = Date()) throws -> Body {
         let until = Int(now.timeIntervalSince1970) + 30 * 86_400
         func handle(_ kind: PushHandle.Kind, _ token: String) throws -> String {
-            try PushHandle.make(PushHandle.Grant(kind: kind, token: token, env: env, until: until), phone: permit.phone, secret: permit.secret)
+            guard let permit else { throw NoPermit() }
+            return try PushHandle.make(PushHandle.Grant(kind: kind, token: token, env: env, until: until), phone: permit.phone, secret: permit.secret)
         }
         var body = Body()
         body.relay = .set(relay)
@@ -160,7 +170,7 @@ public enum PushRegister {
     /// `renew`, the Mac having said the relay no longer takes the kept one's handles). A Mac whose relay changed in
     /// between (409) is told again with its new one, once. `still`: asked after each answer and before each request —
     /// false stops it (`Stopped`); `giving`: told of a relay before handles for it are sent, so it is known even if
-    /// the answer is lost.
+    /// the answer is lost. With no token to make a handle for, no permit is asked for: the handles are cleared.
     public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, card: Bool = true, env: String,
                             now: Date = Date(), still: () async -> Bool = { true }, giving: (String) async -> Void = { _ in },
                             permit: (_ relay: String, _ renew: Bool) async throws -> PushPermit) async throws -> Reply {
@@ -171,10 +181,12 @@ public enum PushRegister {
         }
         try await check()
         guard var relay = first.throughRelay else { return Reply(answer: first, confirmed: true) }
-        var renew = first.newPermit, renewed = false, moved = false
+        // Nothing to make: the handles cleared, no permit asked for — a new one waits for a token (review #1668).
+        let makes = makes(tokens, current: current, card: card)
+        var renew = makes && first.newPermit, renewed = false, moved = false
         while true {
-            let given = try await permit(relay, renew)
-            try await check()
+            let given = makes ? try await permit(relay, renew) : nil
+            if makes { try await check() }
             let body = try second(relay: relay, permit: given, tokens: tokens, env: env, current: current, card: card, now: now)
             renewed = renewed || renew
             renew = false
@@ -185,7 +197,7 @@ public enum PushRegister {
             switch outcome {
             case .answered(let answer):
                 // Refused between the two steps (review #1653): the handles made again once with a new permit.
-                guard answer.newPermit else { return Reply(answer: answer, confirmed: true) }
+                guard answer.newPermit, makes else { return Reply(answer: answer, confirmed: true) }
                 guard !renewed else { return Reply(answer: answer, confirmed: false) }
                 renew = true
             case .unsupported: return Reply(answer: first, confirmed: false)

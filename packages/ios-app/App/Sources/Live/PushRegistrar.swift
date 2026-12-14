@@ -165,10 +165,11 @@ final class PushRegistrar {
     }
 
     /// The permit with `relay` made anew (the Mac said the relay no longer takes it): every other Mac given handles
-    /// for it told again, in another pass.
-    func renewed(_ relay: String, by mac: String) {
+    /// for it told again: in another pass where its own telling was confirmed — not otherwise, so two Macs whose
+    /// answers are not do not ask each other again and again (review #1668); then with the next pass begun anyway.
+    func renewed(_ relay: String, by mac: String, confirmed: Bool) {
         for (other, relays) in Self.relays where other != mac && relays.contains(relay) { again(other) }
-        if running { again = true }
+        if running && confirmed { again = true }
     }
 
     /// The permits put aside tried with their relays again: gone once revoked (or never to be).
@@ -205,8 +206,9 @@ final class PushRegistrar {
         let renewal = Renewal()
         let reply = try await PushRegister.tell(api, key: key, look: what.look, alerts: what.alerts, tokens: what.tokens, current: what.current,
                                                 card: what.card, env: env, still: still, giving: { _ = await giving($0) }) { relay, renew in
-            if renew { renewal.relay = relay }
-            return try await permit(relay, renew: renew)
+            let (given, anew) = try await permit(relay, renew: renew)
+            if anew { renewal.relay = relay }
+            return given
         }
         return (reply, renewal.relay)
     }
@@ -214,15 +216,30 @@ final class PushRegistrar {
     private final class Renewal: @unchecked Sendable { var relay: String? }
 
     /// The phone's permit with `relay`: the one kept, or a new one asked for and kept — anew where `renew` (the relay
-    /// changed its keys: the kept one's handles are refused, review #1615).
-    nonisolated static func permit(_ relay: String, renew: Bool = false) async throws -> PushPermit {
+    /// changed its keys: the kept one's handles are refused, review #1615), unless the kept one was made anew within
+    /// the last minute: the refusal a Mac still says was of the one before, and its handles made with this one end it
+    /// (review #1668: one new permit shared by the Macs of a relay, not one each, asking each other again). Whether it
+    /// was made anew for `renew`.
+    nonisolated static func permit(_ relay: String, renew: Bool = false, now: Date = Date()) async throws -> (PushPermit, anew: Bool) {
         // Still to be put aside for a removed Mac: neither used again nor written over (review #1664).
         if forgetting.values.contains(where: { $0.contains(relay) }) { throw PushRegister.Stopped() }
-        if !renew, let kept = PushPermitStore.load(relay) { return kept }
+        if let kept = PushPermitStore.load(relay), !renew || made.recently(relay, now: now) { return (kept, false) }
         let permit = try await PushRelay.permit(relay)
         PushPermitStore.save(permit, for: relay)
+        made.mark(relay, now: now)
         log.notice("relay permit received\(renew ? " (anew)" : "", privacy: .public)")
-        return permit
+        return (permit, renew)
+    }
+
+    /// When each relay's permit was last made, this launch.
+    private nonisolated static let made = Made()
+    private final class Made: @unchecked Sendable {
+        private let lock = NSLock()
+        private var at: [String: Date] = [:]
+        func mark(_ relay: String, now: Date) { lock.withLock { at[relay] = now } }
+        func recently(_ relay: String, now: Date) -> Bool {
+            lock.withLock { at[relay].map { now.timeIntervalSince($0) < 60 } ?? false }
+        }
     }
 }
 
@@ -276,7 +293,7 @@ extension AppModel {
                 } else {
                     told = try await onOtherMac(fp) { try await PushRegistrar.tell($0, key: key, what: what, env: env, still: still, giving: giving) }
                 }
-                if let relay = told.renewed { pushRegistrar.renewed(relay, by: fp) }
+                if let relay = told.renewed { pushRegistrar.renewed(relay, by: fp, confirmed: told.reply.confirmed) }
                 let answer = told.reply.answer
                 guard told.reply.confirmed else {
                     pushRegistrar.unconfirmed(fp, asked)

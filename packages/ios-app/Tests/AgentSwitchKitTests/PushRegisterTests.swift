@@ -146,6 +146,30 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PushRegister.Answer.self, from: Data(#"{"mode":"phone","relay":null,"pushing":false}"#.utf8)).newPermit, false)
     }
 
+    /// No token to make a handle for (review #1668): no permit asked for, new or kept; the handles cleared, the
+    /// answer taken though the Mac still says `newPermit` — a new one waits for a token.
+    func testNoPermitWhereNoHandleIsMade() async throws {
+        let refused = (200, #"{"mode":"relay","relay":"https://relay.example","pushing":false,"newPermit":true}"#)
+        let replies: [(Int, String)] = [refused, refused]
+        let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        var asked = 0
+        let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
+                                                tokens: .init(start: "bb02"), current: true, card: false, env: "sandbox") { _, _ in
+            asked += 1
+            return self.permit
+        }
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(transport.requests.count, 2)
+        XCTAssertTrue(reply.confirmed)
+        let sent = try XCTUnwrap(transport.requests.last?.httpBody)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        XCTAssertTrue(body["alert"] is NSNull)
+        XCTAssertTrue(body["start"] is NSNull)
+        XCTAssertFalse(PushRegister.makes(.init(start: "bb02"), current: false))
+        XCTAssertTrue(PushRegister.makes(.init(start: "bb02"), current: true))
+    }
+
     /// Refused between the two steps (review #1653): the second step's answer says it, and the handles are made again
     /// once with a new permit — not more.
     func testANewPermitSaidAfterTheSecondStep() async throws {
