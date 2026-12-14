@@ -330,6 +330,9 @@ struct RoomTopicPage: View {
 
     private var detail: RoomDetail? { room.detail }
     private var info: RoomTopicInfo? { detail?.topics[model.n] }
+    /// A chain of answers, no topic yet (lead #1548): nothing to follow nor close — its following is the service's
+    /// reckoning — but a status may be set, which makes it a topic.
+    private var chain: Bool { detail.map { $0.threads[model.n] != nil && $0.topics[model.n] == nil } ?? false }
     private var root: RoomMessage? { model.thread.first { $0.seq == model.n } ?? room.message(model.n) }
 
     var body: some View {
@@ -354,15 +357,15 @@ struct RoomTopicPage: View {
                     Text("话题 · " + RoomTopicWords.replies(model.loaded ? max(model.thread.count - 1, 0) : info?.replies ?? detail?.threads[model.n]?.replies ?? 0)).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
+            if !chain { ToolbarItem(placement: .primaryAction) {
                 let following = info?.followed ?? false
                 Button { Task { if await model.mark(app.api, follow: !following) { await room.refresh(app.api) } } } label: {
                     Image(systemName: following ? "bell.fill" : "bell")
                 }
                 .tint(look.isClassic ? Theme.signal : Theme.ink)
                 .accessibilityLabel(following ? "取消关注" : "关注")
-            }
-            ToolbarItem(placement: .primaryAction) {
+            } }
+            if !chain { ToolbarItem(placement: .primaryAction) {
                 Menu {
                     let following = info?.followed ?? false
                     Button(following ? "取消关注" : "关注", systemImage: following ? "bell.slash" : "bell") {
@@ -376,7 +379,7 @@ struct RoomTopicPage: View {
                 } label: { LookGlyph.more }
                 .tint(look.isClassic ? Theme.signal : Theme.ink)
                 .accessibilityLabel("More")
-            }
+            } }
         }
         .alert("结束话题", isPresented: $closing) {
             TextField("结论，一句话", text: $conclusion)
