@@ -272,7 +272,7 @@ final class FilesColumn {
         }
     }
     /// Each folder's reads: how many asked, and the latest taken (`load`).
-    @ObservationIgnored private var readsAsked: [String: Int] = [:]
+    @ObservationIgnored private var readsAsked = 0
     @ObservationIgnored private var readsTaken: [String: Int] = [:]
     /// Counts the links clicked in a Markdown file shown: only the last one's way is gone.
     @ObservationIgnored private var links = 0
@@ -485,16 +485,20 @@ final class FilesColumn {
     private func load(_ folder: String?, asked: Int? = nil) async {
         // A folder's reads are taken in the order asked (review #1886): one asked before another already taken is
         // dropped — its list, its 304, its failure — before anything is kept or unselected by it.
+        // Where this viewer starts (nil) is a folder too: its read and one of that folder by its path are one line,
+        // by one count of reads asked.
         let key = folder ?? ""
-        readsAsked[key, default: 0] += 1
-        let mine = readsAsked[key]!
-        let current = { mine > (self.readsTaken[key] ?? 0) }
+        readsAsked += 1
+        let mine = readsAsked
+        let current = { (path: String) in mine > (self.readsTaken[path] ?? 0) }
         do {
             let version = folder.flatMap { versions[$0] }
             let answer = try await client().fileLevel(path: folder, hidden: true, version: levels[folder ?? ""] == nil ? nil : version)
-            guard current() else { return }
+            guard current(key) else { return }
             readsTaken[key] = mine
             guard let answer else { return }
+            guard current(answer.value.path) else { return }
+            readsTaken[answer.value.path] = mine
             let level = answer.value
             levels[level.path] = level
             versions[level.path] = answer.version
@@ -510,7 +514,7 @@ final class FilesColumn {
             let gone = selection.filter { FilesPath.parent(of: $0) == level.path && entry($0) == nil }
             if !gone.isEmpty { selection.removeAll { gone.contains($0) } }
         } catch {
-            guard current() else { return }
+            guard current(key) else { return }
             readsTaken[key] = mine
             guard let folder else { return }
             let refusal = FilesRefusal(error)
