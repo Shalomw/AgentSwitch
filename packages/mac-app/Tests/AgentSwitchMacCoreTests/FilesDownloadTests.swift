@@ -122,6 +122,25 @@ final class FilesDownloadTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("memo.txt"), encoding: .utf8), "someone else's")
     }
 
+    /// Review #1082: the path replaced by another file while the download comes, and the download then comes whole —
+    /// not taken for the download (nor marked, nor shown), and the other file left as it is.
+    func testAFileReplacedWhileItComesIsNotTakenForTheDownload() async throws {
+        let replaced = DispatchFakeTransport.streaming { _, _ in (200, [Data("one".utf8), Data("two".utf8)], nil) }
+        do {
+            try await DaemonClient(port: 4711, transport: replaced).downloadFile(path: "/x/a.txt", into: folder, name: "a.txt") { url, done, _ in
+                if done == 3 {
+                    try? FileManager.default.removeItem(at: url)
+                    try? Data("another".utf8).write(to: url)
+                }
+            }
+            XCTFail("not the download")
+        } catch let error as FilesDownloads.Replaced {
+            XCTAssertEqual(error.name, "a.txt")
+        }
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("a.txt"), encoding: .utf8), "another")
+        XCTAssertEqual(try names(), ["a.txt"])
+    }
+
     private func names() throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
     }

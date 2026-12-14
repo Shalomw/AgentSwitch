@@ -74,9 +74,11 @@ extension DaemonClient {
             }
             try file.handle.close()
             if let total, written != total { throw DaemonError.unreachable("连接中断（\(written) / \(total) 字节）") }
+            // Another file put where it was writing (review #1082): that one is not the download, and is left alone.
+            guard file.stillOurs else { throw FilesDownloads.Replaced(name: file.url.lastPathComponent) }
         } catch {
             file.discard()
-            if error is DaemonError || error is CancellationError { throw error }
+            if error is DaemonError || error is CancellationError || error is FilesDownloads.Replaced { throw error }
             throw DaemonError.unreachable(error.localizedDescription)
         }
         return file.url

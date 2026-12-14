@@ -45,12 +45,23 @@ public enum FilesDownloads {
         let device: dev_t
         let inode: ino_t
 
+        /// The path is still the file it made (not removed, nor another put in its place).
+        public var stillOurs: Bool {
+            var info = stat()
+            return stat(url.path, &info) == 0 && info.st_dev == device && info.st_ino == inode
+        }
+
         /// Removed when it did not all come — only while the path is still the file it made, never another put there.
         public func discard() {
             try? handle.close()
-            var info = stat()
-            guard stat(url.path, &info) == 0, info.st_dev == device, info.st_ino == inode else { return }
+            guard stillOurs else { return }
             try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    /// The download's file was replaced by another while it came: not done, and the other left alone.
+    public struct Replaced: LocalizedError, Equatable {
+        public let name: String
+        public var errorDescription: String? { "下载期间“\(name)”被另一个文件替换，未完成下载。" }
     }
 }
