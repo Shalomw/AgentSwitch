@@ -11,7 +11,8 @@ Why a LaunchAgent: executors must not keep handling credentials while the gate t
 
 What runs, as whom, where:
 * Process: `<this installation's secret-gate> proxy --port N`, i.e. the same `mitmdump` command line as
-  `secret-gate proxy` (`cli.mitmdump_argv`), which binds **127.0.0.1 only** (`--listen-host 127.0.0.1`).
+  `secret-gate proxy` (`cli.mitmdump_argv`, run on that installation's Python, `cli.mitmdump_command`), which binds
+  **127.0.0.1 only** (`--listen-host 127.0.0.1`).
   Nothing here changes the listen address.
 * Owner: the user who ran `install`, in the `gui/<uid>` domain (loaded while that user is logged in). The keys
   are then readable by every process of that user, agents included; only the gate service

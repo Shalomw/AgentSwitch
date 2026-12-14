@@ -6,12 +6,16 @@ resolver opens the enc:ref: registry per request, so references registered after
 reload. `proxy.pid` tells the gate service's rpc server whom to send SIGHUP (proxy_pid.py).
 """
 
-from secret_gate.keystore import gate_home
-from secret_gate.proxy_addon import SecretGateAddon
-from secret_gate.proxy_pid import PidFileAddon
-from secret_gate.reload import InsecureHostsReloader, initial_patterns
-from secret_gate.resolver import Resolver
-from secret_gate.upstream_tls import UpstreamTlsAddon
+from secret_gate.mitm_compat import refuse_unverified
+
+refuse_unverified()  # before anything that uses mitmproxy (mitm_compat.py)
+
+from secret_gate.keystore import gate_home  # noqa: E402
+from secret_gate.proxy_addon import SecretGateAddon  # noqa: E402
+from secret_gate.proxy_pid import PidFileAddon  # noqa: E402
+from secret_gate.reload import InsecureHostsReloader, initial_patterns  # noqa: E402
+from secret_gate.resolver import Resolver  # noqa: E402
+from secret_gate.upstream_tls import UpstreamTlsAddon  # noqa: E402
 
 _home = gate_home()
 _upstream_tls = UpstreamTlsAddon(initial_patterns(_home))

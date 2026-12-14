@@ -10,13 +10,16 @@ Two things are not mitmproxy's public API:
 Both are taken from here only, and only from a mitmproxy in VERIFIED: the range the offline contract tests ran
 against (`tests/test_model_gate_upstream.py`, `tests/test_upstream_tls.py`, mitmdump run for real), which is what the
 runtimes install, hash-pinned (packages/mac-app/scripts/python-constraints.txt, packages/linux/scripts/
-python-requirements-*.txt). Another version is refused before the proxy starts (`cli.py`), saying so, rather than run on
-a layout nobody checked. To move to a newer mitmproxy: change the pin and the constraints, run those tests, then widen
-VERIFIED here and in pyproject.toml."""
+python-requirements-*.txt). Another version is refused, saying so, rather than run on a layout nobody checked: by
+`cli.py` before it starts mitmdump (on its own interpreter, so the mitmproxy it checked is the one that runs), and again
+by the mitmdump scripts (`mitm_entry.py`, `model_entry.py`: `refuse_unverified`) in the process that loads the gate,
+whoever started it. A mitmproxy whose version cannot be told is refused too (review #1210). To move to a newer
+mitmproxy: change the pin and the constraints, run those tests, then widen VERIFIED here and in pyproject.toml."""
 
 from __future__ import annotations
 
 import re
+import sys
 from typing import Any
 
 #: Checked with: at least the first, below the second (major, minor).
@@ -37,11 +40,14 @@ def verified(version: str) -> bool:
 
 
 def unverified_reason(version: str | None = None) -> str | None:
-    """Why the proxy must not start on this mitmproxy, or None when it may."""
-    try:
-        version = version if version is not None else installed_version()
-    except ImportError:
-        return None  # not installed: said where mitmdump is looked for
+    """Why the proxy must not start on this mitmproxy (this interpreter's, unless `version` is given), or None when it
+    may. Not being able to tell the version is a reason too."""
+    if version is None:
+        try:
+            version = installed_version()
+        except Exception as e:  # noqa: BLE001 - whatever stops it being told, the proxy does not start
+            return (f"secret-gate cannot tell which mitmproxy {sys.executable} has ({type(e).__name__}: {e}). Install "
+                    "the version in packages/mac-app/scripts/python-constraints.txt for this Python.")
     if verified(version):
         return None
     low, high = VERIFIED
@@ -49,6 +55,15 @@ def unverified_reason(version: str | None = None) -> str | None:
             "Install the version in packages/mac-app/scripts/python-constraints.txt, or run "
             "tests/test_model_gate_upstream.py and tests/test_upstream_tls.py on this one and widen "
             "secret_gate/mitm_compat.py VERIFIED.")
+
+
+def refuse_unverified() -> None:
+    """First thing in the mitmdump scripts: end the process that loads the gate when its mitmproxy is not one in
+    VERIFIED. SystemExit is not among what mitmproxy's script loader catches, so mitmdump exits (1) with the reason
+    instead of running without the gate or with it on an unchecked layout."""
+    reason = unverified_reason()
+    if reason:
+        raise SystemExit(reason)
 
 
 def default_ciphers(min_version: Any) -> Any:

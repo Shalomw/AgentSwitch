@@ -84,16 +84,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def _find_mitmdump() -> str | None:
-    """Prefer the mitmdump of *this* interpreter so the addon can import secret_gate."""
-    sibling = Path(sys.executable).with_name("mitmdump")
-    if sibling.exists():
-        return str(sibling)
-    return shutil.which("mitmdump")
-
-
 def _mitmdump_in_process():  # noqa: ANN202 - mitmproxy.tools.main.mitmdump, or None
-    """Windows: mitmdump as a function of this interpreter (no exec there, see _cmd_proxy)."""
+    """mitmdump as a function of this interpreter's mitmproxy, or None when it has none."""
     try:
         from mitmproxy.tools.main import mitmdump
     except ImportError:
@@ -102,7 +94,8 @@ def _mitmdump_in_process():  # noqa: ANN202 - mitmproxy.tools.main.mitmdump, or 
 
 
 def _unverified_mitmproxy() -> bool:
-    """True (and said) when this mitmproxy is not one the gate was checked with (mitm_compat.py)."""
+    """True (and said) when this interpreter's mitmproxy is not one the gate was checked with, or cannot be told
+    (mitm_compat.py)."""
     from .mitm_compat import unverified_reason
     reason = unverified_reason()
     if reason:
@@ -110,46 +103,42 @@ def _unverified_mitmproxy() -> bool:
     return reason is not None
 
 
-def _cmd_proxy(args: argparse.Namespace) -> int:
-    load_private_key(gate_home())  # fail early with a clear message
+#: What mitmproxy's own `mitmdump` console script runs, given to this interpreter with `-c`.
+MITMDUMP_BOOT = "import sys; from mitmproxy.tools.main import mitmdump; sys.exit(mitmdump())"
+
+
+def mitmdump_command(entry: Path, port: int, *, confdir: str | Path | None = None) -> list[str]:
+    """POSIX: mitmdump on *this* interpreter, the one whose mitmproxy `_unverified_mitmproxy` checked and which imports
+    secret_gate for the addon, never a `mitmdump` found on PATH, which may belong to another environment (review
+    #1210). `-P`: the working directory is not put on sys.path (nor is it for the console script)."""
+    return [sys.executable, "-P", "-c", MITMDUMP_BOOT, *mitmdump_argv("mitmdump", entry, port, confdir=confdir)[1:]]
+
+
+def _run_mitmdump(entry: Path, args: argparse.Namespace) -> int:
+    """mitmdump with the script `entry`, on this interpreter's mitmproxy once it was found to be a checked one."""
     if _unverified_mitmproxy():
         return 1
-    entry = Path(__file__).with_name("mitm_entry.py")
+    run_mitmdump = _mitmdump_in_process()
+    if run_mitmdump is None:
+        print(f"mitmproxy not found for {sys.executable}; pip install mitmproxy", file=sys.stderr)
+        return 1
     if sys.platform == "win32":
         # No exec on Windows (os.execv starts a new process and ends this one, so whoever supervises this process,
         # the Windows service host, would see it exit at once): run mitmdump in this process instead.
-        run_mitmdump = _mitmdump_in_process()
-        if run_mitmdump is None:
-            print("mitmproxy not found; pip install mitmproxy", file=sys.stderr)
-            return 1
         run_mitmdump(mitmdump_argv("mitmdump", entry, args.port, confdir=args.confdir)[1:])
         return 0
-    mitmdump = _find_mitmdump()
-    if not mitmdump:
-        print("mitmdump not found; pip install mitmproxy", file=sys.stderr)
-        return 1
-    os.execv(mitmdump, mitmdump_argv(mitmdump, entry, args.port, confdir=args.confdir))
+    os.execv(sys.executable, mitmdump_command(entry, args.port, confdir=args.confdir))
     return 0  # pragma: no cover
+
+
+def _cmd_proxy(args: argparse.Namespace) -> int:
+    load_private_key(gate_home())  # fail early with a clear message
+    return _run_mitmdump(Path(__file__).with_name("mitm_entry.py"), args)
 
 
 def _cmd_model_proxy(args: argparse.Namespace) -> int:
     """The model traffic gateway (model_gate.py): needs no key of the gate, its table comes on stdin."""
-    if _unverified_mitmproxy():
-        return 1
-    entry = Path(__file__).with_name("model_entry.py")
-    if sys.platform == "win32":
-        run_mitmdump = _mitmdump_in_process()
-        if run_mitmdump is None:
-            print("mitmproxy not found; pip install mitmproxy", file=sys.stderr)
-            return 1
-        run_mitmdump(mitmdump_argv("mitmdump", entry, args.port, confdir=args.confdir)[1:])
-        return 0
-    mitmdump = _find_mitmdump()
-    if not mitmdump:
-        print("mitmdump not found; pip install mitmproxy", file=sys.stderr)
-        return 1
-    os.execv(mitmdump, mitmdump_argv(mitmdump, entry, args.port, confdir=args.confdir))
-    return 0  # pragma: no cover
+    return _run_mitmdump(Path(__file__).with_name("model_entry.py"), args)
 
 
 # HTTP/2 stays off: mitmproxy's h2 stack rejects sloppy-but-common upstream headers
