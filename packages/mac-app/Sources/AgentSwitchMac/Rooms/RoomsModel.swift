@@ -52,7 +52,10 @@ final class RoomsModel {
             // A preview still on its way belongs to the room left, even if it is come back to (review #1181).
             previewRound += 1
             // What was being written stays with its channel (user #345: 聊天框的缓存是全channel共享的？).
-            if let oldValue { drafts[oldValue] = Draft(text: draft, files: files, tokens: attachTokens, replyTo: replyTo, task: draftTask) }
+            if let oldValue { drafts[oldValue] = Draft(text: draft, files: files, tokens: attachTokens, replyTo: replyTo, task: draftTask, edits: draftEdits) }
+            // What follows is the room's draft put back, not the user's editing.
+            restoringDraft = true
+            defer { restoringDraft = false }
             // The channel as it was last seen is shown at once, and asked for now — not at the page's next look, a
             // second and a half of an empty page later (user #532: 切换channel的时候会白屏加载一小段时间).
             let had = selected.flatMap { kept[$0] }
@@ -79,6 +82,7 @@ final class RoomsModel {
             draft = writing.text
             replyTo = writing.replyTo
             draftTask = writing.task
+            draftEdits = writing.edits
             if selected != nil, !demo { Task { await loadRoom() } }
         }
     }
@@ -89,14 +93,21 @@ final class RoomsModel {
         var tokens = RoomAttachTokens()
         var replyTo: Int?
         var task: Int?
+        var edits = 0
     }
     @ObservationIgnored private var drafts: [String: Draft] = [:]
+    /// Counts the user's changes to the draft on screen (its text, files, the message it answers), kept with the room's
+    /// draft when another is shown: a message's answer clears the draft only if it is the very one that was sent —
+    /// the same words typed again after are a new one (review #1305).
+    @ObservationIgnored private var draftEdits = 0
+    @ObservationIgnored private var restoringDraft = false
+    private func edited() { if !restoringDraft { draftEdits += 1 } }
 
     /// The channels read since the page opened, each as it was last answered (with the version to ask after).
     @ObservationIgnored private var kept: [String: (room: Room, version: String?)] = [:]
 
     // writing
-    var draft = "" { didSet { if draft != oldValue { typed(); tokensChanged() } } }
+    var draft = "" { didSet { if draft != oldValue { edited(); typed(); tokensChanged() } } }
     /// The `[Image #1]` / `[File …]` tokens standing in the box for the files (RoomAttachTokens).
     private var attachTokens = RoomAttachTokens()
     /// Put in at the cursor once: a file's token.
@@ -106,7 +117,7 @@ final class RoomsModel {
     /// Where the caret is in the box (UTF-16); nil: not told yet, the end.
     private var caret: Int?
     var draftHeight: CGFloat = 0
-    var replyTo: Int? { didSet { if let replyTo, let task = room?.messages.first(where: { $0.seq == replyTo })?.task { draftTask = task } } }
+    var replyTo: Int? { didSet { if replyTo != oldValue { edited() }; if let replyTo, let task = room?.messages.first(where: { $0.seq == replyTo })?.task { draftTask = task } } }
     /// The task the next message is about (its label, 2026-11-24): taken from the message answered, or the one the
     /// timeline is narrowed to; the user can change it beside the box. nil: about no one task.
     var draftTask: Int?
@@ -143,9 +154,11 @@ final class RoomsModel {
     @ObservationIgnored private var topicOpenings = 0
     /// The open topic whole: the message it hangs from, then its replies.
     private(set) var topicThread: [RoomMessage] = []
-    var topicDraft = ""
+    var topicDraft = "" { didSet { if topicDraft != oldValue { topicEdits += 1 } } }
+    /// Counts the changes to the reply's draft: an answer clears it only when it is the very one sent (review #1305).
+    @ObservationIgnored private var topicEdits = 0
     /// Files and pictures going with the reply in the topic (user #707: 话题里不能粘贴图片).
-    private(set) var topicFiles: [String] = []
+    private(set) var topicFiles: [String] = [] { didSet { if topicFiles != oldValue { topicEdits += 1 } } }
     var canSendInTopic: Bool {
         !topicSending && uploading == 0 && (!topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !topicFiles.isEmpty)
     }
@@ -179,7 +192,7 @@ final class RoomsModel {
         let text = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let also = topicAlso, sent = topicFiles
         // The draft it was written in: this node, this room, this opening of the topic (review #1299).
-        let node = nodeId, opening = topicOpenings
+        let node = nodeId, opening = topicOpenings, edits = topicEdits
         topicSending = true
         Task {
             let here = { self.nodeId == node && self.selected == id && self.topicOpenings == opening }
@@ -187,8 +200,7 @@ final class RoomsModel {
                 try await client().say(text, files: sent, topic: n, alsoRoom: also, in: id)
                 // Another room's, another topic's, the same topic opened again: its draft is not this one's.
                 guard here() else { topicSending = false; return }
-                if topicDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { topicDraft = "" }
-                if topicFiles == sent { topicFiles = [] }
+                if topicEdits == edits { topicDraft = ""; topicFiles = [] }
                 problem = nil
             } catch {
                 guard here() else { topicSending = false; return }
@@ -485,18 +497,19 @@ final class RoomsModel {
         }
     }
     /// Files the next message comes with, by their paths on this Mac (§3 附件).
-    private(set) var files: [String] = []
+    private(set) var files: [String] = [] { didSet { if files != oldValue { edited() } } }
     private(set) var focusRequests = 0
     private(set) var sending = false
     /// The message on its way, drawn rising at the timeline's end until the room read back has it (user #543), and
     /// the last seq there was when it was sent.
-    private(set) var outgoing: (row: RoomRow, after: Int)?
+    private(set) var outgoing: (row: RoomRow, after: Int, room: String, node: String?)?
     /// The user's message just read back while its outgoing row had not finished rising (a service that answers at
     /// once): it rises in its place (user #672: 发消息也没有动画). Cleared once it has.
     private(set) var risen: Int?
     /// The outgoing message while the room does not have it yet.
     var outgoingRow: RoomRow? {
-        guard let outgoing else { return nil }
+        // Only in the room it was sent from, on its node (review #1305).
+        guard let outgoing, outgoing.room == selected, outgoing.node == nodeId else { return nil }
         let there = room?.messages.contains { $0.seq > outgoing.after && $0.from == Room.you && $0.text == outgoing.row.message.text } ?? false
         return there ? nil : outgoing.row
     }
@@ -1008,35 +1021,33 @@ final class RoomsModel {
         offered = []
         sending = true
         let after = room?.messages.last?.seq ?? 0, shownAt = Date()
-        outgoing = (RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last), after)
-        let node = nodeId
+        let node = nodeId, edits = draftEdits
+        let flying = RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last)
+        outgoing = (flying, after, id, node)
         Task {
             // The room it was sent in is still the one shown (review #1299): another's draft is not touched — one
             // left meanwhile has its own kept draft let go instead, when it is still what was sent.
             let here = { self.nodeId == node && self.selected == id }
             do {
                 try await client().say(text, replyTo: reply, files: sent, task: task, in: id)
+                // The draft as it was sent, untouched since (review #1305): on screen, or kept for the room left.
                 if here() {
-                    if draft == text { draft = "" }
-                    if files == sent { files = []; attachTokens.clear() }
-                    if replyTo == reply { replyTo = nil }
+                    if draftEdits == edits { draft = ""; files = []; attachTokens.clear(); replyTo = nil }
                     problem = nil
-                } else if nodeId == node, var kept = drafts[id] {
-                    if kept.text == text { kept.text = "" }
-                    if kept.files == sent { kept.files = []; kept.tokens = RoomAttachTokens() }
-                    if kept.replyTo == reply { kept.replyTo = nil }
-                    drafts[id] = kept
+                } else if nodeId == node, let kept = drafts[id], kept.edits == edits {
+                    drafts[id] = Draft(task: kept.task, edits: kept.edits + 1)
                 }
             } catch {
                 if here() { self.problem = Self.say(error) }
             }
             sending = false
             await load()
-            if Date().timeIntervalSince(shownAt) < 0.45, let own = room?.messages.last(where: { $0.seq > after && $0.from == Room.you && $0.text == text })?.seq {
+            if here(), Date().timeIntervalSince(shownAt) < 0.45, let own = room?.messages.last(where: { $0.seq > after && $0.from == Room.you && $0.text == text })?.seq {
                 risen = own
                 Task { try? await Task.sleep(for: .seconds(1)); if risen == own { risen = nil } }
             }
-            outgoing = nil
+            // Its own rising row only: a later message's stays.
+            if outgoing?.row.message.at == flying.message.at, outgoing?.room == id { outgoing = nil }
         }
     }
 
