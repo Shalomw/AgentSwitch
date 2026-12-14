@@ -1,6 +1,6 @@
 /** A room's shared folder, task list, and who is changing which files (docs/chatroom-v0.md §9). */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -132,6 +132,24 @@ describe("a file of the shared folder through the service", () => {
     const sent = await app.request(`/rooms/${room.id}/files/content?path=${encodeURIComponent(elsewhere)}`);
     expect(sent.status).toBe(200);
     expect(await sent.text()).toBe("%PDF-1");
+  });
+});
+
+describe("a part of a file of the shared folder", () => {
+  it("is of the file as it is once opened: one cut short since it was looked at is given as it is now (review #1875)", async () => {
+    const { store, room } = made();
+    writeFileSync(join(store.folder(room.id), "notes.md"), "12345678");
+    // Looked at whole, cut to two before it is read.
+    const rooms = Object.assign(Object.create(store) as RoomStore, {
+      fileAt: (id: string, path: string) => { const f = store.fileAt(id, path); truncateSync(f.real, 2); return f; },
+    });
+    const app = new Hono();
+    mountRooms(app, { rooms, terminals: { host: { get: () => null } } } as unknown as ApiDeps);
+    const ask = (range: string) => app.request(`/rooms/${room.id}/files/content?path=notes.md`, { headers: { range } });
+    const past = await ask("bytes=4-7");
+    expect([past.status, past.headers.get("content-range")]).toEqual([416, "bytes */2"]);
+    const start = await ask("bytes=0-7");
+    expect([start.status, start.headers.get("content-range"), await start.text()]).toEqual([206, "bytes 0-1/2", "12"]);
   });
 });
 
