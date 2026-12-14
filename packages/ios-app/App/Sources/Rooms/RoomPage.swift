@@ -38,6 +38,8 @@ struct RoomPage: View {
     @AppStorage(RoomHeaderStyle.key) private var headerStyle = RoomHeaderStyle.compact.rawValue
     /// The pictures being looked at (user #813): the room's, from the one tapped.
     @State private var viewing: RoomPictureSet?
+    /// The pictures drawn small, for the viewer to open out of (user #978).
+    @Namespace private var pictureZoom
     /// How many of the timeline's last rows are drawn: `firstRows` at first, `moreRows` more each time the top comes near.
     @State private var drawnRows = RoomPage.firstRows
     static let firstRows = 40
@@ -104,8 +106,9 @@ struct RoomPage: View {
         .hidesTabBarWhenPushed(tabTitle == nil)
         .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n).followsLook() }
         .navigationDestination(isPresented: $topicList) { RoomTopicListPage(model: model).followsLook() }
+        .environment(\.roomPictureZoom, pictureZoom)
         .fullScreenCover(item: $viewing) { set in
-            if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder).followsLook() }
+            if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
         }
         .toolbar {
             // Two looks of the bar, Settings › Topics (user #971): either way the name is seen whole.
@@ -223,6 +226,13 @@ struct RoomPage: View {
                 // The pictures large, paged through (user #813): on the first; on the second; zoomed.
                 case "roompicture", "roompicturepage", "roompicturezoom":
                     if let first = model.roomMessages.flatMap(\.files).first(where: RoomMessage.isPicture) { viewing = RoomPictureSet.of(model.roomMessages, tapped: first) }
+                // Opened out of the last picture as a tap would (user #978), then closed into it, or paged back first.
+                case "roompictureopen", "roompictureback":
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                        if let last = model.roomMessages.flatMap(\.files).last(where: RoomMessage.isPicture) {
+                            openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: last), into: $viewing)
+                        }
+                    }
                 // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
                 case "roomtopics": model.focus = 33
                 case "roomadd": adding = true
@@ -510,7 +520,7 @@ struct RoomPage: View {
                                        fromTopic: m.alsoRoom ? m.topic.map { n in RoomTopicWords.title(model.message(n), n: n, detail: detail) } : nil,
                                        openTopic: { openTopic = $0 },
                                        topicOf: { topicRoot(of: $0, detail: detail) },
-                                       viewPicture: { viewing = RoomPictureSet.of(model.roomMessages, tapped: $0) })
+                                       viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $0), into: $viewing) })
                             .id(row.id)
                         }
                     }

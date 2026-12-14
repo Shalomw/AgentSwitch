@@ -319,6 +319,8 @@ struct RoomTopicPage: View {
     @State private var conclusion = ""
     /// The pictures being looked at (user #813): the room's, as on its page.
     @State private var viewing: RoomPictureSet?
+    /// The pictures drawn small, for the viewer to open out of (user #978).
+    @Namespace private var pictureZoom
     @FocusState private var writing: Bool
 
     init(room: RoomPageModel, n: Int) {
@@ -340,8 +342,9 @@ struct RoomTopicPage: View {
         }
         .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) { writer }
+        .environment(\.roomPictureZoom, pictureZoom)
         .fullScreenCover(item: $viewing) { set in
-            if let detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder).followsLook() }
+            if let detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -433,7 +436,7 @@ struct RoomTopicPage: View {
                        threadRoot: model.n,
                        // An answer said in the room, or a reply sent there as well (user #725).
                        inRoom: row.message.seq != model.n && (row.message.topic == nil || row.message.alsoRoom),
-                       viewPicture: { viewing = RoomPictureSet.of(room.roomMessages, tapped: $0) })
+                       viewPicture: { openRoomPictures(RoomPictureSet.of(room.roomMessages, tapped: $0), into: $viewing) })
     }
 
     /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.

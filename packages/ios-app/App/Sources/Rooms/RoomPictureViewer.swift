@@ -12,6 +12,9 @@ struct RoomPictureViewer: View {
     let room: String
     /// The room's shared folder on the Mac.
     let folder: String
+    /// Where the pictures are drawn small (`roomPictureZoom`): it opens out of the one tapped and closes into the one on
+    /// show (user #978).
+    var zoom: Namespace.ID? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.interfaceLook) private var look
     @State private var index: Int?
@@ -20,10 +23,11 @@ struct RoomPictureViewer: View {
     /// The bar at the top, hidden by a tap on the picture.
     @State private var bare = false
 
-    init(set: RoomPictureSet, room: String, folder: String) {
+    init(set: RoomPictureSet, room: String, folder: String, zoom: Namespace.ID? = nil) {
         self.set = set
         self.room = room
         self.folder = folder
+        self.zoom = zoom
         _index = State(initialValue: set.start)
     }
 
@@ -53,6 +57,8 @@ struct RoomPictureViewer: View {
         }
         .statusBarHidden(bare)
         .preferredColorScheme(.dark)
+        // Closed, it goes back into the picture now on show, where the page has it; elsewhere it fades.
+        .roomPictureZoom(set.items.indices.contains(at) ? set.items[at].path : nil, in: zoom)
         #if DEBUG
         .onAppear { probe() }
         #endif
@@ -68,6 +74,11 @@ struct RoomPictureViewer: View {
             switch screen {
             case "roompicturepage":
                 withAnimation { index = min(1, set.items.count - 1) }
+            case "roompictureopen":
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { dismiss() }
+            case "roompictureback":
+                withAnimation { index = max(set.start - 1, 0) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { dismiss() }
             case "roompicturezoom":
                 let pages = RoomZoomScroll.all()
                 let outer = pages.first.flatMap { sequence(first: $0.superview, next: { $0?.superview }).compactMap { $0 as? UIScrollView }.first }
@@ -118,6 +129,42 @@ struct RoomPictureViewer: View {
     }
 }
 
+/// Where a room's pictures are drawn small, for the viewer to open out of and close into (user #978).
+extension EnvironmentValues {
+    @Entry var roomPictureZoom: Namespace.ID? = nil
+}
+
+extension View {
+    /// A picture of the timeline the viewer opens out of, by its path (iOS 18: before, the viewer comes at once).
+    @ViewBuilder func roomPictureSource(_ path: String, in zoom: Namespace.ID?, radius: CGFloat) -> some View {
+        if #available(iOS 18.0, *), let zoom {
+            matchedTransitionSource(id: path, in: zoom) { $0.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }
+        } else {
+            self
+        }
+    }
+
+    /// The viewer, opening out of the picture `path` and closing into it.
+    @ViewBuilder func roomPictureZoom(_ path: String?, in zoom: Namespace.ID?) -> some View {
+        if #available(iOS 18.0, *), let zoom, let path {
+            navigationTransition(.zoom(sourceID: path, in: zoom))
+        } else {
+            self
+        }
+    }
+}
+
+/// Opens the viewer: out of the picture tapped (iOS 18), else at once — not the cover sliding up black over the page.
+@MainActor func openRoomPictures(_ set: RoomPictureSet, into viewing: Binding<RoomPictureSet?>) {
+    if #available(iOS 18.0, *) {
+        viewing.wrappedValue = set
+    } else {
+        var now = Transaction()
+        now.disablesAnimations = true
+        withTransaction(now) { viewing.wrappedValue = set }
+    }
+}
+
 /// One picture of the viewer: small as the timeline has it at once, then whole as it comes.
 private struct RoomPicturePage: View {
     let ref: RoomFileRef
@@ -127,6 +174,17 @@ private struct RoomPicturePage: View {
     @State private var image: UIImage?
     @State private var whole = false
     @State private var problem: String?
+
+    init(ref: RoomFileRef, zoomed: @escaping (Bool) -> Void, tapped: @escaping () -> Void) {
+        self.ref = ref
+        self.zoomed = zoomed
+        self.tapped = tapped
+        // From its first frame what the timeline drew (user #978: it was black until the task ran).
+        let store = RoomFileStore.shared
+        let large = store.heldLarge(ref)
+        _image = State(initialValue: large ?? store.held(ref))
+        _whole = State(initialValue: large != nil)
+    }
 
     var body: some View {
         ZStack {

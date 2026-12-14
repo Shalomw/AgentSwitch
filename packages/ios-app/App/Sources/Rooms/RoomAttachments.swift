@@ -249,6 +249,7 @@ private struct RoomFileTile: View {
     let open: (Bool) -> Void
     @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
+    @Environment(\.roomPictureZoom) private var zoom
     @State private var image: UIImage?
     @State private var failed = false
     @State private var size: Int64?
@@ -292,6 +293,7 @@ private struct RoomFileTile: View {
             .overlay { if opening { ZStack { Color.black.opacity(0.35); BrailleSpinner(color: .white) }.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) } }
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
             .contentShape(Rectangle())
+            .roomPictureSource(ref.path, in: zoom, radius: radius)
     }
 
     /// The picture's own shape within the room it is given; a small one is not blown up, a sliver is still a thing
