@@ -184,9 +184,17 @@ struct RoomPage: View {
         }
         .task(id: app.connection.endpoint) {
             while !Task.isCancelled {
-                await model.refresh(app.api)
+                // Read only from the Mac the room is on: another one shown has no such room (and its answer is not
+                // this one's).
+                if app.profile?.fingerprint == model.mac { await model.refresh(app.api) }
                 try? await Task.sleep(for: RoomPageModel.pollInterval)
             }
+        }
+        // Retries on its members' failures that are over, as a reading the Mac answered says — asked after they ended,
+        // not a copy kept on the phone — are let go, the card open or not (review #1243, #1251).
+        .onChange(of: model.confirmedAt) {
+            guard let at = model.confirmedAt, let seats = model.detail?.seats else { return }
+            app.rooms.retries.settle(mac: model.mac, seats: seats, askedAt: at)
         }
         // Asked to open somewhere (等你处理): once the room is there.
         .onChange(of: model.detail != nil, initial: true) { _, here in if here { openAsked() } }

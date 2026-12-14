@@ -165,9 +165,13 @@ final class RoomsStore {
 final class RoomPageModel {
     let id: String
     private(set) var detail: RoomDetail?
-    /// Counted at each reading the Mac answered (a new room or "unchanged"): `detail` is then as the Mac has it now,
-    /// not a copy kept on the phone.
-    private(set) var confirmed = 0
+    /// When the reading that `detail` now stands for was asked — one the Mac answered (a new room, or "unchanged"
+    /// against the version shown) — not a copy kept on the phone: what a Retry kept is let go by (review #1251).
+    private(set) var confirmedAt: ContinuousClock.Instant?
+    /// The readings in the order they were asked: an answer to one asked before the one last taken is late, and
+    /// dropped (review #1251).
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var taken = 0
     /// The room was deleted (here or elsewhere): the page closes.
     private(set) var gone = false
     var error: String?
@@ -281,11 +285,19 @@ final class RoomPageModel {
             OpenClock.mark("kept room read in \(OpenClock.ms(since: reading))ms, \(kept.map { "\($0.value.messages.count) messages" } ?? "none")")
             if let kept { take(kept.value, kept: true) }
         }
+        asked += 1
+        let mine = asked
+        let startedAt = ContinuousClock.now
         do {
             let asking = CACurrentMediaTime()
-            if let fresh = try await api.room(id, etag: etag) { take(fresh.room); etag = fresh.etag }
-            // What is shown is the Mac's now, not a copy kept from before.
-            confirmed += 1
+            let fresh = try await api.room(id, etag: etag)
+            // One asked later has been taken already: this answer is older than what is shown — even "unchanged",
+            // which was against the version it was asked with.
+            guard mine > taken else { return }
+            taken = mine
+            if let fresh { take(fresh.room); etag = fresh.etag }
+            // What is shown is the Mac's as of when this was asked, not a copy kept from before.
+            confirmedAt = startedAt
             if first { OpenClock.mark("room read from the Mac in \(OpenClock.ms(since: asking))ms") }
             error = nil
             await markRead(api)

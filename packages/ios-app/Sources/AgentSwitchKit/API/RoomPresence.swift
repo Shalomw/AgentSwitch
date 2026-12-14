@@ -144,28 +144,44 @@ public struct RetryLedger: Sendable, Equatable {
         public init(mac: String?, failure: RoomTurn.Failure) { self.mac = mac; self.failure = failure }
     }
 
-    private var states: [Key: State] = [:]
+    private struct Entry: Sendable, Equatable {
+        var state: State
+        /// When it ended: only a room read asked after that may let it go (review #1251).
+        var endedAt: ContinuousClock.Instant?
+    }
+
+    private var states: [Key: Entry] = [:]
 
     public init() {}
 
-    public func state(_ key: Key) -> State? { states[key] }
+    public func state(_ key: Key) -> State? { states[key]?.state }
 
     /// Pressed: true when nothing was pressed on this failure before; it is then on its way.
     public mutating func begin(_ key: Key) -> Bool {
         guard states[key] == nil else { return false }
-        states[key] = .sending
+        states[key] = Entry(state: .sending)
         return true
     }
 
-    /// What became of it: `.sent` or `.unsure` kept; nil — nothing went (not read, no longer that failure) — frees it.
-    public mutating func end(_ key: Key, _ state: State?) { states[key] = state }
+    /// What became of it: `.sent` or `.unsure` kept, from `at`; nil — nothing went (not read, no longer that
+    /// failure) — frees it.
+    public mutating func end(_ key: Key, _ state: State?, at: ContinuousClock.Instant = .now) {
+        states[key] = state.map { Entry(state: $0, endedAt: at) }
+    }
 
-    /// A room of `mac` read: a Retry whose failure its member no longer has — cleared, or a later one — is over, and
-    /// goes (review #1243). One on its way stays; so does one whose terminal is not in this room.
-    public mutating func settle(mac: String?, seats: [RoomSeat]) {
-        for (key, state) in states where key.mac == mac && state != .sending {
+    /// A room of `mac` read, asked at `askedAt`: a Retry whose failure its member no longer has — cleared, or a later
+    /// one — is over, and goes (review #1243). Only a reading asked after the Retry ended says so; an earlier failure
+    /// is not taken for a later one's end (review #1251). One on its way stays; so does one whose terminal is not in
+    /// this room.
+    public mutating func settle(mac: String?, seats: [RoomSeat], askedAt: ContinuousClock.Instant) {
+        for (key, entry) in states where key.mac == mac && entry.state != .sending {
+            guard let ended = entry.endedAt, askedAt > ended else { continue }
             guard let seat = seats.first(where: { $0.terminal == key.failure.terminal }) else { continue }
-            if seat.failedAt != key.failure.at { states[key] = nil }
+            if let at = seat.failedAt, let pressed = key.failure.at, at <= pressed, seat.failedLine != nil {
+                // The same failure, or one from before it: not over.
+                continue
+            }
+            states[key] = nil
         }
     }
 

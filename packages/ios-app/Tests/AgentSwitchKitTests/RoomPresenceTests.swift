@@ -162,12 +162,26 @@ final class RoomPresenceTests: XCTestCase {
             let failed = failedAt.map { #","failed":{"at":\#($0),"line":"x"}"# } ?? ""
             return try JSONDecoder().decode(RoomSeat.self, from: Data(#"{"handle":"\#(terminal)","kind":"session","terminal":"\#(terminal)","state":"idle"\#(failed)}"#.utf8))
         }
+        let t0 = ContinuousClock.now
+        let ended = t0.advanced(by: .seconds(10))
+        let later = ended.advanced(by: .seconds(1))
+        ledger.end(a, .unsure, at: ended)
         let before = ledger.count
-        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: 7), try seat("t2", failedAt: nil)])
+        // A reading asked before it ended says nothing of its end (review #1251): no failure, an earlier one.
+        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: nil)], askedAt: t0)
+        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: 6)], askedAt: t0)
+        XCTAssertEqual(ledger.state(a), .unsure)
+        // Asked after: the same failure, or an earlier one, is not its end.
+        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: 7), try seat("t2", failedAt: nil)], askedAt: later)
+        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: 6)], askedAt: later)
         XCTAssertEqual(ledger.state(a), .unsure, "still that failure")
         XCTAssertEqual(ledger.state(b), .sending, "on its way")
-        ledger.end(b, .sent)
-        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: nil), try seat("t2", failedAt: nil)])
+        ledger.end(b, .sent, at: ended)
+        // Another Mac's room says nothing of this one's.
+        ledger.settle(mac: "mac-b", seats: [try seat("t1", failedAt: nil)], askedAt: later)
+        XCTAssertEqual(ledger.state(a), .unsure)
+        // Cleared, or a later failure: over.
+        ledger.settle(mac: "mac-a", seats: [try seat("t1", failedAt: nil), try seat("t2", failedAt: 9)], askedAt: later)
         XCTAssertNil(ledger.state(a))
         XCTAssertNil(ledger.state(b))
         XCTAssertEqual(ledger.count, before - 2)

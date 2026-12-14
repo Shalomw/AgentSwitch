@@ -95,11 +95,6 @@ struct SeatTurnSection: View {
         // Bound to the Mac the room was opened on: another chosen ends the reading, it does not move to that one.
         .task(id: seat.terminal) { await follow() }
         .onChange(of: seat.failedAt) { said = nil }
-        // Retries whose failure is over, as the Mac says now — not a copy kept on the phone, which may be from before
-        // the failure — are let go (review #1243).
-        .onChange(of: model.confirmed) {
-            if live(ticket), let seats = model.detail?.seats { app.rooms.retries.settle(mac: model.mac, seats: seats) }
-        }
     }
 
     /// `continue` typed into its terminal — only if, read again just before, it is still the failure Retry was
