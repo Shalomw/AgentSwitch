@@ -356,6 +356,57 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     expect(Object.keys(store.topicsOf(room.id)).sort()).toEqual(["1", "3"]);
   });
 
+  it("a reply with a status beside its first's is read as its own from any of it, by the screens and the sessions; its status taken away, it is its chain's again (review #1812)", async () => {
+    const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
+    let store = new RoomStore(home, () => Date.now());
+    const room = store.create({ name: "r" });
+    store.seat(room.id, { terminal: "t1", was: was("lead"), canAdd: true });
+    store.post(room.id, { from: "you", text: "a" });               // #1
+    store.post(room.id, { from: "you", text: "b", replyTo: 1 });   // #2
+    store.post(room.id, { from: "you", text: "in 1", topic: 1 });  // #3
+    store.post(room.id, { from: "you", text: "in 2", topic: 1 });  // #4: #2's topic, as before
+    store.post(room.id, { from: "you", text: "c", replyTo: 1 });   // #5
+    store.post(room.id, { from: "you", text: "in 2 again", topic: 1 }); // #6: #2's
+    store.post(room.id, { from: "you", text: "in 2 last", topic: 1 });  // #7: #2's
+    const raw = new DatabaseSync(join(home, "rooms.db"));
+    for (const seq of [4, 6, 7]) {
+      const m = store.messages(room.id).find((x) => x.seq === seq)!;
+      raw.prepare("UPDATE messages SET topic = 2, body = ? WHERE room = ? AND seq = ?").run(JSON.stringify({ ...m, topic: 2 }), room.id, seq);
+    }
+    const state = JSON.parse((raw.prepare("SELECT state FROM rooms WHERE id = ?").get(room.id) as { state: string }).state) as Record<string, unknown>;
+    const tasks = [1, 2].map((topic) => ({ n: topic, title: topic === 1 ? "一的" : "二的", state: "doing", by: "you", createdAt: topic, updatedAt: topic, topic }));
+    raw.prepare("UPDATE rooms SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, tasks, lastTask: 2 }), room.id);
+    raw.exec("PRAGMA user_version = 0");
+    raw.close();
+    store = new RoomStore(home, () => Date.now());
+    const seqs = (n: number) => store.topicPage(room.id, n).messages.map((m) => m.seq);
+    // Opened from #2 or from what is said in its topic: #2's, from #2, as its status and close are (topicKey).
+    for (const n of [2, 4, 7]) expect(seqs(n), `${n}`).toEqual([2, 4, 6, 7]);
+    expect(store.rootOf(room.id, 7)).toBe(store.topicKey(room.id, 2));
+    // #1's: its chain said in the room and its own topic, not #2's.
+    for (const n of [1, 3, 5]) expect(seqs(n), `${n}`).toEqual([1, 2, 3, 5]);
+    expect(store.find(room.id, { conversation: 1 }, 50).messages.map((m) => m.seq)).toEqual([2, 3, 5]);
+    const seat = (): SeatLive | null => ({ state: "busy", card: { agent: "claude-code", name: "t1", cwd: "/w", model: null, profile: null, mode: "default", node: null } });
+    const kit = new RoomKit({ store, seat, delivery: new RoomDelivery({ store, seat }) });
+    // The topic it is read as, and the lines said after its first.
+    const read = async (topic: number) => {
+      const text = (await kit.call("t1", "room_read", { topic })).text;
+      return [Number(/^Topic #(\d+)/m.exec(text)?.[1]), ...[...text.matchAll(/^#(\d+) /gm)].map((m) => Number(m[1]))];
+    };
+    expect(await read(7)).toEqual([2, 4, 6, 7]);
+    expect(await read(2)).toEqual([2, 4, 6, 7]);
+    expect(await read(1)).toEqual([1, 2, 3, 5]);
+    // Its status taken away: one conversation again, from #1, wherever it is opened.
+    store.removeTask(room.id, "you", 2);
+    expect(store.messages(room.id).filter((m) => [4, 6, 7].includes(m.seq)).map((m) => m.topic)).toEqual([1, 1, 1]);
+    for (const n of [1, 2, 7]) expect(seqs(n), `${n}`).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(store.get(room.id).tasks.map((t) => [t.title, t.topic])).toEqual([["一的", 1]]);
+    expect(Object.keys(store.topicsOf(room.id))).toEqual(["1"]);
+    // So it is when the service starts again.
+    store = new RoomStore(home, () => Date.now());
+    expect(seqs(2)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  });
+
   it("what was kept of a reply with nothing said in its topic goes to the chain's first too; nothing is kept where no topic hangs (review #1733)", () => {
     const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
     let store = new RoomStore(home, () => Date.now());

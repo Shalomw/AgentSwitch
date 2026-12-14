@@ -905,8 +905,9 @@ export class RoomKit {
     const seq = int(args.seq);
     if (seq !== undefined) return this.one(room, seat, seq, int(args.part) ?? 1);
     const search = str(args.search), task = int(args.task), before = int(args.before), after = int(args.after), replies = int(args.replies);
-    // Asked for any message of a conversation, all of it: its topic and its chain of replies said in the room (user #1512).
-    const topic = ((n) => (n === undefined ? undefined : this.o.store.threadOf(room.id, n)))(int(args.topic));
+    // Asked for any message of a conversation, all of it: its topic and its chain of replies said in the room (user #1512);
+    // from the first the screens open it at (review #1812).
+    const topic = ((n) => (n === undefined ? undefined : this.o.store.rootOf(room.id, n)))(int(args.topic));
     const from = str(args.from)?.replace(/^@/, "").toLowerCase();
     const now = Date.now();
     const since = args.since === undefined ? undefined : when(args.since, now), until = args.until === undefined ? undefined : when(args.until, now, true);

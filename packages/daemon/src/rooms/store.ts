@@ -626,7 +626,23 @@ export class RoomStore {
     this.get(id);
     let g = f;
     if (f.replyTo !== undefined) { const { replyTo, ...rest } = f; g = { ...rest, thread: this.threadOf(id, replyTo) }; }
+    if (g.conversation !== undefined) g = { ...g, apart: this.apart(id, g.conversation) };
     return { messages: parsed(this.db.find(id, g, limit)), total: this.db.howMany(id, g) };
+  }
+
+  /** The first message of the conversation #n is read in, as the screens open it: the topic it is said in; a reply
+   *  that is a topic of its own (a status beside its chain's first's, review #1812: read from #2 it was #1's, from a
+   *  message of its topic its own); the first of its chain of replies; or itself. */
+  rootOf(id: string, n: number): number {
+    const m = this.messages(id, { after: n - 1, limit: 1 })[0];
+    if (!m || m.seq !== n) return n;
+    if (m.topic !== undefined) return m.topic;
+    return this.get(id).tasks.some((t) => t.topic === n) ? n : m.thread ?? n;
+  }
+
+  /** The topics of their own (`rootOf`) other than `head`: not read with its conversation. */
+  private apart(id: string, head: number): number[] {
+    return this.get(id).tasks.flatMap((t) => (t.topic !== undefined && t.topic !== head ? [t.topic] : []));
   }
 
   /** The first message of the conversation #n is in: the one its chain of replies begins with, the topic it is said
@@ -1204,6 +1220,9 @@ export class RoomStore {
     const task = this.taskOf(room, n);
     if (seat.kind !== "user" && task.by !== seat.handle) throw new RoomError(403, `Only the user or @${task.by}, who gave it, takes the status of ${task.topic === undefined ? `T${n}` : `#${task.topic}`} away. Mark it done instead.`);
     this.save({ ...room, tasks: room.tasks.filter((t) => t !== task) });
+    // A reply that was a topic of its own only by its status is its chain's again, all of it (review #1812).
+    const moved = this.db.hoist(id);
+    if (moved.length) this.save(moved.reduce((r, m) => JSON.parse(moveTopicState(JSON.stringify(r), m.from, m.to)) as Room, this.get(id)));
   }
 
   // ---- who is changing which files
@@ -1444,8 +1463,8 @@ export class RoomStore {
     this.get(id);
     // Opened from any message of a conversation, the whole of it (user #1497) — topics begun before from a reply of the
     // chain (each was its own then) said with it.
-    const head = this.threadOf(id, n);
-    const got = this.db.conversation(id, head, page.before !== undefined || page.after !== undefined ? page : { around: n }, limit);
+    const head = this.rootOf(id, n);
+    const got = this.db.conversation(id, head, page.before !== undefined || page.after !== undefined ? page : { around: n }, limit, this.apart(id, head));
     return { messages: parsed(got.rows), more: { before: got.before, after: got.after } };
   }
 

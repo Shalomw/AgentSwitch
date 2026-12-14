@@ -34,7 +34,16 @@ export type MessageFilter = { readonly words?: string | undefined; readonly from
    *  was sent to the room as well (user #568). */
   readonly topic?: number | undefined; readonly main?: boolean | undefined;
   /** What was said after a first message: in its topic, or in the room in a chain of replies from it (user #1512). */
-  readonly conversation?: number | undefined };
+  readonly conversation?: number | undefined;
+  /** With `conversation`: replies of the chain that are topics of their own (a status beside the first's, review #1812),
+   *  their topics not read with it. */
+  readonly apart?: readonly number[] | undefined };
+
+/** Numbers put in a statement as they are: whole numbers only. */
+const notIn = (column: string, ns: readonly number[] | undefined): string => {
+  const whole = (ns ?? []).filter((n) => Number.isSafeInteger(n));
+  return whole.length ? ` AND ${column} NOT IN (${whole.join(",")})` : "";
+};
 /** A topic as its replies make it: how many, the last, who spoke in it first to last; the answers to its first message
  *  said in the room, which its page shows with its replies (user #724); its last two replies, shown under the message it
  *  hangs from (user #782, as Feishu does). */
@@ -201,7 +210,7 @@ export class RoomDb {
     // chain, which the screens show with it).
     if (f.conversation !== undefined) {
       where.push(`(m.topic = ? OR json_extract(m.body, '$.thread') = ? OR json_extract(m.body, '$.replyTo') = ?
-        OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = ? AND (json_extract(c.body, '$.thread') = ? OR json_extract(c.body, '$.replyTo') = ?)))`);
+        OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = ? AND (json_extract(c.body, '$.thread') = ? OR json_extract(c.body, '$.replyTo') = ?)${notIn("c.seq", f.apart)}))`);
       const c = f.conversation;
       args.push(c, c, c, room, c, c);
     }
@@ -248,9 +257,9 @@ export class RoomDb {
    *  (review #1614: a long one cut past `n` lost the one it was opened from): the latest, those before `before` or after
    *  `after`, or as many on either side of `around` as there are up to `n`; oldest first, the first message always
    *  among them. Whether there are more before and after them. */
-  conversation(room: string, head: number, page: { readonly before?: number | undefined; readonly after?: number | undefined; readonly around?: number | undefined }, n: number): { readonly rows: StoredMessage[]; readonly before: boolean; readonly after: boolean } {
+  conversation(room: string, head: number, page: { readonly before?: number | undefined; readonly after?: number | undefined; readonly around?: number | undefined }, n: number, apart: readonly number[] = []): { readonly rows: StoredMessage[]; readonly before: boolean; readonly after: boolean } {
     const of = `m.room = $room AND ((m.seq = $head AND m.topic IS NULL) OR json_extract(m.body, '$.replyTo') = $head OR json_extract(m.body, '$.thread') = $head OR m.topic = $head
-      OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = $room AND (json_extract(c.body, '$.thread') = $head OR json_extract(c.body, '$.replyTo') = $head)))`;
+      OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = $room AND (json_extract(c.body, '$.thread') = $head OR json_extract(c.body, '$.replyTo') = $head)${notIn("c.seq", apart)}))`;
     const pick = (where: string, order: "ASC" | "DESC", at: number, k: number): StoredMessage[] =>
       this.db.prepare(`SELECT m.seq AS seq, m.body AS body FROM messages m WHERE ${of} AND m.seq <> $head AND ${where} ORDER BY m.seq ${order} LIMIT $n`).all({ room, head, at, n: k }) as StoredMessage[];
     const take = Math.max(n - 1, 1);
