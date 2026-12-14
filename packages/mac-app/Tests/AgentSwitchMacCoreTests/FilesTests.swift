@@ -144,4 +144,26 @@ final class FilesTests: XCTestCase {
         XCTAssertEqual(FilesSensitive.question(names: [".env"]), "`.env` 可能含有密码或密钥。交给 agent 后，它能读到其中的内容，并可能发给模型的服务商。")
         XCTAssertTrue(FilesSensitive.question(names: [".env", "id_ed25519"]).hasPrefix("这 2 个文件可能含有密码或密钥：`.env`、`id_ed25519`。"))
     }
+
+    func testFolderReadsAreTakenInTheOrderAsked() {
+        // review #1886: one folder, the later read back first; the earlier is dropped (a list, a 304, a failure alike).
+        var order = FilesReadOrder()
+        let a = order.ask(), b = order.ask()
+        XCTAssertTrue(order.take(b, as: ["/docs"]))
+        XCTAssertFalse(order.take(a, as: ["/docs"]))
+        // review #1895: asked by its path, the two names are one — the first read of a folder is taken.
+        let c = order.ask()
+        XCTAssertTrue(order.take(c, as: ["/tmp", "/tmp"]))
+        // review #1892: where the viewer starts ("") came back as /docs after /docs by its path, newer: dropped, and
+        // nothing written under "" either.
+        let start = order.ask(), docs = order.ask()
+        XCTAssertTrue(order.take(docs, as: ["/docs", "/docs"]))
+        XCTAssertFalse(order.take(start, as: ["", "/docs"]))
+        let later = order.ask()
+        XCTAssertTrue(order.take(later, as: [""]), "\"\" kept nothing of the dropped one")
+        // Other folders are their own.
+        let x = order.ask(), y = order.ask()
+        XCTAssertTrue(order.take(y, as: ["/y"]))
+        XCTAssertTrue(order.take(x, as: ["/x"]))
+    }
 }

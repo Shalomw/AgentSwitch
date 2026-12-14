@@ -271,9 +271,8 @@ final class FilesColumn {
             await reveal(path, reading: folder) { self.links == click }
         }
     }
-    /// Each folder's reads: how many asked, and the latest taken (`load`).
-    @ObservationIgnored private var readsAsked = 0
-    @ObservationIgnored private var readsTaken: [String: Int] = [:]
+    /// The order folder reads are taken in (`load`).
+    @ObservationIgnored private var reads = FilesReadOrder()
     /// Counts the links clicked in a Markdown file shown: only the last one's way is gone.
     @ObservationIgnored private var links = 0
     /// Counts what moves the column — a folder gone to, a file picked, closed, stopped: a link's way, or a file shown
@@ -488,17 +487,12 @@ final class FilesColumn {
         // Where this viewer starts (nil) is a folder too: its read and one of that folder by its path are one line,
         // by one count of reads asked.
         let key = folder ?? ""
-        readsAsked += 1
-        let mine = readsAsked
-        let current = { (path: String) in mine > (self.readsTaken[path] ?? 0) }
+        let mine = reads.ask()
         do {
             let version = folder.flatMap { versions[$0] }
             let answer = try await client().fileLevel(path: folder, hidden: true, version: levels[folder ?? ""] == nil ? nil : version)
-            guard current(key) else { return }
-            readsTaken[key] = mine
+            guard reads.take(mine, as: [key] + (answer.map { [$0.value.path] } ?? [])) else { return }
             guard let answer else { return }
-            guard current(answer.value.path) else { return }
-            readsTaken[answer.value.path] = mine
             let level = answer.value
             levels[level.path] = level
             versions[level.path] = answer.version
@@ -514,8 +508,7 @@ final class FilesColumn {
             let gone = selection.filter { FilesPath.parent(of: $0) == level.path && entry($0) == nil }
             if !gone.isEmpty { selection.removeAll { gone.contains($0) } }
         } catch {
-            guard current(key) else { return }
-            readsTaken[key] = mine
+            guard reads.take(mine, as: [key]) else { return }
             guard let folder else { return }
             let refusal = FilesRefusal(error)
             // The service not answering once (a poll in a hiccup) leaves what is shown; its own refusal replaces it.
