@@ -217,12 +217,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if !SetupWizardLaunch.truthy(defaults.volatileDomain(forName: UserDefaults.argumentDomain)["onboarded"]) {
             offerSetupWizard()
         }
-        if let dir = defaults.string(forKey: "snapshotDir") {
+        // A snapshot run (debug builds, and only as a launch argument: a default that persists could be written by any
+        // process of the user, and the run draws Settings › Pairing with a live code; review #1069 §6).
+        #if DEBUG
+        let snapshotDir = defaults.volatileDomain(forName: UserDefaults.argumentDomain)["snapshotDir"] as? String
+        if let dir = snapshotDir {
             SnapshotRunner(model: model, settings: settings, directory: URL(fileURLWithPath: dir), quit: { [weak self] in self?.quit() }).start()
         }
+        #else
+        let snapshotDir: String? = nil
+        #endif
         // Opened by the user, the app opens its main window; not at login, and not over a settings tab asked for,
         // the first-run wizard (until it has been through) or a snapshot run.
-        if !atLogin, defaults.string(forKey: "openSettings") == nil, defaults.string(forKey: "snapshotDir") == nil,
+        if !atLogin, defaults.string(forKey: "openSettings") == nil, snapshotDir == nil,
            settings.navigation.wizardStore.load()?.isClosed == true {
             showMainWhenReady()
         }

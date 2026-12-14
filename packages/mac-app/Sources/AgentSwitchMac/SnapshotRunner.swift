@@ -1,8 +1,9 @@
+#if DEBUG
 import AgentSwitchMacCore
 import AppKit
 import SwiftUI
 
-/// Debug aid for smoke tests: `-snapshotDir <dir>` renders the menu panel and every settings tab to PNG once the
+/// Debug aid for smoke tests (debug builds, a launch argument only): `-snapshotDir <dir>` renders the menu panel and every settings tab to PNG once the
 /// runtime is up (no screen-recording permission needed: views draw into their own bitmaps), then quits.
 @MainActor
 struct SnapshotRunner {
@@ -55,3 +56,4 @@ struct SnapshotRunner {
         }
     }
 }
+#endif
