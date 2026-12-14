@@ -11,7 +11,7 @@
 import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { attachmentsMayGo, heldTerminal, TERMINAL_ID } from "../terminals/stateFiles.js";
+import { attachmentsMayGo, terminalHold, TERMINAL_ID } from "../terminals/stateFiles.js";
 
 export type StorageKey = "release-update" | "kept-pictures" | "attachments" | "uploads" | "room-folders" | "terminal-files";
 /** Also the order they are cleared in, whatever order they are asked in: the attachments' pictures are copied before
@@ -141,16 +141,24 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
   // The outcome of the last install is said from here: it stays.
   const releaseFiles = (): string[] => entries(realFolder(d.home, "release-update"), (name) => name !== "result.json");
   const terminalsDir = (): string | null => realFolder(d.home, "terminals");
-  /** A terminal the last service left to be taken up again (stateFiles.ts): its folder has meta.json. */
-  const held = (id: string): boolean => { const dir = terminalsDir(); return dir !== null && heldTerminal(dir, id); };
-  const attachments = (): string[] => {
+  /** Whether a terminal the last service left is to be taken up again (stateFiles.ts: its folder has meta.json); one
+   *  where that cannot be told is not taken for an orphan (review #1165). */
+  const hold = (id: string) => terminalHold(join(d.home, "terminals"), id);
+  /** A terminal's things under `dir` no terminal here has: those that may go, and how many may not be told. */
+  const orphansIn = (dir: string | null): { going: string[]; unsure: number } => {
     const live = d.terminalIds();
-    return entries(realFolder(dirname(d.attachRoot), basename(d.attachRoot)), (name) => TERMINAL_ID.test(name) && !live.has(name) && !held(name));
+    let unsure = 0;
+    const going = entries(dir, (name) => {
+      if (!TERMINAL_ID.test(name) || live.has(name)) return false;
+      const h = hold(name);
+      if (h === "unknown") unsure += 1;
+      return h === "free";
+    });
+    return { going, unsure };
   };
-  const terminalFiles = (): string[] => {
-    const live = d.terminalIds();
-    return entries(terminalsDir(), (name) => TERMINAL_ID.test(name) && !live.has(name) && !held(name));
-  };
+  const attachments = () => orphansIn(realFolder(dirname(d.attachRoot), basename(d.attachRoot)));
+  const terminalFiles = () => orphansIn(terminalsDir());
+  const unsureLeft = (n: number): string => `${n} 个终端读不出是否还要接回，先没删。`;
   const staleUploads = (): string[] => {
     const dir = realFolder(d.home, "uploads");
     return entries(dir, (name) => {
@@ -171,16 +179,19 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
     },
     {
       key: "attachments", group: "orphan", label: "已结束终端收到的附件", note: "终端已经不在了，发给它的图片和文件没人再用。",
-      measure: async () => measureAll(attachments()),
+      measure: async () => measureAll(attachments().going),
       clear: () => {
         settled();
+        const found = attachments();
         const going: string[] = [];
         let unkept = 0;
-        for (const folder of attachments()) {
-          if (attachmentsMayGo(folder, d.keepPicturesIn)) going.push(folder); else unkept += 1;
+        // Asked for by the person: a folder marked as not kept goes too when no copies are made here any more.
+        for (const folder of found.going) {
+          if (attachmentsMayGo(folder, d.keepPicturesIn, true)) going.push(folder); else unkept += 1;
         }
         const done = removeAll(going);
-        return unkept ? { ...done, left: `${unkept} 个终端的附件里有图片没能留副本，先没删。` } : done;
+        const left = [...(unkept ? [`${unkept} 个终端的附件里有图片没能留副本，先没删。`] : []), ...(found.unsure ? [unsureLeft(found.unsure)] : [])];
+        return left.length ? { ...done, left: left.join("") } : done;
       },
     },
     {
@@ -190,8 +201,13 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
     },
     {
       key: "terminal-files", group: "orphan", label: "已结束终端的设置文件", note: "终端已经不在了。",
-      measure: async () => measureAll(terminalFiles()),
-      clear: () => { settled(); return removeAll(terminalFiles()); },
+      measure: async () => measureAll(terminalFiles().going),
+      clear: () => {
+        settled();
+        const found = terminalFiles();
+        const done = removeAll(found.going);
+        return found.unsure ? { ...done, left: unsureLeft(found.unsure) } : done;
+      },
     },
   ];
   if (d.orphanRoomFolders && d.sweepRoomFolders) {

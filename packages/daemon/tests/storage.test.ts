@@ -101,6 +101,20 @@ describe("what may go", () => {
     expect(place("terminal-files").clear().items).toBe(1);
   });
 
+  it("leaves what is a terminal's whose hold cannot be told, and says so (review #1165)", () => {
+    const { home, attachRoot, place } = setUp();
+    file(join(home, "terminals", "bbbbbbbb", "meta.json"), 2);
+    chmodSync(join(home, "terminals", "bbbbbbbb"), 0o000);
+    try {
+      const cleared = place("attachments").clear();
+      expect(cleared.left).toContain("读不出");
+      expect(existsSync(join(attachRoot, "bbbbbbbb", "b.png"))).toBe(true);
+    } finally {
+      chmodSync(join(home, "terminals", "bbbbbbbb"), 0o755);
+    }
+    expect(existsSync(join(home, "terminals", "bbbbbbbb", "meta.json"))).toBe(true);
+  });
+
   it("leaves a folder whose pictures could not be kept, and says so", () => {
     const { attachRoot, place } = setUp({ keepPicturesIn: (folder) => !folder.endsWith("bbbbbbbb") });
     const cleared = place("attachments").clear();

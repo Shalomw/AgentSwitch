@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { forgetTerminalFiles, sweepAttachments, sweepTerminalFiles } from "../src/terminals/stateFiles.js";
+import { attachmentsMayGo, forgetTerminalFiles, heldTerminal, PICTURES_NOT_KEPT, sweepAttachments, sweepTerminalFiles } from "../src/terminals/stateFiles.js";
 
 const roots: string[] = [];
 afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
@@ -54,4 +54,37 @@ it("leaves the attachments of a terminal held for a daemon to take up (review #1
   expect(sweepAttachments(dir, new Set(), { held: (id) => id === "aaaaaaaa", keep: (folder) => { kept.push(folder); return true; } })).toBe(2);
   expect(existsSync(join(dir, "aaaaaaaa"))).toBe(true);
   expect(kept).not.toContain(join(dir, "aaaaaaaa"));
+});
+
+it("a terminal whose hold cannot be told is taken as held: its folder and attachments stay (review #1165)", () => {
+  const dir = terminals();
+  chmodSync(join(dir, "bbbbbbbb"), 0o000);   // meta.json there, not to be looked at now
+  try {
+    expect(heldTerminal(dir, "bbbbbbbb")).toBe(true);
+    expect(heldTerminal(dir, "aaaaaaaa")).toBe(false);
+    expect(sweepTerminalFiles(dir, new Set(["cccccccc"]))).toBe(1);
+    const attach = terminals();
+    expect(sweepAttachments(attach, new Set(["cccccccc"]), { held: (id) => heldTerminal(dir, id) })).toBe(1);   // aaaaaaaa's only
+    expect(existsSync(join(attach, "bbbbbbbb"))).toBe(true);
+  } finally {
+    chmodSync(join(dir, "bbbbbbbb"), 0o755);
+  }
+  expect(existsSync(join(dir, "bbbbbbbb", "meta.json"))).toBe(true);
+});
+
+it("a folder whose pictures could not be kept is marked, and with no copies made any more goes only when asked for (review #1165)", () => {
+  const dir = terminals();
+  expect(sweepAttachments(dir, new Set(["bbbbbbbb", "cccccccc"]), { keep: () => false })).toBe(0);
+  expect(existsSync(join(dir, "aaaaaaaa", PICTURES_NOT_KEPT))).toBe(true);
+  // The next start, the service reading no sessions: it stays.
+  expect(sweepAttachments(dir, new Set(["bbbbbbbb", "cccccccc"]))).toBe(0);
+  expect(existsSync(join(dir, "aaaaaaaa"))).toBe(true);
+  // Kept at last: it goes.
+  expect(sweepAttachments(dir, new Set(["bbbbbbbb", "cccccccc"]), { keep: () => true })).toBe(1);
+  // Settings › Storage, asked for by the person.
+  mkdirSync(join(dir, "dddddddd"));
+  writeFileSync(join(dir, "dddddddd", PICTURES_NOT_KEPT), "");
+  expect(attachmentsMayGo(join(dir, "dddddddd"), undefined)).toBe(false);
+  expect(attachmentsMayGo(join(dir, "dddddddd"), undefined, true)).toBe(true);
+  expect(attachmentsMayGo(join(dir, "bbbbbbbb"), undefined)).toBe(true);
 });
