@@ -481,7 +481,9 @@ struct RoomMessageRow: View {
                     .help(path)
                 } else {
                     Button { if let open = actions.open { open(path) } else { actions.preview?(path) } } label: {
-                        if let image = actions.picture?(path) ?? RoomPictures.thumb(path) {
+                        // Another node's room: only the picture fetched from there. A file of this Mac at the same path
+                        // is another one, and was shown in its place until that came.
+                        if let image = actions.picture != nil ? actions.picture?(path) : RoomPictures.thumb(path) {
                             // At the picture's own shape, so the round corners are the picture's: in a box 320 wide a
                             // narrow picture had them on its left only, the right ones out on the empty part (user #497).
                             let fit = min(320 / max(image.size.width, 1), 200 / max(image.size.height, 1), 1)
