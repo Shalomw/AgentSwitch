@@ -255,7 +255,8 @@ if [ "$(id -u)" != 0 ]; then
   expect "fails" "$status" 1
   expect "current is the runtime before" "$(current)" 1
   expect "the unit is untouched" "$(unit)" "unit written by generation 1"
-  expect "the service is not touched" "$(grep -c 'restart' "$W/state/calls" || true)" 0
+  expect "the service is not touched (no write, restart, stop nor removal)" "$(grep -c 'systemctl' "$W/state/calls" || true)" 0
+  expect "the runtime before still runs" "$(running)" 1
   expect "says why" "$(said 'could not be copied')" 1
   show
 
