@@ -27,6 +27,25 @@ enum RoomTopicEntry: String, CaseIterable {
     static func load(_ word: String) -> RoomTopicEntry { RoomTopicEntry(rawValue: word) ?? .both }
 }
 
+/// The room page's bar, Settings › Topics (user #971): `compact` — the name in the middle, on the right only 话题 and
+/// More (Search and Members at the top of More); `titleMenu` — the name is a button whose menu holds what More did, on
+/// the right only 话题.
+enum RoomHeaderStyle: String, CaseIterable {
+    case compact
+    case titleMenu
+
+    static let key = "rooms.header"
+
+    var title: String {
+        switch self {
+        case .compact: "Compact"
+        case .titleMenu: "Title Menu"
+        }
+    }
+
+    static func load(_ word: String) -> RoomHeaderStyle { RoomHeaderStyle(rawValue: word) ?? .compact }
+}
+
 /// A topic's status as the lists tag it (user #837): a dot and a word, in the colours of its state.
 struct RoomStatusTag: View {
     let status: RoomTopicStatus

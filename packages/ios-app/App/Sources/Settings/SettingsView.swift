@@ -172,11 +172,15 @@ private struct AppearanceSection: View {
 /// button on a room's bar, or both. Kept on this phone.
 private struct TopicsSection: View {
     @AppStorage(RoomTopicEntry.key) private var entry = RoomTopicEntry.both.rawValue
+    @AppStorage(RoomHeaderStyle.key) private var header = RoomHeaderStyle.compact.rawValue
 
     var body: some View {
         Section {
             Picker("Find Topics In", selection: $entry) {
                 ForEach(RoomTopicEntry.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            }
+            Picker("Channel Header", selection: $header) {
+                ForEach(RoomHeaderStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
             }
         } header: {
             SectionLabel("Topics")

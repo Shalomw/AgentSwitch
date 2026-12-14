@@ -35,6 +35,7 @@ struct RoomPage: View {
     /// The room's topics listed, from the 话题 button on its bar (user #833).
     @State private var topicList = false
     @AppStorage(RoomTopicEntry.key) private var topicEntry = RoomTopicEntry.both.rawValue
+    @AppStorage(RoomHeaderStyle.key) private var headerStyle = RoomHeaderStyle.compact.rawValue
     /// The pictures being looked at (user #813): the room's, from the one tapped.
     @State private var viewing: RoomPictureSet?
     /// How many of the timeline's last rows are drawn: `firstRows` at first, `moreRows` more each time the top comes near.
@@ -107,56 +108,28 @@ struct RoomPage: View {
             if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder).followsLook() }
         }
         .toolbar {
-            ToolbarItem(placement: .principal) { titleButton(detail) }
+            // Two looks of the bar, Settings › Topics (user #971): either way the name is seen whole.
+            let titleMenu = RoomHeaderStyle.load(headerStyle) == .titleMenu
+            ToolbarItem(placement: .principal) {
+                if titleMenu {
+                    Menu { findItems(detail); roomItems(detail) } label: { titleButton(detail, menu: true).modifier(TitleCapsule()) }
+                        .tint(Theme.ink)
+                        .disabled(detail == nil)
+                        .accessibilityHint("群的菜单")
+                } else {
+                    titleButton(detail)
+                }
+            }
             if RoomTopicEntry.load(topicEntry).bar, let detail {
                 ToolbarItem(placement: .primaryAction) { topicsButton(detail) }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button { searching = true } label: {
-                    if look.isClassic { Image(systemName: "magnifyingglass") } else { PixelSprite(rows: RoomArt.search, pixel: 2, color: Theme.ink) }
+            if !titleMenu {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu { findItems(detail); roomItems(detail) } label: { LookGlyph.more }
+                        .tint(look.isClassic ? Theme.signal : Theme.ink)
+                        .accessibilityLabel("More")
+                        .disabled(detail == nil)
                 }
-                .accessibilityLabel("搜索")
-                .disabled(detail == nil)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { members = MembersRequest() } label: {
-                    if look.isClassic { Image(systemName: "person.2") } else { PixelSprite(rows: RoomArt.people, pixel: 2.5, color: Theme.ink) }
-                }
-                .accessibilityLabel("Members")
-                .disabled(detail == nil)
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if detail?.room.paused == true {
-                        Button("Resume", systemImage: "play") { Task { await model.run(app.api) { try await $0.updateRoom(model.id, paused: false) } } }
-                    } else {
-                        Button("Pause", systemImage: "pause") { Task { await model.run(app.api) { try await $0.updateRoom(model.id, paused: true) } } }
-                    }
-                    Button(detail?.notes == nil ? "Notes" : "Notes ·", systemImage: "pin") { notes = true }
-                    Button(detail.map { $0.openTasks > 0 ? "Board · \($0.openTasks)" : "Board" } ?? "Board", systemImage: "square.grid.3x1.below.line.grid.1x2") { board = true }
-                    Button("Files", systemImage: "folder") { files = true }
-                    Button("Add Sessions…", systemImage: "plus") { adding = true }
-                    Button("Rename…", systemImage: "pencil") { editing = true }
-                    // To another paired Mac, as a new room; this one is left as it is (user #328, #330).
-                    if !app.otherMacs.isEmpty {
-                        Menu("Move to Node", systemImage: "arrow.right.square") {
-                            ForEach(app.otherMacs, id: \.fingerprint) { mac in Button(mac.name) { moveTarget = mac } }
-                        }
-                        .disabled(carrying != nil)
-                    }
-                    Button("Export…", systemImage: "square.and.arrow.up") { export() }.disabled(carrying != nil)
-                    // Dissolved by the service at `endsAt` (dispatch-rooms/phones.md §2); the date taken away here.
-                    if detail?.room.endsAt != nil {
-                        Button("Cancel Auto-Dissolve", systemImage: "hourglass") { Task { await model.run(app.api) { try await $0.cancelAutoDissolve(model.id) } } }
-                    }
-                    // 解散 (user #230); not the 调度台, which goes with the dispatch turned off on the Mac.
-                    if detail?.room.desk != true {
-                        Section { Button("Dissolve Room…", systemImage: "trash", role: .destructive) { confirmDelete = true } }
-                    }
-                } label: { LookGlyph.more }
-                .tint(look.isClassic ? Theme.signal : Theme.ink)
-                .accessibilityLabel("More")
-                .disabled(detail == nil)
             }
         }
         .confirmationDialog(moveTarget.map { "把“\(detail?.room.name ?? "")”搬到 \($0.name)？" } ?? "",
@@ -296,11 +269,56 @@ struct RoomPage: View {
         }
     }
 
+    /// Search and Members, at the top of the room's menu.
+    @ViewBuilder private func findItems(_ detail: RoomDetail?) -> some View {
+        Section {
+            Button("Search", systemImage: "magnifyingglass") { searching = true }
+            Button(detail.map { "Members · \($0.seats.count)" } ?? "Members", systemImage: "person.2") { members = MembersRequest() }
+        }
+    }
+
+    /// What the room's menu holds under Search and Members.
+    @ViewBuilder private func roomItems(_ detail: RoomDetail?) -> some View {
+        if detail?.room.paused == true {
+            Button("Resume", systemImage: "play") { Task { await model.run(app.api) { try await $0.updateRoom(model.id, paused: false) } } }
+        } else {
+            Button("Pause", systemImage: "pause") { Task { await model.run(app.api) { try await $0.updateRoom(model.id, paused: true) } } }
+        }
+        Button(detail?.notes == nil ? "Notes" : "Notes ·", systemImage: "pin") { notes = true }
+        Button(detail.map { $0.openTasks > 0 ? "Board · \($0.openTasks)" : "Board" } ?? "Board", systemImage: "square.grid.3x1.below.line.grid.1x2") { board = true }
+        Button("Files", systemImage: "folder") { files = true }
+        Button("Add Sessions…", systemImage: "plus") { adding = true }
+        Button("Rename…", systemImage: "pencil") { editing = true }
+        // To another paired Mac, as a new room; this one is left as it is (user #328, #330).
+        if !app.otherMacs.isEmpty {
+            Menu("Move to Node", systemImage: "arrow.right.square") {
+                ForEach(app.otherMacs, id: \.fingerprint) { mac in Button(mac.name) { moveTarget = mac } }
+            }
+            .disabled(carrying != nil)
+        }
+        Button("Export…", systemImage: "square.and.arrow.up") { export() }.disabled(carrying != nil)
+        // Dissolved by the service at `endsAt` (dispatch-rooms/phones.md §2); the date taken away here.
+        if detail?.room.endsAt != nil {
+            Button("Cancel Auto-Dissolve", systemImage: "hourglass") { Task { await model.run(app.api) { try await $0.cancelAutoDissolve(model.id) } } }
+        }
+        // 解散 (user #230); not the 调度台, which goes with the dispatch turned off on the Mac.
+        if detail?.room.desk != true {
+            Section { Button("Dissolve Room…", systemImage: "trash", role: .destructive) { confirmDelete = true } }
+        }
+    }
+
     /// The room: its name, and under it how many sessions sit in it, whether it is paused, when it is dissolved.
-    private func titleButton(_ detail: RoomDetail?) -> some View {
+    /// `menu`: the name is the room's menu's button (Title Menu), a ⌄ beside it.
+    private func titleButton(_ detail: RoomDetail?, menu: Bool = false) -> some View {
         VStack(spacing: 1) {
-            Text(tabTitle ?? detail?.room.name ?? "Room")
-                .font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+            HStack(spacing: 3) {
+                Text(tabTitle ?? detail?.room.name ?? "Room")
+                    .font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
+                if menu {
+                    if look.isClassic { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary) }
+                    else { Text("▾").mono(12).foregroundStyle(.secondary) }
+                }
+            }
             if let detail {
                 let n = detail.sessions.count
                 let line = "\(n) \(n == 1 ? "Session" : "Sessions")\(detail.room.paused ? " · Paused" : "")"
@@ -1051,5 +1069,16 @@ private struct RoomWriter: View {
         }
         .grounded(Theme.panel, radius: Theme.Radius.card)
         .framed(look.isClassic ? Theme.line : Theme.ink, radius: Theme.Radius.card)
+    }
+}
+
+/// The name as the room's menu's button (Title Menu): in a glass capsule like the bar's buttons beside it (iOS 26).
+private struct TitleCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.padding(.horizontal, 16).padding(.vertical, 4).glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content
+        }
     }
 }
