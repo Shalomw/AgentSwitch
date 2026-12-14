@@ -7,6 +7,7 @@ import { request, type RequestOptions } from "node:https";
 import type { TLSSocket } from "node:tls";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { VERSION, buildDaemon, startRemote, type Daemon, type DaemonConfig } from "../src/daemon.js";
 import { createRemoteApp, PAIR_FAILED, UNAUTHORIZED } from "../src/remote/app.js";
@@ -289,6 +290,30 @@ describe("remote app, in process", () => {
     expect((await app.request("/healthz", {}, env(undefined))).status).toBe(403);
     expect((await app.request("/healthz")).status).toBe(403);
     expect(await (await app.request("/healthz", {}, env("::ffff:10.0.0.2"))).json()).toEqual({ ok: true });
+    d.close();
+  });
+
+  it("a device removing itself is revoked, and what this node kept to push to it goes (review #1613)", async () => {
+    const home = mkdtempSync(join(tmpdir(), "agentswitch-rgone-"));
+    const cfg: DaemonConfig = { home, targetsPath: TARGETS_PATH, port: 0, opencodeBinary: "" };
+    const d = buildDaemon(cfg, { remote: null });
+    const gone: string[] = [];
+    const app = createRemoteApp({ store: d.devices, pairing: new PairingDesk(), presence: new Presence(), gateKey: async () => null, local: d.api, log: () => undefined, onGone: (id) => { gone.push(id); d.deviceGone(id); } });
+    const { device, token } = registerDevice(d.devices, { name: "iPhone", platform: "ios" });
+    const env = { incoming: { socket: { remoteAddress: "192.168.1.9" } }, outgoing: undefined } as never;
+    const json = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    const relay = "https://push.example.com";
+    expect((await d.app.request("/push/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "relay", relay }) })).status).toBe(204);
+    const key = { id: createHash("sha256").update(Buffer.alloc(32, 7)).digest().subarray(0, 4).toString("hex"), secret: Buffer.alloc(32, 7).toString("base64") };
+    const registered = await app.request("/push/register", { method: "POST", headers: json, body: JSON.stringify({ key, relay, alert: `h1.1${"A".repeat(22)}.${"B".repeat(60)}` }) }, env);
+    expect(await registered.json()).toEqual({ mode: "relay", relay, pushing: true });
+    const kept = () => {
+      const db = new DatabaseSync(join(home, "agentswitch.db"));
+      try { return (db.prepare("SELECT count(*) AS n FROM push_targets WHERE device_id = ?").get(device.id) as { n: number }).n; } finally { db.close(); }
+    };
+    expect(kept()).toBe(1);
+    expect((await app.request("/me", { method: "DELETE", headers: { authorization: `Bearer ${token}` } }, env)).status).toBe(200);
+    expect([gone, kept(), d.devices.getDevice(device.id)!.revokedAt !== null]).toEqual([[device.id], 0, true]);
     d.close();
   });
 

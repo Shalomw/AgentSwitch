@@ -260,6 +260,8 @@ export type Daemon = {
   stopBrowser(): Promise<void>;
   /** The port the 127.0.0.1 listener got: the terminals' hook command calls it. */
   setLocalPort(port: number): void;
+  /** A paired device removed itself: what was kept to push to it goes. */
+  deviceGone(deviceId: string): void;
   readonly clash: ClashIntegration;
   /** Where phones reach this Mac for the Clash subscription (§12), and what to do when that is switched on or off:
    *  both set by whoever listens. */
@@ -721,7 +723,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   nodesMade = nodes;
   const fileScopes = { get: (id: string) => scopeOf(cfg.home, id), set: (id: string, scope: Parameters<typeof setScope>[2]) => setScope(cfg.home, id, scope) };
   const app = mountNodes(mountRemoteAdmin(new Hono().route("/", api), { store: devices, remote, onRevoke: (id) => { nodes.inboundGone(id); pushTargets.forget(id); }, fileScopes }), { nodes, home: cfg.home });
-  return { app, api, remote, nodes, devices, targets, clash, clashPhone, terminals: terminalHost, terminalsTaken, modelGate, leftovers, sessions: sessions ?? null, browser: browser?.host ?? null, setLocalPort: (port) => { localPort = port; },
+  return { app, api, remote, nodes, devices, targets, clash, clashPhone, terminals: terminalHost, terminalsTaken, modelGate, leftovers, sessions: sessions ?? null, browser: browser?.host ?? null, setLocalPort: (port) => { localPort = port; }, deviceGone: (id) => pushTargets.forget(id),
     stopBrowser: async () => { await Promise.all([profileBrowsers?.stop(), browser?.shutdown()]); },
     close: () => { clearInterval(roomLooks); clearInterval(roomEnds); modelGate?.stop(); dispatchDesk.close(); sessionTitles.flush(); nodes.close(); thumbnails.close(); leftovers?.stop(); terminalHost?.closeAll(); void profileBrowsers?.stop(); void exits.stop(); void browser?.shutdown(); pusher.stop(); devices.close(); pushTargets.close(); } };
 }
@@ -852,8 +854,8 @@ export function listenLocal(daemon: Pick<Daemon, "app">, port: number, onListeni
 }
 
 /** app-v0 §2: the HTTPS listener for paired phones, before the local one, so a taken port fails start-up cleanly. */
-export async function startRemote(daemon: Pick<Daemon, "api" | "devices"> & { readonly nodes?: Nodes }, remote: RemoteRuntime, host?: string): Promise<RemoteListener> {
-  const app = createRemoteApp({ store: daemon.devices, pairing: remote.pairing, presence: remote.presence, gateKey: remote.gateKey, addresses: remote.addresses, local: daemon.api, ...(daemon.nodes ? { nodes: daemon.nodes } : {}) });
+export async function startRemote(daemon: Pick<Daemon, "api" | "devices"> & Partial<Pick<Daemon, "deviceGone">> & { readonly nodes?: Nodes }, remote: RemoteRuntime, host?: string): Promise<RemoteListener> {
+  const app = createRemoteApp({ store: daemon.devices, pairing: remote.pairing, presence: remote.presence, gateKey: remote.gateKey, addresses: remote.addresses, local: daemon.api, ...(daemon.nodes ? { nodes: daemon.nodes } : {}), ...(daemon.deviceGone ? { onGone: (id: string) => daemon.deviceGone!(id) } : {}) });
   try {
     const listener = await listenRemote({ fetch: app.fetch, tls: remote.tls, port: remote.port, ...(host ? { host } : {}) });
     console.error(`agentswitchd remote listening on https://*:${listener.port}  fingerprint=${remote.tls.fingerprint} name="${remote.name}"`);

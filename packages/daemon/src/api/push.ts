@@ -26,9 +26,11 @@ const Registration = z.object({
 
 const Settings = z.object({ mode: z.enum(["phone", "relay"]), relay: z.string().max(500).optional() }).strict();
 
-/** Whether this Mac pushes to that phone now: through the relay chosen, with a key and a handle for it. */
+/** Whether this Mac pushes the phone's notifications now: through the relay chosen, with a key and the handle for
+ *  notifications. Only then does the phone leave telling them to the Mac — a card's handles alone tell nothing
+ *  (review #1613: a phone with only those stopped its own notifications, and none came). */
 export const pushing = (t: PushTarget, choice: PushChoice): boolean =>
-  choice.mode === "relay" && !!choice.relay && t.relay === choice.relay && !!t.key && !!(t.alert || t.start || t.activity);
+  choice.mode === "relay" && !!choice.relay && t.relay === choice.relay && !!t.key && !!t.alert;
 
 export function mountPush(app: Hono, deps: ApiDeps): void {
   const off = { error: "这个节点的服务不能推送（需要更新 AgentSwitch）。" };

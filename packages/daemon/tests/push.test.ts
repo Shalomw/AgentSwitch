@@ -182,6 +182,8 @@ describe("the routes", () => {
     const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
     expect([wrong.status, wrong.json!.relay]).toEqual([409, RELAY]);
     expect((await call("POST", "/push/register", { alert: handle(1) }, phone)).status).toBe(409);
+    // A card's handles alone push no notification: the phone keeps telling its own (review #1613).
+    expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false });
     expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true });
     expect(targets.get("p1")!.look).toEqual({ classic: true });
     expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, phones: [{ device: "p1", name: "iPhone", pushing: true }] });

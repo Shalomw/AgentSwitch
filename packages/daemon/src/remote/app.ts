@@ -64,6 +64,9 @@ export type RemoteAppDeps = {
   readonly allowSource?: (address: string | undefined) => boolean;
   /** Absent: this node keeps no other nodes (tests); a way back is not taken and `GET /node` is not answered. */
   readonly nodes?: RemoteNodes;
+  /** A device that removed itself (`DELETE /me`), after it is revoked: what else this node kept for it goes too — its
+   *  push registration (review #1613: the Mac's own unpairing forgot it, a device's own removal did not). */
+  readonly onGone?: (deviceId: string) => void;
   readonly now?: () => number;
   readonly log?: (message: string) => void;
 };
@@ -130,6 +133,7 @@ export function createRemoteApp(deps: RemoteAppDeps): Hono<Env> {
     const d = c.get("device");
     deps.store.revokeDevice(d.id);
     deps.nodes?.inboundGone(d.id);
+    deps.onGone?.(d.id);
     log(`remote: device ${d.id} "${d.name}" removed itself`);
     const out = c.env?.outgoing;
     if (out) out.once("finish", () => deps.presence.disconnect(d.id));
