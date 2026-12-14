@@ -185,7 +185,9 @@ describe("the routes", () => {
     const probe = o.probe ?? (async () => null);
     mountPush(api, { push: { settings, targets, probe, deviceName: (id: string) => (o.names ?? { p1: "iPhone" })[id] ?? null } } as never);
     const call = async (method: string, path: string, body?: unknown, from?: { deviceId: string; platform: string }) => {
-      const res = await api.request(path, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }, from ? markRemote(undefined, from) : undefined);
+      // A stream: words that come in when it is told to.
+      const sent = body instanceof ReadableStream ? { body, duplex: "half" } : { body: JSON.stringify(body) };
+      const res = await api.request(path, { method, ...(body ? { headers: { "content-type": "application/json" }, ...sent } : {}) } as RequestInit, from ? markRemote(undefined, from) : undefined);
       return { status: res.status, json: res.status === 204 ? null : (await res.json()) as Record<string, unknown> };
     };
     return { call, settings, targets };
@@ -254,6 +256,23 @@ describe("the routes", () => {
     waiting.shift()!("bb".repeat(32));
     expect((await kept).status).toBe(409);
     expect(settings.get()).toEqual({ mode: "phone", relay: "https://c.example.com", pin: null });
+    // ④ One whose words came after a later one was saved (review #1813): not taken, its relay not asked.
+    let send!: (words: string) => void;
+    const slow = new ReadableStream<Uint8Array>({ start: (to) => { send = (words) => { to.enqueue(new TextEncoder().encode(words)); to.close(); }; } });
+    const first = call("PUT", "/push/settings", slow);
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await call("PUT", "/push/settings", { mode: "phone", relay: "https://d.example.com" })).status).toBe(204);
+    send(JSON.stringify({ mode: "relay", relay: "https://e.example.com" }));
+    expect((await first).status).toBe(409);
+    expect(waiting).toHaveLength(0);
+    expect(settings.get()).toEqual({ mode: "phone", relay: "https://d.example.com", pin: null });
+    // ⑤ A later one asked for wrongly changes nothing: the one before it stands.
+    const asked = call("PUT", "/push/settings", { mode: "relay", relay: "https://f.example.com" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await call("PUT", "/push/settings", { mode: "nope" })).status).toBe(400);
+    waiting.shift()!(null);
+    expect((await asked).status).toBe(204);
+    expect(settings.get()).toEqual({ mode: "relay", relay: "https://f.example.com", pin: null });
   });
 
   it("a relay with a certificate of its own: what it shows when saved is kept, and told the phones (#1720)", async () => {
