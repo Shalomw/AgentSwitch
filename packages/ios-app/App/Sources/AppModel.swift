@@ -192,6 +192,8 @@ final class AppModel {
     /// (removed, or not a fingerprint), not at all: said so (review #1694).
     func openPushed(from mac: String?, _ open: @escaping @MainActor () -> Void) {
         pushedOpen = nil
+        // Another tapped since one not yet opened: that one let go of (review #1711).
+        dropOpenRequests()
         guard let mac else { open(); return }
         guard let fp = CertificatePin.normalize(mac), macs.server(fp) != nil else {
             banner = "这条通知来自一台已不再配对的 Mac，没有打开"
@@ -276,7 +278,16 @@ final class AppModel {
         liveUnsupported = false
         liveMessages = LiveMessages()
         liveMessage = nil
+        // What a notification asked to open was the Mac before's (review #1711): not opened on this one.
+        dropOpenRequests()
         syncLive()
+    }
+
+    /// The terminal and the room asked to be opened, not yet opened, let go of.
+    private func dropOpenRequests() {
+        openTerminalRequest = nil
+        openRoomRequest = nil
+        openRoomAt = nil
     }
 
     // MARK: - connection
