@@ -32,12 +32,15 @@ export class ReleaseUpdater {
   private op = 0;
   private readonly dir: string;
   private readonly runtime: string | undefined;
-  private readonly asset = releaseAsset(process.platform, process.arch);
-  constructor(private readonly home: string, private readonly current: string, private readonly app?: string) {
+  private readonly asset: string | null;
+  /** `machine`: what this node is (its release asset follows); another only in tests, which run on Macs and Linux alike. */
+  constructor(private readonly home: string, private readonly current: string, private readonly app?: string,
+    machine: { readonly platform: string; readonly arch: string } = process) {
+    this.asset = releaseAsset(machine.platform, machine.arch);
     this.dir = join(home, "release-update");
     const root = resolve(dirname(process.execPath), "../..");
     const link = join(dirname(root), "current");
-    if (process.platform === "linux" && existsSync(join(root, "daemon", "package.json")) && existsSync(link) && realpathSync(link) === realpathSync(root)) this.runtime = root;
+    if (machine.platform === "linux" && existsSync(join(root, "daemon", "package.json")) && existsSync(link) && realpathSync(link) === realpathSync(root)) this.runtime = root;
     const supported = Boolean(this.asset && (app || this.runtime));
     this.state = { current, supported, phase: "idle", ...(!supported ? { reason: "此节点未使用受支持的安装包运行；请先在节点上安装标准 runtime 或 Mac app。" } : {}) };
   }

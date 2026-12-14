@@ -326,17 +326,11 @@ describe("a room's shared folder", () => {
 });
 
 describe("a release downloaded and waiting", () => {
-  /** As on a Mac running the app, whatever this machine is (CI runs these on Linux, whose asset is the runtime's). */
-  const asMac = (updater: ReleaseUpdater): void => {
-    const u = updater as unknown as { asset: string; state: Record<string, unknown> };
-    u.asset = "AgentSwitch-mac-arm64.zip";
-    const { reason: _reason, ...state } = u.state;
-    u.state = { ...state, supported: true };
-  };
+  /** A Mac's, whatever this machine is (CI runs these on Linux, whose asset is the runtime's). */
+  const MAC = { platform: "darwin", arch: "arm64" } as const;
   it("is still waiting after a look again finds the same release, and not once a newer one is out", async () => {
     const home = base();
-    const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app");
-    asMac(updater);
+    const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app", MAC);
     const asset = "AgentSwitch-mac-arm64.zip";
     const release = (version: string) => ({ tag_name: `v${version}`, assets: [{ name: asset, browser_download_url: `https://github.com/l0tk3/AgentSwitch/releases/download/v${version}/${asset}`, digest: `sha256:${"a".repeat(64)}` }] });
     (updater as unknown as { state: Record<string, unknown> }).state = { current: "0.2.0", supported: true, phase: "ready", staged: "0.3.0" };
@@ -350,8 +344,7 @@ describe("a release downloaded and waiting", () => {
 
   it("a look that comes back after the download began does not take `downloading` away (review #1129)", async () => {
     const home = base();
-    const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app");
-    asMac(updater);
+    const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app", MAC);
     const asset = "AgentSwitch-mac-arm64.zip";
     const release = { tag_name: "v0.3.0", assets: [{ name: asset, browser_download_url: `https://github.com/l0tk3/AgentSwitch/releases/download/v0.3.0/${asset}`, digest: `sha256:${"a".repeat(64)}` }] };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(release))));
