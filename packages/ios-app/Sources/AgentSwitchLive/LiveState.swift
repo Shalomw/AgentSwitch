@@ -141,6 +141,32 @@ public struct LiveState: Codable, Hashable, Sendable {
     /// expand for it. Never while a terminal waits for you.
     public let message: Room?
 
+    private enum CodingKeys: String, CodingKey { case rows, running, waiting, classic, rooms, message }
+    private enum Sealed: String, CodingKey { case v }
+
+    /// The keys a sealed state is opened with (tests); the keychain's where none are given.
+    public static let keysKey = CodingUserInfoKey(rawValue: "agentswitch.push.keys")!
+
+    /// The state as the app sets it, or as the Mac pushed it sealed (push-v2-plan.md §2.3: an envelope, `"v"` among its
+    /// keys) — opened with the phone's keys. One that cannot be opened (its key gone, the phone not yet unlocked since
+    /// it started) fails, and the card keeps the state before it.
+    public init(from decoder: Decoder) throws {
+        if try decoder.container(keyedBy: Sealed.self).contains(.v) {
+            let envelope = try PushSeal.Envelope(from: decoder)
+            let keys = decoder.userInfo[Self.keysKey] as? [Data] ?? PushKeyStore.load()?.all() ?? []
+            let plain = try PushSeal.open(envelope, keys: keys, purpose: .live)
+            self = try JSONDecoder().decode(LiveState.self, from: plain)
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rows = try c.decode([Row].self, forKey: .rows)
+        running = try c.decode(Int.self, forKey: .running)
+        waiting = try c.decode(Int.self, forKey: .waiting)
+        classic = try c.decodeIfPresent(Bool.self, forKey: .classic)
+        rooms = try c.decodeIfPresent([Room].self, forKey: .rooms)
+        message = try c.decodeIfPresent(Room.self, forKey: .message)
+    }
+
     public init(rows: [Row], running: Int, waiting: Int, classic: Bool? = nil, rooms: [Room] = [], message: Room? = nil) {
         self.rows = rows
         self.running = running
