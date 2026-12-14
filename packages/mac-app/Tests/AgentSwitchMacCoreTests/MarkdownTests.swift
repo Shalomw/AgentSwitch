@@ -181,12 +181,48 @@ final class DispatchMarkdownTests: XCTestCase {
         XCTAssertEqual(runs("~/a 和 &#x2E2E;"), ["~/a 和 \u{2E2E}"])
     }
 
+    func testAMarkdownFileIsReadByTheFileOpened() throws {
+        // review #1800: through a link, the size is the file's, not the link's; a folder is no file; past the limit,
+        // the start of it.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("md-read-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let big = dir.appendingPathComponent("big.md")
+        try Data(repeating: UInt8(ascii: "a"), count: 1_200_000).write(to: big)
+        let link = dir.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: big)
+        for url in [big, link] {
+            let read = MarkdownFile.read(url)
+            XCTAssertEqual(read.size, 1_200_000, url.lastPathComponent)
+            XCTAssertEqual(read.text?.utf8.count, MarkdownFile.sourceLimit, url.lastPathComponent)
+        }
+        let small = dir.appendingPathComponent("a.md")
+        try Data("# A".utf8).write(to: small)
+        XCTAssertEqual(MarkdownFile.read(small), MarkdownFile.Read(text: "# A", size: 3))
+        let folder = dir.appendingPathComponent("folder.md", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        XCTAssertNil(MarkdownFile.read(folder).text)
+        XCTAssertNotNil(MarkdownFile.read(dir.appendingPathComponent("gone.md")).problem)
+        // Another node's, as `/files/content` gave its start: the size the service says.
+        let start = MarkdownFile.read(Data(repeating: UInt8(ascii: "b"), count: 2_000), size: 1_200_000)
+        XCTAssertEqual([start.size, Int64(start.text?.count ?? 0)], [1_200_000, 2_000])
+        XCTAssertEqual(MarkdownFile.read(Data("x".utf8), size: nil), MarkdownFile.Read(text: "x", size: 1))
+        let ranged = HTTPURLResponse(url: URL(string: "http://127.0.0.1/files/content")!, statusCode: 206, httpVersion: nil, headerFields: ["Content-Range": "bytes 0-1048575/1200000"])!
+        XCTAssertEqual(DaemonClient.wholeSize(ranged), 1_200_000)
+    }
+
     func testAMarkdownFilesLinksByPlaceToOtherMarkdownFilesStay() {
         // user #1764: a link to another Markdown file beside the one shown opens it; anything else by place does not.
         let base = URL(fileURLWithPath: "/docs/guide", isDirectory: true)
         let text = DispatchMarkdown.inline("[a](notes.md) [b](../c.markdown#part) [c](pic.png) [d](https://x.com/a.md) [e](agentswitch://pair) [f](/abs/z.MD)", base: base)
         XCTAssertEqual(text.runs.compactMap(\.link).map { $0.isFileURL ? $0.path : $0.absoluteString },
-                       ["/docs/guide/notes.md", "/docs/c.markdown", "https://x.com/a.md", "/abs/z.MD"])
+                       ["/docs/guide/notes.md", "/docs/c.markdown", "https://x.com/a.md", "agentswitch-refused:link"])
+        // lead #1809, review #1798: from `/`, `file://` and on a host: told about, not followed; a place read once.
+        let refused = DispatchMarkdown.inline("[a](/abs/z.md) [b](file:///etc/a.md) [c](//example.invalid/docs.md) [d](a%2520b.md) [e](a%20b.md)", base: base)
+        XCTAssertEqual(refused.runs.compactMap(\.link).map { $0.isFileURL ? $0.path : $0.absoluteString },
+                       ["agentswitch-refused:link", "agentswitch-refused:link", "agentswitch-refused:link", "/docs/guide/a%20b.md", "/docs/guide/a b.md"])
+        // The page's own marker written in a file is no link.
+        XCTAssertEqual(DispatchMarkdown.inline("[x](agentswitch-refused:link)", base: base).runs.compactMap(\.link), [])
         XCTAssertEqual(DispatchMarkdown.inline("[a](notes.md)").runs.compactMap(\.link), [], "no file shown: web links only")
         XCTAssertTrue(MarkdownFile.named("README.MD") && MarkdownFile.named("a.markdown") && !MarkdownFile.named("a.mdx"))
         XCTAssertEqual(MarkdownFile.text(Data("中文".utf8).dropLast(1)), "中")

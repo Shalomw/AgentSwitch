@@ -1932,7 +1932,7 @@ private struct RoomMarkdownSheet: View {
     let model: RoomsModel
     let doc: RoomsModel.RoomMarkdown
     @Environment(\.dismiss) private var dismiss
-    @State private var read: (text: String?, size: Int64, problem: String?) = (nil, 0, nil)
+    @State private var read: MarkdownFile.Read?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1943,12 +1943,15 @@ private struct RoomMarkdownSheet: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             HairRule(color: Look.line)
-            MarkdownDocView(text: read.text, size: read.size, problem: read.problem,
+            MarkdownDocView(text: read?.text, size: read?.size ?? 0, problem: read?.problem,
                             base: URL(fileURLWithPath: (doc.path as NSString).deletingLastPathComponent, isDirectory: true),
-                            open: { model.openMarkdownLink($0) })
+                            open: { model.openMarkdownLink($0, from: doc) })
         }
         .frame(minWidth: 560, idealWidth: 720, minHeight: 420, idealHeight: 640)
         .background(Look.ground)
-        .task(id: doc.id) { read = await MarkdownDocRead.local(doc.local) }
+        .task(id: doc.id) {
+            let got = await MarkdownDocRead.local(doc.local)
+            if !Task.isCancelled { read = got }
+        }
     }
 }

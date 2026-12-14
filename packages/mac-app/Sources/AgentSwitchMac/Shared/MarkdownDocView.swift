@@ -9,7 +9,7 @@ import SwiftUI
 struct MarkdownDocView: View {
     /// nil while it is read.
     let text: String?
-    /// The file's whole size, as its folder says.
+    /// The file's whole size, as read.
     let size: Int64
     let problem: String?
     /// The folder it is in: where its links by place lead from.
@@ -19,6 +19,8 @@ struct MarkdownDocView: View {
     /// The column's foot: a smaller text.
     let compact: Bool
     @State private var source: Bool
+    /// A link it does not follow was clicked (lead #1809): said at the top for a while.
+    @State private var refused = false
 
     init(text: String?, size: Int64, problem: String? = nil, base: URL? = nil, open: @escaping (URL) -> Void = { _ in }, compact: Bool = false, source: Bool = false) {
         self.text = text
@@ -35,8 +37,10 @@ struct MarkdownDocView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                if large {
-                    Text("文件较大（\(FilesText.size(size, short: false))），只显示原文的开头。").font(.system(size: 11)).foregroundStyle(Look.ink2).lineLimit(2)
+                if refused {
+                    Text("只能打开同一文件夹里的相对链接").font(.system(size: 11)).foregroundStyle(Color.failed).lineLimit(2)
+                } else if large {
+                    Text("文件较大（\(FilesText.size(size, short: false))），只显示原文的开头").font(.system(size: 11)).foregroundStyle(Look.ink2).lineLimit(2)
                 }
                 Spacer(minLength: 0)
                 Picker("", selection: Binding(get: { source || large }, set: { source = $0 })) {
@@ -66,7 +70,12 @@ struct MarkdownDocView: View {
                 }
                 .environment(\.markdownBase, base)
                 .environment(\.openURL, OpenURLAction { url in
-                    guard url.isFileURL else { return .systemAction }
+                    if url == DispatchMarkdown.refusedLink {
+                        refused = true
+                        Task { try? await Task.sleep(for: .seconds(4)); refused = false }
+                        return .handled
+                    }
+                    guard url.isFileURL else { return DispatchMarkdown.isWebLink(url) ? .systemAction : .discarded }
                     open(url)
                     return .handled
                 })
@@ -97,20 +106,10 @@ private struct MarkdownSourceView: View {
     }
 }
 
-/// A Markdown file read for MarkdownDocView: this Mac's from disk, another node's through its service — whole when
-/// it is to be laid out, the start of it when it is too large.
+/// A Markdown file read for MarkdownDocView: this Mac's from disk, off the main thread (`MarkdownFile.read`).
 enum MarkdownDocRead {
-    /// This Mac's file: its size, and its text (the start of it past the limit).
-    static func local(_ url: URL) async -> (text: String?, size: Int64, problem: String?) {
-        await Task.detached(priority: .userInitiated) {
-            let size = Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
-            guard let handle = try? FileHandle(forReadingFrom: url) else { return (nil, size, "读不到这个文件。") }
-            defer { try? handle.close() }
-            let limit = size > MarkdownFile.renderLimit ? MarkdownFile.sourceLimit : Int(MarkdownFile.renderLimit)
-            let data = (try? handle.read(upToCount: limit)) ?? Data()
-            guard let text = MarkdownFile.text(data) else { return (nil, size, "这个文件不是文本。") }
-            return (text, size, nil)
-        }.value
+    static func local(_ url: URL) async -> MarkdownFile.Read {
+        await Task.detached(priority: .userInitiated) { MarkdownFile.read(url) }.value
     }
 }
 

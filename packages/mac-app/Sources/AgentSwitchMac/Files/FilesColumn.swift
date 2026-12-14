@@ -250,6 +250,24 @@ final class FilesColumn {
         Task { await reveal(path, reading: folder) }
     }
 
+    /// A Markdown file shown as it reads: a file (one a link leads to that is a file too), not a locked place.
+    static func markdown(_ entry: FileEntry) -> Bool {
+        MarkdownFile.named(entry.name) && !entry.locked && (entry.kind == .file || (entry.kind == .link && entry.link?.kind == .file))
+    }
+
+    /// A link in a Markdown file shown to another one (user #1764): selected as a click would select it, shown as it
+    /// reads; one that is not there, locked or not a file is not, and `refused` is told why (review #1800).
+    func show(markdown path: String, refused: @escaping (String) -> Void) {
+        guard let folder = FilesPath.parent(of: path) else { return refused("读不到这个文件") }
+        Task {
+            await load(folder)
+            guard let e = entry(path) else { return refused("这个文件不在了") }
+            guard Self.markdown(e) else { return refused(e.locked ? "这个文件不能在这里打开" : "这不是一个普通文件") }
+            show(folder: folder)
+            await reveal(path, reading: folder)
+        }
+    }
+
     /// The list takes the keyboard (a row clicked): its keys, and Quick Look's panel, go through it.
     func focusKeys() {
         guard let keys, let window = keys.window, window.firstResponder !== keys else { return }
@@ -426,7 +444,8 @@ final class FilesColumn {
         detailing = Task { [weak self] in
             guard let d = try? await client().fileDetails(path: path), !Task.isCancelled, let self else { return }
             self.details[path] = d
-            if d.type == .text { self.remoteText = try? await client().fileTextPreview(path: path) }
+            // A Markdown file's pane reads it itself (review #1801).
+            if d.type == .text, !MarkdownFile.named(path) { self.remoteText = try? await client().fileTextPreview(path: path) }
             if remote, d.type == .image, let data = try? await client().fileThumbnail(path: path) { self.remoteImage = NSImage(data: data) }
         }
         refreshQuickLook()
@@ -864,7 +883,7 @@ final class FilesColumn {
             go(to: parent)
             await load(parent)
         }
-        guard entry(path) != nil else { return }
+        guard let e = entry(path), !e.locked else { return }
         selection = [path]
         anchor = path
         selected()

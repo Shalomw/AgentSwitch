@@ -32,7 +32,8 @@ public enum DispatchMarkdown {
     /// Inline Markdown of one block; the text as is when it does not parse. Only http(s) links stay links: a model
     /// could otherwise put this app's own `agentswitch://pair` link (or any other scheme) behind friendly text.
     /// `base`: the folder of the Markdown file shown (user #1764) — a link to another Markdown file beside it, by its
-    /// place (`other.md`, `../docs/a.md#part`), stays, as that file's file URL.
+    /// place (`other.md`, `../docs/a.md#part`), stays, as that file's file URL; one to a file any other way (`/abs/z.md`,
+    /// `file://…`, `//host/…`) leads to `refusedLink` (lead #1809).
     public static func inline(_ text: String, base: URL? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
@@ -40,7 +41,7 @@ public enum DispatchMarkdown {
         var out = markdown(source, options: options) ?? AttributedString(text)
         for run in out.runs {
             guard let link = run.link, !isWebLink(link) else { continue }
-            out[run.range].link = base.flatMap { markdownFile(link, from: $0) }
+            out[run.range].link = base.flatMap { fileLink(link, from: $0) }
         }
         if source.contains(zeroWidthSpace), !text.contains(zeroWidthSpace) {
             while let space = out.range(of: zeroWidthSpace) { out.removeSubrange(space) }
@@ -138,14 +139,28 @@ public enum DispatchMarkdown {
     }
 
     /// A link by place to a Markdown file, from the folder `base` (a file URL): that file's URL, its `#part` let go;
-    /// nil for anything else (a scheme of its own, another kind of file, nothing after the place).
+    /// nil for anything else (a scheme of its own, another kind of file, nothing after the place). By its place from
+    /// there only (lead #1809): not from `/`, nor on a host (`//host/a.md`). Its place read once (review #1798:
+    /// `a%2520b.md` is the file named `a%20b.md`).
     public static func markdownFile(_ link: URL, from base: URL) -> URL? {
-        guard link.scheme == nil, let place = link.path.removingPercentEncoding ?? Optional(link.path), !place.isEmpty,
-              MarkdownFile.named(place) else { return nil }
+        let place = link.path
+        guard link.scheme == nil, link.host == nil, !place.isEmpty, !place.hasPrefix("/"), MarkdownFile.named(place) else { return nil }
         let folder = base.hasDirectoryPath ? base : base.appendingPathComponent("", isDirectory: true)
-        let target = place.hasPrefix("/") ? URL(fileURLWithPath: place) : URL(fileURLWithPath: place, relativeTo: folder)
-        return target.standardizedFileURL
+        return URL(fileURLWithPath: place, relativeTo: folder).standardizedFileURL
     }
+
+    /// Where a link in a Markdown file shown leads that is not a web one: the Markdown file beside it
+    /// (`markdownFile`); `refusedLink` for one to a file any other way — from `/`, `file://`, on a host — which is
+    /// neither opened there nor handed to the system (lead #1809); nil (no link) for anything else.
+    public static func fileLink(_ link: URL, from base: URL) -> URL? {
+        if let file = markdownFile(link, from: base) { return file }
+        let scheme = link.scheme?.lowercased()
+        if scheme == "file" || (scheme == nil && (link.host != nil || link.path.hasPrefix("/") || link.absoluteString.hasPrefix("//"))) { return refusedLink }
+        return nil
+    }
+
+    /// A link the page tells about rather than follows: "只能打开同一文件夹里的相对链接".
+    public static let refusedLink = URL(string: "agentswitch-refused:link")!
 
     public static func isWebLink(_ url: URL) -> Bool {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "")
@@ -352,5 +367,39 @@ public enum MarkdownFile {
             if let s = String(data: data.dropLast(cut), encoding: .utf8) { return s }
         }
         return String(data: data, encoding: .isoLatin1)
+    }
+
+    /// What of a file `size` long is read: whole up to `renderLimit`, the start of a larger one.
+    public static func readLimit(_ size: Int64) -> Int { size > renderLimit ? sourceLimit : Int(renderLimit) }
+
+    /// What a file read for its preview came to: its text, its whole size, or why there is none.
+    public struct Read: Equatable, Sendable {
+        public var text: String?
+        public var size: Int64
+        public var problem: String?
+        public init(text: String? = nil, size: Int64 = 0, problem: String? = nil) { self.text = text; self.size = size; self.problem = problem }
+    }
+
+    /// This Mac's file, as opened (a link followed): its size the opened file's (review #1800: a link's own was 42),
+    /// a regular file only, read up to `readLimit`.
+    public static func read(_ url: URL) -> Read {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return Read(problem: "读不到这个文件") }
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0 else { return Read(problem: "读不到这个文件") }
+        guard info.st_mode & S_IFMT == S_IFREG else { return Read(problem: "这不是一个普通文件") }
+        let size = Int64(info.st_size)
+        guard let data = try? handle.read(upToCount: readLimit(size)) ?? Data() else { return Read(size: size, problem: "读不到这个文件") }
+        guard let text = text(data) else { return Read(size: size, problem: "这个文件不是文本") }
+        return Read(text: text, size: size)
+    }
+
+    /// The start of another node's file as `/files/content` gave it for `Range: bytes=0-…`: whole up to `renderLimit`,
+    /// else its start; `size` the whole one as the service says (`Content-Range`), the bytes come when it says none.
+    public static func read(_ data: Data, size said: Int64?) -> Read {
+        let size = said ?? Int64(data.count)
+        let start = data.prefix(readLimit(size))
+        guard let text = text(Data(start)) else { return Read(size: size, problem: "这个文件不是文本") }
+        return Read(text: text, size: size)
     }
 }

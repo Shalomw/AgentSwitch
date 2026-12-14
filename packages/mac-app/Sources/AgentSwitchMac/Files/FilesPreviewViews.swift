@@ -77,8 +77,8 @@ struct FilesPreview: View {
 
     @ViewBuilder
     private func content(path: String, entry: FileEntry) -> some View {
-        if MarkdownFile.named(entry.name) {
-            FilesMarkdownPane(files: files, path: path, size: entry.size)
+        if FilesColumn.markdown(entry) {
+            FilesMarkdownPane(files: files, path: path, entry: entry)
         } else if let text = files.remoteText {
             FilesTextView(preview: text, numbered: !look.isClassic)
         } else if files.local, files.details[path]?.type == .image, let image = NSImage(contentsOfFile: path) {
@@ -98,36 +98,36 @@ struct FilesPreview: View {
 }
 
 /// A Markdown file, as it reads (user #1764): this Mac's read from disk, another node's through its service — whole
-/// up to `MarkdownFile.renderLimit`, its start (the text preview) past it. A link to another Markdown file beside it
-/// selects that one in the column.
+/// up to `MarkdownFile.renderLimit`, its start past it, by the size of the file read (review #1800). A link to another
+/// Markdown file beside it selects that one in the column, as a click would (locked, not a file: not).
 private struct FilesMarkdownPane: View {
     let files: FilesColumn
     let path: String
-    let size: Int64
-    @State private var read: (text: String?, size: Int64, problem: String?) = (nil, 0, nil)
+    let entry: FileEntry
+    @State private var read: MarkdownFile.Read?
+    @State private var refused: String?
 
     var body: some View {
-        MarkdownDocView(text: read.text, size: max(read.size, size), problem: read.problem,
+        MarkdownDocView(text: read?.text, size: read?.size ?? 0, problem: refused ?? read?.problem,
                         base: URL(fileURLWithPath: FilesPath.parent(of: path) ?? "/", isDirectory: true),
-                        open: { files.show(file: $0.path) }, compact: true)
-            .task(id: path) {
-                read = (nil, 0, nil)
-                read = await load()
+                        open: { url in files.show(markdown: url.path) { refused = $0 } }, compact: true)
+            // Read again for another file, node, or the same one changed; a read asked before is not shown over it
+            // (review #1799).
+            .task(id: "\(files.node ?? "")|\(path)|\(entry.mtime)|\(entry.size)") {
+                read = nil
+                refused = nil
+                let got = await load()
+                if !Task.isCancelled { read = got }
             }
     }
 
-    private func load() async -> (text: String?, size: Int64, problem: String?) {
+    private func load() async -> MarkdownFile.Read {
         if files.local { return await MarkdownDocRead.local(URL(fileURLWithPath: path)) }
-        let client = files.client()
         do {
-            if size > MarkdownFile.renderLimit {
-                let start = try await client.fileTextPreview(path: path)
-                return (start.text, start.size, nil)
-            }
-            guard let text = MarkdownFile.text(try await client.fileContent(path: path)) else { return (nil, size, "这个文件不是文本。") }
-            return (text, size, nil)
+            let start = try await files.client().fileStart(path: path, limit: Int(MarkdownFile.renderLimit))
+            return MarkdownFile.read(start.data, size: start.size)
         } catch {
-            return (nil, size, "读不到这个文件：\(error.localizedDescription)")
+            return MarkdownFile.Read(problem: "读不到这个文件：\(error.localizedDescription)")
         }
     }
 }

@@ -36,15 +36,20 @@ struct MarkdownBlocks: View {
         // `-proseApart YES`: every block a view of its own, as before ProseText (for comparing in a probe).
         if UserDefaults.standard.bool(forKey: "proseApart") { return blocks.map(Run.apart) }
         #endif
+        // Prose gathered in one array, let out at code, a table or the end (review #1801: copying it at each block was
+        // quadratic — 16,000 list lines, half a second).
         var out: [Run] = []
+        var prose: [DispatchMarkdownBlock] = []
         for block in blocks {
             switch block {
             case .code, .table:
+                if !prose.isEmpty { out.append(.prose(prose)); prose = [] }
                 out.append(.apart(block))
             default:
-                if case .prose(let before) = out.last { out[out.count - 1] = .prose(before + [block]) } else { out.append(.prose([block])) }
+                prose.append(block)
             }
         }
+        if !prose.isEmpty { out.append(.prose(prose)) }
         return out
     }
 }

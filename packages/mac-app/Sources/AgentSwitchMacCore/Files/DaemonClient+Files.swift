@@ -27,10 +27,35 @@ extension DaemonClient {
         try decode(FileTextPreview.self, try await call("GET", "/files/preview?path=\(Self.query(path))"))
     }
 
-    /// `GET /files/content`, kept in memory: a Markdown file of another node shown whole (user #1764), one no larger
-    /// than `MarkdownFile.renderLimit`.
-    public func fileContent(path: String) async throws -> Data {
-        try await call("GET", "/files/content?path=\(Self.query(path))", accept: "*/*", timeout: 60)
+    /// `GET /files/content` for its first `limit` bytes (`Range`), kept in memory: a Markdown file of another node
+    /// (user #1764; review #1800: not as large as the folder's list said it was). `size`: the whole file's, as the
+    /// service says (`Content-Range`; a service that sends it whole: its length). No more than `limit` is read.
+    public func fileStart(path: String, limit: Int) async throws -> (data: Data, size: Int64?) {
+        var request = request("GET", "/files/content?path=\(Self.query(path))")
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.setValue("bytes=0-\(max(limit, 1) - 1)", forHTTPHeaderField: "Range")
+        request.timeoutInterval = 60
+        let streamer = (transport as? DispatchStreamingTransport) ?? URLSessionChunkTransport.shared
+        let (response, body): (HTTPURLResponse, AsyncThrowingStream<Data, Error>)
+        do { (response, body) = try await streamer.stream(request) } catch let error as DaemonError { throw error } catch {
+            throw DaemonError.unreachable(error.localizedDescription)
+        }
+        var data = Data()
+        guard (200..<300).contains(response.statusCode) else {
+            for try await chunk in body where data.count < 64 * 1024 { data.append(chunk) }
+            throw DaemonError.http(status: response.statusCode, message: DaemonClient.errorMessage(data))
+        }
+        for try await chunk in body {
+            data.append(chunk)
+            if data.count >= limit { break }
+        }
+        return (data.prefix(limit), Self.wholeSize(response))
+    }
+
+    /// The whole file's size an answer to a `Range` says: `Content-Range: bytes 0-9/1200000`, else its length.
+    static func wholeSize(_ response: HTTPURLResponse) -> Int64? {
+        if let range = response.value(forHTTPHeaderField: "Content-Range"), let total = range.split(separator: "/").last.flatMap({ Int64($0) }) { return total }
+        return response.expectedContentLength >= 0 ? response.expectedContentLength : nil
     }
 
     /// `GET /files/thumbnail`: a picture's small copy (JPEG on a Mac).

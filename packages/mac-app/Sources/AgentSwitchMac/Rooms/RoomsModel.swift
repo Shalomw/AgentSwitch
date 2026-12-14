@@ -678,6 +678,9 @@ final class RoomsModel {
         let name: String
         let local: URL
         let path: String
+        /// The node and room it was opened in: its links lead from there, nowhere else (review #1799).
+        let node: String?
+        let room: String?
     }
     /// Counts the previews asked for, and their closings: only the latest one asked, not closed meanwhile, is shown.
     @ObservationIgnored private var previewRound = 0
@@ -749,6 +752,8 @@ final class RoomsModel {
         draft = ""
         drafts = [:]
         sheet = nil
+        // A Markdown file shown is the node left's (review #1799).
+        markdownShown = nil
     }
 
     func show(demo list: [RoomSummary], room: Room) {
@@ -1022,22 +1027,35 @@ final class RoomsModel {
         if panel.runModal() == .OK { attach(urls: panel.urls, to: target) }
     }
 
-    /// A file a message came with, in a preview (Quick Look); one that is gone is said so.
+    /// A file a message came with, in a preview (Quick Look); one that is gone is said so. A Markdown file is shown
+    /// as it reads once the service says it may be (review #1800: as the Files column has it — not one of
+    /// AgentSwitch's locked places, a file).
     func preview(file path: String) {
         guard onThisMac else { return }
         guard FileManager.default.fileExists(atPath: path) else { problem = "文件不在了：\(path)"; return }
         previewRound += 1  // a fetch still on its way is not shown over it
         shownCopy = nil
-        if MarkdownFile.named(path) {
-            markdownShown = RoomMarkdown(name: (path as NSString).lastPathComponent, local: URL(fileURLWithPath: path), path: path)
-        } else {
-            previewing = URL(fileURLWithPath: path)
+        guard MarkdownFile.named(path) else { previewing = URL(fileURLWithPath: path); return }
+        let round = previewRound, node = nodeId, room = selected
+        let ask = client()
+        Task {
+            let refusal: String?
+            do {
+                let entry = try await ask.fileDetails(path: path).entry
+                refusal = entry.locked ? "这个文件不能在这里打开" : entry.kind == .file || entry.link?.kind == .file ? nil : "这不是一个普通文件"
+            } catch {
+                refusal = "读不到这个文件：\(Self.say(error))"
+            }
+            guard previewRound == round, nodeId == node, selected == room else { return }
+            if let refusal { problem = refusal; return }
+            markdownShown = RoomMarkdown(name: (path as NSString).lastPathComponent, local: URL(fileURLWithPath: path), path: path, node: node, room: room)
         }
     }
 
     /// A link in a Markdown file shown to another one beside it (user #1764): shown in its place, fetched first when
-    /// it is on another node.
-    func openMarkdownLink(_ url: URL) {
+    /// it is on another node — on the node and in the room it was opened in, or not at all (review #1799).
+    func openMarkdownLink(_ url: URL, from doc: RoomMarkdown) {
+        guard doc.node == nodeId, doc.room == selected else { markdownShown = nil; return }
         if onThisMac { preview(file: url.path) } else { fetch(file: url.path, as: .preview) }
     }
 
@@ -1086,7 +1104,7 @@ final class RoomsModel {
                 case .open: NSWorkspace.shared.open(target)
                 case .preview:
                     shownCopy = claim
-                    if MarkdownFile.named(name) { markdownShown = RoomMarkdown(name: name, local: target, path: path) } else { previewing = target }
+                    if MarkdownFile.named(name) { markdownShown = RoomMarkdown(name: name, local: target, path: path, node: node, room: id) } else { previewing = target }
                 case .saveAs: NSWorkspace.shared.activateFileViewerSelecting([target])
                 }
             } catch {
