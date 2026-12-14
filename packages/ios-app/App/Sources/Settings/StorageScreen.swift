@@ -369,8 +369,11 @@ struct RoomStorageView: View {
             results = done
             picked = []
         } catch APIError.http(let status, _) where status == 404 {
+            // Said only while the Mac asked is still the one (review #1169).
+            guard model.rooms.turn.isNow(ticket) else { return }
             refused = "Mac 需要更新到新版本，才能在这里删除群文件。"
         } catch {
+            guard model.rooms.turn.isNow(ticket) else { return }
             refused = "没删除：\(error.localizedDescription)"
         }
         await load()

@@ -18,6 +18,8 @@ struct RoomsTab: View {
     @State private var importing = false
     /// nil: no import; "": one on its way; else what it came to.
     @State private var importedSays: String?
+    /// The import under way: what a late answer may still clear is its own, not a later one's.
+    @State private var importRun: UUID?
     @AppStorage("rooms.fold.mentions") private var mentionsFolded = false
     @AppStorage("rooms.fold.dispatch") private var dispatchFolded = false
     @AppStorage("rooms.fold.topics") private var topicsFolded = false
@@ -100,7 +102,7 @@ struct RoomsTab: View {
                 }
             }
             // Another Mac: its rooms, from the list.
-            .onChange(of: model.profile?.fingerprint) { path = []; importedSays = nil }
+            .onChange(of: model.profile?.fingerprint) { path = []; importedSays = nil; importRun = nil }
         }
         .sheet(isPresented: $creating) {
             RoomSessionsSheet(purpose: .create) { made in path = [.room(made)] }.followsLook()
@@ -209,7 +211,12 @@ struct RoomsTab: View {
     private func importRoom(_ url: URL) {
         guard let api = model.api else { return }
         let ticket = model.rooms.turn.ticket
+        let id = UUID()
+        importRun = id
         importedSays = ""
+        // Another Mac chosen meanwhile (or this one paired again): nothing of this import is said, and the button
+        // comes back unless a later import holds it (review #1169).
+        func stale() { if importRun == id { importRun = nil; if importedSays == "" { importedSays = nil } } }
         Task {
             let open = url.startAccessingSecurityScopedResource()
             defer { if open { url.stopAccessingSecurityScopedResource() } }
@@ -217,15 +224,17 @@ struct RoomsTab: View {
                 let archive = try Data(contentsOf: url)
                 let done = try await api.importRoom(archive)
                 // Brought into the Mac before: said and opened only while it is the one shown.
-                guard model.rooms.turn.isNow(ticket) else { importedSays = nil; return }
+                guard model.rooms.turn.isNow(ticket) else { stale(); return }
                 await model.rooms.refresh(api, ticket: ticket)
                 // Nor when another was chosen while the list was read (review #1136).
-                guard model.rooms.turn.isNow(ticket) else { importedSays = nil; return }
+                guard model.rooms.turn.isNow(ticket) else { stale(); return }
+                importRun = nil
                 importedSays = RoomCarry.imported(done, at: nil)
                 path = [.room(done.room.id)]
             } catch {
+                guard model.rooms.turn.isNow(ticket) else { stale(); return }
+                importRun = nil
                 importedSays = nil
-                guard model.rooms.turn.isNow(ticket) else { return }
                 model.rooms.error = "导入 \(url.lastPathComponent) 失败：\(error.localizedDescription)"
             }
         }
