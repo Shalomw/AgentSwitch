@@ -194,10 +194,12 @@ final class RoomsModel {
         // The draft it was written in: this node, this room, this opening of the topic (review #1299).
         let node = nodeId, opening = topicOpenings, edits = topicEdits
         topicSending = true
+        // The node's client as of the press, not as of whenever the task runs (review #1306).
+        let api = client()
         Task {
             let here = { self.nodeId == node && self.selected == id && self.topicOpenings == opening }
             do {
-                try await client().say(text, files: sent, topic: n, alsoRoom: also, in: id)
+                try await api.say(text, files: sent, topic: n, alsoRoom: also, in: id)
                 // Another room's, another topic's, the same topic opened again: its draft is not this one's.
                 guard here() else { topicSending = false; return }
                 if topicEdits == edits { topicDraft = ""; topicFiles = [] }
@@ -1024,12 +1026,14 @@ final class RoomsModel {
         let node = nodeId, edits = draftEdits
         let flying = RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last)
         outgoing = (flying, after, id, node)
+        // The node's client as of the press, not as of whenever the task runs (review #1306).
+        let api = client()
         Task {
             // The room it was sent in is still the one shown (review #1299): another's draft is not touched — one
             // left meanwhile has its own kept draft let go instead, when it is still what was sent.
             let here = { self.nodeId == node && self.selected == id }
             do {
-                try await client().say(text, replyTo: reply, files: sent, task: task, in: id)
+                try await api.say(text, replyTo: reply, files: sent, task: task, in: id)
                 // The draft as it was sent, untouched since (review #1305): on screen, or kept for the room left.
                 if here() {
                     if draftEdits == edits { draft = ""; files = []; attachTokens.clear(); replyTo = nil }
