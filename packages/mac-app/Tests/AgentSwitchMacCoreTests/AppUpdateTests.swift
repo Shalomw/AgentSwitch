@@ -88,6 +88,28 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(mark(AppUpdate.previousName), "mine")
     }
 
+    func testASwapLeavesAnotherAppsFolderOfThatNameAndDoesNotGoOn() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
+        _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        let other = dir.appendingPathComponent(AppUpdate.previousName)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try "mine".write(to: other.appendingPathComponent("mark"), atomically: true, encoding: .utf8)
+        XCTAssertNotNil(AppUpdate.previousProblem(nextTo: app, running: []))
+        XCTAssertThrowsError(try AppUpdate.swapIn(app: app))
+        XCTAssertEqual(mark(AppUpdate.previousName), "mine")
+        XCTAssertEqual(mark("AgentSwitch.app"), "old")
+        XCTAssertEqual(mark("next/AgentSwitch.app"), "new")
+    }
+
+    func testASwapLeavesASetAsideCopyStillRunning() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
+        _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        let previous = try bundle(AppUpdate.previousName, built: "2026-09-24T01:00:00Z", mark: "older")
+        XCTAssertThrowsError(try AppUpdate.swapIn(app: app, running: [previous]))
+        XCTAssertEqual(mark(AppUpdate.previousName), "older")
+        XCTAssertEqual(mark("AgentSwitch.app"), "old")
+    }
+
     func testASwapThatCannotFinishLeavesTheRunningBundleWhereItWas() throws {
         let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
         XCTAssertThrowsError(try AppUpdate.swapIn(app: app), "nothing staged")

@@ -349,6 +349,12 @@ final class AppModel {
             return
         }
         let from = AppUpdate.built(app)
+        let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleURL)
+        if let problem = AppUpdate.previousProblem(nextTo: app, running: running) {
+            errorMessage = problem
+            writeUpdateResult(ok: false, reverted: false, from: from, to: staged, reason: problem)
+            return
+        }
         if let problem = await AppUpdate.folderAccessProblem(app: app) {
             errorMessage = problem
             writeUpdateResult(ok: false, reverted: false, from: from, to: staged, reason: problem)
@@ -360,7 +366,7 @@ final class AppModel {
         releaseInstance()
         // Off the main thread with a deadline: a move macOS holds must not freeze the app with the services stopped.
         let giveUp = GiveUp()
-        switch await AppUpdate.offMain(wait: AppUpdate.accessWait * 4, { try AppUpdate.swapIn(app: app, proceed: { giveUp.proceed }) }) {
+        switch await AppUpdate.offMain(wait: AppUpdate.accessWait * 4, { try AppUpdate.swapIn(app: app, running: running, proceed: { giveUp.proceed }) }) {
         case .done: break
         case .failed(let error):
             writeUpdateResult(ok: false, reverted: false, from: from, to: staged, reason: "安装新版本失败：\(error.localizedDescription)")

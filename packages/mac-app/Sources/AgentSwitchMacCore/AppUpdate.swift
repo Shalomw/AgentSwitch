@@ -86,12 +86,16 @@ public enum AppUpdate {
     /// held by the privacy checks (2026-09-25). A failure half-way puts the running bundle back where it was.
     /// `proceed` is asked before each move: a step macOS held past the deadline must not go on to move bundles once the
     /// app has given up and started the old copy again.
-    public static func swapIn(app: URL, proceed: @Sendable () -> Bool = { true }) throws {
+    public static func swapIn(app: URL, running: [URL] = [], proceed: @Sendable () -> Bool = { true }) throws {
         let fm = FileManager.default
         let dir = app.deletingLastPathComponent()
         let previous = dir.appendingPathComponent(previousName)
         let staged = staged(nextTo: app)
-        if fm.fileExists(atPath: previous.path) { try fm.removeItem(at: previous) }
+        if fm.fileExists(atPath: previous.path) {
+            // Only an AgentSwitch bundle nothing runs from (review #965): anything else there is left, and the swap with it.
+            if let problem = previousProblem(nextTo: app, running: running) { throw CocoaError(.fileWriteFileExists, userInfo: [NSLocalizedDescriptionKey: problem]) }
+            try fm.removeItem(at: previous)
+        }
         guard proceed() else { throw CocoaError(.userCancelled) }
         try fm.moveItem(at: app, to: previous)
         do {
@@ -130,6 +134,17 @@ public enum AppUpdate {
         if running.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == path }) { return false }
         try FileManager.default.removeItem(at: previous)
         return true
+    }
+
+    /// Why what is at the set-aside name may not be replaced, nil when it may (or nothing is there): another app's
+    /// bundle or folder under the name, or a copy still running from it (review #965, #967).
+    public static func previousProblem(nextTo app: URL, running: [URL]) -> String? {
+        let previous = app.deletingLastPathComponent().appendingPathComponent(previousName)
+        guard FileManager.default.fileExists(atPath: previous.path) else { return nil }
+        if !isOurs(previous) { return "\(previous.path) 不是 AgentSwitch 的旧版本，请先移走它再安装。" }
+        let path = previous.standardizedFileURL.resolvingSymlinksInPath().path
+        if running.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == path }) { return "上一次更新留下的旧版本还在运行，请稍后再安装。" }
+        return nil
     }
 
     /// An AgentSwitch bundle by its Info.plist (read afresh: `Bundle` keeps what it read of a path).
