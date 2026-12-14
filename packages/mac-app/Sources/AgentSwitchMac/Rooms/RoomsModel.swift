@@ -396,8 +396,16 @@ final class RoomsModel {
     func goTo(number n: Int) {
         numberGoes += 1
         guard let room, let id = selected else { return }
-        if let m = room.messages.first(where: { $0.seq == n }), m.topic == nil || m.alsoRoom { go(to: n); return }
-        if openTopic != nil, topicThread.contains(where: { $0.seq == n }) { topicLit = n; return }
+        let gone = "#\(n) 不在这个群里，或已经删除。"
+        if let m = room.messages.first(where: { $0.seq == n }), m.topic == nil || m.alsoRoom {
+            if m.deleted { problem = gone } else { go(to: n) }
+            return
+        }
+        // One deleted in the open topic is not lit (review #1616).
+        if openTopic != nil, let m = topicThread.first(where: { $0.seq == n }) {
+            if m.deleted { problem = gone } else { topicLit = n }
+            return
+        }
         guard !demo else { return }
         // What the click was made on (review #1611): an answer come after anything of it changed — another `#n`
         // clicked, another node, room or topic, the reply's draft or files touched, a search begun — is let go, found
@@ -413,7 +421,7 @@ final class RoomsModel {
             do {
                 let found = try await client().roomMessage(n, in: id)
                 guard still() else { return }
-                guard let m = found, !m.deleted else { problem = "#\(n) 不在这个群里，或已经删除。"; return }
+                guard let m = found, !m.deleted else { problem = gone; return }
                 if let at = m.topic {
                     if openTopic == at {
                         await loadTopic()

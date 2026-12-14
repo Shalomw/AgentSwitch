@@ -671,7 +671,7 @@ private struct RoomView: View {
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
         .onChange(of: topicOrderWord) { model.relayout() }
         // `#n` in what is said here a link to that message (lead #1582): the timeline, its topics, the drawer.
-        .environment(\.roomNumbers, RoomNumbers(room))
+        .environment(\.roomNumbers, RoomNumbers(room, also: model.topicThread))
         .environment(\.openURL, numberLinks)
         #if DEBUG
         .onAppear {
@@ -1128,7 +1128,7 @@ private struct RoomView: View {
         }
         // The table's rows are hosted apart: what the page knows goes down to them by hand.
         return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look).environment(\.youWord, youWord)
-            .environment(\.roomNumbers, RoomNumbers(room)).environment(\.openURL, numberLinks))
+            .environment(\.roomNumbers, RoomNumbers(room, also: model.topicThread)).environment(\.openURL, numberLinks))
     }
 
     /// A `#n` link clicked: to that message; any other link as it opens.

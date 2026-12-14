@@ -663,9 +663,10 @@ struct RoomNumbers: Equatable {
     let last: Int
     let gone: Set<Int>
 
-    init(_ room: Room) {
+    /// `also`: the open topic's, which the room's talk leaves out (review #1616: one deleted there is no link either).
+    init(_ room: Room, also more: [RoomMessage] = []) {
         last = room.room.lastSeq
-        gone = Set(room.messages.lazy.filter(\.deleted).map(\.seq))
+        gone = Set((room.messages + more).lazy.filter(\.deleted).map(\.seq))
     }
 
     func has(_ n: Int) -> Bool { n <= last && !gone.contains(n) }
