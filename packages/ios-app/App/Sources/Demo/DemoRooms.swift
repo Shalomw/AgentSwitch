@@ -3,7 +3,7 @@ import AgentSwitchKit
 import Foundation
 import UIKit
 
-/// The sample screens' rooms (`-uiDemo YES -uiDemoScreen rooms|room|roompaused|roomended|roomcarried|roomcarriedcard|roomrounds|roomnotes|roomtasks|roomtaskadd|roomfiles|roommembers|roomcard|roomadd|roomnew`):
+/// The sample screens' rooms (`-uiDemo YES -uiDemoScreen rooms|room|roompaused|roomended|roomcarried|roomcarriedcard|roomrounds|roomnotes|roomtasks|roomtaskadd|roomfiles|roommembers|roomcard|roomturn|roomturnfailed|roomadd|roomnew`):
 /// made up, as the Mac would give them.
 enum DemoRooms {
     static let roomId = "a1b2c3d4e5"
@@ -46,11 +46,11 @@ enum DemoRooms {
             """)
         }
         guard id == roomId else { return nil }
-        func seat(_ handle: String, _ rows: String, _ color: Int, _ state: String, agent: String, model: String, profile: String?, dot: String?, canAdd: Bool = false, byAgent: Bool = false, by: String = "you", from: String? = nil) -> String {
+        func seat(_ handle: String, _ rows: String, _ color: Int, _ state: String, agent: String, model: String, profile: String?, dot: String?, canAdd: Bool = false, byAgent: Bool = false, by: String = "you", from: String? = nil, extra: String = "") -> String {
             let face = rows.split(separator: " ").map { "\"\($0)\"" }.joined(separator: ",")
             return """
             {"handle":"\(handle)","kind":"session","terminal":\(from != nil ? "null" : "\"\(handle == "daemon" ? "a1b2c3d4" : "t-\(handle)")\""),"from":\(from.map { "\"\($0)\"" } ?? "null"),"face":{"rows":[\(face)],"color":\(color)},"joinedAt":1,"addedBy":"\(by)","canAdd":\(canAdd),"byAgent":\(byAgent),"left":null,"state":"\(state)","kit":\(handle != "ios-app"),
-             "card":{"agent":"\(agent)","name":"\(handle)","cwd":"/Users/me/Projects/AgentSwitch/packages/\(handle)","model":"\(model)","profile":\(profile.map { "\"\($0)\"" } ?? "null"),\(dot.map { "\"color\":\"\($0)\"," } ?? "")"mode":"auto","node":\(from.map { "\"\($0)\"" } ?? "null")},"avatar":\(DemoAvatars.seat(handle))}
+             "card":{"agent":"\(agent)","name":"\(handle)","cwd":"/Users/me/Projects/AgentSwitch/packages/\(handle)","model":"\(model)","profile":\(profile.map { "\"\($0)\"" } ?? "null"),\(dot.map { "\"color\":\"\($0)\"," } ?? "")"mode":"auto","node":\(from.map { "\"\($0)\"" } ?? "null")},"avatar":\(DemoAvatars.seat(handle))\(extra)}
             """
         }
         let paused = screen == "roompaused"
@@ -64,7 +64,7 @@ enum DemoRooms {
         {"room":{"id":"\(roomId)","name":"接口联调","topic":"让手机上的 Stash 和 Clash 拉到适配的配置","paused":\(paused),"createdAt":1,"createdBy":"you","lastSeq":43,"readSeq":35,"rounds":\(rounds),"roundsLimit":6\(ends)},
          "seats":[
           {"handle":"you","kind":"user","terminal":null,"face":null,"joinedAt":1,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":null,"card":null,"name":"小林"},
-          \(seat("daemon", "#.#.# .###. ##.## .###. #.#.#", 0, "busy", agent: "claude-code", model: "claude-fable-5-2", profile: "Work", dot: "violet", canAdd: true)),
+          \(seat("daemon", "#.#.# .###. ##.## .###. #.#.#", 0, screen == "roomturnfailed" ? "idle" : "busy", agent: "claude-code", model: "claude-fable-5-2", profile: "Work", dot: "violet", canAdd: true, extra: screen == "roomturnfailed" ? #","failed":{"at":1,"line":"API Error: 529 Overloaded — the service is busy, try again later."}"# : "")),
           \(seat("mac-app", "##.## #...# ..#.. #.#.# .###.", 2, ended || carried != nil ? "exited" : "idle", agent: "claude-code", model: "claude-opus-5-5", profile: "Work", dot: "violet", from: carried)),
           \(seat("ios-app", ".###. #.#.# ##### ..#.. ##.##", 6, "waiting", agent: "codex", model: "gpt-6-sol", profile: nil, dot: nil)),
           \(seat("android", "#...# .#.#. ##.## #.#.# .###.", 4, "limited", agent: "opencode", model: "deepseek-flash", profile: "Side", dot: "mint", byAgent: true, by: "daemon")),
@@ -184,6 +184,37 @@ enum DemoRooms {
         guard let under = RoomFiles.relative(path, in: folder) else { return RoomMessage.isPicture(path) ? DemoData.picture(1) : nil }
         if RoomMessage.isPicture(path) { return DemoData.picture(under.contains("clash") ? 1 : 0) }
         return Data("# \(RoomMessage.fileName(path))\n\nStash 和 Clash 各拉了一次配置，都用真的 mihomo 内核验过：规则 412 条，没有 PROCESS-NAME。\n".utf8)
+    }
+
+    /// A member's turn on its card (`roomturn`: @daemon at work; `roomturnfailed`: its turn ended on an error): its
+    /// terminal now and its record, made up.
+    static func turn(_ handle: String) -> (info: TerminalInfo, record: SessionRecord)? {
+        guard handle == "daemon" else { return nil }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func ago(_ seconds: Int64) -> Int64 { now - seconds * 1000 }
+        let failed = screen == "roomturnfailed"
+        let info = TerminalInfo(id: "a1b2c3d4", harness: "claude-code", cwd: "/Users/me/Projects/AgentSwitch/packages/daemon", name: "daemon",
+                                status: failed ? .idle : .working, createdAt: ago(3600), lastOutputAt: ago(2), agentSessionId: "s-daemon",
+                                activity: failed ? nil : TerminalActivity(tool: "Bash", target: "npm test -- clash", note: "Run the clash tests"),
+                                statusSince: ago(failed ? 30 : 74), progress: nil)
+        let summary: SessionSummary = decode("""
+        {"harness":"claude-code","id":"s-daemon","cwd":"/Users/me/Projects/AgentSwitch/packages/daemon","title":"订阅接口","lastText":"","updatedAt":\(ago(2)),"active":true}
+        """)
+        var items = [
+            RecordItem(id: "900", kind: .answer, at: ago(400), text: "接口定了，@mac-app @ios-app 可以开始了。"),
+            RecordItem(id: "1000", kind: .user, at: ago(80), text: "@daemon `GET /clash` 的 phone 里 links 为空时，手机上该显示什么？顺便补上测试。"),
+            RecordItem(id: "1100", kind: .work, at: ago(76), seconds: failed ? 41 : 0, steps: [
+                RecordStep(kind: .think, text: "links 为空有两种：还没开监听，和开了但没有设备连过。前者 `listening` 是 false，后者是 true；手机按这个分开说。"),
+                RecordStep(kind: .read, text: "packages/daemon/src/clash/phone.ts"),
+                RecordStep(kind: .search, text: "listening"),
+                RecordStep(kind: .edit, text: "packages/daemon/src/clash/phone.ts", added: 6, removed: 1),
+                RecordStep(kind: .edit, text: "packages/daemon/tests/clashPhone.test.ts", added: 24, removed: 0),
+            ]),
+        ]
+        if !failed {
+            items.append(RecordItem(id: "1200", kind: .answer, at: ago(20), text: "两种情况分开了：没开监听时 `problem` 写明原因，开了没人连时 `links` 是空数组。正在跑测试。"))
+        }
+        return (info, SessionRecord(session: summary, items: items, rev: "demo"))
     }
 
     private static func decode<T: Decodable>(_ text: String) -> T {

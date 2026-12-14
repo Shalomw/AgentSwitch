@@ -248,6 +248,7 @@ struct RoomPage: View {
                 switch DemoRooms.screen {
                 case "roommembers": members = MembersRequest()
                 case "roomcard": members = MembersRequest(card: "android")
+                case "roomturn", "roomturnfailed": members = MembersRequest(card: "daemon")
                 case "roomcarriedcard": members = MembersRequest(card: "mac-app")
                 case "roomavatar", "roomavatarclassic": members = MembersRequest(card: "daemon")
                 // The user's own name and avatar (user #591).

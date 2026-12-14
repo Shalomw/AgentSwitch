@@ -16,6 +16,7 @@ struct RoomMembersSheet: View {
     @Environment(\.interfaceLook) private var look
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String]
+    @State private var detent: PresentationDetent = .medium
 
     init(model: RoomPageModel, opening: String?, add: @escaping () -> Void, mention: @escaping (String) -> Void) {
         self.model = model
@@ -23,6 +24,10 @@ struct RoomMembersSheet: View {
         self.add = add
         self.mention = mention
         _path = State(initialValue: opening.map { [$0] } ?? [])
+        #if DEBUG
+        // The sample screens' card pulled up whole (`-uiDemoLarge YES`), for its end to be seen.
+        if DemoRooms.isDemo, UserDefaults.standard.bool(forKey: "uiDemoLarge") { _detent = State(initialValue: .large) }
+        #endif
     }
 
     var body: some View {
@@ -62,7 +67,7 @@ struct RoomMembersSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
     }
 }
 
@@ -138,6 +143,21 @@ private struct SeatCardPage: View {
                         if let color = seat.card?.color { ProfileDot(color: color) }
                     }
                     if let error = model.error { Text(error).font(.footnote).foregroundStyle(Theme.failed) }
+                }
+                // What it is at this turn (#1045): what it was asked, thought, did and said, read every two seconds;
+                // a failed turn with Retry. Then what is done with it at once: @ it, its terminal.
+                if seat.left == nil, !seat.carried, !seat.isUser, let terminal = seat.terminal {
+                    SeatTurnSection(seat: seat, retry: {
+                        Task { await act { _ = try await $0.sendTerminalInput(terminal, text: RoomTurn.retry, sealed: false) } }
+                    }, busy: busy)
+                }
+                if seat.left == nil {
+                    Section {
+                        Button("Mention") { mention(handle) }
+                        if let terminal = seat.terminal, seat.state != .exited, app.terminals.terminals.contains(where: { $0.id == terminal }) {
+                            Button("Open Terminal") { close(); app.openTerminal(terminal) }
+                        }
+                    }
                 }
                 // Brought with the room from another node (chatroom-v0 §13.5): no session here to resume; one of this
                 // node's running sessions, not in the room yet, takes its seat.
@@ -226,12 +246,6 @@ private struct SeatCardPage: View {
                         Button("Avatar") { pickingAvatar = true }
                         Button("Reset", role: .destructive) { confirmResetAvatar = true }
                             .disabled(busy || seat.avatar == nil || seat.avatar == RoomAvatar())
-                    }
-                    Section {
-                        Button("Mention") { mention(handle) }
-                        if let terminal = seat.terminal, seat.state != .exited, app.terminals.terminals.contains(where: { $0.id == terminal }) {
-                            Button("Open Terminal") { close(); app.openTerminal(terminal) }
-                        }
                     }
                     // What is done with a member (design v2, 缺口 4): bring its session back, keep it from posting, take
                     // it out of the room (its session goes on), or end it.

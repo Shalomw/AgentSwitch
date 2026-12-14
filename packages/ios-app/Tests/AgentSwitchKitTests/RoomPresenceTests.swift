@@ -47,4 +47,26 @@ final class RoomPresenceTests: XCTestCase {
         XCTAssertEqual(RoomTyping.line(["a", "b", "c"]), "@a、@b、@c 都在输入…")
         XCTAssertEqual(RoomTyping.line(["a", "b", "c", "d"]), "@a、@b 等 4 人都在输入…")
     }
+
+    func testATurnIsFromWhatItWasLastAsked() {
+        let items = [RecordItem(id: "1", kind: .user, text: "first"), RecordItem(id: "2", kind: .answer, text: "a"),
+                     RecordItem(id: "3", kind: .user, text: "second"), RecordItem(id: "4", kind: .work), RecordItem(id: "5", kind: .answer, text: "b")]
+        XCTAssertEqual(RoomTurn.last(items).map(\.id), ["3", "4", "5"])
+        let none = (1...8).map { RecordItem(id: "\($0)", kind: .answer) }
+        XCTAssertEqual(RoomTurn.last(none).map(\.id), ["3", "4", "5", "6", "7", "8"])
+        XCTAssertEqual(RoomTurn.last([]).count, 0)
+    }
+
+    func testOneTerminalIsRead() async throws {
+        let transport = FakeTransport { req, _ in
+            (json(["terminal": ["id": "t 1", "harness": "codex", "cwd": "/w", "mode": "manual", "name": "x", "customName": false, "status": "working",
+                                "cols": 80, "rows": 24, "createdAt": 1, "lastOutputAt": 2, "agentSessionId": "s1", "forked": false, "permissions": []]]),
+             httpResponse(req.url))
+        }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(APIEndpoint(host: "192.168.1.5", port: 4713, kind: .lan)), transport: transport, token: "tok")
+        let t = try await api.terminal("t 1")
+        XCTAssertEqual(t.agentSessionId, "s1")
+        XCTAssertEqual(t.status, .working)
+        XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/terminals/t 1"])
+    }
 }

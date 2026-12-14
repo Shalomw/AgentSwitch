@@ -54,6 +54,9 @@ public struct AttachedFile: Decodable, Sendable, Equatable {
 extension AgentSwitchAPI {
     public func terminals() async throws -> TerminalList { try await get(["terminals"]) }
 
+    /// One terminal as it is now (`GET /terminals/:id`): what a member's card reads every two seconds.
+    public func terminal(_ id: String) async throws -> TerminalInfo { (try await get(["terminals", id]) as TerminalEnvelope).terminal }
+
     /// Each agent's profiles, by the agent's id (`GET /profiles`); none from a Mac that has no profiles (an older one).
     public func profiles() async throws -> [String: ProfileChoices] {
         struct Reply: Decodable { let agents: [String: ProfileChoices] }

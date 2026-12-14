@@ -46,3 +46,16 @@ public enum RoomTyping {
         }
     }
 }
+
+/// A member's turn, read on its card (#1045, as the Mac's thinking sheet, user #350): what it was last asked and all it
+/// did after — what it thought, the steps it took, what it said.
+public enum RoomTurn {
+    /// The items from the last thing it was asked on; the last six when its record holds nothing asked.
+    public static func last(_ items: [RecordItem]) -> [RecordItem] {
+        guard let start = items.lastIndex(where: { $0.kind == .user }) else { return Array(items.suffix(6)) }
+        return Array(items[start...])
+    }
+
+    /// What Retry types into its terminal: it goes on from where it stopped (the Mac's).
+    public static let retry = "continue"
+}
