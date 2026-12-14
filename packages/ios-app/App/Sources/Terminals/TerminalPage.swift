@@ -90,8 +90,32 @@ struct TerminalPage: View {
 
     var body: some View { chrome(bars) }
 
-    /// The record or the screen, under the page's bar and over its controls.
+    /// The page with its bar, its sheet, and the record read while it shows.
     private var bars: some View {
+        framed
+        .toolbar { items }
+        .sheet(isPresented: $lastTurnChanges) {
+            if let session = recordSession { ChangesSheet(harness: listed.harness, session: session, work: nil) }
+        }
+        // The record of the terminal's session: read when the page opens in the simple view and when the agent says
+        // which session it is; again whenever the Mac says it changed, and on a timer besides (OpenCode's sessions
+        // share one database, and an older Mac says nothing).
+        .task(id: "\(listed.harness)|\(recordSession ?? "")|\(simple)") {
+            guard simple else { return }
+            record.follow(harness: listed.harness, session: recordSession)
+            await record.refresh(model.api)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(page.recordRev == nil ? (page.status == .working ? 3 : 10) : 20))
+                guard !Task.isCancelled else { break }
+                await record.refresh(model.api)
+            }
+        }
+        .onChange(of: page.recordRev) { Task { await record.refresh(model.api) } }
+        .onChange(of: page.status) { if simple { Task { await record.refresh(model.api) } } }
+    }
+
+    /// The record or the screen, under the page's bar and over its controls.
+    private var framed: some View {
         Group {
             if simple {
                 TerminalRecordView(page: page, record: record, terminal: listed, git: model.terminals.git[workdir]?.said, verbose: verbose) { show(.terminal) }
@@ -111,74 +135,73 @@ struct TerminalPage: View {
         .toolbarColorScheme(simple ? nil : .dark, for: .navigationBar)
         .toolbarBackground(simple ? Theme.base : Color.black, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                let status = page.permissions.isEmpty ? page.status : .waiting
-                VStack(spacing: 1) {
-                    // The folder the agent works in now and its git, as the Mac window's title (terminal-v0 §1,
-                    // 2026-10-01, user: 手机上的标题栏没变); the terminal's name stays on its row in the list.
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(TerminalTree.lastComponent(workdir)).font(.headline).lineLimit(1)
-                        if let git = model.terminals.git[workdir]?.said { Text(git).mono(12).foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityHint(page.name)
-                    HStack(spacing: 5) {
-                        TerminalStatusMark(status: status)
-                        LookWord(page.permissions.isEmpty ? page.status.label : "Waiting").mono(11).foregroundStyle(.secondary)
+    }
+
+    /// The bar's items: where the agent works and its state, the other view, the page's menu. Apart from the page's
+    /// modifiers, which the compiler checked too slowly as one expression (lead #1604).
+    @ToolbarContentBuilder private var items: some ToolbarContent {
+        ToolbarItem(placement: .principal) { title }
+        // The other view of the same session (simple-view-v0 §1).
+        ToolbarItem(placement: .topBarTrailing) {
+            Button { show(simple ? .terminal : .simple) } label: {
+                // The terminal as the tab bar draws it (a framed prompt), not the characters `>_`, whose underscore runs long.
+                if look.isClassic { Image(systemName: simple ? "terminal" : "text.alignleft") }
+                else if simple { PixelSprite(rows: PixelArt.terminalWindow, pixel: 2, color: Theme.ink, strength: 1, shadow: false) }
+                else { Text("≡").mono(16, weight: .medium) }
+            }
+            .tint(look.isClassic ? Theme.signal : Theme.ink)
+            .accessibilityLabel(simple ? "terminal view" : "simple view")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                Button(simple ? "Terminal View" : "Simple View", systemImage: simple ? "terminal" : "text.alignleft") { show(simple ? .terminal : .simple) }
+                if simple {
+                    Button(verbose ? "Transcript: Normal" : "Transcript: Verbose", systemImage: "list.bullet.indent") { verbose.toggle() }
+                    if record.hasSession, page.harness == "claude-code" || page.harness == "codex" {
+                        Button("Changes", systemImage: "plusminus") { lastTurnChanges = true }
                     }
                 }
-                .glitch(on: status, when: { $0 == .waiting || $0 == .exited })
-            }
-            // The other view of the same session (simple-view-v0 §1).
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { show(simple ? .terminal : .simple) } label: {
-                    // The terminal as the tab bar draws it (a framed prompt), not the characters `>_`, whose underscore runs long.
-                    if look.isClassic { Image(systemName: simple ? "terminal" : "text.alignleft") }
-                    else if simple { PixelSprite(rows: PixelArt.terminalWindow, pixel: 2, color: Theme.ink, strength: 1, shadow: false) }
-                    else { Text("≡").mono(16, weight: .medium) }
-                }
-                .tint(look.isClassic ? Theme.signal : Theme.ink)
-                .accessibilityLabel(simple ? "terminal view" : "simple view")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button(simple ? "Terminal View" : "Simple View", systemImage: simple ? "terminal" : "text.alignleft") { show(simple ? .terminal : .simple) }
-                    if simple {
-                        Button(verbose ? "Transcript: Normal" : "Transcript: Verbose", systemImage: "list.bullet.indent") { verbose.toggle() }
-                        if record.hasSession, page.harness == "claude-code" || page.harness == "codex" {
-                            Button("Changes", systemImage: "plusminus") { lastTurnChanges = true }
-                        }
-                    }
-                    Divider()
-                    // Its folder, over this page, where the agent works now; `Done` back (docs/files-v0.md §12.4.1): the
-                    // `+` › Files on Mac sheet, what is picked there landing in this reply box.
-                    Button("Show in Files", systemImage: "folder") { browsing = MacBrowse(start: workdir) }
-                    Divider()
-                    Button("Rename", systemImage: "pencil") { newName = page.name; renaming = true }
-                    Button("Close", systemImage: "xmark", role: .destructive) { if page.status == .exited && !canDeleteRecord { Task { await close() } } else { confirmClose = true } }
-                } label: { if look.isClassic { Image(systemName: "ellipsis.circle") } else { Text("⋯").mono(17) } }
-                .tint(look.isClassic ? Theme.signal : Theme.ink)
-            }
+                Divider()
+                // Its folder, over this page, where the agent works now; `Done` back (docs/files-v0.md §12.4.1): the
+                // `+` › Files on Mac sheet, what is picked there landing in this reply box.
+                Button("Show in Files", systemImage: "folder") { browsing = MacBrowse(start: workdir) }
+                Divider()
+                Button("Rename", systemImage: "pencil") { newName = page.name; renaming = true }
+                Button("Close", systemImage: "xmark", role: .destructive) { if page.status == .exited && !canDeleteRecord { Task { await close() } } else { confirmClose = true } }
+            } label: { if look.isClassic { Image(systemName: "ellipsis.circle") } else { Text("⋯").mono(17) } }
+            .tint(look.isClassic ? Theme.signal : Theme.ink)
         }
-        .sheet(isPresented: $lastTurnChanges) {
-            if let session = recordSession { ChangesSheet(harness: listed.harness, session: session, work: nil) }
+    }
+
+    /// The bar's middle: the folder the agent works in, its git, and the terminal's state.
+    private var title: some View {
+        let status: TerminalStatus = page.permissions.isEmpty ? page.status : .waiting
+        return VStack(spacing: 1) {
+            folderLine
+            stateLine(status)
         }
-        // The record of the terminal's session: read when the page opens in the simple view and when the agent says
-        // which session it is; again whenever the Mac says it changed, and on a timer besides (OpenCode's sessions
-        // share one database, and an older Mac says nothing).
-        .task(id: "\(listed.harness)|\(recordSession ?? "")|\(simple)") {
-            guard simple else { return }
-            record.follow(harness: listed.harness, session: recordSession)
-            await record.refresh(model.api)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(page.recordRev == nil ? (page.status == .working ? 3 : 10) : 20))
-                guard !Task.isCancelled else { break }
-                await record.refresh(model.api)
-            }
+        .glitch(on: status, when: Self.glitches)
+    }
+
+    /// The states the title flickers into.
+    private static func glitches(_ status: TerminalStatus) -> Bool { status == .waiting || status == .exited }
+
+    /// The folder the agent works in now and its git, as the Mac window's title (terminal-v0 §1, 2026-10-01, user:
+    /// 手机上的标题栏没变); the terminal's name stays on its row in the list.
+    private var folderLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(TerminalTree.lastComponent(workdir)).font(.headline).lineLimit(1)
+            if let git = model.terminals.git[workdir]?.said { Text(git).mono(12).foregroundStyle(.secondary).lineLimit(1) }
         }
-        .onChange(of: page.recordRev) { Task { await record.refresh(model.api) } }
-        .onChange(of: page.status) { if simple { Task { await record.refresh(model.api) } } }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(page.name)
+    }
+
+    private func stateLine(_ status: TerminalStatus) -> some View {
+        HStack(spacing: 5) {
+            TerminalStatusMark(status: status)
+            LookWord(page.permissions.isEmpty ? page.status.label : "Waiting").mono(11).foregroundStyle(.secondary)
+        }
     }
 
     /// The program's own screen, with what floats over it.
