@@ -289,10 +289,25 @@ final class AppModel {
     private func pollUpdate() {
         guard let app = paths.runtime.appBundle else { return }
         stagedUpdate = AppUpdate.newerStaged(than: app)
+        removePrevious(app)
         let request = paths.agentswitchHome.appendingPathComponent(AppUpdate.requestFile)
         guard FileManager.default.fileExists(atPath: request.path) else { return }
         try? FileManager.default.removeItem(at: request)
         if stagedUpdate != nil { Task { await installUpdate() } }
+    }
+
+    /// The bundle the last switch set aside, gone once this copy's daemon answers and the old copy has quit (user #926:
+    /// it showed as a second app, "prev-AgentSwitch"). Off the main thread with a deadline, as every move of a bundle:
+    /// a removal macOS holds for a permission is left to finish whenever someone answers, and not tried again.
+    @ObservationIgnored private var previousGone = false
+    private func removePrevious(_ app: URL) {
+        guard !previousGone, !installing, !updating, daemonReady else { return }
+        let running = NSWorkspace.shared.runningApplications.compactMap(\.bundleURL)
+        let previous = app.deletingLastPathComponent().appendingPathComponent(AppUpdate.previousName)
+        guard FileManager.default.fileExists(atPath: previous.path) else { previousGone = true; return }
+        if running.contains(where: { $0.standardizedFileURL.path == previous.standardizedFileURL.path }) { return }
+        previousGone = true
+        Task { _ = await AppUpdate.offMain(wait: AppUpdate.accessWait) { try AppUpdate.removePrevious(nextTo: app, running: running) } }
     }
 
     /// Asks, then installs the build waiting in `build/next` (the menu bar and Settings › General, user #638).

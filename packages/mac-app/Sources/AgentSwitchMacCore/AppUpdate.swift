@@ -114,6 +114,19 @@ public enum AppUpdate {
         _ = LSRegisterURL(app as CFURL, true)
     }
 
+    /// The previous bundle once nothing runs from it: it is only there for the switch to go back to, and left in place
+    /// it showed in Spotlight and Launchpad as a second app, "prev-AgentSwitch" (user #926). `running` are the bundles
+    /// apps run from now (the old copy quits once the new one's daemon answers). True when it was removed.
+    @discardableResult
+    public static func removePrevious(nextTo app: URL, running: [URL]) throws -> Bool {
+        let previous = app.deletingLastPathComponent().appendingPathComponent(previousName)
+        guard FileManager.default.fileExists(atPath: previous.path) else { return false }
+        let path = previous.standardizedFileURL.resolvingSymlinksInPath().path
+        if running.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == path }) { return false }
+        try FileManager.default.removeItem(at: previous)
+        return true
+    }
+
     /// The previous bundle back in place; the one that did not start is kept as failed-AgentSwitch.app for a look.
     public static func swapBack(app: URL, proceed: @Sendable () -> Bool = { true }) throws {
         let fm = FileManager.default

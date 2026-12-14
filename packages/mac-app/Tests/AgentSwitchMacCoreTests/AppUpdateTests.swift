@@ -52,6 +52,17 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(mark(AppUpdate.failedName), "new")
     }
 
+    func testTheSetAsideBundleGoesOnceNothingRunsFromIt() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        let previous = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app, previous]))
+        XCTAssertEqual(mark(AppUpdate.previousName), "old")
+        XCTAssertTrue(try AppUpdate.removePrevious(nextTo: app, running: [app]))
+        XCTAssertNil(mark(AppUpdate.previousName))
+        XCTAssertEqual(mark("AgentSwitch.app"), "new")
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app]))
+    }
+
     func testASwapThatCannotFinishLeavesTheRunningBundleWhereItWas() throws {
         let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
         XCTAssertThrowsError(try AppUpdate.swapIn(app: app), "nothing staged")
