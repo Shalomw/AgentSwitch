@@ -38,6 +38,8 @@ case "$1 ${2:-}" in
     mkdir -p "$(dirname "$UNIT_FILE")"
     echo "unit written by generation $gen" > "$UNIT_FILE"
     if [ "$FAIL" = install ] && [ "$gen" = "$FAIL_GEN" ]; then exit 21; fi
+    # The unit written and then left so that it cannot be written over: what goes back cannot be put back.
+    if [ "$FAIL" = install-lock ] && [ "$gen" = "$FAIL_GEN" ]; then chmod 444 "$UNIT_FILE"; exit 21; fi
     # enable --now: started on what `current` is.
     echo "$gen" > "$STATE/running"; exit 0 ;;
   "gate ") exit 0 ;;
@@ -62,6 +64,7 @@ case "$2" in
   restart)
     if [ "$FAIL" = restart ] && [ "$(current_gen)" = "$FAIL_GEN" ]; then exit 22; fi
     current_gen > "$STATE/running" ;;
+  disable) rm -f "$STATE/running" ;;
   *) exit 0 ;;
 esac
 SH
@@ -69,6 +72,9 @@ SH
 #!/usr/bin/env bash
 echo "systemd-run $*" >> "$STATE/calls"
 [ "$FAIL" != run ] || exit 23
+# What it is to run later, one word a line: from install.sh on.
+found=0; : > "$STATE/queued"
+for a in "$@"; do case "$a" in */install.sh) found=1 ;; esac; [ "$found" = 0 ] || printf '%s\n' "$a" >> "$STATE/queued"; done
 SH
   # The daemon answers unless what runs is the generation told not to.
   cat > "$W/stubs/curl" <<'SH'
@@ -96,17 +102,26 @@ SH
   chmod 755 "$W/stubs/"*
 }
 
-# install.sh in the world, with FAIL=<step> for generation FAIL_GEN; its exit status in $status.
-run() {
+# A script in the world, with FAIL=<step> for generation FAIL_GEN; its exit status in $status, what it said in out.
+invoke() {
   local fail="$1" gen="$2"; shift 2
   set +e
   env -i HOME="$W/home" PATH="$W/stubs:/usr/bin:/bin" XDG_DATA_HOME="$W/home/.local/share" XDG_CONFIG_HOME="$W/home/.config" \
     STATE="$W/state" RUNTIMES="$W/home/.local/share/agentswitch/runtime" UNIT_FILE="$W/home/.config/systemd/user/agentswitch.service" \
     FAIL="$fail" FAIL_GEN="$gen" AGENTSWITCH_INSTALL_CGROUP="$W/state/cgroup" \
-    bash "$W/repo/packages/linux/scripts/install.sh" "$@" > "$W/state/out" 2>&1
+    bash "$@" > "$W/state/out" 2>&1
   status=$?
   set -e
 }
+run() { local fail="$1" gen="$2"; shift 2; invoke "$fail" "$gen" "$W/repo/packages/linux/scripts/install.sh" "$@"; }
+# The restart systemd-run was given, run now (as its unit would, later).
+run_queued() {
+  local q=() line
+  while IFS= read -r line; do q+=("$line"); done < "$W/state/queued"
+  invoke "$1" "$2" "${q[@]}"
+}
+as_terminal() { echo "0::/user.slice/user@1000.service/app.slice/agentswitch.service" > "$W/state/cgroup"; }
+said() { grep -c -- "$1" "$W/state/out" || true; }
 
 current() { cat "$W/home/.local/share/agentswitch/runtime/current/generation"; }
 unit() { cat "$W/home/.config/systemd/user/agentswitch.service"; }
@@ -122,7 +137,7 @@ update_failing() {
   world "$1"
   run none 0
   expect "first install" "$status/$(current)/$(running)/$(unit)" "0/1/1/unit written by generation 1"
-  [ "$1" != run ] || echo "0::/user.slice/user@1000.service/app.slice/agentswitch.service" > "$W/state/cgroup"
+  case "$1" in run|queued-later) as_terminal ;; esac
   : > "$W/state/calls"
   run "$1" 2
 }
@@ -168,12 +183,65 @@ expect "the new runtime runs" "$(running)" 2
 expect "nothing kept to put back" "$(ls -A "$W/home/.local/share/agentswitch/runtime" | grep -c unit.before || true)" 0
 show
 
+echo "an update from a terminal whose restart, run later as its own unit, fails"
+update_failing queued-later
+expect "queues the restart" "$status/$(current)" "0/2"
+run_queued install 2
+expect "fails" "$status" 1
+expect "current is the runtime before" "$(current)" 1
+expect "the unit is the one before" "$(unit)" "unit written by generation 1"
+expect "the runtime before runs" "$(running)" 1
+show
+
+echo "a restart queued from a terminal, overtaken by a later install before it runs"
+mark=$failures
+world overtaken
+run none 0
+as_terminal
+run none 0
+expect "the second queues its restart" "$status/$(current)" "0/2"
+rm -f "$W/state/cgroup"
+run none 0
+expect "a third goes through" "$status/$(current)/$(running)" "0/3/3"
+: > "$W/state/calls"
+run_queued install 2
+expect "the service is not touched" "$(grep -c 'systemctl' "$W/state/calls" || true)" 0
+expect "the queued one does nothing" "$status/$(current)/$(running)/$(unit)" "0/3/3/unit written by generation 3"
+expect "and says why" "$(said 'from a later install')" 1
+show
+
+echo "an update of a node that had no service, whose daemon does not answer"
+mark=$failures
+world noservice
+run none 0 --no-service
+expect "first install, no service" "$status/$(current)/$([ -f "$W/home/.config/systemd/user/agentswitch.service" ] && echo unit || echo none)" "0/1/none"
+run health 2
+expect "fails" "$status" 1
+expect "current is the runtime before" "$(current)" 1
+expect "the unit it wrote is gone" "$([ -f "$W/home/.config/systemd/user/agentswitch.service" ] && echo unit || echo none)" none
+expect "nothing runs, as before" "$([ -f "$W/state/running" ] && cat "$W/state/running" || echo none)" none
+expect "says so" "$(said 'removed the unit this install wrote')" 1
+show
+
 echo "a first install whose service cannot be installed"
 mark=$failures
 world first
 run install 1
 expect "fails" "$status" 1
-expect "says why" "$(grep -c 'installing the service failed' "$W/state/out" || true)" 1
+expect "says why" "$(said 'installing the service failed')" 1
+expect "says there is nothing to go back to" "$(said 'no runtime before this one')" 1
+expect "the unit it wrote is gone" "$([ -f "$W/home/.config/systemd/user/agentswitch.service" ] && echo unit || echo none)" none
 show
+
+if [ "$(id -u)" != 0 ]; then
+  echo "an update whose unit cannot be put back"
+  update_failing install-lock
+  expect "fails" "$status" 1
+  expect "current is the runtime before" "$(current)" 1
+  expect "keeps the unit before" "$(cat "$W/home/.local/share/agentswitch/runtime/.unit.before")" "unit written by generation 1"
+  expect "says what to do by hand" "$(said 'By hand: cp')" 1
+  expect "and what failed first" "$(said "writing the service's unit failed")" 1
+  show
+fi
 
 [ "$failures" = 0 ] && echo "all passed" || { echo "$failures failed"; exit 1; }

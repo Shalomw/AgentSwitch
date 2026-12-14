@@ -63,47 +63,74 @@ healthy() {
   return 1
 }
 
-# Once `current` was switched, a step that fails comes here: `current` back to $1 (the runtime before), the unit as it
-# was before this update wrote it (when there was one, $2 = 1; one written now for the first time stays, it runs
-# whatever `current` is), the service started again on it, and the install ends with an error. A first install has
-# nothing to go back to.
+# Once `current` was switched, a step that fails comes here (review #1298, #1302), and the install ends with an error:
+#   $1 the runtime before (none: a first install), $2 whether there was a unit before (1: saved as .unit.before),
+#   $3 what failed, $4 this install's runtime.
+# - `current` moved on since (a later install's, started while this one's restart waited): left to that one.
+# - Otherwise `current` goes back to $1, the unit as it was is put back (one this install wrote where there was none
+#   is removed, the service stopped), and the service, if there is one, is started again on the runtime before.
+# - A first install has no runtime before: what it made of the service goes, the runtime stays for a look.
+# What could not be put back is said, with what to do by hand; the unit before is then kept as .unit.before.
 back() {
-  local previous="$1" had_unit="$2" why="$3"
-  [ -n "$previous" ] || die "$why: agentswitch service logs"
+  local previous="$1" had_unit="$2" why="$3" mine="$4" now kept=0
   set +e
-  log "$why; back to $previous"
-  switch "$previous" || { printf 'error: current could not be put back to %s\n' "$previous" >&2; exit 1; }
-  if [ "$had_unit" = 1 ]; then
-    cp -p "$RUNTIMES/.unit.before" "$UNIT_FILE" || echo "the unit could not be put back: $UNIT_FILE is the new runtime's"
+  printf 'error: %s\n' "$why" >&2
+  now="$(readlink "$RUNTIMES/current" 2>/dev/null)"
+  if [ -n "$mine" ] && [ "$now" != "$mine" ]; then
+    echo "current is $now now, from a later install: it is left as it is, and so is the service"
+    rm -f "$RUNTIMES/.unit.before"
+    exit 1
   fi
-  rm -f "$RUNTIMES/.unit.before"
+  if [ -n "$previous" ]; then
+    log "back to $previous"
+    if ! switch "$previous"; then
+      echo "current could not be put back. By hand: ln -sfn '$previous' '$RUNTIMES/current'"
+      [ "$had_unit" = 1 ] && echo "and the unit before: cp '$RUNTIMES/.unit.before' '$UNIT_FILE'; systemctl --user daemon-reload"
+      exit 1
+    fi
+  else
+    echo "there is no runtime before this one to go back to: $RUNTIMES/$now stays; see agentswitch service logs, then run install.sh again"
+  fi
+  if [ "$had_unit" = 1 ]; then
+    if cp -p "$RUNTIMES/.unit.before" "$UNIT_FILE"; then echo "the unit is as it was"
+    else kept=1; echo "the unit could not be put back. By hand: cp '$RUNTIMES/.unit.before' '$UNIT_FILE'; systemctl --user daemon-reload"; fi
+  elif [ -f "$UNIT_FILE" ]; then
+    systemctl --user disable --now agentswitch.service
+    rm -f "$UNIT_FILE" && echo "removed the unit this install wrote (there was none before)"
+  fi
+  [ "$kept" = 1 ] || rm -f "$RUNTIMES/.unit.before"
   systemctl --user daemon-reload
-  if systemctl --user cat agentswitch.service >/dev/null 2>&1; then
+  if [ -n "$previous" ] && [ "$had_unit" = 1 ]; then
     systemctl --user restart agentswitch.service
-    healthy && echo "the previous runtime answers again" || echo "the previous runtime does not answer either: agentswitch service logs"
+    healthy && echo "the runtime before answers again" || echo "the runtime before does not answer either: agentswitch service logs"
   fi
   exit 1
 }
 
-# (Re)start the service on the runtime `current` points at; back to $1 (the one before) when any of it fails or the
-# daemon does not answer. Then keep the two newest runtimes, and any other a terminal's holder still runs on.
+# (Re)start the service on the runtime `current` points at ($2, this install's; none from an older install.sh's
+# restart unit); back to $1 (the one before) when any of it fails or the daemon does not answer. Then keep the two
+# newest runtimes, and any other a terminal's holder still runs on.
 finish() {
-  local previous="$1" had_unit=0
+  local previous="$1" mine="${2:-}" had_unit=0
+  if [ -n "$mine" ] && [ "$(readlink "$RUNTIMES/current" 2>/dev/null)" != "$mine" ]; then
+    log "current is $(readlink "$RUNTIMES/current" 2>/dev/null) now, from a later install: this one's restart is not needed"
+    exit 0
+  fi
   # The unit as it is, to put back with the runtime before.
   if [ -f "$UNIT_FILE" ]; then cp -p "$UNIT_FILE" "$RUNTIMES/.unit.before" && had_unit=1; fi
   if systemctl --user cat agentswitch.service >/dev/null 2>&1; then
     # The unit is written again first: a newer runtime may write it differently (OOMPolicy, 2026-10-14).
-    "$BIN/agentswitch" service install >/dev/null || back "$previous" "$had_unit" "writing the service's unit failed"
+    "$BIN/agentswitch" service install >/dev/null || back "$previous" "$had_unit" "writing the service's unit failed" "$mine"
     log "restarting the service"
-    systemctl --user restart agentswitch.service || back "$previous" "$had_unit" "restarting the service failed"
+    systemctl --user restart agentswitch.service || back "$previous" "$had_unit" "restarting the service failed" "$mine"
   else
     log "installing the service"
-    "$BIN/agentswitch" service install || back "$previous" "$had_unit" "installing the service failed"
+    "$BIN/agentswitch" service install || back "$previous" "$had_unit" "installing the service failed" "$mine"
   fi
   if healthy; then
     log "the daemon answers"
   else
-    back "$previous" "$had_unit" "the new runtime did not answer within a minute"
+    back "$previous" "$had_unit" "the new runtime did not answer within a minute" "$mine"
   fi
   rm -f "$RUNTIMES/.unit.before"
   # Only the stamped folders (not `current`, not an unfinished `.partial`); oldest first.
@@ -118,8 +145,13 @@ finish() {
   log "done. Next: agentswitch doctor; agentswitch pair"
 }
 
-# The second half, as its own unit (see the top).
-if [ "${1:-}" = "--finish" ]; then finish "${2:-}"; exit 0; fi
+# The second half, as its own unit (see the top): after any install still building (which may switch `current` again).
+if [ "${1:-}" = "--finish" ]; then
+  exec 9>"$RUNTIMES/.install.lock"
+  flock -w 900 9 || die "another install.sh has been building in $RUNTIMES for 15 minutes"
+  finish "${2:-}" "${3:-}"
+  exit 0
+fi
 
 STAMP="$(date -u +%Y%m%d-%H%M%S)-$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo local)"
 mkdir -p "$RUNTIMES" "$BIN"
@@ -159,7 +191,8 @@ if grep -q '/agentswitch\.service$' "$CGROUP" 2>/dev/null; then
   unit="agentswitch-update-$STAMP"
   systemd-run --user --quiet --collect --unit "$unit" --on-active="${delay}s" \
     ${AGENTSWITCH_HOME:+--setenv=AGENTSWITCH_HOME="$AGENTSWITCH_HOME"} ${XDG_DATA_HOME:+--setenv=XDG_DATA_HOME="$XDG_DATA_HOME"} \
-    "$HERE/scripts/install.sh" --finish "$PREVIOUS" || {
+    ${XDG_CONFIG_HOME:+--setenv=XDG_CONFIG_HOME="$XDG_CONFIG_HOME"} \
+    "$HERE/scripts/install.sh" --finish "$PREVIOUS" "$STAMP" || {
     # Nothing of the service was touched yet: only `current` goes back.
     [ -z "$PREVIOUS" ] || switch "$PREVIOUS"
     die "the restart could not be started as a unit of its own (systemd-run)${PREVIOUS:+; current is $PREVIOUS again}"
@@ -168,4 +201,4 @@ if grep -q '/agentswitch\.service$' "$CGROUP" 2>/dev/null; then
   echo "afterwards: journalctl --user -u $unit; resume the agent's conversation from the Sessions list"
   exit 0
 fi
-finish "$PREVIOUS"
+finish "$PREVIOUS" "$STAMP"
