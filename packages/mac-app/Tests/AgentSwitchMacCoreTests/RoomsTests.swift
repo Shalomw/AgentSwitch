@@ -169,6 +169,9 @@ final class RoomsTests: XCTestCase {
          {"seq":3,"from":"web","to":[],"text":"c","at":3},{"seq":4,"from":"web","to":[],"text":"d","at":4,"replyTo":3}]
         """.utf8))
         XCTAssertEqual(RoomThread.keep(older, of: 3).map(\.seq), [3, 4])
+        XCTAssertEqual(RoomThread.keep(older, of: 2).map(\.seq), [2], "no `thread`: #2 is no answer of a chain it knows")
+        // What is written of it goes to its first (review #1687).
+        XCTAssertEqual([RoomThread.head(page, of: 2), RoomThread.head(page, of: 1), RoomThread.head(older, of: 2)], [1, 1, 2])
     }
 
     /// Audit #1069: the user's name is each node's own — two nodes read in turn say their own, and a node let go

@@ -200,7 +200,8 @@ final class RoomsModel {
                 }
             }
             // Read: as far as it goes now.
-            if let last = thread.last, last.seq > (room?.topics[n]?.seen ?? 0) { try? await ask.markTopic(n, seen: last.seq, in: id) }
+            let head = RoomThread.head(thread, of: n)
+            if let last = thread.last, last.seq > (room?.topics[head]?.seen ?? 0) { try? await ask.markTopic(head, seen: last.seq, in: id) }
         } catch {
             // Not loaded: no message is lit there either; one lit since by another click stays. A load for a `#n`
             // clicked before another says nothing over what that one said (review #1659).
@@ -212,6 +213,8 @@ final class RoomsModel {
     }
     /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
     @ObservationIgnored private var litWanted: (n: Int, go: Int, topic: Int)?
+    /// The open topic's conversation's first (`RoomThread.head`): what is written of it is written there (review #1687).
+    var topicHead: Int? { openTopic.map { RoomThread.head(topicThread, of: $0) } }
     /// Counts the topic's loads asked for (`loadTopic`).
     @ObservationIgnored private var topicLoads = 0
     /// Counts the rooms opened (`selected`): A, B, then A again is another opening (review #1627).
@@ -224,7 +227,7 @@ final class RoomsModel {
 
     /// A reply in the open topic.
     func sendInTopic() {
-        guard let id = selected, let n = openTopic, canSendInTopic else { return }
+        guard let id = selected, let head = topicHead, canSendInTopic else { return }
         let text = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let also = topicAlso, sent = topicFiles
         // The draft it was written in: this node, this room, this opening of the topic (review #1299).
@@ -237,7 +240,7 @@ final class RoomsModel {
         Task {
             let here = { self.resets == round && self.nodeId == node && self.selected == id && self.topicOpenings == opening }
             do {
-                try await api.say(text, files: sent, topic: n, alsoRoom: also, in: id)
+                try await api.say(text, files: sent, topic: head, alsoRoom: also, in: id)
                 // Another room's, another topic's, the same topic opened again: its draft is not this one's.
                 if here() {
                     if topicEdits == edits { topicDraft = ""; topicFiles = [] }
@@ -257,13 +260,13 @@ final class RoomsModel {
 
     /// The open topic closed with what it came to; "" opens it again.
     func closeTopic(_ conclusion: String) {
-        guard let id = selected, let n = openTopic else { return }
+        guard let id = selected, let n = topicHead else { return }
         closingTopic = false
         act { try await $0.markTopic(n, closed: conclusion.trimmingCharacters(in: .whitespacesAndNewlines), in: id) }
     }
 
     func followTopic(_ on: Bool) {
-        guard let id = selected, let n = openTopic else { return }
+        guard let id = selected, let n = topicHead else { return }
         act { try await $0.markTopic(n, follow: on, in: id) }
     }
 
@@ -779,7 +782,7 @@ final class RoomsModel {
                 if let n = openTopic {
                     let roots = answer.value.answerRoots()
                     // Opened from one answering the chain's first, what is said at the first is its too (lead #1681).
-                    let heads: Set<Int> = [n, topicThread.first?.seq ?? n]
+                    let heads: Set<Int> = [n, topicHead ?? n]
                     let topicLast = heads.compactMap { answer.value.topics[$0]?.last?.seq }.max() ?? n
                     let said = answer.value.messages.last { roots[$0.seq].map(heads.contains) == true }?.seq ?? n
                     if max(topicLast, said) != topicThread.last?.seq { await loadTopic() }
@@ -1287,6 +1290,7 @@ final class RoomsModel {
     /// A topic already there given a status, to do (user #837: 任何话题都能设状态), and whose it is.
     func track(topic n: Int, owner: String?) {
         guard let id = selected else { return }
+        let n = n == openTopic ? topicHead ?? n : n
         act { try await $0.addTask("", owner: owner, topic: n, in: id) }
     }
 

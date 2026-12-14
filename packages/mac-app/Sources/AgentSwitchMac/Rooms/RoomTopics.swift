@@ -241,7 +241,9 @@ struct RoomTopicPanel: View {
     @Environment(\.interfaceLook) private var look
     private static var boxHeight: CGFloat { ComposeField.minHeight + 12 }
 
-    private var info: RoomTopicInfo? { room.topics[n] }
+    /// The conversation's first, which its state is of (review #1687): opened from an answer of a chain, the chain's.
+    private var head: Int { model.topicHead ?? n }
+    private var info: RoomTopicInfo? { room.topics[head] ?? room.topics[n] }
     /// A chain of answers no topic hangs from yet (lead #1548): nothing to follow (the service counts the user's by
     /// who began it or answered) nor to end — its state can be set, and a reply here makes it a topic.
     /// A message of it gone to: brought to the middle, lit a moment (as the timeline's).
@@ -254,7 +256,7 @@ struct RoomTopicPanel: View {
         }
     }
 
-    private var isThread: Bool { room.threads[n] != nil && room.topics[n] == nil }
+    private var isThread: Bool { room.threads[head] != nil && room.topics[head] == nil }
     private var root: RoomMessage? { model.topicThread.first { $0.seq == n } ?? room.messages.first { $0.seq == n } }
     /// The room with the topic's messages: its reads kept (user #707: 0/1 已读 on what had been read).
     private var thread: Room { room.with(messages: model.topicThread) }
@@ -332,7 +334,7 @@ struct RoomTopicPanel: View {
                 Button { model.openTopic = nil } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.faint) }
                     .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("关上话题")
             }
-            if let task = room.tasks.first(where: { $0.topic == n }) {
+            if let task = room.tasks.first(where: { $0.topic == head }) ?? room.tasks.first(where: { $0.topic == n }) {
                 HStack(spacing: 10) {
                     // Changed here as on the board (user #633); the status taken away, a topic as any other (#837).
                     Menu {

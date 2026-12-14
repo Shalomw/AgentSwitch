@@ -1802,10 +1802,15 @@ public enum RoomThread {
             }
             return false
         }
-        // The service gives the conversation from its first (lead #1681): opened from #2 of #1's chain, what is said in
-        // #1's topic is this one's too. Only when the one opened leads up to it — an older service's page begins anywhere.
-        var roots: Set<Int> = [topic]
-        if let first = messages.first?.seq, first != topic, let opened = bySeq[topic], leads(opened, to: [first]) { roots.insert(first) }
-        return messages.filter { leads($0, to: roots) }
+        return messages.filter { leads($0, to: [topic, head(messages, of: topic)]) }
+    }
+
+    /// The conversation's own first message (lead #1681): the service gives it first, and the one opened says it is
+    /// its chain's (`thread`); else the one opened (an older service's page begins anywhere, and knows no chains).
+    /// What is written of the conversation — read, followed, closed, a status — is written of it (review #1687).
+    public static func head(_ messages: [RoomMessage], of opened: Int) -> Int {
+        guard let first = messages.first?.seq, first != opened,
+              messages.first(where: { $0.seq == opened })?.thread == first else { return opened }
+        return first
     }
 }
