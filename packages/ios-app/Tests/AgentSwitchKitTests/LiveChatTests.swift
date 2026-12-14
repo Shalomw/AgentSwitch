@@ -150,6 +150,13 @@ final class LiveChatTests: XCTestCase {
         XCTAssertNil(least.message)
         XCTAssertEqual(least.roomList.map(\.unread), [120, 120, 120])
         XCTAssertTrue(least.roomList.allSatisfy { $0.faces.isEmpty && $0.last == nil })
+        XCTAssertTrue(least.roomList.allSatisfy { !$0.name.isEmpty }, "named, though a message was on show")
+        // Smaller still: fewer, never over.
+        for budget in [400, 250, 120] {
+            let fewer = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: drawn, budget: budget))
+            XCTAssertLessThanOrEqual(LiveSummary.bytes(fewer, classic: true), budget, "\(budget)")
+            XCTAssertEqual(fewer.waiting, 3)
+        }
         let roomy = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: [], budget: 3_000))
         XCTAssertLessThanOrEqual(LiveSummary.bytes(roomy, classic: true), 3_000, "no pictures to begin with: the texts go shorter")
         // Control characters are not carried (JSON writes each as six bytes); a line break is a space.

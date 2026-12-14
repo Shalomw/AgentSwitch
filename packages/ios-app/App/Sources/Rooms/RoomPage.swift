@@ -61,7 +61,10 @@ struct RoomPage: View {
     @State private var writerHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var flightTask: Task<Void, Never>?
+
     struct Flight: Equatable {
+        let id = UUID()
         let row: RoomRow
         var landed = false
         /// Where its row is in the page, once laid out.
@@ -185,6 +188,9 @@ struct RoomPage: View {
         // Deleted, here or from another screen: back to the list.
         .onChange(of: model.gone) { _, gone in if gone { Task { await app.rooms.refresh(app.api) }; dismiss() } }
         .onDisappear {
+            flightTask?.cancel()
+            flight = nil
+            model.sent = nil
             if app.viewedRoom == model.id { app.viewedRoom = nil }
             OpenClock.end(model.id)
             Task { await app.rooms.refresh(app.api) }
@@ -251,13 +257,13 @@ struct RoomPage: View {
                 // The pictures large, paged through (user #813): on the first; on the second; zoomed.
                 case "roompicture", "roompicturepage", "roompicturezoom":
                     if let m = model.roomMessages.first(where: { $0.files.contains(where: RoomMessage.isPicture) }), let first = m.files.first(where: RoomMessage.isPicture) {
-                        viewing = RoomPictureSet.of(model.roomMessages, tapped: first, in: m.seq)
+                        viewing = RoomPictureSet.of(model.roomMessages, tapped: first, in: m)
                     }
                 // Opened out of the last picture as a tap would (user #978), then closed into it, or paged back first.
                 case "roompictureopen", "roompictureback":
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                         if let m = model.roomMessages.last(where: { $0.files.contains(where: RoomMessage.isPicture) }), let last = m.files.last(where: RoomMessage.isPicture) {
-                            openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: last, in: m.seq), into: $viewing)
+                            openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: last, in: m), into: $viewing)
                         }
                     }
                 // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
@@ -268,6 +274,18 @@ struct RoomPage: View {
                 case "roomsend":
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.replyTo = 38 }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4) { model.demoSend("好，我先把 PROCESS-NAME 的规则去掉，再拉一次配置。") }
+                // Review #1078: the room has it before the Mac's answer, and another's after it; two said at once.
+                case "roomsendslow":
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        let seq = model.demoSend("好，我先把 PROCESS-NAME 的规则去掉。", receipt: false)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.demoSend("收到。", from: "daemon") }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { model.demoReceipt(seq) }
+                    }
+                case "roomsendtwo":
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        model.demoSend("第一条。")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { model.demoSend("第二条，紧跟着。") }
+                    }
                 case "roomadd": adding = true
                 case "roomnotes": notes = true
                 case "roomboard": board = true
@@ -584,8 +602,10 @@ struct RoomPage: View {
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.last?.seq) {
                 if atEnd || messages.last?.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
-                if let sent = model.sent, messages.last?.seq == sent, let row = rows.last, row.id == sent { fly(row) }
+                land(rows)
             }
+            // The Mac's answer after the room had it, or with another's message after it (review #1078): by its seq.
+            .onChange(of: model.sent) { land(rows) }
             .onChange(of: model.focus) { _, seq in
                 guard let seq else { return }
                 // Drawn down from it, if it is above what is.
@@ -607,18 +627,28 @@ struct RoomPage: View {
         }
     }
 
-    /// The user's message, from over the box to its row at the timeline's end; none where motion is turned down.
+    /// The message just sent, once the room has its row.
+    private func land(_ rows: [RoomRow]) {
+        guard let sent = model.sent, let row = rows.last(where: { $0.id == sent }) else { return }
+        fly(row)
+    }
+
+    /// The user's message, from over the box to its row; none where motion is turned down. A flight sent after it takes
+    /// its place; each ends only its own (review #1078), and leaving the page ends it.
     private func fly(_ row: RoomRow) {
         model.sent = nil
         guard !reduceMotion else { return }
-        flight = Flight(row: row)
-        Task { @MainActor in
+        let next = Flight(row: row)
+        flightTask?.cancel()
+        flight = next
+        flightTask = Task { @MainActor in
             // Drawn where it starts once its row is laid out (what it lands on), then sent on its way.
-            for _ in 0..<10 where flight?.lands == nil { try? await Task.sleep(for: .milliseconds(16)) }
-            guard flight?.row.id == row.id, flight?.lands != nil else { flight = nil; return }
+            for _ in 0..<10 where flight?.id == next.id && flight?.lands == nil { try? await Task.sleep(for: .milliseconds(16)) }
+            guard !Task.isCancelled, flight?.id == next.id else { return }
+            guard flight?.lands != nil else { flight = nil; return }
             withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { flight?.landed = true }
             try? await Task.sleep(for: .milliseconds(420))
-            if flight?.row.id == row.id { flight = nil }
+            if !Task.isCancelled, flight?.id == next.id { flight = nil }
         }
     }
 
@@ -765,7 +795,7 @@ struct RoomMessageRow: View {
     /// The topic 在话题里回复 opens for it: its own, or up its quotes to the first (user #782).
     var topicOf: ((RoomMessage) -> Int)? = nil
     /// A picture tapped, by its path: the room's viewer (user #813).
-    var viewPicture: ((_ seq: Int, _ path: String) -> Void)? = nil
+    var viewPicture: ((_ message: RoomMessage, _ path: String) -> Void)? = nil
     /// Marked `forMe` and on the screen two seconds: seen, its amber fades (user #991).
     var seen: (() -> Void)? = nil
     @Environment(\.interfaceLook) private var look
@@ -909,7 +939,7 @@ struct RoomMessageRow: View {
                     // With the files it came with, those its words name (a picture by its path, a Markdown link's file),
                     // read from where its writer works (§9.3, user #934).
                     let files = m.deleted ? [] : m.files + RoomTextFiles.paths(in: m.text, cwd: detail.seats.first { $0.handle == m.from }?.card?.cwd).filter { !m.files.contains($0) }
-                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, seq: m.seq, showInFiles: openFile, viewPicture: viewPicture.map { view in { view(m.seq, $0) } }) }
+                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, seq: m.seq, showInFiles: openFile, viewPicture: viewPicture.map { view in { view(m, $0) } }) }
         }
         .padding(.horizontal, classic ? 11 : 10).padding(.vertical, classic ? 7 : 6)
         .background {

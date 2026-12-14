@@ -334,13 +334,16 @@ final class RoomPageModel {
     var sent: Int?
 
     #if DEBUG
-    /// The sample screens (`-uiDemoScreen roomsend`): a message said as if the Mac had taken it.
-    func demoSend(_ text: String) {
+    /// The sample screens (`-uiDemoScreen roomsend`): a message said as if the Mac had taken it — `from` another, a
+    /// message of theirs; without `receipt`, the room has it before the Mac's answer comes (`demoReceipt`).
+    @discardableResult func demoSend(_ text: String, from: String = RoomSeat.you, receipt: Bool = true) -> Int {
         let seq = (shown.last?.seq ?? 0) + 1
-        sent = seq
-        demoSaid.append(RoomMessage(seq: seq, from: RoomSeat.you, replyTo: replyTo, text: text, at: Int64(Date().timeIntervalSince1970 * 1000)))
-        replyTo = nil
+        if receipt, from == RoomSeat.you { sent = seq }
+        demoSaid.append(RoomMessage(seq: seq, from: from, replyTo: from == RoomSeat.you ? replyTo : nil, text: text, at: Int64(Date().timeIntervalSince1970 * 1000)))
+        if from == RoomSeat.you { replyTo = nil }
+        return seq
     }
+    func demoReceipt(_ seq: Int) { sent = seq }
     private(set) var demoSaid: [RoomMessage] = []
     #endif
 

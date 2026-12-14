@@ -6,23 +6,20 @@ import Foundation
 public struct RoomPictureSet: Equatable, Identifiable, Sendable {
     public struct Item: Equatable, Sendable {
         public let path: String
-        /// Who sent it and when, and in which message; 0 for one that is not among the room's.
+        /// Who sent it and when, and in which message; 0 for one named by no message given.
         public let from: String
         public let at: Int64
         public let seq: Int
-        /// The message it was tapped in, where it is drawn small: `seq`, but for one that is not among the room's.
-        public var source: Int
         public var date: Date { Date(timeIntervalSince1970: TimeInterval(at) / 1000) }
         /// Where the viewer opens out of and closes into: the picture in its message (review #1064: the same picture sent
         /// twice is two places).
-        public var zoomID: String { RoomPictureSet.zoomID(seq: source, path: path) }
+        public var zoomID: String { RoomPictureSet.zoomID(seq: seq, path: path) }
 
-        public init(path: String, from: String, at: Int64, seq: Int, source: Int? = nil) {
+        public init(path: String, from: String, at: Int64, seq: Int) {
             self.path = path
             self.from = from
             self.at = at
             self.seq = seq
-            self.source = source ?? seq
         }
     }
 
@@ -39,27 +36,24 @@ public struct RoomPictureSet: Equatable, Identifiable, Sendable {
     /// A picture drawn small in the message `seq`.
     public static func zoomID(seq: Int, path: String) -> String { "\(seq)|\(path)" }
 
-    /// The pictures of `messages` (deleted ones left out), opened on `tapped` in the message `seq`. A picture sent again
-    /// is paged through once, where it first was — as the one tapped, when it is (review #1064: its sender and time).
-    public static func of(_ messages: [RoomMessage], tapped: String, in seq: Int = 0) -> RoomPictureSet {
+    /// The pictures of `messages` (deleted ones left out), opened on `tapped` in the message `tappedIn`. A picture sent
+    /// again is paged through once, where it first was — as the one tapped, when it is (review #1064, #1106: its sender
+    /// and time, and where it opens out of, even from a topic's reply the room has not).
+    public static func of(_ messages: [RoomMessage], tapped: String, in tappedIn: RoomMessage? = nil) -> RoomPictureSet {
         var all: [Item] = []
         var place: [String: Int] = [:]
         for message in messages where !message.deleted {
-            for file in message.files where RoomMessage.isPicture(file) {
-                let item = Item(path: file, from: message.from, at: message.at, seq: message.seq)
-                if let i = place[file] {
-                    if file == tapped, message.seq == seq { all[i] = item }
-                } else {
-                    place[file] = all.count
-                    all.append(item)
-                }
+            for file in message.files where RoomMessage.isPicture(file) && place[file] == nil {
+                place[file] = all.count
+                all.append(Item(path: file, from: message.from, at: message.at, seq: message.seq))
             }
         }
-        // Tapped where words name it, it opens out of there.
-        if let i = place[tapped], seq != 0 { all[i].source = seq }
-        if place[tapped] == nil {
+        let tappedItem = tappedIn.map { Item(path: tapped, from: $0.from, at: $0.at, seq: $0.seq) } ?? Item(path: tapped, from: "", at: 0, seq: 0)
+        if let i = place[tapped] {
+            if tappedIn != nil { all[i] = tappedItem }
+        } else {
             place[tapped] = all.count
-            all.append(Item(path: tapped, from: "", at: 0, seq: 0, source: seq))
+            all.append(tappedItem)
         }
         return RoomPictureSet(items: all, start: place[tapped] ?? 0)
     }

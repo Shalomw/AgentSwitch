@@ -1071,17 +1071,26 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(named.items.last?.seq, 0)
         XCTAssertEqual(named.start, 3)
         // Review #1064: the same picture sent again is one page, the one tapped — who sent it, when, where it opens from.
-        let again = RoomPictureSet.of(messages, tapped: "/f/a.png", in: 3)
+        let again = RoomPictureSet.of(messages, tapped: "/f/a.png", in: messages[2])
         XCTAssertEqual(again.items.map(\.path), ["/f/a.png", "/f/c.JPG", "/f/d.heic"])
         XCTAssertEqual(again.start, 0)
         XCTAssertEqual(again.items[0].from, "you")
         XCTAssertEqual(again.items[0].zoomID, "3|/f/a.png")
-        XCTAssertEqual(RoomPictureSet.of(messages, tapped: "/f/a.png", in: 1).items[0].zoomID, "1|/f/a.png")
-        XCTAssertNotEqual(again.id, RoomPictureSet.of(messages, tapped: "/f/a.png", in: 1).id)
-        // One not among the room's opens out of the message it was tapped in.
-        let reply = RoomPictureSet.of(messages, tapped: "/w/shot.png", in: 9)
-        XCTAssertEqual(reply.items.last?.seq, 0)
+        XCTAssertEqual(RoomPictureSet.of(messages, tapped: "/f/a.png", in: messages[0]).items[0].zoomID, "1|/f/a.png")
+        XCTAssertNotEqual(again.id, RoomPictureSet.of(messages, tapped: "/f/a.png", in: messages[0]).id)
+        // One not among the room's opens out of the message it was tapped in, said by who sent it.
+        let reply = RoomPictureSet.of(messages, tapped: "/w/shot.png", in: RoomMessage(seq: 9, from: "delta", text: "![](shot.png)", at: 9000, topic: 3))
+        XCTAssertEqual(reply.items.last?.seq, 9)
+        XCTAssertEqual(reply.items.last?.from, "delta")
         XCTAssertEqual(reply.items.last?.zoomID, "9|/w/shot.png")
+        // Review #1106: a topic's reply the room has not, sending a picture the room has — one page, as the reply's.
+        let topicReply = RoomMessage(seq: 12, from: "epsilon", text: "again", at: 12_000, files: ["/f/a.png"], topic: 1)
+        let fromTopic = RoomPictureSet.of(messages, tapped: "/f/a.png", in: topicReply)
+        XCTAssertEqual(fromTopic.items.map(\.path), ["/f/a.png", "/f/c.JPG", "/f/d.heic"])
+        XCTAssertEqual(fromTopic.start, 0)
+        XCTAssertEqual(fromTopic.items[0].from, "epsilon")
+        XCTAssertEqual(fromTopic.items[0].at, 12_000)
+        XCTAssertEqual(fromTopic.items[0].zoomID, "12|/f/a.png")
     }
 
     /// Topics v3 (user #833): the new fields read or not there, the Topics page's tabs, a room's list in its parts.

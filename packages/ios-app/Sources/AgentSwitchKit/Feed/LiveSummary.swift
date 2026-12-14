@@ -24,8 +24,18 @@ public enum LiveSummary {
         while true {
             guard let state = state(terminals: terminals, feed: feed, message: message, now: now, look: look) else { return nil }
             if bytes(state, classic: classic) <= budget { return state }
-            // Still over at an eighth (review #1064): what is there, without the faces, the steps and the words said.
-            if look.shorter >= 3 { return bare(state) }
+            // Still over at an eighth (review #1064, #1106): what is there, without the faces, the steps and the words
+            // said — the rooms named (under a message on show they were counts only), and fewer till it fits.
+            if look.shorter >= 3 {
+                let named = state.message == nil ? state : self.state(terminals: terminals, feed: feed, message: nil, now: now, look: look) ?? state
+                var least = bare(named)
+                while bytes(least, classic: classic) > budget, !least.rows.isEmpty || !least.roomList.isEmpty {
+                    least = least.roomList.count >= least.rows.count && !least.roomList.isEmpty
+                        ? LiveState(rows: least.rows, running: least.running, waiting: least.waiting, rooms: Array(least.roomList.dropLast()))
+                        : LiveState(rows: Array(least.rows.dropLast()), running: least.running, waiting: least.waiting, rooms: least.roomList)
+                }
+                return least
+            }
             if look.drawn.isEmpty { look.shorter += 1 } else { look.drawn = [] }
         }
     }
