@@ -928,6 +928,23 @@ describe("the rooms in a database (2026-11-24)", () => {
     expect(again.messagesBefore("abc123def0", 3, 5).map((m) => m.seq)).toEqual([1, 2]);
     expect([...again.countByTask("abc123def0", 0)]).toEqual([[1, 2]]);
   });
+
+  it("the replies read in from files are given their chains: listed with the topics, opened whole (review #1614)", () => {
+    const home = mkdtempSync(join(tmpdir(), "as-roomdb-"));
+    mkdirSync(join(home, "rooms"), { recursive: true });
+    const room = { id: "abc123def0", name: "旧房间", topic: "", createdAt: 1, createdBy: "you", paused: false, seats: [{ handle: "you", kind: "user", face: null, joinedAt: 1, addedBy: "you", canAdd: true, byAgent: false }], lastSeq: 3, readSeq: 3, roundsLimit: 6, roundsFrom: 0, notes: null, tasks: [], lastTask: 0, claims: [], stats: {}, reads: {}, readsFrom: 0, renames: {}, receipts: {} };
+    writeFileSync(join(home, "rooms", "abc123def0.json"), JSON.stringify(room));
+    writeFileSync(join(home, "rooms", "abc123def0.jsonl"), [
+      { seq: 1, from: "you", to: [], text: "一", at: 2 },
+      { seq: 2, from: "you", to: [], text: "二", at: 3, replyTo: 1 },
+      { seq: 3, from: "you", to: [], text: "三", at: 4, replyTo: 2 },
+    ].map((m) => JSON.stringify(m)).join("\n"));
+    for (const store of [new RoomStore(home), new RoomStore(home)]) {
+      expect(store.messages("abc123def0").map((m) => m.thread)).toEqual([undefined, 1, 1]);
+      expect(Object.keys(store.threadsOf("abc123def0"))).toEqual(["1"]);
+      expect(store.topicMessages("abc123def0", 3).map((m) => m.seq)).toEqual([1, 2, 3]);
+    }
+  });
 });
 
 describe("a stuck task, a long message, and asking for some of what was said (2026-11-24)", () => {

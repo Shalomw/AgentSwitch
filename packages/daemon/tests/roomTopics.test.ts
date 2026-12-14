@@ -203,12 +203,17 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     raw.close();
     store = new RoomStore(home, () => Date.now());
     expect(store.messages(room.id).map((m) => m.thread)).toEqual([undefined, undefined, undefined]);
-    // A file of before had no index of them.
-    const before = new DatabaseSync(join(home, "rooms.db"));
-    before.exec("DROP INDEX messages_thread");
-    before.close();
-    store = new RoomStore(home, () => Date.now());
-    expect(store.messages(room.id).map((m) => m.thread)).toEqual([undefined, 1, 1]);
+    // A file of before had no index of them; one of 1.5.15 had it, but not them for rooms read in from files after the
+    // index was made (review #1614). Each is given them once.
+    for (const was of ["DROP INDEX messages_thread", "SELECT 1"]) {
+      const before = new DatabaseSync(join(home, "rooms.db"));
+      for (const m of old) before.prepare("UPDATE messages SET body = ? WHERE room = ? AND seq = ?").run(JSON.stringify(m), room.id, m.seq);
+      before.exec(was);
+      before.exec("PRAGMA user_version = 0");
+      before.close();
+      store = new RoomStore(home, () => Date.now());
+      expect(store.messages(room.id).map((m) => m.thread), was).toEqual([undefined, 1, 1]);
+    }
     const copy = store.adopt({ ...store.get(room.id), id: store.freshId() }, old);
     expect(store.messages(copy.id).map((m) => m.thread)).toEqual([undefined, 1, 1]);
   });

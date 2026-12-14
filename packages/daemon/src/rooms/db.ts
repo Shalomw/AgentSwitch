@@ -56,10 +56,14 @@ export class RoomDb {
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_topic ON messages (room, topic, seq)");
     // A chain of replies is one conversation (user #1493): each reply names the first message of its chain, `thread`.
-    // A file of before has no index of it yet: its replies are given theirs once, as the index is made.
-    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'messages_thread'").get()) {
-      this.db.exec("CREATE INDEX messages_thread ON messages (room, json_extract(body, '$.thread'))");
-      this.threads();
+    // A file of before is given its index and its replies theirs once, together (`user_version` 1) — also one that
+    // got the index but not all of them: rooms read in from files after it was made (review #1614).
+    if ((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version < 1) {
+      this.tx(() => {
+        this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages (room, json_extract(body, '$.thread'))");
+        this.threads();
+        this.db.exec("PRAGMA user_version = 1");
+      });
     }
     const p = (sql: string): StatementSync => this.db.prepare(sql);
     this.q = {
@@ -95,8 +99,9 @@ export class RoomDb {
     };
   }
 
-  /** In one transaction: all of it or none. */
+  /** In one transaction: all of it or none (within one already, part of it). */
   tx<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
     this.db.exec("BEGIN");
     try { const out = fn(); this.db.exec("COMMIT"); return out; } catch (err) { this.db.exec("ROLLBACK"); throw err; }
   }
@@ -292,6 +297,8 @@ export function importFiles(db: RoomDb, dir: string, parse: { room: (raw: unknow
         try { const m = parse.message(JSON.parse(line)); if (m) db.add(room.id, m, JSON.stringify(m)); } catch { /* a torn last line */ }
       }
     }
+    // Their replies given the first message of their chain, as those already here were (review #1614).
+    db.threads();
   });
   let aside = `${dir}-before-db`, i = 2;
   while (existsSync(aside)) aside = `${dir}-before-db-${i++}`;
