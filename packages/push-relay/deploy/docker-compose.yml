@@ -2,11 +2,13 @@
 #   relay.env   RELAY_SECRETS, APNS_KEY_ID, APNS_TEAM_ID (and APNS_TOPIC if not com.agentswitch.ios); chmod 600
 #   AuthKey.p8  the team's push key from the developer site; chmod 600
 #   Caddyfile   with the relay's domain name
+#   .env        RELAY_UID and RELAY_GID: yours (`id -u`, `id -g`), so the relay reads the files above
 # then: docker compose up -d --build
 services:
   relay:
     build: ..
     restart: unless-stopped
+    user: "${RELAY_UID:-1000}:${RELAY_GID:-1000}"
     env_file: relay.env
     environment:
       APNS_KEY_FILE: /run/secrets/apns.p8

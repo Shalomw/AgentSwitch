@@ -1,12 +1,15 @@
 /** How this Mac pushes to the paired iPhones (docs/push-v0.md §0): not at all — the phone's app does what it can while
  *  it runs (`phone`, the default) — or through a relay (`relay`), whose address the user gives. In `<home>/push.json`;
- *  the relay's address is kept while the mode is `phone`. */
+ *  the relay's address is kept while the mode is `phone`, and with it, for a relay with a certificate of its own, that
+ *  certificate's fingerprint (`pin`, relayTls.ts), taken when the relay was saved. */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { PIN } from "./relayTls.js";
 
 export type PushMode = "phone" | "relay";
-export type PushChoice = { readonly mode: PushMode; readonly relay: string | null };
+/** `pin`: the relay's own certificate (SHA-256 of its DER, lowercase hex); null: one the system trusts, or none yet. */
+export type PushChoice = { readonly mode: PushMode; readonly relay: string | null; readonly pin: string | null };
 
 export class PushSettingsError extends Error {}
 
@@ -30,11 +33,12 @@ export class PushSettings {
 
   constructor(home: string, log: (line: string) => void = console.error) {
     this.file = join(home, "push.json");
-    this.choice = { mode: "phone", relay: null };
+    this.choice = { mode: "phone", relay: null, pin: null };
     try {
-      const kept = JSON.parse(readFileSync(this.file, "utf8")) as { mode?: unknown; relay?: unknown };
+      const kept = JSON.parse(readFileSync(this.file, "utf8")) as { mode?: unknown; relay?: unknown; pin?: unknown };
       const relay = typeof kept.relay === "string" ? relayAddress(kept.relay) : null;
-      this.choice = { mode: kept.mode === "relay" && relay ? "relay" : "phone", relay };
+      const pin = relay && typeof kept.pin === "string" && PIN.test(kept.pin) ? kept.pin : null;
+      this.choice = { mode: kept.mode === "relay" && relay ? "relay" : "phone", relay, pin };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") log(`push: ${this.file} could not be read (${(err as Error).message}); pushing to the phones is off`);
     }
@@ -42,12 +46,20 @@ export class PushSettings {
 
   get(): PushChoice { return this.choice; }
 
-  /** The mode and, given, the relay's address; `relay` mode needs one, given now or kept. */
-  set(wanted: { readonly mode: PushMode; readonly relay?: string | undefined }): PushChoice {
-    const relay = wanted.relay !== undefined ? relayAddress(wanted.relay) : this.choice.relay;
+  /** The relay that `set` would keep for this: the one given, or the one kept. */
+  relayFor(wanted: { readonly relay?: string | undefined }): string | null {
+    return wanted.relay !== undefined ? relayAddress(wanted.relay) : this.choice.relay;
+  }
+
+  /** The mode and, given, the relay's address; `relay` mode needs one, given now or kept. `pin` as the relay showed
+   *  now (`probeRelay`); not given: kept with the same relay, none with another. */
+  set(wanted: { readonly mode: PushMode; readonly relay?: string | undefined; readonly pin?: string | null | undefined }): PushChoice {
+    const relay = this.relayFor(wanted);
     if (wanted.mode === "relay" && !relay) throw new PushSettingsError("选中转推送时要填中转服务器地址。");
     const was = this.choice;
-    const next: PushChoice = { mode: wanted.mode, relay };
+    const pin = wanted.pin !== undefined ? wanted.pin : relay === was.relay ? was.pin : null;
+    if (pin !== null && !PIN.test(pin)) throw new PushSettingsError("中转服务器证书的指纹不对。");
+    const next: PushChoice = { mode: wanted.mode, relay, pin };
     // Kept on disk first: one that could not be written is not taken up either (review #1615: it was, and pushing
     // changed until the service started again).
     mkdirSync(dirname(this.file), { recursive: true });

@@ -1,15 +1,19 @@
 import { strict as assert } from "node:assert";
-import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createHash, createPublicKey, generateKeyPairSync, verify, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { createServer as createH2, constants, type Http2Server, type IncomingHttpHeaders } from "node:http2";
+import { request as httpsRequest } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import { connect as tlsConnect } from "node:tls";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { ApnsClient, type ApnsKey } from "../src/apns.ts";
 import { HANDLE_MAX_S, newPhone, openHandle, parseSecrets, phoneSecret, proofHolds, revokeProof, sealHandle, type Secrets } from "../src/handles.ts";
 import { Limits } from "../src/limits.ts";
+import { listener } from "../src/listen.ts";
 import { Revoked } from "../src/revoked.ts";
 import { relay, type RelayOptions } from "../src/server.ts";
 
@@ -293,6 +297,54 @@ describe("the relay", () => {
       assert.deepEqual([res.status, await res.json()], [503, { error: "no-apns-key" }]);
       assert.match(r.counts() ?? "", /phones:new=1 refused:no-apns-key=1/);
       assert.equal(r.counts(), null);
+    } finally {
+      await new Promise((done) => server.close(done));
+    }
+  });
+});
+
+describe("HTTPS of its own (no domain name)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "relay-tls-"));
+  const cert = join(dir, "cert.pem"), key = join(dir, "key.pem"), otherKey = join(dir, "other.pem");
+  before(() => {
+    const run = (...args: string[]) => execFileSync("openssl", args, { stdio: ["ignore", "ignore", "pipe"] });
+    run("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key);
+    run("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", otherKey);
+    run("req", "-new", "-x509", "-key", key, "-out", cert, "-days", "30", "-sha256", "-subj", "/CN=AgentSwitch push relay");
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("is HTTP without a certificate, HTTPS with one, and says its fingerprint", async () => {
+    assert.equal(listener({}, () => {}).fingerprint, null);
+    assert.throws(() => listener({ TLS_CERT_FILE: cert }, () => {}), /go together/);
+    assert.throws(() => listener({ TLS_CERT_FILE: cert, TLS_KEY_FILE: otherKey }, () => {}), /not the key/);
+    const r = relay({ secrets, topic: "com.agentswitch.ios", apns: null, revoked: new Revoked(null), trustProxy: false, version: "t" });
+    const { server, fingerprint } = listener({ TLS_CERT_FILE: cert, TLS_KEY_FILE: key }, r.handle);
+    const der = new X509Certificate(readFileSync(cert)).raw;
+    assert.equal(fingerprint, createHash("sha256").update(der).digest("hex"));
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      // What a Mac does: no authority asked, the certificate's own fingerprint compared.
+      const shown = await new Promise<string>((done, fail) => {
+        const socket = tlsConnect({ host: "127.0.0.1", port, rejectUnauthorized: false }, () => {
+          done(createHash("sha256").update(socket.getPeerX509Certificate()!.raw).digest("hex"));
+          socket.end();
+        });
+        socket.on("error", fail);
+      });
+      assert.equal(shown, fingerprint);
+      const health = await new Promise<{ status: number; body: string }>((done, fail) => {
+        const req = httpsRequest({ host: "127.0.0.1", port, path: "/v1/health", ca: readFileSync(cert), checkServerIdentity: () => undefined }, (res) => {
+          let body = "";
+          res.on("data", (c) => { body += c; });
+          res.on("end", () => done({ status: res.statusCode ?? 0, body }));
+        });
+        req.on("error", fail);
+        req.end();
+      });
+      assert.equal(health.status, 200);
+      assert.equal((JSON.parse(health.body) as { ok: boolean }).ok, true);
     } finally {
       await new Promise((done) => server.close(done));
     }

@@ -8,6 +8,7 @@
 import type { Message } from "../rooms/store.js";
 import { plain } from "../util/plainText.js";
 import { clip, liveState, readable, type LiveRow, type LiveSnapshot, type PushState } from "./liveState.js";
+import { pinnedPost } from "./relayTls.js";
 import { opaque, seal } from "./seal.js";
 import type { PushSettings } from "./settings.js";
 import type { HandleKind, PushTarget, PushTargets } from "./targets.js";
@@ -34,7 +35,8 @@ const SEND_MS = 10_000;
 
 /** The relay's answer (its status, its JSON). */
 export type RelayAnswer = { readonly status: number; readonly body: Record<string, unknown> | null; readonly retryAfterMs?: number };
-export type RelaySend = (relay: string, request: object) => Promise<RelayAnswer>;
+/** `pin`: the relay's certificate must be this one (it has one of its own, relayTls.ts); null: the system's trust. */
+export type RelaySend = (relay: string, request: object, pin: string | null) => Promise<RelayAnswer>;
 
 /** The rooms as far as notifications go. */
 export type PushRooms = {
@@ -329,7 +331,8 @@ export class Pusher {
   private async deliver(t: PushTarget, relay: string, kind: HandleKind, handle: string, push: { readonly priority: 5 | 10; readonly payload: object; readonly collapseId?: string }): Promise<Delivered> {
     let answer: RelayAnswer;
     try {
-      answer = await this.send(relay, { handle, ...push });
+      const choice = this.o.settings.get();
+      answer = await this.send(relay, { handle, ...push }, choice.relay === relay ? choice.pin : null);
     } catch (err) {
       if (this.stopped) return "changed";
       return this.later(t, `连不上中转服务器：${(err as Error).message}`);
@@ -435,14 +438,22 @@ function fit(key: Buffer, snap: LiveSnapshot, t: PushTarget, now: number): { rea
   return undefined;
 }
 
-/** POST `<relay>/v1/push`: no redirect followed, 10 s at most. */
-export const relaySend: RelaySend = async (relay, request) => {
-  const res = await fetch(`${relay}/v1/push`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
-    redirect: "error", signal: AbortSignal.timeout(SEND_MS),
-  });
+/** POST `<relay>/v1/push`: no redirect followed, 10 s at most; to the pinned certificate only, when there is one. */
+export const relaySend: RelaySend = async (relay, request, pin) => {
+  const url = `${relay}/v1/push`, json = JSON.stringify(request), signal = AbortSignal.timeout(SEND_MS);
+  let status: number, text: string, retryAfter: string | null;
+  if (pin) {
+    const res = await pinnedPost(url, json, pin, signal);
+    status = res.status; text = res.body;
+    const h = res.headers["retry-after"];
+    retryAfter = Array.isArray(h) ? h[0] ?? null : h ?? null;
+  } else {
+    const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: json, redirect: "error", signal });
+    status = res.status; text = await res.text().catch(() => "");
+    retryAfter = res.headers.get("retry-after");
+  }
   let body: Record<string, unknown> | null = null;
-  try { body = await res.json() as Record<string, unknown>; } catch { /* none */ }
-  const after = Number(res.headers.get("retry-after"));
-  return { status: res.status, body, ...(Number.isFinite(after) && after > 0 ? { retryAfterMs: after * 1000 } : {}) };
+  try { const v = JSON.parse(text) as unknown; body = v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null; } catch { /* none */ }
+  const after = Number(retryAfter);
+  return { status, body, ...(Number.isFinite(after) && after > 0 ? { retryAfterMs: after * 1000 } : {}) };
 };

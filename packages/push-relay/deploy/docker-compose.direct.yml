@@ -1,0 +1,28 @@
+# The relay doing HTTPS itself with a certificate of its own, on port 8443: a server with no domain name. Each Mac keeps
+# the certificate's fingerprint when the relay is saved there and tells it its phones (docs/push-v0.md §3.1). On the
+# server, beside this file:
+#   relay.env   RELAY_SECRETS, APNS_KEY_ID, APNS_TEAM_ID (and APNS_TOPIC if not com.agentswitch.ios); chmod 600
+#   AuthKey.p8  the team's push key from the developer site; chmod 600
+#   tls/        cert.pem and key.pem: ./make-cert.sh
+#   .env        RELAY_UID and RELAY_GID: yours (`id -u`, `id -g`), so the relay reads the files above
+# then: docker compose -f docker-compose.direct.yml up -d --build
+services:
+  relay:
+    build: ..
+    restart: unless-stopped
+    user: "${RELAY_UID:-1000}:${RELAY_GID:-1000}"
+    env_file: relay.env
+    environment:
+      APNS_KEY_FILE: /run/secrets/apns.p8
+      TLS_CERT_FILE: /run/secrets/tls-cert.pem
+      TLS_KEY_FILE: /run/secrets/tls-key.pem
+      PORT: "8443"
+    volumes:
+      - ./AuthKey.p8:/run/secrets/apns.p8:ro
+      - ./tls/cert.pem:/run/secrets/tls-cert.pem:ro
+      - ./tls/key.pem:/run/secrets/tls-key.pem:ro
+      - relay-state:/state
+    ports:
+      - "8443:8443"
+volumes:
+  relay-state:

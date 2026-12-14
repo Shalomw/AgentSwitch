@@ -3,7 +3,9 @@
  *  told, sealed at rest; and what is pushed when — against a stand-in of the relay. */
 
 import { createCipheriv, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttpsServer } from "node:https";
+import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,8 +14,10 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LiveRow, LiveSnapshot } from "../src/api/live.js";
 import { mountPush } from "../src/api/push.js";
+import { probeRelay } from "../src/push/relayTls.js";
+import { ensureTls } from "../src/remote/tls.js";
 import { markRemote } from "../src/core/caller.js";
-import { Pusher, REFRESH_MS, type PushRooms, type RelayAnswer } from "../src/push/pusher.js";
+import { Pusher, REFRESH_MS, relaySend, type PushRooms, type RelayAnswer } from "../src/push/pusher.js";
 import { kidOf, openEnvelope, opaque, seal, type Envelope } from "../src/push/seal.js";
 import { PushSettings, PushSettingsError, relayAddress } from "../src/push/settings.js";
 import { PushTargets, type Sealer } from "../src/push/targets.js";
@@ -25,6 +29,7 @@ const home = () => mkdtempSync(join(tmpdir(), "agentswitch-push-"));
 const VAULT = Buffer.alloc(32, 7);
 const sealer: Sealer = { seal: (t) => sealValue(VAULT, t, "push-target"), open: (t) => openValue([VAULT], t, "push-target") };
 const RELAY = "https://push.example.com";
+const PIN = "ab".repeat(32);
 const PHONE_KEY = Buffer.alloc(32, 9);
 /** A handle made with another permit than `handle`'s. */
 const ofNewPermit = (n: number) => `h1.2${"C".repeat(22)}.${String(n).padStart(2, "0")}${"B".repeat(60)}`;
@@ -79,7 +84,7 @@ describe("how this Mac pushes", () => {
   it("only through a relay at an https address, kept while off", () => {
     const h = home();
     const s = new PushSettings(h, () => {});
-    expect(s.get()).toEqual({ mode: "phone", relay: null });
+    expect(s.get()).toEqual({ mode: "phone", relay: null, pin: null });
     expect(() => s.set({ mode: "relay" })).toThrow(PushSettingsError);
     for (const bad of ["http://push.example.com", "ftp://x", "not a url", "https://u:p@push.example.com", "https://push.example.com/?a=1", "https://push.example.com#x"]) {
       expect(() => relayAddress(bad)).toThrow(PushSettingsError);
@@ -90,8 +95,8 @@ describe("how this Mac pushes", () => {
     s.watch((now, was) => told.push(`${was.mode}:${was.relay}→${now.mode}:${now.relay}`));
     s.set({ mode: "relay", relay: `${RELAY}/` });
     s.set({ mode: "phone" });
-    expect(s.get()).toEqual({ mode: "phone", relay: RELAY });
-    expect(new PushSettings(h).get()).toEqual({ mode: "phone", relay: RELAY });
+    expect(s.get()).toEqual({ mode: "phone", relay: RELAY, pin: null });
+    expect(new PushSettings(h).get()).toEqual({ mode: "phone", relay: RELAY, pin: null });
     expect(statSync(join(h, "push.json")).mode & 0o777).toBe(0o600);
     expect(told).toEqual([`phone:null→relay:${RELAY}`, `relay:${RELAY}→phone:${RELAY}`]);
   });
@@ -103,8 +108,25 @@ describe("how this Mac pushes", () => {
     s.watch((now) => told.push(now.mode));
     mkdirSync(join(h, `push.json.${process.pid}.tmp`), { recursive: true });
     expect(() => s.set({ mode: "relay", relay: RELAY })).toThrow();
-    expect(s.get()).toEqual({ mode: "phone", relay: null });
+    expect(s.get()).toEqual({ mode: "phone", relay: null, pin: null });
     expect(told).toEqual([]);
+  });
+
+  it("a relay's own certificate is kept with it: past a restart, while off, not for another relay (#1720)", () => {
+    const h = home();
+    const s = new PushSettings(h, () => {});
+    expect(() => s.set({ mode: "relay", relay: RELAY, pin: "AB" })).toThrow(PushSettingsError);
+    s.set({ mode: "relay", relay: RELAY, pin: PIN });
+    expect(new PushSettings(h).get()).toEqual({ mode: "relay", relay: RELAY, pin: PIN });
+    s.set({ mode: "phone" });
+    expect(s.get()).toEqual({ mode: "phone", relay: RELAY, pin: PIN });
+    s.set({ mode: "phone", relay: `${RELAY}/` });
+    expect(s.get().pin).toBe(PIN);
+    s.set({ mode: "phone", relay: "https://other.example.com" });
+    expect(new PushSettings(h).get()).toEqual({ mode: "phone", relay: "https://other.example.com", pin: null });
+    // One that is not a fingerprint, read back: none.
+    writeFileSync(join(h, "push.json"), JSON.stringify({ mode: "relay", relay: RELAY, pin: "nope" }));
+    expect(new PushSettings(h).get()).toEqual({ mode: "relay", relay: RELAY, pin: null });
   });
 });
 
@@ -155,12 +177,13 @@ describe("what each phone told", () => {
 });
 
 describe("the routes", () => {
-  function app(o: { mode?: "phone" | "relay"; names?: Record<string, string> } = {}) {
+  function app(o: { mode?: "phone" | "relay"; names?: Record<string, string>; probe?: (relay: string) => Promise<string | null> } = {}) {
     const settings = new PushSettings(home(), () => {});
     if (o.mode === "relay") settings.set({ mode: "relay", relay: RELAY });
     const targets = targetsAt();
     const api = new Hono();
-    mountPush(api, { push: { settings, targets, deviceName: (id: string) => (o.names ?? { p1: "iPhone" })[id] ?? null } } as never);
+    const probe = o.probe ?? (async () => null);
+    mountPush(api, { push: { settings, targets, probe, deviceName: (id: string) => (o.names ?? { p1: "iPhone" })[id] ?? null } } as never);
     const call = async (method: string, path: string, body?: unknown, from?: { deviceId: string; platform: string }) => {
       const res = await api.request(path, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }, from ? markRemote(undefined, from) : undefined);
       return { status: res.status, json: res.status === 204 ? null : (await res.json()) as Record<string, unknown> };
@@ -176,12 +199,12 @@ describe("the routes", () => {
     expect(remoteAllowed("PUT", "/push/settings")).toBe(false);
     expect((await call("GET", "/push/settings", undefined, phone)).status).toBe(403);
     expect((await call("PUT", "/push/settings", { mode: "phone" }, phone)).status).toBe(403);
-    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: null, phones: [] });
+    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: null, pin: null, phones: [] });
     const bad = await call("PUT", "/push/settings", { mode: "relay", relay: "http://push.example.com" });
     expect([bad.status, bad.json!.error]).toEqual([400, "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。"]);
     expect((await call("PUT", "/push/settings", { mode: "relay", relay: RELAY })).status).toBe(204);
     expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
-    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: RELAY, phones: [] });
+    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: RELAY, pin: null, phones: [] });
   });
 
   it("a paired iPhone gives its key, then handles for this Mac's relay, and hears how this Mac pushes; nobody else", async () => {
@@ -199,9 +222,40 @@ describe("the routes", () => {
     expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false });
     expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true });
     expect(targets.get("p1")!.look).toEqual({ classic: true });
-    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, phones: [{ device: "p1", name: "iPhone", pushing: true }] });
+    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, pin: null, phones: [{ device: "p1", name: "iPhone", pushing: true }] });
     settings.set({ mode: "phone" });
     expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false });
+  });
+
+  it("a relay with a certificate of its own: what it shows when saved is kept, and told the phones (#1720)", async () => {
+    let shows: string | null | Error = PIN;
+    const probed: string[] = [];
+    const { call, settings } = app({ probe: async (relay) => { probed.push(relay); if (shows instanceof Error) throw shows; return shows; } });
+    // Off: not asked.
+    expect((await call("PUT", "/push/settings", { mode: "phone", relay: RELAY })).status).toBe(204);
+    expect(probed).toEqual([]);
+    expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
+    expect(probed).toEqual([RELAY]);
+    expect((await call("GET", "/push/settings")).json).toMatchObject({ mode: "relay", relay: RELAY, pin: PIN });
+    expect((await call("POST", "/push/register", { key }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, relayPin: PIN });
+    const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
+    expect([wrong.status, wrong.json!.relay, wrong.json!.relayPin]).toEqual([409, RELAY, PIN]);
+    // Out of reach: nothing saved, said why.
+    shows = new Error("connect ECONNREFUSED");
+    const failed = await call("PUT", "/push/settings", { mode: "relay", relay: "https://other.example.com" });
+    expect([failed.status, failed.json!.error]).toEqual([502, "连不上中转服务器（connect ECONNREFUSED），没有保存。"]);
+    expect(settings.get()).toEqual({ mode: "relay", relay: RELAY, pin: PIN });
+    // Saved again, a certificate the system trusts now: none kept, none told.
+    shows = null;
+    expect((await call("PUT", "/push/settings", { mode: "relay", relay: RELAY })).status).toBe(204);
+    expect(settings.get().pin).toBeNull();
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false });
+    // Off with its certificate: the phone is not told one; a 409 says the relay kept, with its certificate.
+    shows = PIN;
+    expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
+    expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false });
+    expect((await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone)).json).toMatchObject({ relay: RELAY, relayPin: PIN });
   });
 });
 
@@ -263,12 +317,12 @@ describe("what is pushed when", () => {
   const row = (id: string, o: Partial<LiveRow> = {}): LiveRow => ({ id, kind: "terminal", title: `term ${id}`, step: "运行 npm test", doing: "Run", model: "Claude Code", agent: "claude-code", startedAt: 1_765_400_000_000, needsYou: false, ask: null, ...o });
   const waiting = (id: string, ask = "p1"): LiveRow => row(id, { needsYou: true, step: "Bash: rm -rf build", doing: "Allow?", ask: { kind: "permission", id: ask } as unknown as LiveRow["ask"] });
 
-  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string } = {}) {
+  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string; pin?: string } = {}) {
     let now = 1_765_400_000_000;
     let rows: LiveRow[] = [];
     const messages = new Map<string, Message[]>([["r1", []]]);
     const settings = new PushSettings(home(), () => {});
-    settings.set({ mode: o.mode ?? "relay", relay: RELAY });
+    settings.set({ mode: o.mode ?? "relay", relay: RELAY, ...(o.pin ? { pin: o.pin } : {}) });
     const targets = targetsAt();
     const h = o.handles ?? { alert: true, activity: true };
     targets.register("p1", {
@@ -277,6 +331,7 @@ describe("what is pushed when", () => {
     });
     const sent: Record<string, unknown>[] = [];
     const relays: string[] = [];
+    const pins: (string | null)[] = [];
     const rooms: PushRooms = {
       list: () => [{ id: "r1", name: "开发组" }],
       messages: (id, q) => { const all = messages.get(id) ?? []; return q.after === undefined ? all.slice(-(q.limit ?? all.length)) : all.filter((m) => m.seq > q.after!).slice(0, q.limit); },
@@ -285,10 +340,10 @@ describe("what is pushed when", () => {
     const snapshot = (): LiveSnapshot => ({ rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: [] });
     const pusher = new Pusher({
       settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {}, ...(o.mac ? { mac: () => o.mac! } : {}),
-      send: async (relay, request) => { relays.push(relay); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
+      send: async (relay, request, pin) => { relays.push(relay); pins.push(pin); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
     });
     return {
-      pusher, targets, settings, sent, relays,
+      pusher, targets, settings, sent, relays, pins,
       set: (r: LiveRow[]) => { rows = r; },
       later: (ms: number) => { now += ms; },
       say: (m: Partial<Message>) => { const all = messages.get("r1")!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
@@ -345,6 +400,18 @@ describe("what is pushed when", () => {
     w.say({ text: "又一条" });
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
+  });
+
+  it("to a relay with a certificate of its own, with that certificate's fingerprint; none for one the system trusts (#1720)", async () => {
+    const w = world({ pin: PIN, handles: { alert: true } });
+    await w.pusher.look();
+    w.set([waiting("t1")]);
+    await w.pusher.look();
+    w.settings.set({ mode: "relay", relay: RELAY, pin: null });
+    w.set([waiting("t1"), waiting("t2")]);
+    await w.pusher.look();
+    expect(w.sent.filter((r) => r.handle === handle(1))).toHaveLength(2);
+    expect(w.pins.filter((_, i) => w.sent[i]!.handle === handle(1))).toEqual([PIN, null]);
   });
 
   it("a notification says the Mac it is from, and the topic a message is in: opened there (review #1616)", async () => {
@@ -710,5 +777,49 @@ describe("what is pushed when", () => {
     expect([w.targets.get("p1")!.alert, w.targets.get("p1")!.lastError]).toEqual([handle(7), null]);
     await w.pusher.look();
     expect(w.sent.map((r) => [r.handle, opened(r).terminal])).toEqual([[handle(1), "t1"], [handle(7), "t1"]]);
+  });
+});
+
+describe("a relay with a certificate of its own (#1720)", () => {
+  async function relayAt(answer: (path: string, body: string) => { status: number; json: unknown; headers?: Record<string, string> }) {
+    const dir = home();
+    const tls = ensureTls(dir);
+    const seen: string[] = [];
+    const server = createHttpsServer({ cert: tls.cert, key: tls.key }, (req, res) => {
+      let body = "";
+      req.on("data", (c) => { body += c; });
+      req.on("end", () => {
+        seen.push(`${req.method} ${req.url} ${body}`);
+        const a = answer(req.url ?? "", body);
+        res.writeHead(a.status, { "content-type": "application/json", ...a.headers });
+        res.end(JSON.stringify(a.json));
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    closers.push(() => { server.close(); server.closeAllConnections(); });
+    return { url: `https://127.0.0.1:${(server.address() as AddressInfo).port}`, fingerprint: tls.fingerprint, seen };
+  }
+
+  it("is seen when saved: its fingerprint; none for http on this Mac; an error out of reach", async () => {
+    const r = await relayAt(() => ({ status: 200, json: { ok: true } }));
+    expect(await probeRelay(r.url)).toBe(r.fingerprint);
+    expect(r.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(await probeRelay("http://127.0.0.1:9")).toBeNull();
+    const closed = createNetServer();
+    await new Promise<void>((done) => closed.listen(0, "127.0.0.1", done));
+    const port = (closed.address() as AddressInfo).port;
+    await new Promise((done) => closed.close(done));
+    await expect(probeRelay(`https://127.0.0.1:${port}`)).rejects.toThrow(/ECONNREFUSED/);
+  });
+
+  it("is pushed to only while it shows that certificate: nothing at all sent to another", async () => {
+    const r = await relayAt((path) => path === "/v1/push" ? { status: 429, json: { error: "too-many" }, headers: { "retry-after": "7" } } : { status: 404, json: {} });
+    expect(await relaySend(r.url, { handle: "h" }, r.fingerprint)).toEqual({ status: 429, body: { error: "too-many" }, retryAfterMs: 7000 });
+    expect(r.seen).toEqual([`POST /v1/push {"handle":"h"}`]);
+    await expect(relaySend(r.url, { handle: "h" }, PIN)).rejects.toThrow(/证书不是保存时记下的那张/);
+    expect(r.seen).toHaveLength(1);
+    // Without its fingerprint, the system's trust: refused.
+    await expect(relaySend(r.url, { handle: "h" }, null)).rejects.toThrow();
+    expect(r.seen).toHaveLength(1);
   });
 });

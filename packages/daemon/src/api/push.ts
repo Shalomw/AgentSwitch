@@ -5,6 +5,7 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import { remoteCaller } from "../core/caller.js";
+import { probeRelay } from "../push/relayTls.js";
 import { kidOf } from "../push/seal.js";
 import { PushSettingsError, relayAddress } from "../push/settings.js";
 import type { PushTarget } from "../push/targets.js";
@@ -45,7 +46,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
       if (name === null) return [];
       return [{ device: t.deviceId, name, pushing: pushing(t, choice), ...(t.lastPushAt !== null ? { lastPushAt: t.lastPushAt } : {}), ...(t.lastError !== null ? { lastError: t.lastError } : {}) }];
     });
-    return c.json({ mode: choice.mode, relay: choice.relay, phones });
+    return c.json({ mode: choice.mode, relay: choice.relay, pin: choice.pin, phones });
   });
 
   app.put("/push/settings", async (c) => {
@@ -54,8 +55,17 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     if (!push) return c.json(off, 503);
     const body = await parseBody(c, Settings);
     if (!body.ok) return c.json({ error: body.error }, 400);
-    try { push.settings.set(body.data); }
-    catch (err) {
+    try {
+      // Relay mode: what the relay shows now is what it must show from now on (a certificate of its own), or nothing
+      // (one the system trusts). One out of reach is not saved: its certificate would be taken on trust later.
+      let pin: string | null | undefined;
+      const relay = push.settings.relayFor(body.data);
+      if (body.data.mode === "relay" && relay) {
+        try { pin = await (push.probe ?? probeRelay)(relay); }
+        catch (err) { return c.json({ error: `连不上中转服务器（${(err as Error).message}），没有保存。` }, 502); }
+      }
+      push.settings.set({ ...body.data, ...(pin !== undefined ? { pin } : {}) });
+    } catch (err) {
       if (err instanceof PushSettingsError) return c.json({ error: err.message }, 400);
       throw err;
     }
@@ -84,7 +94,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     let relay: string | undefined;
     if (r.relay !== undefined || handles) {
       try { relay = r.relay === undefined ? undefined : relayAddress(r.relay); } catch { relay = undefined; }
-      if (relay === undefined || relay !== choice.relay) return c.json({ error: "这些推送许可不是这台 Mac 的中转服务器的。", relay: choice.relay }, 409);
+      if (relay === undefined || relay !== choice.relay) return c.json({ error: "这些推送许可不是这台 Mac 的中转服务器的。", relay: choice.relay, ...(choice.relay && choice.pin ? { relayPin: choice.pin } : {}) }, 409);
     }
     const t = push.targets.register(caller.deviceId, {
       ...(key !== undefined ? { key } : {}),
@@ -96,6 +106,8 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
       ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}) } } : {}),
     });
     // `newPermit`: the relay did not take a handle the phone made — it gets a new permit before it makes them again.
-    return c.json({ mode: choice.mode, relay: choice.mode === "relay" ? choice.relay : null, pushing: pushing(t, choice), ...(t.newPermit && choice.mode === "relay" ? { newPermit: true } : {}) });
+    // `relayPin`: the relay's own certificate, the one the phone gets its permit from and gives it up to.
+    const relayed = choice.mode === "relay";
+    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), ...(relayed && choice.pin ? { relayPin: choice.pin } : {}), ...(t.newPermit && relayed ? { newPermit: true } : {}) });
   });
 }

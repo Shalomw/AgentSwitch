@@ -1,11 +1,11 @@
-/** The AgentSwitch push relay (docs/push-v0.md §3): `node src/main.ts`, configured by its environment; HTTP on
- *  HOST:PORT behind a proxy that does HTTPS (deploy/). Logs a line a minute of what happened, by outcome: no addresses,
- *  ids, tokens or contents. */
+/** The AgentSwitch push relay (docs/push-v0.md §3): `node src/main.ts`, configured by its environment; on HOST:PORT,
+ *  HTTP behind a proxy that does HTTPS, or HTTPS itself with a certificate of its own (listen.ts, deploy/). Logs a line
+ *  a minute of what happened, by outcome: no addresses, ids, tokens or contents. */
 
 import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { ApnsClient, type ApnsKey } from "./apns.ts";
 import { parseSecrets } from "./handles.ts";
+import { listener } from "./listen.ts";
 import { Revoked } from "./revoked.ts";
 import { relay } from "./server.ts";
 
@@ -30,12 +30,12 @@ function main(): void {
   const port = Number(env.PORT ?? 8787);
   const host = env.HOST ?? "127.0.0.1";
 
-  const server = createServer(r.handle);
+  const { server, fingerprint } = listener(env, r.handle);
   server.requestTimeout = 15_000;
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 30_000;
   server.listen(port, host, () => {
-    console.error(`relay ${VERSION}: on ${host}:${port}, for ${topic}; epochs ${[...secrets.byEpoch.keys()].join(",")} (new phones: ${secrets.epoch}); `
+    console.error(`relay ${VERSION}: on ${host}:${port} (${fingerprint ? `HTTPS, certificate ${fingerprint}` : "HTTP"}), for ${topic}; epochs ${[...secrets.byEpoch.keys()].join(",")} (new phones: ${secrets.epoch}); `
       + `${apns ? `pushing with key ${key!.keyId}` : "no APNs key: pushes refused"}; ${env.STATE_DIR ? "revocations kept" : "revocations in memory only (no STATE_DIR)"}`);
   });
   const tick = setInterval(() => {

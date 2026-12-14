@@ -41,7 +41,7 @@ export type ApiDeps = {
   readonly passwords?: import("../vault/passwords.js").PasswordBook;
   /** Pushing to the paired iPhones (push/, docs/push-v0.md): how, what each phone told, a paired device's name (null:
    *  none, or revoked). */
-  readonly push?: { readonly settings: import("../push/settings.js").PushSettings; readonly targets: import("../push/targets.js").PushTargets; readonly deviceName: (id: string) => string | null };
+  readonly push?: { readonly settings: import("../push/settings.js").PushSettings; readonly targets: import("../push/targets.js").PushTargets; readonly deviceName: (id: string) => string | null; readonly probe?: import("../push/relayTls.js").RelayProbe };
   readonly redaction?: { readonly store: import("../vault/words.js").RedactionStore; readonly gate: import("../vault/modelGate.js").ModelGate };
   /** Tests: how long a watch of the Kit's tools is held. */
   readonly roomWatchMs?: number;

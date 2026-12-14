@@ -302,7 +302,8 @@ describe("remote app, in process", () => {
     const { device, token } = registerDevice(d.devices, { name: "iPhone", platform: "ios" });
     const env = { incoming: { socket: { remoteAddress: "192.168.1.9" } }, outgoing: undefined } as never;
     const json = { authorization: `Bearer ${token}`, "content-type": "application/json" };
-    const relay = "https://push.example.com";
+    // A relay on this Mac, over http: nothing to ask it when saved (an https one shows its certificate then).
+    const relay = "http://127.0.0.1:9";
     expect((await d.app.request("/push/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "relay", relay }) })).status).toBe(204);
     const key = { id: createHash("sha256").update(Buffer.alloc(32, 7)).digest().subarray(0, 4).toString("hex"), secret: Buffer.alloc(32, 7).toString("base64") };
     const registered = await app.request("/push/register", { method: "POST", headers: json, body: JSON.stringify({ key, relay, alert: `h1.1${"A".repeat(22)}.${"B".repeat(60)}` }) }, env);

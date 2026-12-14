@@ -6,7 +6,9 @@ checks the handle and passes the payload on to Apple's push service with the dev
 what it passes on, keeps nothing per phone (only the ids of phones that gave their permission up, for 31 days), and
 logs only counts.
 
-Node 24 or later, no dependencies: `node src/main.ts`. HTTP on `HOST:PORT`; HTTPS is a proxy's (Caddy) in front.
+Node 24 or later, no dependencies: `node src/main.ts`. HTTP on `HOST:PORT` with a proxy (Caddy) doing HTTPS in front,
+for a domain name; or, for a server with none, HTTPS itself with a certificate of its own, whose fingerprint each Mac
+keeps when the relay is saved there and tells its phones.
 
 ## Settings (environment)
 
@@ -19,6 +21,7 @@ Node 24 or later, no dependencies: `node src/main.ts`. HTTP on `HOST:PORT`; HTTP
 | `HOST`, `PORT` | Default `127.0.0.1`, `8787`. |
 | `STATE_DIR` | Where the revocations are kept; without it, in memory only. |
 | `TRUST_PROXY` | `1`: the caller's address is the last in `X-Forwarded-For` (for the limits). Only behind a proxy that sets it. |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | HTTPS on `HOST:PORT` itself, with this certificate and key (PEM). Its fingerprint is logged at start. |
 
 ## The push key
 
@@ -35,21 +38,39 @@ relay picks Apple's host from the environment the phone said its token is for.
 
 ## Deploying
 
-With Docker, on a server the Macs reach directly, a domain name pointing at it:
+With Docker, on a server the Macs reach directly. First, in either case:
 
 ```sh
 cd packages/push-relay/deploy
 cp relay.env.example relay.env && chmod 600 relay.env   # fill it in
 cp ~/Downloads/AuthKey_XXXXXXXXXX.p8 AuthKey.p8 && chmod 600 AuthKey.p8
+printf 'RELAY_UID=%s\nRELAY_GID=%s\n' "$(id -u)" "$(id -g)" > .env   # the relay runs as you, to read those
+```
+
+A domain name pointing at the server (ports 80 and 443; Caddy gets the certificate):
+
+```sh
 sed -i 's/push.example.com/<your domain>/' Caddyfile
 docker compose up -d --build
 curl https://<your domain>/v1/health   # {"ok":true,"version":"…","pushing":true}
 ```
 
-Without Docker: `deploy/agentswitch-push-relay.service` (systemd) and Caddy with `deploy/Caddyfile`
-(`reverse_proxy 127.0.0.1:8787`).
-
 Then on each Mac: Settings › General › Push › Relay, with `https://<your domain>`.
+
+No domain name (port 8443, the relay's own certificate):
+
+```sh
+./make-cert.sh    # prints the certificate's fingerprint; keep it
+docker compose -f docker-compose.direct.yml up -d --build
+curl -k https://<server's address>:8443/v1/health
+```
+
+Then on each Mac: Settings › General › Push › Relay, with `https://<server's address>:8443`. The Mac shows the
+fingerprint it took the first time: it should be the one `make-cert.sh` printed (the same at each Mac). A new
+certificate (`make-cert.sh` after moving `tls/` away) means saving the relay again on every Mac.
+
+Without Docker: `deploy/agentswitch-push-relay.service` (systemd) and Caddy with `deploy/Caddyfile`
+(`reverse_proxy 127.0.0.1:8787`), or `TLS_CERT_FILE`/`TLS_KEY_FILE` in place of Caddy.
 
 ## API
 

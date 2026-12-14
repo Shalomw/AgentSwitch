@@ -18,9 +18,11 @@ App 被 iOS 挂起、锁屏、没开时，锁屏卡片（实时活动）照样�
 
 每台 Mac 各选各的。服务端：
 
-- `GET /push/settings`（只认本机 local-token）→ `{mode, relay, phones: [{device, name, pushing, lastPushAt?, lastError?}]}`
+- `GET /push/settings`（只认本机 local-token）→ `{mode, relay, pin, phones: [{device, name, pushing, lastPushAt?, lastError?}]}`
+  - `pin`：中转自己的证书指纹（§3.1），没有时为 null。Mac 设置里显示它，让用户和服务器上 `make-cert.sh` 打印的对一下。
 - `PUT /push/settings` `{mode: "phone"|"relay", relay?: string}` → 204；地址不合格 → 400（中文原因）。
-- 存在 `<home>/push.json`：`{mode, relay}`。
+  - 选 relay 时，Mac 当场连一次中转，看它出示的证书（§3.1）。连不上 → 502（中文原因），什么都不存。
+- 存在 `<home>/push.json`：`{mode, relay, pin}`。
 
 ## 1. 谁有什么
 
@@ -115,9 +117,12 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
  "look":{"classic":false,"pictures":["…"]}, "alerts":{"needsYou":true,"mentions":true}}
 ```
 
-- 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址}`（句柄只对领它的那个中转有效）。
+- 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址, relayPin?}`（句柄只对领它的那个中转有效）。
   Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
-- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"newPermit"?:true}`。
+- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"relayPin"?:"<64 位小写 hex>","newPermit"?:true}`。
+  `relayPin`：只在 relay 方式、且中转用自己的证书时有（§3.1）。和配对时 Mac 的指纹同一算法：证书 DER 的 SHA-256。
+  手机领许可（`/v1/phones`）和作废许可（`/v1/phones/revoke`）只连出示这张证书的中转；没有 `relayPin` 就按系统信任。
+  手机把它和许可存在一起，按 Mac 最后一次给的为准。老版本 Mac 不给这个字段。
   `newPermit`：中转不认这台手机做的句柄（400 `bad-handle`），手机要先领新许可、用它重做句柄再登记。
   Mac 记下被拒的许可（句柄里的 `<phone>`），和句柄一起加密存盘；登记了别的许可做的句柄、或换了中转才不再说。
   拒绝若发生在两步登记之间，第二步的回答也会带 `newPermit`。
@@ -138,11 +143,23 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 ## 3. 中转服务（`packages/push-relay`）
 
 - Node 22+、TypeScript、没有运行时依赖。HTTP 服务，前面放 Caddy 做 HTTPS（自动 Let's Encrypt）；附 Dockerfile、docker-compose、systemd 单元、部署说明。
+  没有域名时用 §3.1。
 - 配置（环境变量）：`RELAY_SECRETS="1:<base64>,2:<base64>"`、`RELAY_EPOCH`（发许可用的纪元，默认最大的）、`APNS_KEY_FILE`、`APNS_KEY_ID`、`APNS_TEAM_ID`、
   `APNS_TOPIC`（默认 com.agentswitch.ios）、`PORT`（8787）、`HOST`（127.0.0.1）、`STATE_DIR`（作废名单）、`TRUST_PROXY`（取 X-Forwarded-For 限流）。
 - 限流：领许可每 IP 每小时 10 次；推送每台手机突发 120、持续每秒 1 条；每 IP 每秒 50 条。
 - 日志：每分钟一行各状态的计数；不记 IP、id、令牌、内容。
 - 主密钥要换：加一个新纪元，旧纪元留到最长的句柄过期（31 天）后删。
+
+### 3.1 没有域名：中转自己做 HTTPS（2026-12-14，#1720）
+
+- 中转设了 `TLS_CERT_FILE`、`TLS_KEY_FILE` 就自己做 HTTPS，启动时日志里写证书指纹。
+  部署用 `deploy/make-cert.sh` 生成证书（EC P-256，十年），它会打印指纹。再用 `deploy/docker-compose.direct.yml` 起服务，端口 8443。
+- 没有谁为这张证书担保，所以由 Mac 记住它：
+  - 保存中转地址（选 relay）时，Mac 连上去看证书。系统信任的（域名证书）不记；不信任的记下指纹 `pin`。
+  - 之后推送只走出示这张证书的连接。验证通过前一个字节都不发。证书不对 → 这次推送算“连不上”，照常重试。
+  - 手机从登记的回答拿到 `relayPin`（§2.7），领许可、作废许可也只认这张证书。
+- 换证书（重新生成）后，每台 Mac 要重新保存一次中转地址，Mac 才会记新的指纹；手机下次登记时跟着换。
+- 第一次保存时如果有人在中间冒充，记下的就是冒充者的证书。所以 Mac 设置里显示指纹，让用户和 `make-cert.sh` 打印的对一下。
 
 ## 4. 安全审查
 
@@ -157,6 +174,7 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 | 中转被攻破 | 拿到 .p8 和主密钥也读不到内容 | 可给已知令牌的手机发垃圾推送；到苹果后台吊销 .p8 并换主密钥 |
 | 重放旧推送 | 苹果按 `aps.timestamp` 丢比已显示更旧的 | 恶意中转可改 timestamp 重放一张旧卡片或旧通知（读不到也改不了内容），下一次正常推送就盖掉 |
 | 明文链路 | 中转只收 HTTPS（本机调试除外）；Mac 不跟随重定向 | — |
+| 自签证书的中转被冒充 | Mac 保存时记下证书指纹，之后只连这张；手机用 Mac 给的同一个指纹（§3.1） | 第一次保存时就被冒充的话记下的是假的；要对照设置里显示的指纹 |
 
 ## 5. 卡片内容
 
