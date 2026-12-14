@@ -294,7 +294,9 @@ struct RoomPage: View {
         // One without a status (user #837): 设状态.
         case "roomtopicnostatus": openTopic = 36
         // The room's topics listed (user #833); narrowed to the tasks'; one opened from it.
-        case "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen": topicList = true
+        case "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen", "roomchainlist": topicList = true
+        // A chain of answers opened from its last answer (user #1493): the first one's page, all of it.
+        case "roomchainopen": if let d = model.detail, let c = model.message(45) { openTopic = topicRoot(of: c, detail: d) }
         // The pictures large, paged through (user #813): on the first; on the second; zoomed.
         case "roompicture", "roompicturepage", "roompicturezoom":
             if let m = model.roomMessages.first(where: { $0.files.contains(where: RoomMessage.isPicture) }), let first = m.files.first(where: RoomMessage.isPicture) {
@@ -737,18 +739,10 @@ struct RoomPage: View {
         .accessibilityValue(badge.news ? "有新回复" : "")
     }
 
-    /// The topic a message's talk is in (user #782): the one it is said in, or its own, or up its quotes to the first
-    /// message there is on the page — as far as the page goes.
+    /// The topic a message's talk is in (user #782): the one it is said in, the chain of answers it is in (user #1493:
+    /// opened from any of them, the first one's), or its own — as far as the page goes (`RoomChains.root`).
     private func topicRoot(of m: RoomMessage, detail: RoomDetail) -> Int {
-        if let n = m.topic { return n }
-        var at = m
-        var hops = 0
-        while detail.topics[at.seq] == nil, let up = at.replyTo, let above = model.message(up), hops < 100 {
-            if let n = above.topic { return n }
-            at = above
-            hops += 1
-        }
-        return at.seq
+        RoomChains.root(of: m.seq, topics: detail.topics) { $0 == m.seq ? m : model.message($0) }
     }
 
     /// Where 等你处理 asked the page to open, once.

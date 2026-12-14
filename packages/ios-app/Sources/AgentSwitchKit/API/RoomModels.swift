@@ -304,6 +304,9 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
     public let topic: Int?
     /// Said in a topic and sent to the room's talk as well (「同时发送到群」).
     public let alsoRoom: Bool
+    /// An answer in a chain of them (user #1493, lead #1504): the number of the message the chain begins with — b
+    /// answers a and c answers b, both a's; nil from a service before it (the chain then found up `replyTo`).
+    public let thread: Int?
 
     public var id: Int { seq }
     public var date: Date { Date(timeIntervalSince1970: TimeInterval(at) / 1000) }
@@ -322,9 +325,10 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         ["png", "jpg", "jpeg", "gif", "heic", "webp"].contains((fileName(path) as NSString).pathExtension.lowercased())
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, expects, deleted, aside, rewound, relayed, topic, alsoRoom }
+    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, expects, deleted, aside, rewound, relayed, topic, alsoRoom, thread }
 
-    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, expects: String? = nil, deleted: Bool = false, aside: Bool = false, rewound: Bool = false, relayed: Bool = false, topic: Int? = nil, alsoRoom: Bool = false) {
+    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, expects: String? = nil, deleted: Bool = false, aside: Bool = false, rewound: Bool = false, relayed: Bool = false, topic: Int? = nil, alsoRoom: Bool = false, thread: Int? = nil) {
+        self.thread = thread == seq ? nil : thread
         self.topic = topic
         self.alsoRoom = alsoRoom
         self.relayed = relayed
@@ -359,6 +363,8 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         relayed = (try? c.decodeIfPresent(Bool.self, forKey: .relayed)) == true
         topic = (try? c.decodeIfPresent(Int.self, forKey: .topic)).flatMap { $0 }
         alsoRoom = (try? c.decodeIfPresent(Bool.self, forKey: .alsoRoom)) == true
+        let thread = (try? c.decodeIfPresent(Int.self, forKey: .thread)).flatMap { $0 }
+        self.thread = thread == seq ? nil : thread
     }
 
     /// Who may be taken back by recalling it (the Mac's rule): its sender if a member, or the members it was for.
@@ -712,6 +718,9 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
     /// The user follows it (user #782): said so, or began it or spoke in it and has not said not. A service before
     /// says nothing: followed, as it was.
     public let following: Bool
+    /// The service said whether the user follows it (not taken for granted): a chain of answers' from 45c5c9ae on
+    /// (lead #1523).
+    public let saysFollowing: Bool
     /// Its last two replies, each in a line.
     public let recent: [RoomTopicReply]
     /// The answers to its message said in the room, not in it; nil from a service before.
@@ -725,7 +734,7 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
     public init(replies: Int, last: Last? = nil, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil,
                 following: Bool = true, recent: [RoomTopicReply] = [], answers: Int? = nil, title: String? = nil) {
         self.replies = replies; self.last = last; self.people = people; self.closed = closed; self.followers = followers; self.seen = seen
-        self.following = following; self.recent = recent; self.answers = answers; self.title = title
+        self.following = following; self.recent = recent; self.answers = answers; self.title = title; saysFollowing = true
     }
 
     public init(from decoder: Decoder) throws {
@@ -736,7 +745,9 @@ public struct RoomTopicInfo: Decodable, Sendable, Hashable {
         closed = (try? c.decodeIfPresent(Closed.self, forKey: .closed)).flatMap { $0 }
         followers = (try? c.decodeIfPresent([String].self, forKey: .followers)).flatMap { $0 } ?? []
         seen = (try? c.decodeIfPresent(Int.self, forKey: .seen)).flatMap { $0 }
-        following = (try? c.decodeIfPresent(Bool.self, forKey: .following)).flatMap { $0 } ?? true
+        let said = (try? c.decodeIfPresent(Bool.self, forKey: .following)).flatMap { $0 }
+        following = said ?? true
+        saysFollowing = said != nil
         recent = ((try? c.decodeIfPresent([RoomTopicReply].self, forKey: .recent)).flatMap { $0 } ?? []).suffix(2)
         answers = (try? c.decodeIfPresent(Int.self, forKey: .answers)).flatMap { $0 }
         title = (try? c.decodeIfPresent(String.self, forKey: .title)).flatMap { $0 }
@@ -874,6 +885,56 @@ struct Lenient<T: Decodable>: Decodable {
     init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
+/// Chains of answers (user #1493, lead #1496): b answers a and c answers b — the three of them one talk, a's.
+public enum RoomChains {
+    /// The message whose talk message `seq` is in (user #773: 回复 A 和 B 各开一个话题不对): the topic it was said in,
+    /// the chain it is in as the service says (`thread`, as the service's own reckoning: before a topic hanging from
+    /// it), its own when a topic hangs from it, else up the answers to the first message — as far as `message` goes
+    /// (the one answered last found is taken when it is not there).
+    public static func root(of seq: Int, topics: [Int: RoomTopicInfo], message: (Int) -> RoomMessage?) -> Int {
+        var at = seq
+        var been: Set<Int> = []
+        while been.insert(at).inserted, let m = message(at) {
+            if let n = m.topic ?? m.thread { return n }
+            guard topics[at] == nil, let up = m.replyTo, up != at else { break }
+            at = up
+        }
+        return at
+    }
+
+    /// Each answer's chain, by the answer's seq: the message it begins with (`root`). Messages that answer nothing
+    /// are not in it.
+    public static func roots(_ messages: [RoomMessage], topics: [Int: RoomTopicInfo]) -> [Int: Int] {
+        let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        var out: [Int: Int] = [:]
+        for m in messages {
+            if let n = m.thread { out[m.seq] = m.topic ?? n; continue }
+            guard let up = m.replyTo, up != m.seq else { continue }
+            out[m.seq] = m.topic ?? root(of: up, topics: topics) { bySeq[$0] }
+        }
+        return out
+    }
+
+    /// A topic's messages as its page shows them: the one it hangs from, those said in it, every answer whose chain
+    /// leads up to it, and what is said in a topic hanging from one of those (the service gives those too, lead
+    /// #1504) — not the rest of a page a service before gives.
+    public static func keep(_ messages: [RoomMessage], of topic: Int) -> [RoomMessage] {
+        let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        func leads(_ m: RoomMessage) -> Bool {
+            var at: RoomMessage? = m
+            var been: Set<Int> = []
+            while let x = at, been.insert(x.seq).inserted {
+                if x.seq == topic || x.topic == topic || x.thread == topic { return true }
+                guard let up = x.topic ?? x.thread ?? x.replyTo else { return false }
+                if up == topic { return true }
+                at = bySeq[up]
+            }
+            return false
+        }
+        return messages.filter(leads)
+    }
+}
+
 /// What the timeline says under a message of the talk about it (user #724: 回复和话题用同一个面板): its topic's
 /// replies and the answers to it said in the room, together — how many, who, the last, whether something is new.
 public struct RoomThread: Sendable, Hashable {
@@ -894,14 +955,16 @@ public struct RoomThread: Sendable, Hashable {
     /// said in the room (user #765: as many as its page holds); or answers alone, not all straight under what they
     /// answer, which say so themselves (the Mac's rule, user #669). A closed topic is its own line. `readSeq`: an answer
     /// after it, another's, is new.
+    /// A chain of answers is the first one's (user #1493): b answers a and c answers b — both under a, none under b.
     public static func of(_ messages: [RoomMessage], topics: [Int: RoomTopicInfo], readSeq: Int) -> [Int: RoomThread] {
+        let roots = RoomChains.roots(messages, topics: topics)
         var answers: [Int: [RoomMessage]] = [:]
-        for m in messages { if let n = m.replyTo, m.topic != n { answers[n, default: []].append(m) } }
+        for m in messages { if let n = roots[m.seq], n != m.seq, m.topic != n { answers[n, default: []].append(m) } }
         let open = { (n: Int) in topics[n].map { $0.closed == nil && $0.replies > 0 } ?? false }
         for (i, m) in messages.enumerated() where !open(m.seq) {
             guard let of = answers[m.seq] else { continue }
             var next = i + 1, adjacent = 0
-            while next < messages.count, messages[next].replyTo == m.seq { adjacent += 1; next += 1 }
+            while next < messages.count, roots[messages[next].seq] == m.seq { adjacent += 1; next += 1 }
             if adjacent == of.count { answers[m.seq] = nil }
         }
         var out: [Int: RoomThread] = [:]
@@ -949,12 +1012,17 @@ public struct RoomDetail: Decodable, Sendable, Hashable {
     public let reads: [Int: [String]]
     /// The room's topics, by the number of the message each hangs from (the Mac's #568); none from a Mac without them.
     public let topics: [Int: RoomTopicInfo]
+    /// The room's chains of answers no topic hangs from, by the message each begins with (user #1508: 有回复的消息就算一个
+    /// 话题; lead #1514): listed with the topics, opened as one — all of them said in the room. None from a service before.
+    public let threads: [Int: RoomTopicInfo]
 
-    private enum CodingKeys: String, CodingKey { case room, seats, messages, receipts, problems, notes, tasks, folder, claims, taskStats, reads, topics }
+    private enum CodingKeys: String, CodingKey { case room, seats, messages, receipts, problems, notes, tasks, folder, claims, taskStats, reads, topics, threads }
 
     public init(room: RoomInfo, seats: [RoomSeat], messages: [RoomMessage] = [], receipts: [Int: [String: RoomReceipt]] = [:], problems: [String] = [], notes: RoomNotes? = nil,
-                tasks: [RoomTask] = [], folder: String = "", claims: [RoomClaim] = [], taskStats: [Int: RoomStats] = [:], reads: [Int: [String]] = [:], topics: [Int: RoomTopicInfo] = [:]) {
+                tasks: [RoomTask] = [], folder: String = "", claims: [RoomClaim] = [], taskStats: [Int: RoomStats] = [:], reads: [Int: [String]] = [:], topics: [Int: RoomTopicInfo] = [:],
+                threads: [Int: RoomTopicInfo] = [:]) {
         self.topics = topics
+        self.threads = threads.filter { topics[$0.key] == nil }
         self.taskStats = taskStats
         self.reads = reads
         self.tasks = tasks
@@ -981,7 +1049,10 @@ public struct RoomDetail: Decodable, Sendable, Hashable {
         claims = (try? c.decode([RoomClaim].self, forKey: .claims)) ?? []
         taskStats = ((try? c.decode([String: RoomStats].self, forKey: .taskStats)) ?? [:]).reduce(into: [:]) { out, e in if let n = Int(e.key) { out[n] = e.value } }
         reads = ((try? c.decode([String: [String]].self, forKey: .reads)) ?? [:]).reduce(into: [:]) { out, e in if let n = Int(e.key) { out[n] = e.value } }
-        topics = RoomTopicInfo.keyed((try? c.decode([String: RoomTopicInfo].self, forKey: .topics)) ?? [:])
+        let topics = RoomTopicInfo.keyed((try? c.decode([String: RoomTopicInfo].self, forKey: .topics)) ?? [:])
+        self.topics = topics
+        // One a topic hangs from is listed as that topic (lead #1514 lists it once; kept so whatever the service says).
+        threads = RoomTopicInfo.keyed((try? c.decode([String: RoomTopicInfo].self, forKey: .threads)) ?? [:]).filter { topics[$0.key] == nil }
     }
 
     static func receipts(_ raw: [String: [String: String]]) -> [Int: [String: RoomReceipt]] {

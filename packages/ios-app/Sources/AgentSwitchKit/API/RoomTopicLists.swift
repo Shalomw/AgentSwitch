@@ -104,11 +104,21 @@ public struct RoomTopicListItem: Sendable, Hashable, Identifiable {
     public let info: RoomTopicInfo
     public let title: String
     public let status: RoomTopicStatus?
+    /// A chain of answers said in the room, no topic hanging from it (user #1508, lead #1514): not closed, the user's
+    /// if they began it or answered in it.
+    public let thread: Bool
+    /// The user follows it: a topic as the service says; a chain as the service says (lead #1523), else when they began
+    /// it or answered in it.
+    public let following: Bool
+    /// Something new in it for the user: a followed topic's unread reply; a chain's answer past where the room is read.
+    public let news: Bool
     public var id: Int { n }
     public var closed: Bool { info.closed != nil }
 
-    public init(n: Int, info: RoomTopicInfo, title: String, status: RoomTopicStatus?) {
-        self.n = n; self.info = info; self.title = title; self.status = status
+    public init(n: Int, info: RoomTopicInfo, title: String, status: RoomTopicStatus?, thread: Bool = false, following: Bool? = nil, news: Bool? = nil) {
+        self.n = n; self.info = info; self.title = title; self.status = status; self.thread = thread
+        self.following = following ?? info.following
+        self.news = news ?? info.news
     }
 }
 
@@ -128,7 +138,7 @@ public enum RoomTopicListFilter: String, CaseIterable, Sendable {
     public func passes(_ item: RoomTopicListItem) -> Bool {
         switch self {
         case .all: return true
-        case .following: return item.info.following
+        case .following: return item.following
         case .status: return item.status != nil
         case .closed: return item.closed
         }
@@ -138,15 +148,22 @@ public enum RoomTopicListFilter: String, CaseIterable, Sendable {
 public enum RoomTopicList {
     /// Every topic of the room, the last answered first. Each is called by its status's title; else by its first
     /// message when the page has it, else as the service has it, else by its number.
+    /// The room's chains of answers are listed with them (lead #1514).
     public static func items(_ detail: RoomDetail, message: (Int) -> RoomMessage? = { _ in nil }) -> [RoomTopicListItem] {
-        detail.topics.map { n, info in
+        func title(_ n: Int, _ info: RoomTopicInfo, _ status: RoomTopicStatus?) -> String {
             let root = message(n) ?? detail.message(n)
-            let status = detail.topicStatus(n)
             let head = root.flatMap { $0.deleted ? nil : RoomRow.quote($0.text) }.flatMap { $0.isEmpty ? nil : $0 }
-            let title = status?.title ?? head ?? info.title.flatMap { $0.isEmpty ? nil : $0 } ?? "#\(n)"
-            return RoomTopicListItem(n: n, info: info, title: title, status: status)
+            return status?.title ?? head ?? info.title.flatMap { $0.isEmpty ? nil : $0 } ?? "#\(n)"
         }
-        .sorted { a, b in
+        let topics = detail.topics.map { n, info in
+            let status = detail.topicStatus(n)
+            return RoomTopicListItem(n: n, info: info, title: title(n, info, status), status: status)
+        }
+        let threads = detail.threads.map { n, info in
+            RoomTopicListItem(n: n, info: info, title: title(n, info, nil), status: nil, thread: true,
+                              following: threadFollowed(n, info, detail: detail, message: message), news: threadNews(info, detail: detail))
+        }
+        return (topics + threads).sorted { a, b in
             let x = a.info.last?.at ?? 0, y = b.info.last?.at ?? 0
             return x != y ? x > y : a.n > b.n
         }
@@ -159,7 +176,22 @@ public enum RoomTopicList {
     }
 
     /// The bar's button: how many go on, and whether one the user follows has news.
+    /// The chains of answers count too (lead #1514).
     public static func badge(_ detail: RoomDetail) -> (open: Int, news: Bool) {
-        (detail.topics.values.filter { $0.closed == nil }.count, detail.topics.values.contains { $0.news })
+        (detail.topics.values.filter { $0.closed == nil }.count + detail.threads.count,
+         detail.topics.values.contains { $0.news } || detail.threads.values.contains { threadNews($0, detail: detail) })
+    }
+
+    /// A chain's answer from another past where the user has read the room to.
+    static func threadNews(_ info: RoomTopicInfo, detail: RoomDetail) -> Bool {
+        guard let last = info.last, info.replies > 0 else { return false }
+        return last.from != RoomSeat.you && last.seq > detail.room.readSeq
+    }
+
+    /// As the service says (lead #1523); a service before: the user began it (its first message on the page) or
+    /// answered in it (`people` are those who answered).
+    static func threadFollowed(_ n: Int, _ info: RoomTopicInfo, detail: RoomDetail, message: (Int) -> RoomMessage?) -> Bool {
+        if info.saysFollowing { return info.following }
+        return (message(n) ?? detail.message(n))?.from == RoomSeat.you || info.people.contains(RoomSeat.you)
     }
 }

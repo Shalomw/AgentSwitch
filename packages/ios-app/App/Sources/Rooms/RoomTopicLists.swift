@@ -326,7 +326,7 @@ struct RoomTopicListPage: View {
                 .scrollIndicators(.hidden)
                 .padding(.vertical, 10)
                 if parts.open.isEmpty && parts.closed.isEmpty {
-                    Text(items.isEmpty ? "这个群还没有话题。在一条消息上点「在话题里回复」就开了一个。" : "没有这样的话题")
+                    Text(items.isEmpty ? "这个群还没有话题。回复一条消息，或在消息上点「在话题里回复」，就有了一个。" : "没有这样的话题")
                         .font(.system(size: 13.5)).foregroundStyle(Theme.inkDim).multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity).padding(.horizontal, 30).padding(.top, 60)
                 } else {
@@ -392,11 +392,11 @@ private struct RoomTopicListRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Circle().fill(item.info.news ? Theme.signal : Color.clear).frame(width: 8, height: 8).padding(.top, 6)
+            Circle().fill(item.news ? Theme.signal : Color.clear).frame(width: 8, height: 8).padding(.top, 6)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(RoomWords.inline(item.title, size: 15))
-                    .font(.system(size: 15, weight: item.info.news ? .semibold : .regular))
+                    .font(.system(size: 15, weight: item.news ? .semibold : .regular))
                     .foregroundStyle(item.closed ? Theme.secondaryInk : Theme.ink)
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -404,7 +404,13 @@ private struct RoomTopicListRow: View {
                     if let status = item.status {
                         RoomStatusTag(status: status)
                         if let owner = status.owner { Text("@" + owner).font(.system(size: 12)).foregroundStyle(Theme.secondaryInk).lineLimit(1).fixedSize() }
-                    } else if item.info.following {
+                    } else if item.thread {
+                        // A chain of answers: every one of it said in the room (lead #1514).
+                        Text("群里").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondaryInk)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 4 : 0, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                            .fixedSize()
+                    } else if item.following {
                         Image(systemName: "bell.fill").font(.system(size: 10)).foregroundStyle(Theme.inkDim)
                     }
                     Text(line).font(.system(size: 12.5)).foregroundStyle(Theme.inkDim).lineLimit(1).truncationMode(.tail)
@@ -418,6 +424,6 @@ private struct RoomTopicListRow: View {
         .overlay(alignment: .bottom) { if !(look.isClassic && last) { HairRule().padding(.leading, look.isClassic ? 34 : 0) } }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityValue(item.info.news ? "有新回复" : "")
+        .accessibilityValue(item.news ? "有新回复" : "")
     }
 }

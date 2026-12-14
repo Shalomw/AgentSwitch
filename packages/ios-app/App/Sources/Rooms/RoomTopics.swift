@@ -351,7 +351,7 @@ struct RoomTopicPage: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(RoomTopicWords.title(root, n: model.n, detail: detail)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text("话题 · " + RoomTopicWords.replies(model.loaded ? max(model.thread.count - 1, 0) : info?.replies ?? 0)).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
+                    Text("话题 · " + RoomTopicWords.replies(model.loaded ? max(model.thread.count - 1, 0) : info?.replies ?? detail?.threads[model.n]?.replies ?? 0)).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
                 }
             }
             ToolbarItem(placement: .primaryAction) {

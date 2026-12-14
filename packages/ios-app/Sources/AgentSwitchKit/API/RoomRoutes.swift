@@ -280,11 +280,11 @@ extension AgentSwitchAPI {
     }
 
     /// A topic whole (the Mac's #568): the message it hangs from first, then its replies.
-    /// With the answers to it said in the room (user #724), each where it falls. A service before topics answers with
+    /// With the answers to it said in the room (user #724), each where it falls — a chain of them too, from any of its
+    /// messages (user #1493, lead #1504: `topic` any one of the chain). A service before topics answers with
     /// the room's last page: what is of this one only.
     public func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
-        (try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(topic))]) as RoomMessagePage).messages
-            .filter { $0.seq == topic || $0.topic == topic || $0.replyTo == topic }
+        RoomChains.keep((try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(topic))]) as RoomMessagePage).messages, of: topic)
     }
 
     /// The topics the user follows in every room (user #782), the unread first; nil: unchanged since `etag`. A service

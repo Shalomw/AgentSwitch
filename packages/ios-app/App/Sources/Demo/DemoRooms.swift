@@ -62,6 +62,15 @@ enum DemoRooms {
         // `roomcarried`: moved here from another node (chatroom-v0 §13.5): two members came with it, no session here yet.
         let carried: String? = screen?.hasPrefix("roomcarried") == true ? "studio-mini" : nil
         let ends = ended ? ",\"endsAt\":\(now + 5 * 3_600_000 - 120_000)" : ""
+        // `roomchain…`: a chain of answers (user #1493) — the user answers 33's picture, mac-app answers the user; both 33's.
+        let chain = screen?.hasPrefix("roomchain") == true
+        let chainSaid = !chain ? "" : """
+        ,{"seq":44,"from":"you","to":["mac-app"],"replyTo":33,"thread":33,"text":"@mac-app 截图右上角那个按钮是做什么的？","at":\(now - 90_000)},\
+        {"seq":45,"from":"mac-app","to":["you"],"replyTo":44,"thread":33,"text":"@you 切换局域网和 Tailscale 两个地址的，点一下就换。","at":\(now - 45_000)}
+        """
+        let chainList = !chain ? "" : """
+        "threads":{"33":{"kind":"thread","replies":2,"last":{"seq":45,"from":"mac-app","at":\(now - 45_000)},"people":["you","mac-app"],"following":true,"title":"收到，卡片今天做完。先看一眼样子："}},
+        """
         return decode("""
         {"room":{"id":"\(roomId)","name":"接口联调","topic":"让手机上的 Stash 和 Clash 拉到适配的配置","paused":\(paused),"createdAt":1,"createdBy":"you","lastSeq":43,"readSeq":35,"rounds":\(rounds),"roundsLimit":6\(ends)},
          "seats":[
@@ -81,13 +90,14 @@ enum DemoRooms {
           {"seq":36,"from":"you","to":["web","gate","ios-app"],"text":"@web @gate @ios-app 文档里的地址也要跟着改","at":\(now - 900_000),"files":["/Users/me/Projects/AgentSwitch/docs/clash-v0.md","/Users/me/Projects/AgentSwitch/packages/daemon/src/clash/phone.ts"]},
           {"seq":37,"from":"ios-app","to":["you"],"replyTo":36,"text":"@you 订阅页的字段名还没定，`links` 是数组还是对象？定了我接着做。","at":\(now - 600_000),"task":4,"expects":"answer"},
           {"seq":38,"from":"daemon","to":["android","ios-app"],"relayed":true,"text":"@android @ios-app `PROCESS-NAME` 的规则手机上都去掉了，重新拉一次配置。","at":\(now - 300_000),"task":3},
-          {"seq":39,"from":"daemon","to":["you"],"replyTo":34,"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}],
+          {"seq":39,"from":"daemon","to":["you"],"replyTo":34,"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}\(chainSaid)],
          "topics":{"34":{"replies":3,"last":{"seq":41,"from":"daemon","at":\(now - 120_000)},"people":["mac-app","daemon"],"followers":["mac-app","daemon"],"seen":35,"following":true,"answers":1,
                          "recent":[{"seq":40,"from":"mac-app","text":"好。那 Tailscale 没开的时候，links 里就只有一条？","at":\(now - 300_000)},{"seq":41,"from":"daemon","text":"对，只有局域网那条。卡片上照有几条画几条就行。","at":\(now - 120_000)}]},
                    "31":{"replies":2,"last":{"seq":43,"from":"you","at":\(now - 86_400_000 - 300_000)},"people":["you","daemon"],"followers":["you","daemon"],"seen":43,
                          "closed":{"at":\(now - 86_400_000 - 200_000),"by":"you","text":"GET /clash 多一个 phone 字段，三端照这个做"}},
                    "37":{"replies":1,"last":{"seq":42,"from":"ios-app","at":\(now - 240_000)},"people":["ios-app"],"followers":["ios-app"],"seen":35,"following":false,"title":"@you 订阅页的字段名还没定"},
                    "12":{"replies":3,"last":{"seq":20,"from":"web","at":\(now - 80_000_000)},"people":["web","you"],"followers":["you","web"],"seen":20,"following":true,"title":"订阅地址要不要带上 token？"}},
+         \(chainList)
          "receipts":{"36":{"web":"ended","gate":"queued"},"38":{"android":"queued","ios-app":"delivered"}},
          "reads":{"31":["daemon"],"36":["ios-app"],"38":["ios-app"]},
          "taskStats":{"1":{"wakes":4,"chars":8210,"posts":6,"calls":19},"2":{"wakes":3,"chars":5120,"posts":4,"calls":12},"4":{"wakes":5,"chars":23400,"posts":7,"calls":41}},
@@ -169,6 +179,8 @@ enum DemoRooms {
                 RoomMessage(seq: 40, from: "mac-app", to: ["daemon"], text: "好。那 Tailscale 没开的时候，`links` 里就只有一条？", at: now - 300_000, topic: 34),
                 RoomMessage(seq: 41, from: "daemon", to: ["mac-app"], text: "对，只有局域网那条。卡片上照有几条画几条就行。", at: now - 120_000, topic: 34),
             ] + (detail(roomId)?.message(39).map { [$0] } ?? [])   // answered in the room (user #724)
+        case 33:
+            replies = [44, 45].compactMap { detail(roomId)?.message($0) }
         case 31:
             replies = [
                 RoomMessage(seq: 42, from: "daemon", to: ["you"], text: "@you 定了，`GET /clash` 多一个 `phone` 字段。", at: now - 86_400_000 - 400_000, topic: 31),
