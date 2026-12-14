@@ -12,7 +12,9 @@ enum BrowserFront {
     /// profile's own, by its key). With one Camoufox running it is that one; with several — the shared browser and
     /// profiles' own — the one started on that browser's folder.
     static func running(agentswitchHome: URL, browser: String? = nil) -> NSRunningApplication? {
-        let all = NSWorkspace.shared.runningApplications.filter { isBrowser($0, agentswitchHome: agentswitchHome) }
+        // The engine's list read once for the whole look (review #1288).
+        let engine = engineApp(agentswitchHome: agentswitchHome)
+        let all = NSWorkspace.shared.runningApplications.filter { isBrowser($0, engine: engine) }
         guard all.count > 1 || browser != nil else { return all.first }
         let commands = Dictionary(uniqueKeysWithValues: all.map { ($0.processIdentifier, commandLine(of: $0.processIdentifier)) })
         let pid = BrowserEngineLocation.process(of: browser, among: commands, agentswitchHome: agentswitchHome)
@@ -34,7 +36,16 @@ enum BrowserFront {
 
     /// The browser itself: not one of the helper programs it starts, which macOS lists among the running apps too.
     static func isBrowser(_ app: NSRunningApplication, agentswitchHome: URL) -> Bool {
-        guard let engine = BrowserEngineLocation.camoufoxApp(agentswitchHome: agentswitchHome)?.resolvingSymlinksInPath().standardizedFileURL else { return false }
+        isBrowser(app, engine: engineApp(agentswitchHome: agentswitchHome))
+    }
+
+    /// The engine's app as installed now, its links followed; nil when it cannot be told.
+    static func engineApp(agentswitchHome: URL) -> URL? {
+        BrowserEngineLocation.camoufoxApp(agentswitchHome: agentswitchHome)?.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    static func isBrowser(_ app: NSRunningApplication, engine: URL?) -> Bool {
+        guard let engine else { return false }
         return BrowserEngineLocation.isBrowserItself(bundle: app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL,
                                                      executable: app.executableURL?.resolvingSymlinksInPath().standardizedFileURL, engine: engine)
     }

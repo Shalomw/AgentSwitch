@@ -148,21 +148,25 @@ final class BrowserWindowTests: XCTestCase {
         XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.path, engine.appendingPathComponent("camoufox/current/Camoufox.app").path, "no active.json: the older layout")
         let active = engine.appendingPathComponent("active.json")
         func write(_ text: String) throws { try Data(text.utf8).write(to: active) }
-        try write(#"{"camoufox":{"folder":"135.0.1-beta.24-a1b2c3d4","installed":{"version":"135.0.1"}},"playwright":{"folder":"1.52.0-x"}}"#)
+        try write(#"{"camoufox":{"folder":"135.0.1-beta.24-a1b2c3d4","installed":{"version":"135.0.1"}},"playwright":{"folder":"1.52.0-x","installed":{"version":"1.52.0"}}}"#)
         XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.path, engine.appendingPathComponent("camoufox/135.0.1-beta.24-a1b2c3d4/Camoufox.app").path)
         // An update: the next look finds the new folder.
-        try write(#"{"camoufox":{"folder":"136.0-e5f6a7b8"}}"#)
+        try write(#"{"camoufox":{"folder":"136.0-e5f6a7b8","installed":{"version":"136.0"}},"playwright":{"folder":"1.52.0-x","installed":null}}"#)
         XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.lastPathComponent, "Camoufox.app")
         XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.deletingLastPathComponent().lastPathComponent, "136.0-e5f6a7b8")
-        for bad in [#"{"camoufox":{"folder":".."}}"#, #"{"camoufox":{"folder":"."}}"#, #"{"camoufox":{"folder":"a/b"}}"#, #"{"camoufox":{"folder":""}}"#,
-                    #"{"camoufox":{}}"#, #"{"camoufox":"x"}"#, #"{"camoufox":{"folder":"x"},"camoufx":{}}"#, "[]", "not json", ""] {
+        let ok = #""installed":{"version":"1"}"#
+        for bad in [#"{"camoufox":{"folder":"..",\#(ok)}}"#, #"{"camoufox":{"folder":".",\#(ok)}}"#, #"{"camoufox":{"folder":"a/b",\#(ok)}}"#,
+                    #"{"camoufox":{"folder":"",\#(ok)}}"#, #"{"camoufox":{}}"#, #"{"camoufox":"x"}"#, #"{"camoufox":{"folder":"x",\#(ok)},"camoufx":{}}"#,
+                    // Review #1288: as the daemon refuses them — no note, an empty one, a part that is not an object, the other part wrong.
+                    #"{"camoufox":{"folder":"x"}}"#, #"{"camoufox":{"folder":"x","installed":{}}}"#, #"{"camoufox":{"folder":"x","installed":{"version":""}}}"#,
+                    #"{"playwright":42}"#, #"{"camoufox":{"folder":"x",\#(ok)},"playwright":{"folder":"y"}}"#, "[]", "not json", ""] {
             try write(bad)
             XCTAssertNil(BrowserEngineLocation.camoufoxApp(agentswitchHome: home), bad)
         }
         // A list without Camoufox (only Playwright switched): its `current`, as the daemon has it.
-        try write(#"{"playwright":{"folder":"1.52.0-x"}}"#)
+        try write(#"{"playwright":{"folder":"1.52.0-x","installed":{"version":"1.52.0"}}}"#)
         XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.path, engine.appendingPathComponent("camoufox/current/Camoufox.app").path)
-        try write("{\"camoufox\":{\"folder\":\"\(String(repeating: "a", count: 121))\"}}")
+        try write("{\"camoufox\":{\"folder\":\"\(String(repeating: "a", count: 121))\",\(ok)}}")
         XCTAssertNil(BrowserEngineLocation.camoufoxApp(agentswitchHome: home), "longer than the daemon allows")
         // Unreadable (a folder where the file should be): not the older layout either.
         try fm.removeItem(at: active)

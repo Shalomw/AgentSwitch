@@ -106,14 +106,30 @@ public enum BrowserEngineLocation {
         if lstat(active.path, &st) != 0 {
             return errno == ENOENT ? engine.appendingPathComponent("camoufox/current/Camoufox.app") : nil
         }
-        // Read as the daemon reads it: only its two parts' keys; no Camoufox entry — its `current` as before the list.
-        guard let data = try? Data(contentsOf: active),
-              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              root.keys.allSatisfy({ $0 == "camoufox" || $0 == "playwright" }) else { return nil }
-        guard let entry = root["camoufox"] else { return engine.appendingPathComponent("camoufox/current/Camoufox.app") }
-        guard let camoufox = entry as? [String: Any], let folder = camoufox["folder"] as? String, isEngineFolder(folder) else { return nil }
-        return engine.appendingPathComponent("camoufox", isDirectory: true).appendingPathComponent(folder, isDirectory: true)
+        guard let data = try? Data(contentsOf: active), let folders = engineFolders(data) else { return nil }
+        // No Camoufox entry: its `current`, as before the list.
+        return engine.appendingPathComponent("camoufox", isDirectory: true).appendingPathComponent(folders["camoufox"] ?? "current", isDirectory: true)
             .appendingPathComponent("Camoufox.app")
+    }
+
+    /// The list read as the daemon reads it (store.ts `read`, review #1288): an object of its two parts alone, each an
+    /// object with a folder it would make and `installed` either null or a note with a version — the whole list, or
+    /// nothing: the parts' folders by name; nil when any of it is not so.
+    public static func engineFolders(_ data: Data) -> [String: String]? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              root.keys.allSatisfy({ $0 == "camoufox" || $0 == "playwright" }) else { return nil }
+        var folders: [String: String] = [:]
+        for (part, value) in root {
+            guard let entry = value as? [String: Any], let folder = entry["folder"] as? String, isEngineFolder(folder) else { return nil }
+            switch entry["installed"] {
+            case is NSNull: break
+            case let note as [String: Any]:
+                guard let version = note["version"] as? String, !version.isEmpty else { return nil }
+            default: return nil
+            }
+            folders[part] = folder
+        }
+        return folders
     }
 
     /// A version's folder name as the daemon makes them (store.ts FOLDER): `^[A-Za-z0-9._-]{1,120}$`, not `.` nor `..`.
