@@ -1820,11 +1820,11 @@ public enum RoomThread {
     }
 
     /// The conversation's own first message (lead #1681): the service gives it first, and the one opened says it is
-    /// its chain's (`thread`); else the one opened (an older service's page begins anywhere, and knows no chains).
+    /// its chain's (`thread`) or is said in its topic (review #1716); else the one opened (an older service's page begins anywhere, and knows no chains).
     /// What is written of the conversation — read, followed, closed, a status — is written of it (review #1687).
     public static func head(_ messages: [RoomMessage], of opened: Int) -> Int {
         guard let first = messages.first?.seq, first != opened,
-              messages.first(where: { $0.seq == opened })?.thread == first else { return opened }
+              let m = messages.first(where: { $0.seq == opened }), (m.topic ?? m.thread) == first else { return opened }
         return first
     }
 }

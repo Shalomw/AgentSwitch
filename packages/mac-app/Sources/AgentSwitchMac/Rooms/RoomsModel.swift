@@ -146,7 +146,8 @@ final class RoomsModel {
             topicOpenings += 1
             topicLit = nil
             litWanted = nil
-            topicRoot = nil
+            // Its first as the room's page says, when it has the one opened (review #1716): else the topic's load's.
+            topicRoot = openTopic.flatMap { n in room?.messages.first { $0.seq == n }.map { $0.topic ?? $0.thread ?? n } }
             topicThread = []
             topicDraft = ""
             topicFiles = []
@@ -166,7 +167,7 @@ final class RoomsModel {
     /// Files and pictures going with the reply in the topic (user #707: 话题里不能粘贴图片).
     private(set) var topicFiles: [String] = [] { didSet { if topicFiles != oldValue { topicEdits += 1 } } }
     var canSendInTopic: Bool {
-        !topicSending && uploading == 0 && (!topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !topicFiles.isEmpty)
+        !topicSending && uploading == 0 && topicHead != nil && (!topicDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !topicFiles.isEmpty)
     }
     /// The reply goes to the room's own talk as well (「同时发到群」; user #573: 默认不勾).
     var topicAlso = false
@@ -220,7 +221,8 @@ final class RoomsModel {
     /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
     @ObservationIgnored private var litWanted: (n: Int, go: Int, topic: Int)?
     /// The open topic's conversation's first (`RoomThread.head`): what is written of it is written there (review #1687).
-    var topicHead: Int? { openTopic.map { topicRoot ?? $0 } }
+    /// nil until known: nothing is written of it before (review #1716: opened from #2, not #2's then #1's).
+    var topicHead: Int? { openTopic == nil ? nil : topicRoot }
     /// Found at the topic's first load (`RoomThread.head`); a later page of a long one may not hold the one opened.
     private(set) var topicRoot: Int?
     /// Counts the topic's loads asked for (`loadTopic`).
@@ -230,7 +232,7 @@ final class RoomsModel {
 
     #if DEBUG
     /// The design preview: a topic open at the side with these in it.
-    func showTopic(demo n: Int, thread: [RoomMessage]) { openTopic = n; topicThread = thread }
+    func showTopic(demo n: Int, thread: [RoomMessage]) { openTopic = n; topicThread = thread; topicRoot = RoomThread.head(thread, of: n) }
     #endif
 
     /// A reply in the open topic.
@@ -1298,6 +1300,7 @@ final class RoomsModel {
     /// A topic already there given a status, to do (user #837: 任何话题都能设状态), and whose it is.
     func track(topic n: Int, owner: String?) {
         guard let id = selected else { return }
+        guard n != openTopic || topicHead != nil else { return }
         let n = n == openTopic ? topicHead ?? n : n
         act { try await $0.addTask("", owner: owner, topic: n, in: id) }
     }

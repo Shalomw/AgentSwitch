@@ -257,7 +257,8 @@ struct RoomTopicPanel: View {
     }
 
     private var isThread: Bool { room.threads[head] != nil && room.topics[head] == nil }
-    private var root: RoomMessage? { model.topicThread.first { $0.seq == n } ?? room.messages.first { $0.seq == n } }
+    /// The message it hangs from: the conversation's first (review #1717), opened from an answer of its chain.
+    private var root: RoomMessage? { model.topicThread.first { $0.seq == head } ?? room.messages.first { $0.seq == head } }
     /// The room with the topic's messages: its reads kept (user #707: 0/1 已读 on what had been read).
     private var thread: Room { room.with(messages: model.topicThread) }
     private var peek: RoomTopicPeek? { info.flatMap { i in root.map { RoomTopicPeek.of(i, root: $0, room: room, you: youWord) } } }
@@ -313,7 +314,7 @@ struct RoomTopicPanel: View {
                         .buttonStyle(.plain).help("回到话题列表")
                 }
                 Text("话题").mono(12, weight: .semibold).foregroundStyle(Look.faint)
-                Text(RoomTopicPeek.title(root, n: n, room: room)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
+                Text(RoomTopicPeek.title(root, n: head, room: room)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
                 Spacer(minLength: 4)
                 if !isThread {
                     let following = peek?.following ?? false
