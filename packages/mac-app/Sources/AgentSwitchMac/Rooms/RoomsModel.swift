@@ -185,7 +185,8 @@ final class RoomsModel {
     @ObservationIgnored private var topicSends = 0
 
     /// `page`: the page asked for by this message again (one a `#n` was shown on, `topicAt`); nil: the last.
-    func loadTopic(page: Int? = nil) async {
+    /// `again`: asked once more by its first, as the page before told (not a third time).
+    func loadTopic(page: Int? = nil, again: Bool = false) async {
         guard !demo, let id = selected, let n = openTopic else { return }
         // Asked of this node, for this opening of the room and of the topic; only the last asked is taken (review
         // #1627: 7, 8, 7 again — the first 7's late answer is not the topic's now, nor is it read for it).
@@ -220,9 +221,12 @@ final class RoomsModel {
                 if thread.contains(where: { $0.seq == n }) { topicRoot = topicGuess ?? RoomThread.head(thread, of: n) }
                 else { problem = "没有读到这个话题，请稍后再试" }
             }
-            // Asked by the one opened, a reply far up a long one: its last page is asked by its first (lead #1681).
-            if known == nil, wanted == nil, page == nil, got.later, let root = topicRoot, root != n {
-                await loadTopic()
+            // Asked by another than its first (the one opened, a reply far up a long one; or its first before a status
+            // taken away made it the chain's, review #1887), more after: its last page is asked by its first, once
+            // (lead #1681).
+            let asked = wanted ?? page ?? known ?? n
+            if wanted == nil, page == nil, got.later, let root = topicRoot, root != asked, !again {
+                await loadTopic(again: true)
                 return
             }
             // A message to light there (`#n`): lit if the load has it, not deleted (review #1639) — and only for the

@@ -271,6 +271,9 @@ final class FilesColumn {
             await reveal(path, reading: folder) { self.links == click }
         }
     }
+    /// Each folder's reads: how many asked, and the latest taken (`load`).
+    @ObservationIgnored private var readsAsked: [String: Int] = [:]
+    @ObservationIgnored private var readsTaken: [String: Int] = [:]
     /// Counts the links clicked in a Markdown file shown: only the last one's way is gone.
     @ObservationIgnored private var links = 0
     /// Counts what moves the column — a folder gone to, a file picked, closed, stopped: a link's way, or a file shown
@@ -480,9 +483,18 @@ final class FilesColumn {
     /// `asked`: for where this viewer starts (`folder` nil), the place asked for then — the start is the shown folder
     /// only while nothing was gone to since (a channel's folder followed while it was asked; review #1070).
     private func load(_ folder: String?, asked: Int? = nil) async {
+        // A folder's reads are taken in the order asked (review #1886): one asked before another already taken is
+        // dropped — its list, its 304, its failure — before anything is kept or unselected by it.
+        let key = folder ?? ""
+        readsAsked[key, default: 0] += 1
+        let mine = readsAsked[key]!
+        let current = { mine > (self.readsTaken[key] ?? 0) }
         do {
             let version = folder.flatMap { versions[$0] }
-            guard let answer = try await client().fileLevel(path: folder, hidden: true, version: levels[folder ?? ""] == nil ? nil : version) else { return }
+            let answer = try await client().fileLevel(path: folder, hidden: true, version: levels[folder ?? ""] == nil ? nil : version)
+            guard current() else { return }
+            readsTaken[key] = mine
+            guard let answer else { return }
             let level = answer.value
             levels[level.path] = level
             versions[level.path] = answer.version
@@ -498,6 +510,8 @@ final class FilesColumn {
             let gone = selection.filter { FilesPath.parent(of: $0) == level.path && entry($0) == nil }
             if !gone.isEmpty { selection.removeAll { gone.contains($0) } }
         } catch {
+            guard current() else { return }
+            readsTaken[key] = mine
             guard let folder else { return }
             let refusal = FilesRefusal(error)
             // The service not answering once (a poll in a hiccup) leaves what is shown; its own refusal replaces it.
