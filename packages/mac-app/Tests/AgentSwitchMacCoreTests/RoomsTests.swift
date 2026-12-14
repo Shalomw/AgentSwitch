@@ -118,6 +118,9 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(room.threads[1]?.people, ["you", "daemon", "web"])
         XCTAssertEqual(room.threads[1]?.title, "今晚能发吗？")
         XCTAssertEqual(room.threads[1]?.recent.map(\.text), ["可以"])
+        XCTAssertEqual(room.threads[1]?.saysFollowing, false, "5022bfeb gives no `following`")
+        let said = try JSONDecoder().decode(RoomTopicInfo.self, from: Data(#"{"kind":"thread","replies":1,"following":false}"#.utf8))
+        XCTAssertEqual([said.saysFollowing, said.following], [true, false], "45c5c9ae says it (lead #1523)")
         let before = try JSONDecoder().decode(Room.self, from: Data("""
         {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":0,"readSeq":0},"seats":[],"messages":[]}
         """.utf8))

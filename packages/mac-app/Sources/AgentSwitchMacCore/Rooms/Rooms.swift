@@ -773,6 +773,9 @@ public struct RoomTopicInfo: Decodable, Equatable, Sendable {
     /// The user follows it — said so, or began it or spoke in it and has not said otherwise (user #782). A service
     /// before 1.5.12 does not say: followed, as every topic was then.
     public let following: Bool
+    /// The service said whether the user follows it (`following` not taken for granted): a chain of answers' from
+    /// 45c5c9ae on (lead #1523).
+    public let saysFollowing: Bool
     /// Its first message in a line, as the service has it (user #833: a channel's topics listed, their first message
     /// perhaps not on the page). A service before 1.5.12: nil.
     public let title: String?
@@ -781,7 +784,7 @@ public struct RoomTopicInfo: Decodable, Equatable, Sendable {
 
     public init(replies: Int, last: Last?, people: [String] = [], closed: Closed? = nil, followers: [String] = [], seen: Int? = nil, recent: [Reply] = [], following: Bool = true, title: String? = nil) {
         self.replies = replies; self.last = last; self.people = people; self.closed = closed; self.followers = followers; self.seen = seen
-        self.recent = recent; self.following = following; self.title = title
+        self.recent = recent; self.following = following; self.title = title; self.saysFollowing = true
     }
 
     public init(from decoder: Decoder) throws {
@@ -793,7 +796,9 @@ public struct RoomTopicInfo: Decodable, Equatable, Sendable {
         followers = (try? c.decodeIfPresent([String].self, forKey: .followers)) ?? []
         seen = try? c.decodeIfPresent(Int.self, forKey: .seen)
         recent = (try? c.decodeIfPresent([Reply].self, forKey: .recent)) ?? []
-        following = (try? c.decodeIfPresent(Bool.self, forKey: .following)) ?? true
+        let said = try? c.decodeIfPresent(Bool.self, forKey: .following)
+        following = said ?? true
+        saysFollowing = said != nil
         title = try? c.decodeIfPresent(String.self, forKey: .title)
     }
 

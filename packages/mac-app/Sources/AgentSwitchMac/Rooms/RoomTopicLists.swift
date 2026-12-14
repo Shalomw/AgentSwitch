@@ -238,11 +238,12 @@ struct RoomTopicListPanel: View {
         let title: String
         let task: RoomTask?
         /// A chain of answers said in the room, no topic hanging from it (user #1508, lead #1514): not followed nor
-        /// closed — the user's if they began it or answered in it, new to them past where they read the room to.
+        /// closed — the user's if they began it or answered in it (`following`), new to them past where they read the room to.
         var thread = false
         var began = false
         var id: Int { n }
-        var following: Bool { thread ? began || info.people.contains(Room.you) : info.following }
+        /// A chain's as the service says (lead #1523); one before it: began or answered in it, the first message on the page.
+        var following: Bool { thread && !info.saysFollowing ? began || info.people.contains(Room.you) : info.following }
     }
 
     private var items: [Item] {
