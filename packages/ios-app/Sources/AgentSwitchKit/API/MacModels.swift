@@ -64,6 +64,10 @@ public struct InstallWait: Sendable, Equatable {
                 let since = newSince ?? now
                 newSince = since
                 if now >= since.addingTimeInterval(Self.grace) { return .done }
+            } else if let running = info.running, running == before?.running {
+                // The version from before runs again (put back, or the new one never held): what was seen is void
+                // (review #1010). No answer at all is the Mac restarting and keeps it.
+                newSince = nil
             }
         }
         if now >= until {

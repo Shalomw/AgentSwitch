@@ -47,6 +47,23 @@ final class MacUpdateTests: XCTestCase {
         XCTAssertEqual(quiet.step(first, at: asked.addingTimeInterval(6)), .waiting)
         XCTAssertEqual(quiet.step(nil, at: asked.addingTimeInterval(12)), .waiting)
         XCTAssertEqual(quiet.step(first, at: asked.addingTimeInterval(6 + InstallWait.grace)), .done)
+
+        // Review #1010: the new version seen, then the old one again — what was seen is void.
+        var flip = InstallWait(before: before, asked: asked)
+        XCTAssertEqual(flip.step(first, at: asked.addingTimeInterval(6)), .waiting)
+        XCTAssertEqual(flip.step(before, at: asked.addingTimeInterval(9)), .waiting)
+        XCTAssertNil(flip.newSince)
+        XCTAssertEqual(flip.step(first, at: asked.addingTimeInterval(22)), .waiting, "seen again: a whole grace anew")
+        XCTAssertEqual(flip.step(first, at: asked.addingTimeInterval(22 + InstallWait.grace)), .done)
+        var undone = InstallWait(before: before, asked: asked)
+        XCTAssertEqual(undone.step(first, at: asked.addingTimeInterval(6)), .waiting)
+        XCTAssertEqual(undone.step(before, at: asked.addingTimeInterval(9)), .waiting)
+        XCTAssertEqual(undone.step(before, at: asked.addingTimeInterval(InstallWait.span)), .unconfirmed, "old again till the end: not known")
+        // No answer between keeps what was seen.
+        var gap = InstallWait(before: before, asked: asked)
+        XCTAssertEqual(gap.step(first, at: asked.addingTimeInterval(6)), .waiting)
+        XCTAssertEqual(gap.step(nil, at: asked.addingTimeInterval(9)), .waiting)
+        XCTAssertEqual(gap.step(first, at: asked.addingTimeInterval(6 + InstallWait.grace)), .done)
     }
 
     /// Review #994 ②: the wait has its own end; past it with nothing told, the outcome is not known — until the Mac
