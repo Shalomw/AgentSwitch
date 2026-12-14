@@ -169,6 +169,8 @@ final class FilesColumn {
     /// Counts the column's goings (`stop`): a fetch that comes back after one is thrown away, not shown nor opened
     /// (review #1153).
     @ObservationIgnored private var fetchRound = 0
+    /// Counts Quick Look's batches: closing the column, or Quick Look again, ends the one being fetched (review #1163).
+    @ObservationIgnored private var lookRound = 0
 
     init(node: String?, nodeName: String, client: @escaping () -> DaemonClient, defaults: UserDefaults?) {
         self.node = node
@@ -262,6 +264,7 @@ final class FilesColumn {
 
     func close() {
         awaitsPlace = false
+        lookRound += 1
         downloadsClaim = nil
         open = false
         keep("open", false)
@@ -878,12 +881,16 @@ final class FilesColumn {
         if quickLooking { return endQuickLook() }
         let files = selection.filter { !(entry($0)?.isFolder ?? true) }
         guard !files.isEmpty else { return }
-        let round = fetchRound
+        lookRound += 1
+        let round = (fetchRound, lookRound)
         Task { [weak self] in
             guard let self else { return }
             var urls: [URL] = []
-            for path in files { if self.local { urls.append(URL(fileURLWithPath: path)) } else if let url = await self.fetched(path) { urls.append(url) } }
-            guard round == self.fetchRound else { return }
+            for path in files {
+                guard round == (self.fetchRound, self.lookRound) else { return }
+                if self.local { urls.append(URL(fileURLWithPath: path)) } else if let url = await self.fetched(path) { urls.append(url) }
+            }
+            guard round == (self.fetchRound, self.lookRound) else { return }
             self.lookItems = urls
             QLPanelHost.open(for: self)
         }
@@ -905,6 +912,7 @@ final class FilesColumn {
         detailing?.cancel()
         endQuickLook()
         fetchRound += 1
+        lookRound += 1
         if let downloadsFolder { try? FileManager.default.removeItem(at: downloadsFolder) }
         downloadsClaim = nil
     }

@@ -828,7 +828,8 @@ final class RoomsModel {
             let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser
             target = Self.free(downloads.appendingPathComponent(name))
         case .preview:
-            let dir = MacFetchedCopies.roomFolder(id)
+            // Its own folder each time: two windows' previews of one name never meet (review #1163).
+            let dir = MacFetchedCopies.roomFolder(id).appendingPathComponent(String(UUID().uuidString.prefix(8)), isDirectory: true)
             claim = MacCopyClaims.shared.claim(dir)
             target = dir.appendingPathComponent(name)
         }
@@ -837,13 +838,13 @@ final class RoomsModel {
         Task {
             do {
                 let data = try await client().roomFile(wanted, in: id)
+                // A preview for a room left meanwhile (or another node's page): neither written nor shown.
+                if claim != nil, selected != id || nodeId != node { return }
                 if claim != nil { try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true) }
                 try data.write(to: target)
                 switch how {
                 case .open: NSWorkspace.shared.open(target)
                 case .preview:
-                    // A room left meanwhile (or another node's page): not shown.
-                    guard selected == id, nodeId == node else { try? FileManager.default.removeItem(at: target); return }
                     shownCopy = claim
                     previewing = target
                 case .saveAs: NSWorkspace.shared.activateFileViewerSelecting([target])
