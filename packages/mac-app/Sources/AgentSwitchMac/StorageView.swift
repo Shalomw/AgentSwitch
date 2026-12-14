@@ -54,16 +54,13 @@ enum MacKept: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The copies' folders in use now: an open Files column's, a room's file being shown.
-    @MainActor static var inUse: Set<String> { FilesColumn.openCopies.union(RoomsModel.shownFiles) }
-
     /// The copies are walked off the main thread.
     @MainActor func measure() async -> (bytes: Int64, items: Int) {
         switch self {
         case .pictures: let p = RoomsModel.fetchedPictures; return (p.bytes, p.count)
         case .copies:
-            let keeping = Self.inUse
-            let c = await Task.detached(priority: .userInitiated) { MacFetchedCopies.measure(keeping: keeping) }.value
+            // The folders in use (an open Files column's, a room's file fetched or shown) are claimed: left out.
+            let c = await Task.detached(priority: .userInitiated) { MacFetchedCopies.measure() }.value
             return (c.bytes, c.files)
         }
     }
@@ -76,8 +73,7 @@ enum MacKept: String, CaseIterable, Identifiable {
             RoomsModel.forgetFetchedPictures()
             return had
         case .copies:
-            let keeping = Self.inUse
-            return await Task.detached(priority: .userInitiated) { MacFetchedCopies.clear(keeping: keeping) }.value.bytes
+            return await Task.detached(priority: .userInitiated) { MacFetchedCopies.clear() }.value.bytes
         }
     }
 }

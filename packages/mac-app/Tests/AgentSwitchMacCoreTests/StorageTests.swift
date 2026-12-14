@@ -114,17 +114,19 @@ final class StorageTests: XCTestCase {
             try fm.createDirectory(at: f, withIntermediateDirectories: true)
             try Data(count: 10).write(to: f.appendingPathComponent("c.bin"))
         }
-        let keeping: Set<String> = [inUse.path, shown.appendingPathComponent("c.bin").path]
+        let claims = MacCopyClaims()
+        let held = [claims.claim(inUse), claims.claim(shown)]
 
-        XCTAssertEqual(MacFetchedCopies.folders(in: tmp, keeping: keeping), [idle])
-        XCTAssertEqual(MacFetchedCopies.measure(in: tmp, keeping: keeping).bytes, 10)
-        XCTAssertEqual(MacFetchedCopies.clear(in: tmp, keeping: keeping).bytes, 10)
+        XCTAssertEqual(MacFetchedCopies.folders(in: tmp, keeping: claims.held()), [idle])
+        XCTAssertEqual(MacFetchedCopies.measure(in: tmp, claims: claims).bytes, 10)
+        XCTAssertEqual(MacFetchedCopies.clear(in: tmp, claims: claims).bytes, 10)
         for name in others { XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent("\(name)/f").path), name) }
         XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent("agentswitch-files-0000AAAA").path), "a file of the name stays")
         XCTAssertTrue(fm.fileExists(atPath: outside.appendingPathComponent("theirs.txt").path), "a link of the name is not gone into")
         XCTAssertTrue(fm.fileExists(atPath: inUse.appendingPathComponent("c.bin").path), "an open column's folder stays")
         XCTAssertTrue(fm.fileExists(atPath: shown.appendingPathComponent("c.bin").path), "a shown file's folder stays")
         XCTAssertFalse(fm.fileExists(atPath: idle.path))
+        withExtendedLifetime(held) {}
 
         // The app's own folder as a link: nothing in it is taken.
         let linkedTmp = fm.temporaryDirectory.appendingPathComponent("storage-linked-\(UUID().uuidString.prefix(8))")
@@ -133,6 +135,63 @@ final class StorageTests: XCTestCase {
         try fm.createDirectory(at: outside.appendingPathComponent("files-AAAA0000"), withIntermediateDirectories: true)
         try fm.createSymbolicLink(at: MacFetchedCopies.root(in: linkedTmp), withDestinationURL: outside)
         XCTAssertEqual(MacFetchedCopies.folders(in: linkedTmp), [])
+    }
+
+    /// Review #1140: a slow fetch claims its folder before making it; a clearing meanwhile leaves it, and once the claim
+    /// goes the next clearing takes it.
+    func testAFetchThatClaimedItsFolderKeepsItThroughAClearing() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("storage-\(UUID().uuidString.prefix(8))")
+        defer { try? fm.removeItem(at: tmp) }
+        let claims = MacCopyClaims()
+        let folder = MacFetchedCopies.roomFolder("r1", in: tmp)
+        var claim: MacCopyClaim? = claims.claim(folder)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        XCTAssertEqual(MacFetchedCopies.clear(in: tmp, claims: claims).bytes, 0, "the fetch is still on its way")
+        try Data(count: 40).write(to: folder.appendingPathComponent("p.png"))
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("p.png").path))
+        withExtendedLifetime(claim) {}
+        claim = nil
+        XCTAssertEqual(MacFetchedCopies.clear(in: tmp, claims: claims).bytes, 40)
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+    }
+
+    /// Clearings over and over on another thread while fetches claim, make, write and read their folders: none loses its file.
+    func testClearingsAndFetchesAtOnceNeverLoseAFetchedFile() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("storage-\(UUID().uuidString.prefix(8))")
+        defer { try? fm.removeItem(at: tmp) }
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let claims = MacCopyClaims()
+        let stop = NSLock()
+        nonisolated(unsafe) var done = false
+        let cleared = expectation(description: "clearings")
+        Thread.detachNewThread {
+            while true {
+                stop.lock(); let d = done; stop.unlock()
+                if d { break }
+                MacFetchedCopies.clear(in: tmp, claims: claims)
+            }
+            cleared.fulfill()
+        }
+        var lost = 0
+        for i in 0..<300 {
+            let folder = MacFetchedCopies.roomFolder("r\(i % 3)", in: tmp)
+            let claim = claims.claim(folder)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("f\(i)")
+            if (try? Data(count: 8).write(to: file)) == nil || !fm.fileExists(atPath: file.path) { lost += 1 }
+            withExtendedLifetime(claim) {}
+        }
+        stop.lock(); done = true; stop.unlock()
+        wait(for: [cleared], timeout: 30)
+        XCTAssertEqual(lost, 0)
+        // What an interrupted clearing left in the app's folder is taken next time.
+        let away = MacFetchedCopies.root(in: tmp).appendingPathComponent(".clearing-left")
+        try fm.createDirectory(at: away, withIntermediateDirectories: true)
+        try Data(count: 3).write(to: away.appendingPathComponent("x"))
+        MacFetchedCopies.clear(in: tmp, claims: claims)
+        XCTAssertFalse(fm.fileExists(atPath: away.path))
     }
 
     func testWhyAClearingLeftSomethingIsRead() throws {

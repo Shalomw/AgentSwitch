@@ -491,7 +491,9 @@ final class RoomsModel {
 
     // what floats
     /// The file shown in a preview (Quick Look) now.
-    var previewing: URL? { didSet { _ = listed } }
+    var previewing: URL?
+    /// The folder of the copy shown last, held from before it is fetched until another is (review #1140).
+    @ObservationIgnored private var shownCopy: MacCopyClaim?
     var card: String?
     var sheet: Sheet?
     /// Which models admins may use under which profile, read when its sheet opens.
@@ -813,6 +815,8 @@ final class RoomsModel {
         let wanted: String
         if let folder = room?.folder, path.hasPrefix(folder + "/") { wanted = String(path.dropFirst(folder.count + 1)) } else { wanted = path }
         var target: URL?
+        /// A preview's folder, held while it is fetched (Settings › Storage leaves it be).
+        var claim: MacCopyClaim?
         switch how {
         case .saveAs:
             let panel = NSSavePanel()
@@ -824,17 +828,18 @@ final class RoomsModel {
             target = Self.free(downloads.appendingPathComponent(name))
         case .preview:
             let dir = MacFetchedCopies.roomFolder(id)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            claim = MacCopyClaims.shared.claim(dir)
             target = dir.appendingPathComponent(name)
         }
         guard let target else { return }
         Task {
             do {
                 let data = try await client().roomFile(wanted, in: id)
+                if claim != nil { try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true) }
                 try data.write(to: target)
                 switch how {
                 case .open: NSWorkspace.shared.open(target)
-                case .preview: previewing = target
+                case .preview: shownCopy = claim; previewing = target
                 case .saveAs: NSWorkspace.shared.activateFileViewerSelecting([target])
                 }
             } catch {
@@ -860,11 +865,6 @@ final class RoomsModel {
             }
         }
         return (count, bytes)
-    }
-
-    /// The files the rooms pages show now (fetched copies among them): Settings › Storage leaves their folders be.
-    static var shownFiles: Set<String> {
-        Set(live.allObjects.compactMap { $0.previewing?.path })
     }
 
     /// Lets them go: fetched again when next shown.

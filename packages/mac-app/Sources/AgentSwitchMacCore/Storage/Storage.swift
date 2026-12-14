@@ -190,7 +190,7 @@ public enum MacFetchedCopies {
                         let r = url.appendingPathComponent(room, isDirectory: true)
                         if isFolder(r), free(r) { found.append(r) }
                     }
-                } else if name.hasPrefix("files-"), free(url) {
+                } else if name.hasPrefix("files-") || name.hasPrefix(clearingPrefix), free(url) {
                     found.append(url)
                 }
             }
@@ -215,24 +215,81 @@ public enum MacFetchedCopies {
         return (bytes, files)
     }
 
-    /// Bytes and files under the folders. Off the main thread: it walks the disk.
-    public static func measure(in temporary: URL = FileManager.default.temporaryDirectory, keeping: Set<String> = []) -> (bytes: Int64, files: Int) {
-        folders(in: temporary, keeping: keeping).map(measure).reduce((0, 0)) { ($0.0 + $1.bytes, $0.1 + $1.files) }
+    /// Bytes and files under the folders, none claimed. Off the main thread: it walks the disk.
+    public static func measure(in temporary: URL = FileManager.default.temporaryDirectory, keeping: Set<String> = [],
+                               claims: MacCopyClaims = .shared) -> (bytes: Int64, files: Int) {
+        folders(in: temporary, keeping: keeping.union(claims.held())).map(measure).reduce((0, 0)) { ($0.0 + $1.bytes, $0.1 + $1.files) }
     }
 
-    /// Removes the folders (a link in them goes as a link): what it freed, counted folder by folder — the same folders
-    /// it measured. Off the main thread.
+    /// A folder taken away by a clearing, emptied outside the lock (one an interrupted clearing left is taken next time).
+    static let clearingPrefix = ".clearing-"
+
+    /// Removes the folders (a link in them goes as a link): what it freed. A folder is taken away (renamed into the
+    /// app's folder) only while `claims` is locked and nothing claims it, so a preview or download that claims its
+    /// folder before making it never loses it (review #1140); then it is emptied with the lock let go. Off the main thread.
     @discardableResult
-    public static func clear(in temporary: URL = FileManager.default.temporaryDirectory, keeping: Set<String> = []) -> (bytes: Int64, files: Int) {
+    public static func clear(in temporary: URL = FileManager.default.temporaryDirectory, keeping: Set<String> = [],
+                             claims: MacCopyClaims = .shared) -> (bytes: Int64, files: Int) {
+        let fm = FileManager.default
+        let root = root(in: temporary)
+        var st = stat()
+        if lstat(root.path, &st) != 0 { try? fm.createDirectory(at: root, withIntermediateDirectories: false) }
+        guard isFolder(root) else { return (0, 0) }
         var bytes: Int64 = 0, files = 0
         for folder in folders(in: temporary, keeping: keeping) {
-            let had = measure(folder)
-            guard isFolder(folder) else { continue }
-            try? FileManager.default.removeItem(at: folder)
-            let left = isFolder(folder) ? measure(folder) : (0, 0)
+            let away = root.appendingPathComponent("\(clearingPrefix)\(UUID().uuidString)", isDirectory: true)
+            let taken: Bool = folder.lastPathComponent.hasPrefix(clearingPrefix) && folder.deletingLastPathComponent().path == root.path
+                ? true
+                : claims.unlessClaimed(folder) { isFolder(folder) && rename(folder.path, away.path) == 0 }
+            guard taken else { continue }
+            let gone = folder.lastPathComponent.hasPrefix(clearingPrefix) ? folder : away
+            let had = measure(gone)
+            try? fm.removeItem(at: gone)
+            let left = isFolder(gone) ? measure(gone) : (0, 0)
             bytes += had.bytes - left.0
             files += had.files - left.1
         }
         return (bytes, files)
     }
+}
+
+/// Which copies' folders are in use now — an open Files column's, a room's file being fetched or shown — shared by the
+/// fetching and the clearing (review #1140). Claim a folder before making it; the claim lasts as long as the object.
+public final class MacCopyClaims: @unchecked Sendable {
+    public static let shared = MacCopyClaims()
+    private let lock = NSLock()
+    private var counts: [String: Int] = [:]
+
+    public init() {}
+
+    /// Holds `folder` until the claim goes; waits while a clearing is taking a folder away.
+    public func claim(_ folder: URL) -> MacCopyClaim {
+        let path = folder.standardizedFileURL.path
+        lock.lock(); counts[path, default: 0] += 1; lock.unlock()
+        return MacCopyClaim { [self] in
+            lock.lock()
+            if let n = counts[path], n > 1 { counts[path] = n - 1 } else { counts[path] = nil }
+            lock.unlock()
+        }
+    }
+
+    public func held() -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return Set(counts.keys)
+    }
+
+    /// `take` with the lock held, if nothing claims `folder`, anything in it or anything it is in.
+    func unlessClaimed(_ folder: URL, _ take: () -> Bool) -> Bool {
+        let p = folder.standardizedFileURL.path
+        lock.lock(); defer { lock.unlock() }
+        guard !counts.keys.contains(where: { $0 == p || $0.hasPrefix(p + "/") || p.hasPrefix($0 + "/") }) else { return false }
+        return take()
+    }
+}
+
+/// A held claim: let go when it goes.
+public final class MacCopyClaim: @unchecked Sendable {
+    private let release: () -> Void
+    init(_ release: @escaping () -> Void) { self.release = release }
+    deinit { release() }
 }

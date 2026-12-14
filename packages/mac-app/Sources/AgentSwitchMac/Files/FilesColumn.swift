@@ -156,13 +156,15 @@ final class FilesColumn {
     @ObservationIgnored private var detailing: Task<Void, Never>?
     @ObservationIgnored private var active = false
     /// Where another node's files are fetched to for Quick Look and Open (removed when the column goes).
-    @ObservationIgnored private lazy var downloads: URL = {
-        let folder = MacFetchedCopies.newFilesFolder()
-        Self.openCopies.insert(folder.path)
+    @ObservationIgnored private var downloadsFolder: URL?
+    private var downloads: URL {
+        let folder = downloadsFolder ?? MacFetchedCopies.newFilesFolder()
+        downloadsFolder = folder
+        if downloadsClaim == nil { downloadsClaim = MacCopyClaims.shared.claim(folder) }
         return folder
-    }()
-    /// The open columns' folders: Settings › Storage leaves them be (review #1130).
-    static var openCopies: Set<String> = []
+    }
+    /// The column's folder held while it is open: Settings › Storage leaves it be (review #1130, #1140).
+    @ObservationIgnored private var downloadsClaim: MacCopyClaim?
 
     init(node: String?, nodeName: String, client: @escaping () -> DaemonClient, defaults: UserDefaults?) {
         self.node = node
@@ -880,8 +882,8 @@ final class FilesColumn {
         polling?.cancel()
         detailing?.cancel()
         endQuickLook()
-        try? FileManager.default.removeItem(at: downloads)
-        Self.openCopies.remove(downloads.path)
+        if let downloadsFolder { try? FileManager.default.removeItem(at: downloadsFolder) }
+        downloadsClaim = nil
     }
 
     #if DEBUG
