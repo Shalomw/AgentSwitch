@@ -624,6 +624,10 @@ private struct TerminalRow: View {
             Button("Rewind…") { model.startRewind(terminal) }
         }
         Button("Show in Files") { model.files?.show(folder: terminal.workdir) }
+        // What was attached to it, in the system's temporary folder (user #1015).
+        if model.files?.local == true, let folder = TerminalAttachments.existing(of: terminal.id) {
+            Button("Show Attachments in Files") { model.files?.show(folder: folder) }
+        }
         if out {
             Button("Move Back Here") { model.onAttach(terminal.id) }
         } else {

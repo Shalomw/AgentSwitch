@@ -193,15 +193,23 @@ struct FilesNewRow: View {
 /// The line at the column's foot for what was just done (HIG Undo: say what happened, and how to take it back).
 struct FilesSaidLine: View {
     let text: String
+    /// Files just downloaded: `Show in Finder` after the sentence (user #1015).
+    var files: [URL]? = nil
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
         VStack(spacing: 0) {
             Rectangle().fill(Look.line).frame(height: 1)
-            Text(text).font(.system(size: 11.5)).foregroundStyle(Look.ink2)
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(text).font(.system(size: 11.5)).foregroundStyle(Look.ink2)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let files, !files.isEmpty {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
+                        .buttonStyle(.link).font(.system(size: 11.5)).fixedSize()
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
         }
     }
 }

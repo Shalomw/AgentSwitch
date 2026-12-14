@@ -161,6 +161,7 @@ final class TerminalsPageController: NSObject, WKNavigationDelegate, TerminalsPa
     // The web page has no Files column of its own to reach.
     var files: FilesColumn? { get { nil } set {} }
     var paneFolder: String? { nil }
+    var paneTerminal: (id: String, name: String)? { nil }
     func filesTarget() -> FilesTarget? { nil }
     func newTerminal(in folder: String) { newTerminal() }
 

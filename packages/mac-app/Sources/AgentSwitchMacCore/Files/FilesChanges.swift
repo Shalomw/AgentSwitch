@@ -204,6 +204,11 @@ public enum FilesWords {
 
     // `Download` (docs/files-v0.md §13): while another node's files come, once they are in Downloads, and why not.
     public static func downloading(_ paths: [String]) -> String { "正在下载\(named(paths))…" }
+    /// While they come: how far, of all of them (user #1015, as a browser's download shows it).
+    public static func downloading(_ paths: [String], done: Int64, total: Int64?) -> String {
+        guard let total, total > 0 else { return downloading(paths) }
+        return "正在下载\(named(paths))… \(min(100, Int(Double(done) * 100 / Double(total))))%"
+    }
     public static func downloaded(_ paths: [String]) -> String { "已下载\(named(paths))到“下载”。" }
     public static func notDownloaded(node: String) -> String { "文件超过 \(node) 给配对设备的上限，未下载。" }
 

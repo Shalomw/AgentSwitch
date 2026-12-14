@@ -446,3 +446,14 @@
 - **键**：`Tab` 只有一个就补全并加 `/`，接着列下一层；多个时先补到共同前缀（大小写按第一个改正，如 `do` → `Do`），没有可补的就逐个轮换（`⇧Tab` 往回）。`↑` `↓` 移高亮；有高亮时 `↩` 或光标在末尾的 `→` 选中它（加 `/`，不提交）；没有高亮的 `↩` 照旧是开始/确定。`esc` 先收起列表，再按一次才是取消。列表跟着打字出现，最多显示 8 行，点一行就选中。
 - **实现**：Mac 规则在 `AgentSwitchMacCore/Files/PathCompletion.swift`（`PathCompletionTests`），界面在 `AgentSwitchMac/PathCompletionViews.swift`（`PathCompleter`、`PathCompletionList`），`PlainField` 多了 `completion:`，先把 Tab、↑↓、→、↩、esc 交给它。网页在 `daemon/ui/lib/pathComplete.js`（`tests/uiPathComplete.test.ts`），样式 `.path-complete`。
 - **验证**：两端的规则测试；网页的输入框在共用浏览器里用假目录试过打字出列表、Tab 补全、多个时轮换。Mac 编译通过，界面没有在真的应用里点过。
+
+## 16. 跟着所在的地方、附件、像 Safari 的下载、选中的图标、收起预览（2026-12-14，用户 #1015；@lead #1017 分给 @helper）
+
+用户：在群组就应该默认打开群组的文件夹、在某个终端 session 就应该默认打开那个终端的文件夹，那个终端的临时目录应该也可以有权限才对，然后我点击下载应该下载文件夹里有点反应，就像是 safari 下载东西一样；选中了文件夹之后还会把图标盖住？然后这一坨东西应该是我随时能关掉召唤出来的才对。
+
+- **跟着所在的地方**：顶栏的文件图标、`⇧⌘F` 打开的位置是“窗口所在的地方”——Terminals 上是焦点那一块终端的文件夹（原来就是），Chat Room 上是正在看的频道的共享文件夹（`MainWindowState.shownRoomFolder`，频道读到以后才有）；其余页照旧是上次的位置。文件栏开着时，换频道、换焦点那一块、换到有自己位置的页面，**只要它还停在上一个地方**就跟过去；用户自己走到别处的不动（`FilesColumn.follow`）。
+- **终端的附件**（用户选 A，#1027）：服务把一个终端收到的图片和文件放在 `$TMPDIR/agentswitch-attach/<终端>`（daemon `api/terminals.ts` 的 `attachDir`；服务继承应用的 TMPDIR，应用自己就能算出这个文件夹：Core 的 `TerminalAttachments`）。有过附件时：`⋯` › `Places` 第一项 `Attachments of “终端名”`（焦点那一块的），左边列表里终端的右键 `Show Attachments in Files`。只做这台 Mac 自己的终端；别的节点的临时文件夹在那台机器上，这一版不列。服务本来就让本机读这里（不在禁区、不在范围限制里）。
+- **下载像 Safari**（§13 的 `Download`，看别的节点时才有）：边收边写到“下载”里的那个文件，不再整个读进内存（`DaemonClient.downloadFile(path:to:progress:)`，走流式的传输）；底部一行写百分比（`正在下载“x.xlsx”… 42%`）；文件上挂系统的下载进度（`Progress`，`kind = .file`、`fileOperationKind = .downloading`、`publish()`），Finder 和 Dock 的“下载”叠放画出进度；下完 Dock 的“下载”跳一下（`com.apple.DownloadFileFinished`，Safari 发的同一个通知），底部写“已下载“x.xlsx”到“下载”。”，后面一个 `Show in Finder`。没收全的删掉，不留半个文件。
+- **选中的行**：经典外观里选中的底是强调色，文件夹图标也是强调色，看不见了；选中时图标改白色（`FilesIcon(lit:)`，原来外面设的白色被图标自己的颜色盖住）。
+- **收起预览**：标题行 `+` 和 `⋯` 之间一个按钮（经典：下半块的方框；像素：`▄` / `▁`），焦点在列表里时 `⇧⌘P`（Finder 的“显示预览”键）；就是 `⋯` › `Show Preview`，照旧按节点记住。
+- **验证**：Core 测试（`FilesDownloadTests`：边收边写、进度、没收全不留、拒绝时说原因、附件文件夹）；Mac 全部 640 个测试通过；设计预览（`-designPreviewOnly files`）加了 `files-folder-lit`、`files-preview-off`、`files-downloading`、`files-downloaded` 四张，两种外观看过。没在真的应用里点过：跟着换频道、Dock 跳一下和进度条、附件菜单都没实际验证。

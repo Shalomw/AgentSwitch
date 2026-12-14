@@ -67,6 +67,8 @@ final class MainWindowState {
     }
     /// The room the Chat Room page shows now (the island does not tell its messages).
     var shownRoom: String?
+    /// Its shared folder, once read: where the Files column opens on this page (user #1015).
+    var shownRoomFolder: String?
 
     /// The status bar's right on Dispatch: how it stands.
     private(set) var deskStatus: [String] = []

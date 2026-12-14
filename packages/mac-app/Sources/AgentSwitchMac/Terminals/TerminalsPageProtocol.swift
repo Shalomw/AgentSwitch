@@ -49,6 +49,8 @@ protocol TerminalsPage: AnyObject {
     var files: FilesColumn? { get set }
     /// The folder the agent of the pane in focus works in now.
     var paneFolder: String? { get }
+    /// The terminal of the pane in focus (its id and name): its attachments' folder in the Files column's Places.
+    var paneTerminal: (id: String, name: String)? { get }
     /// Where `Add to Reply` lands on this page: the pane in focus (nil: none to give to).
     func filesTarget() -> FilesTarget?
     /// The new-terminal panel, in `folder`.

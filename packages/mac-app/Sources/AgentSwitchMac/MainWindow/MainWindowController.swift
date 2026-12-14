@@ -351,6 +351,7 @@ final class MainWindowController: NSObject {
         let files = FilesColumn(node: node, nodeName: state.node?.name ?? "这台 Mac", client: { [model] in model.client(on: node) }, defaults: Self.filesDefaults)
         files.target = { [weak self] in self?.filesTarget() }
         files.paneFolder = { [weak self] in self?.terminals?.paneFolder }
+        files.paneTerminal = { [weak self] in self?.state.page == .terminals ? self?.terminals?.paneTerminal : nil }
         files.newTerminal = { [weak self] folder in
             self?.switchPage(to: .terminals)
             self?.terminals?.newTerminal(in: folder)
@@ -370,6 +371,7 @@ final class MainWindowController: NSObject {
         // The terminal screen's own refresh (another terminal) gives way to the page's, drawn in over it.
         terminals.pageRefreshing = { [weak container] in container?.refresh.playing ?? false }
         followRecord()
+        followFilesPlace()
         // Signed in before it is shown: a window opened on Dispatch has its terminals ready behind it.
         terminals.load(terminal: id)
     }
@@ -456,10 +458,41 @@ final class MainWindowController: NSObject {
         return .standard
     }
 
-    /// The bar's folder icon, ⇧⌘F: the column at the folder of the pane in focus on Terminals (where it was on the
-    /// other pages), or closed when it shows that already.
+    /// The bar's folder icon, ⇧⌘F: the column where the window is (`filesHere`; where it was on the other pages), or
+    /// closed when it shows that already.
     private func toggleFiles() {
-        files?.toggle(at: state.page == .terminals ? terminals?.paneFolder : nil)
+        files?.toggle(at: filesHere())
+    }
+
+    /// Where the window is, for the Files column (user #1015): the folder of the pane in focus on Terminals, the shared
+    /// folder of the channel shown on the Chat Room page; nil on the other pages.
+    private func filesHere() -> String? {
+        switch state.page {
+        case .terminals: terminals?.paneFolder
+        case .rooms: state.shownRoom == nil ? nil : state.shownRoomFolder
+        case .dispatch, .browser, .clash: nil
+        }
+    }
+
+    /// The last place the window was (never nil once there was one): an open column showing it goes along to the next.
+    private var filesFollowed: String?
+    private var filesFollowing = false
+
+    /// The open column goes along with the window — another channel, another pane in focus, another page with a place
+    /// of its own — while it still shows the place before; once the user took it elsewhere it stays (`follow`).
+    private func followFilesPlace() {
+        guard !filesFollowing else { return }
+        filesFollowing = true
+        watchFilesPlace()
+    }
+
+    private func watchFilesPlace() {
+        let here = withObservationTracking { filesHere() } onChange: { [weak self] in
+            Task { @MainActor in self?.watchFilesPlace() }
+        }
+        guard let here else { return }
+        files?.follow(from: filesFollowed, to: here)
+        filesFollowed = here
     }
 
     /// Where `Add to Reply` lands (docs/files-v0.md §4): the pane in focus on Terminals; nothing on the other pages.

@@ -67,7 +67,8 @@ struct RoomsPage: View {
             .onChange(of: state.newRoomRequests) { if !desk { model.open(.new) } }
             .onChange(of: state.importRoomRequests) { if !desk { model.importRooms() } }
             .onChange(of: state.roomRequest?.n) { if !desk, let id = state.takeRoomRequest() { model.selected = id } }
-            .onChange(of: model.selected) { if !desk { state.shownRoom = model.selected } }
+            .onChange(of: model.selected) { if !desk { state.shownRoom = model.selected; state.shownRoomFolder = model.room?.folder } }
+            .onChange(of: model.room?.folder, initial: true) { if !desk, let folder = model.room?.folder { state.shownRoomFolder = folder } }
     }
 
     private func readDispatch(on node: String?) async {

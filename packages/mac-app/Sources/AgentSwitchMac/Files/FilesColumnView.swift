@@ -42,12 +42,12 @@ struct FilesColumnView: View {
         if picked && files.showPreview {
             let preview = max(120, min(height * files.previewShare, height - 160))
             FilesList(files: files).frame(maxHeight: .infinity)
-            if let said = files.said { FilesSaidLine(text: said) }
+            if let said = files.said { FilesSaidLine(text: said, files: files.saidFiles) }
             FilesSplitEdge(files: files, height: height)
             FilesPreview(files: files).frame(height: preview)
         } else {
             FilesList(files: files).frame(maxHeight: .infinity)
-            if let said = files.said { FilesSaidLine(text: said) }
+            if let said = files.said { FilesSaidLine(text: said, files: files.saidFiles) }
             Rectangle().fill(Look.line).frame(height: 1)
             if picked { FilesSelectionLine(files: files) } else { FilesFoot(files: files) }
         }
@@ -104,6 +104,9 @@ private struct FilesHead: View {
             Spacer(minLength: 4)
             FilesHeadButton(glyph: "⌂", symbol: "house", help: "Home ⌘⇧H") { files.goHome() }
             FilesNewMenu(files: files)
+            // The preview at the foot, put away and called back at any time (user #1015): remembered by node.
+            FilesHeadButton(glyph: files.showPreview ? "▄" : "▁", symbol: files.showPreview ? "rectangle.bottomhalf.inset.filled" : "rectangle.split.1x2",
+                            help: files.showPreview ? "Hide Preview ⇧⌘P" : "Show Preview ⇧⌘P") { files.showPreview.toggle() }
             FilesMoreMenu(files: files)
             FilesHeadButton(glyph: "×", symbol: "xmark", help: "Close ⌘⇧F") { files.close() }
         }
@@ -162,7 +165,7 @@ private struct FilesMoreMenu: View {
             .labelsHidden()
             Divider()
             Toggle("Show Hidden Files  ⌘⇧.", isOn: $files.showHidden)
-            Toggle("Show Preview", isOn: $files.showPreview)
+            Toggle("Show Preview  ⇧⌘P", isOn: $files.showPreview)
             Toggle("Float Over Page", isOn: $files.floating)
             Divider()
             Picker("Sort By", selection: $files.sort) {
@@ -171,8 +174,14 @@ private struct FilesMoreMenu: View {
             Divider()
             Button("Home  ⌘⇧H") { files.goHome() }
             Button("Go to Folder…  ⌘⇧G") { files.going = files.root ?? "" }
-            if !files.recent.isEmpty {
+            let attachments = files.attachmentsHere()
+            if !files.recent.isEmpty || attachments != nil {
                 Menu("Places") {
+                    // The terminal in focus's attachments, in the system's temporary folder (user #1015).
+                    if let attachments {
+                        Button("Attachments of “\(attachments.name)”") { files.go(to: attachments.folder) }
+                        if !files.recent.isEmpty { Divider() }
+                    }
                     ForEach(files.recent, id: \.self) { path in Button(DisplayPath.short(path, home: NSHomeDirectory())) { files.go(to: path) } }
                 }
             }

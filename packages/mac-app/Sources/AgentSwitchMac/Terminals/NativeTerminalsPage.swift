@@ -97,6 +97,7 @@ final class NativeTerminalsPage: NSObject, TerminalsPage {
         set { model.files = newValue }
     }
     var paneFolder: String? { model.focused?.session?.info?.workdir }
+    var paneTerminal: (id: String, name: String)? { model.focused?.session?.info.map { ($0.id, $0.name) } }
     func filesTarget() -> FilesTarget? { model.filesTarget() }
     func newTerminal(in folder: String) { model.showCreate(folder: folder) }
 

@@ -218,6 +218,7 @@ final class FilesKeyView: NSView, @preconcurrency QLPreviewPanelDataSource, @pre
             case "h": files.goHome(); return true
             case "g": files.going = files.root ?? ""; return true
             case ".", ">": files.showHidden.toggle(); return true
+            case "p": files.showPreview.toggle(); return true                                                                         // Finder's
             case "n": files.startNew(folder: true); return true
             case "z": files.redo(); return true
             default: return false

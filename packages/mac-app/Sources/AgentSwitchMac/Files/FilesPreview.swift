@@ -87,6 +87,22 @@ enum FilesDesignPreview {
         try await shot(model, node: "7f3a19c2e804", to: picture("files-refused")) { files, _ in
             files.stage(root: "\(home)/Desktop", levels: [], refused: .scope)
         }
+        // User #1015: a folder selected (its icon white on the lit row), the preview put away; a download done.
+        try await shot(model, to: picture("files-folder-lit")) { files, _ in
+            files.stage(root: lumen, levels: levels, selection: ["\(lumen)/src"])
+        }
+        try await shot(model, to: picture("files-preview-off")) { files, _ in
+            files.showPreview = false
+            files.stage(root: lumen, levels: levels, selection: ["\(lumen)/src/app.ts"], details: [appDetails])
+        }
+        try await shot(model, node: "7f3a19c2e804", to: picture("files-downloaded")) { files, _ in
+            files.stage(root: lumen, levels: levels, selection: [])
+            files.stageSaid(FilesWords.downloaded(["/Users/you/Downloads/report.xlsx"]), files: [URL(fileURLWithPath: "/Users/you/Downloads/report.xlsx")])
+        }
+        try await shot(model, node: "7f3a19c2e804", to: picture("files-downloading")) { files, _ in
+            files.stage(root: lumen, levels: levels, selection: [])
+            files.stageSaid(FilesWords.downloading(["/x/report.xlsx"], done: 42, total: 100))
+        }
     }
 
     /// One picture of the window on Terminals, the column open; `stage` sets the column and the page up.

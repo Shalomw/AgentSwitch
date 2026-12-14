@@ -300,14 +300,16 @@ private struct PixelMeta: View {
 
 // MARK: - the classic look
 
-/// A file's or a folder's line icon as Finder draws one (the folder in the accent).
+/// A file's or a folder's line icon as Finder draws one (the folder in the accent; white on a lit row, whose ground is
+/// the accent too: user #1015).
 struct FilesIcon: View {
     let entry: FileEntry
     var size: CGFloat = 15
+    var lit = false
 
     var body: some View {
         Image(systemName: Self.symbol(entry)).font(.system(size: size, weight: .regular))
-            .foregroundStyle(entry.isFolder && !entry.locked ? Color.signal : Look.ink2)
+            .foregroundStyle(lit ? Color.white : entry.isFolder && !entry.locked ? Color.signal : Look.ink2)
             .frame(width: size + 5)
     }
 
@@ -343,7 +345,7 @@ private struct ClassicFolderRow: View {
         let renaming = files.edit?.kind == .rename(path)
         VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 8) {
-            FilesIcon(entry: entry).foregroundStyle(selected && !renaming ? Color.white : Look.ink2)
+            FilesIcon(entry: entry, lit: selected && !renaming)
             FilesRenaming(files: files, path: path) {
                 Text(entry.name).font(.system(size: 13)).foregroundStyle(selected ? Color.white : faint ? Look.faint : Look.ink).truncationMode(.middle)
             }
@@ -398,7 +400,7 @@ private struct ClassicTreeRow: View {
                 } else { Color.clear }
             }
             .frame(width: 14).foregroundStyle(selected ? Color.white : Look.ink2)
-            FilesIcon(entry: entry, size: 14).foregroundStyle(selected ? Color.white : Look.ink2)
+            FilesIcon(entry: entry, size: 14, lit: selected)
             FilesRenaming(files: files, path: row.path) {
                 Text(entry.name).font(.system(size: 13)).foregroundStyle(selected ? Color.white : faint ? Look.faint : Look.ink).truncationMode(.middle)
             }

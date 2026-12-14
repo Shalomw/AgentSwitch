@@ -121,7 +121,9 @@ final class FilesColumn {
     /// A name being typed in place.
     var edit: FilesEdit?
     /// The line at the column's foot for what was just done: moved to the Trash, put back, why not.
-    private(set) var said: String?
+    private(set) var said: String? { didSet { saidFiles = nil } }
+    /// What the foot line's `Show in Finder` shows: the files just downloaded (user #1015).
+    private(set) var saidFiles: [URL]?
     /// Asked before a change goes on: a folder a terminal runs in, or what the Trash would not take.
     private(set) var question: FilesQuestion?
     private(set) var history = FilesHistory()
@@ -137,6 +139,8 @@ final class FilesColumn {
     var target: () -> FilesTarget? = { nil }
     /// The folder of the pane in focus (the window says): where `Copy Relative Path` starts and the bar's icon goes.
     var paneFolder: () -> String? = { nil }
+    /// The terminal of the pane in focus (the window says): its attachments' folder in `Places` (user #1015).
+    var paneTerminal: () -> (id: String, name: String)? = { nil }
     /// `New Terminal Here`.
     var newTerminal: (String) -> Void = { _ in }
     /// The keyboard back to the page (esc in the column beside the page).
@@ -200,6 +204,20 @@ final class FilesColumn {
     /// closed.
     func toggle(at folder: String?) {
         if open, folder == nil || folder == root { close() } else { show(folder: folder) }
+    }
+
+    /// The window went from the place `old` to `new` (another channel, another pane in focus, another page; user
+    /// #1015): the open column goes along while it still shows the place before; one the user took elsewhere stays.
+    func follow(from old: String?, to new: String) {
+        guard open, new != root, root == nil || root == old else { return }
+        go(to: new)
+    }
+
+    /// The attachments' folder of the terminal in focus, once something was attached to it (user #1015): this Mac's
+    /// own terminals only.
+    func attachmentsHere() -> (name: String, folder: String)? {
+        guard local, let terminal = paneTerminal(), let folder = TerminalAttachments.existing(of: terminal.id) else { return nil }
+        return (terminal.name, folder)
     }
 
     /// `Show in Files`: open at `folder`, or where it was.
@@ -488,30 +506,49 @@ final class FilesColumn {
     func openSelection() { for path in selection { open(path) } }
 
     /// `Download` (docs/files-v0.md §13): another node's files into this Mac's Downloads folder, as a browser saves —
-    /// no panel; a name already there gets a number. Files only (a folder would have to be packed). The foot line
-    /// says while they come and once they are here; one that could not come stops the rest.
+    /// no panel; a name already there gets a number. Files only (a folder would have to be packed). As Safari does
+    /// (user #1015): the foot line says how far it is, Finder and the Dock's Downloads stack draw the file's progress,
+    /// the stack bounces once it is there, and the foot line then offers `Show in Finder`. One that could not come
+    /// stops the rest.
     func download(_ paths: [String]) {
         guard !local else { return }
         let files = paths.filter { entry($0).map { !$0.isFolder && !$0.locked } ?? false }
         guard !files.isEmpty else { return }
         said = FilesWords.downloading(files)
+        let sizes = files.map { entry($0)?.size ?? 0 }
         Task { [weak self] in
             guard let self else { return }
-            var saved: [String] = []
-            for path in files {
+            var saved: [URL] = []
+            var before: Int64 = 0
+            for (path, size) in zip(files, sizes) {
                 let to = FilesDownloads.free(in: FilesDownloads.folder(), name: (path as NSString).lastPathComponent)
+                let shown = FilesDownloadProgress(file: to, size: size)
+                let all = sizes.reduce(0, +)
+                let start = before
                 do {
-                    try await self.client().downloadFile(path: path, to: to)
+                    try await self.client().downloadFile(path: path, to: to) { done, total in
+                        Task { @MainActor [weak self] in
+                            guard let self, shown.tell(done: done, total: total) else { return }
+                            let whole = files.count == 1 ? (total ?? size) : all
+                            self.said = FilesWords.downloading(files, done: start + done, total: whole > 0 ? whole : nil)
+                        }
+                    }
+                    shown.end()
                     // From another node, as a browser's download is marked: Gatekeeper looks at it before it runs.
                     try? DispatchQuarantine.mark(to)
-                    saved.append(to.path)
+                    FilesDownloadProgress.bounce(to)
+                    saved.append(to)
+                    before += size
                 } catch {
+                    shown.end()
                     let refusal = FilesRefusal(error)
                     self.said = refusal == .tooLarge ? FilesWords.notDownloaded(node: self.nodeName) : refusal.sentence(node: self.nodeName)
+                    if !saved.isEmpty { self.saidFiles = saved }
                     return
                 }
             }
-            self.said = FilesWords.downloaded(saved)
+            self.said = FilesWords.downloaded(saved.map(\.path))
+            self.saidFiles = saved
         }
     }
 
@@ -850,5 +887,6 @@ final class FilesColumn {
 
     /// The box the Mac asks with, as a refusal would put it up (a probe with no terminal running to refuse for).
     func stageQuestion(_ question: FilesQuestion) { self.question = question }
+    func stageSaid(_ text: String, files: [URL]? = nil) { said = text; saidFiles = files }
     #endif
 }
