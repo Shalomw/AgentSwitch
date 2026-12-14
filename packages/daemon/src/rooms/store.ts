@@ -317,6 +317,23 @@ export function handleIn(room: Room, name: string): string {
   return room.renames[name] ?? name;
 }
 
+/** A room's state as kept, with topic `from`'s moved to `to` (review #1614): `to`'s own kept where it has one, those
+ *  following either following it, read as far as either was; a status about `from` about `to`. */
+function moveTopicState(state: string, from: number, to: number): string {
+  try {
+    const r = JSON.parse(state) as { topics?: Record<string, TopicState>; tasks?: { topic?: number }[] };
+    const topics = { ...(r.topics ?? {}) };
+    const a = topics[String(from)], b = topics[String(to)];
+    if (a) {
+      delete topics[String(from)];
+      const followers = [...new Set([...(b?.followers ?? []), ...(a.followers ?? [])])];
+      const seen = Math.max(a.seen ?? 0, b?.seen ?? 0);
+      topics[String(to)] = { ...a, ...b, ...(followers.length ? { followers } : {}), ...(seen ? { seen } : {}) };
+    }
+    return JSON.stringify({ ...r, topics, ...(r.tasks ? { tasks: r.tasks.map((t) => t.topic === from ? { ...t, topic: to } : t) } : {}) });
+  } catch { return state; }
+}
+
 /** A conversation's messages at once, at most (review #1614): more are asked for page by page. */
 const TOPIC_ANSWERS = 500;
 
@@ -327,7 +344,7 @@ export class RoomStore {
   private readonly db: RoomDb;
 
   private readonly filesDir: string;
-  constructor(home: string, private readonly now: () => number = Date.now, private readonly trash: (dir: string, name: string) => void = toTrash) { this.dir = join(home, "rooms"); this.filesDir = filesRoot(home); this.db = new RoomDb(join(home, "rooms.db")); }
+  constructor(home: string, private readonly now: () => number = Date.now, private readonly trash: (dir: string, name: string) => void = toTrash) { this.dir = join(home, "rooms"); this.filesDir = filesRoot(home); this.db = new RoomDb(join(home, "rooms.db"), moveTopicState); }
 
   /** A room's shared folder (§9), made when first asked for: what members hand each other as files — a report, a
    *  plan, an interface — is written here and a message only points at it. */
@@ -964,7 +981,9 @@ export class RoomStore {
     if (!ID.test(room.id) || this.all().has(room.id)) throw new RoomError(409, "这个房间已经有了");
     this.db.tx(() => { for (const m of messages) this.db.add(room.id, m, JSON.stringify(m)); this.db.putRoom(room.id, JSON.stringify(room)); });
     this.db.threads(room.id);
-    return this.save(room);
+    // From a node of before: its topics on a reply of a chain go to the chain's first (review #1614).
+    const moved = this.db.hoist(room.id).reduce((r, m) => JSON.parse(moveTopicState(JSON.stringify(r), m.from, m.to)) as Room, room);
+    return this.save(moved);
   }
 
   /** A room id no room has, here or among the shared folders. */

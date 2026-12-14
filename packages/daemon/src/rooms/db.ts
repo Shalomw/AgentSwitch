@@ -41,11 +41,14 @@ export type MessageFilter = { readonly words?: string | undefined; readonly from
 export type TopicRow = { readonly replies: number; readonly last: { readonly seq: number; readonly from: string; readonly at: number }; readonly people: readonly string[];
   readonly answers: number; readonly recent: readonly StoredMessage[] };
 
+/** A room's state as kept, with topic `from`'s moved to `to` (the store's: the states are its own). */
+export type MoveTopic = (state: string, from: number, to: number) => string;
+
 export class RoomDb {
   private readonly db: DatabaseSync;
   private readonly q: Record<string, StatementSync>;
 
-  constructor(readonly path: string) {
+  constructor(readonly path: string, private readonly moveTopic: MoveTopic = (state) => state) {
     if (path !== ":memory:") mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
@@ -58,11 +61,16 @@ export class RoomDb {
     // A chain of replies is one conversation (user #1493): each reply names the first message of its chain, `thread`.
     // A file of before is given its index and its replies theirs once, together (`user_version` 1) — also one that
     // got the index but not all of them: rooms read in from files after it was made (review #1614).
-    if ((this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version < 1) {
+    // Then (2) the topics begun from a reply of a chain before chains were one go to its first message (`hoist`).
+    const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+    if (version < 2) {
       this.tx(() => {
-        this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages (room, json_extract(body, '$.thread'))");
-        this.threads();
-        this.db.exec("PRAGMA user_version = 1");
+        if (version < 1) {
+          this.db.exec("CREATE INDEX IF NOT EXISTS messages_thread ON messages (room, json_extract(body, '$.thread'))");
+          this.threads();
+        }
+        this.hoist();
+        this.db.exec("PRAGMA user_version = 2");
       });
     }
     const p = (sql: string): StatementSync => this.db.prepare(sql);
@@ -179,7 +187,14 @@ export class RoomDb {
     if (f.beforeSeq !== undefined) { where.push("m.seq < ?"); args.push(f.beforeSeq); }
     if (f.afterSeq !== undefined) { where.push("m.seq > ?"); args.push(f.afterSeq); }
     if (f.topic !== undefined) { where.push("m.topic = ?"); args.push(f.topic); }
-    if (f.conversation !== undefined) { where.push("(m.topic = ? OR (m.topic IS NULL AND json_extract(m.body, '$.thread') = ?))"); args.push(f.conversation, f.conversation); }
+    // The same as a conversation's page has (review #1614: room_read left out the topics begun from a reply of the
+    // chain, which the screens show with it).
+    if (f.conversation !== undefined) {
+      where.push(`(m.topic = ? OR json_extract(m.body, '$.thread') = ? OR json_extract(m.body, '$.replyTo') = ?
+        OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = ? AND (json_extract(c.body, '$.thread') = ? OR json_extract(c.body, '$.replyTo') = ?)))`);
+      const c = f.conversation;
+      args.push(c, c, c, room, c, c);
+    }
     if (f.main) where.push("(m.topic IS NULL OR json_extract(m.body, '$.alsoRoom') = 1)");
     return [where.join(" AND "), args];
   }
@@ -279,6 +294,36 @@ export class RoomDb {
       }
     });
   }
+  /** Topics begun from a reply of a chain before chains were one conversation (user #1493) go to the chain's first
+   *  message, where one is begun now (review #1614: the conversation was listed twice — the chain by its first, the
+   *  topic by the reply — and read not the same from one and the other): their messages, the replies that named them
+   *  as their first, and the rooms' states kept here (`moveTopic`). `room`: that room's only. The moves made. */
+  hoist(room?: string): { readonly room: string; readonly from: number; readonly to: number }[] {
+    const find = this.db.prepare(`SELECT DISTINCT m.room AS room, m.topic AS src, json_extract(r.body, '$.thread') AS dst FROM messages m
+      JOIN messages r ON r.room = m.room AND r.seq = m.topic
+      WHERE ${room === undefined ? "" : "m.room = ? AND "}m.topic IS NOT NULL AND r.topic IS NULL AND json_extract(r.body, '$.thread') IS NOT NULL
+        AND json_extract(r.body, '$.thread') <> m.topic ORDER BY m.room, src`);
+    const move = this.db.prepare("UPDATE messages SET topic = ?, body = json_set(body, '$.topic', ?) WHERE room = ? AND topic = ?");
+    const rethread = this.db.prepare("UPDATE messages SET body = json_set(body, '$.thread', ?) WHERE room = ? AND json_extract(body, '$.thread') = ?");
+    const state = this.db.prepare("SELECT state FROM rooms WHERE id = ?"), put = this.db.prepare("UPDATE rooms SET state = ? WHERE id = ?");
+    const done: { room: string; from: number; to: number }[] = [];
+    this.tx(() => {
+      // A topic's first moved may be one moved again (a chain's reply hanging from another's): until none is left.
+      for (let i = 0; i < 8; i++) {
+        const moves = find.all(...(room === undefined ? [] : [room])) as { room: string; src: number; dst: number }[];
+        if (!moves.length) break;
+        for (const m of moves) {
+          move.run(m.dst, m.dst, m.room, m.src);
+          rethread.run(m.dst, m.room, m.src);
+          const s = state.get(m.room) as { state: string } | undefined;
+          if (s) put.run(this.moveTopic(s.state, m.src, m.dst), m.room);
+          done.push({ room: m.room, from: m.src, to: m.dst });
+        }
+      }
+    });
+    return done;
+  }
+
   /** The topics another than the user said something in after `seq`. */
   unreadTopics(room: string, after: number): number[] { return (this.q.unreadTopics!.all(room, after) as { topic: number }[]).map((r) => r.topic); }
   /** These messages, by number (those there are). */
@@ -328,8 +373,10 @@ export function importFiles(db: RoomDb, dir: string, parse: { room: (raw: unknow
         try { const m = parse.message(JSON.parse(line)); if (m) db.add(room.id, m, JSON.stringify(m)); } catch { /* a torn last line */ }
       }
     }
-    // Their replies given the first message of their chain, as those already here were (review #1614).
+    // Their replies given the first message of their chain, as those already here were, and their topics on a reply of
+    // one moved to its first (review #1614).
     db.threads();
+    db.hoist();
   });
   let aside = `${dir}-before-db`, i = 2;
   while (existsSync(aside)) aside = `${dir}-before-db-${i++}`;
