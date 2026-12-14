@@ -6,7 +6,7 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-const TERMINAL_ID = /^[0-9a-f]{8}$/;
+export const TERMINAL_ID = /^[0-9a-f]{8}$/;
 
 /** The folder of a terminal whose program has ended. */
 export function forgetTerminalFiles(dir: string, id: string): void {

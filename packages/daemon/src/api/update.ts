@@ -9,8 +9,11 @@ import { ReleaseUpdater } from "../files/releaseUpdate.js";
 import { parseBody } from "./shared.js";
 import { z } from "zod";
 
-export function mountUpdate(app: Hono, deps: ApiDeps): void {
+/** Mounted; and whether a release is being downloaded, waits to be installed or is being installed now — its files in
+ *  `release-update` are in use (Settings › Storage leaves them). */
+export function mountUpdate(app: Hono, deps: ApiDeps): { readonly releaseBusy: () => boolean } {
   const releases = deps.home ? new ReleaseUpdater(deps.home, deps.version ?? "0.0.0", deps.appBundle) : null;
+  const releaseBusy = (): boolean => ["downloading", "ready", "installing"].includes(releases?.snapshot().phase ?? "idle");
   app.get("/update/release", (c) => releases ? c.json(releases.snapshot()) : c.json({ error: "updates unavailable" }, 503));
   app.post("/update/release/check", async (c) => {
     if (!releases) return c.json({ error: "updates unavailable" }, 503);
@@ -35,4 +38,5 @@ export function mountUpdate(app: Hono, deps: ApiDeps): void {
     requestInstall(deps.home, caller ? `device ${caller.deviceId}` : "mac", Date.now());
     return c.json({ requested: true, staged: state.staged.built }, 202);
   });
+  return { releaseBusy };
 }

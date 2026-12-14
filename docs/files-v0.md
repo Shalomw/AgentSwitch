@@ -457,3 +457,22 @@
 - **选中的行**：经典外观里选中的底是强调色，文件夹图标也是强调色，看不见了；选中时图标改白色（`FilesIcon(lit:)`，原来外面设的白色被图标自己的颜色盖住）。
 - **收起预览**：标题行 `+` 和 `⋯` 之间一个按钮（经典：下半块的方框；像素：`▄` / `▁`），焦点在列表里时 `⇧⌘P`（Finder 的“显示预览”键）；就是 `⋯` › `Show Preview`，照旧按节点记住。
 - **验证**：Core 测试（`FilesDownloadTests`：边收边写、进度、没收全不留、拒绝时说原因、附件文件夹）；Mac 全部 640 个测试通过；设计预览（`-designPreviewOnly files`）加了 `files-folder-lit`、`files-preview-off`、`files-downloading`、`files-downloaded` 四张，两种外观看过。没在真的应用里点过：跟着换频道、Dock 跳一下和进度条、附件菜单都没实际验证。
+
+## 17. 存储：群的文件、缓存和「已无主」的东西（2026-12-14，用户 #1031：群里的文件和缓存应该有个清理入口？#1034：历史上的孤儿缓存也要支持删）
+
+服务端（`daemon/src/files/storage.ts`、`api/storage.ts`）只量、只删下面这些固定的地方。不碰密码库、模型网关、agent 的配置和记录、浏览器的登录状态，也不碰用户自己的文件夹。链接一律按链接本身计算、删除，不跟进去。
+
+- `GET /storage` → `{ rooms: [{ id, name, bytes, files }], places: [{ key, group, label, note, bytes, items, busy? }] }`。`rooms` 是每个群的共享文件夹（`room-files/<id>`），从大到小排列；`label`、`note` 是给界面直接显示的中文。
+- `POST /storage/clear { keys: [...] }` → `{ results: [{ key, bytes, items, error? }], report }`。同一时间只能有一个清理在跑，第二个返回 409。
+- `POST /rooms/:id/files/remove { paths: [...] }`（路径和 `GET /rooms/:id/files` 列出的一样，相对于共享文件夹）→ `{ results: [{ path, size? , error? }], freed }`。只删文件本身：链接、文件夹、`_room` 里群自己的记录都不删。删完变空的子文件夹一起删掉。
+
+| key | 分组 | 是什么 | 什么时候不删 |
+| --- | --- | --- | --- |
+| `release-update` | 缓存 | 下载的更新包（`release-update/`，`result.json` 保留） | 更新正在下载、已下载待安装、正在安装 |
+| `kept-pictures` | 缓存 | 会话图片的副本（`sessions/pictures`）；删了以后，原图已经不在的旧会话里图片就显示不出来了 | — |
+| `attachments` | 已无主 | 已经没有的终端收到的附件（`$TMPDIR/agentswitch-attach/<终端>`）；删之前先让 Codex 记录里点名的图片留副本 | 服务里还有这个终端（不管什么状态） |
+| `uploads` | 已无主 | 一天内没有发出去的上传（`uploads/<id>`） | 一天以内的 |
+| `terminal-files` | 已无主 | 已结束终端的设置文件夹（`terminals/<id>`） | 还在的终端、等着接回去的（有 `meta.json`） |
+| `room-folders` | 已无主 | 已删除的群留下的共享文件夹：**移到废纸篓**（和解散时一样），还能找回 | 废纸篓拿不走的留在原处 |
+
+Mac 和手机各自本地的缓存（取回来的图片、预览用的临时副本、灵动岛的图片）由各自的 App 统计和清理，放在同一页里。

@@ -95,6 +95,23 @@ export class KeptPictures {
     while (this.working) await this.working;
   }
 
+  /** Every copy gone (Settings › Storage, user #1031): a record whose picture's file is gone too shows it no more.
+   *  What was there and went. */
+  clear(): { bytes: number; items: number } {
+    let names: string[];
+    try { names = readdirSync(this.dir); } catch { return { bytes: 0, items: 0 }; }
+    let bytes = 0, items = 0;
+    for (const name of names) {
+      const path = join(this.dir, name);
+      try {
+        const st = lstatSync(path);
+        rmSync(path, { recursive: true, force: true });
+        if (st.isFile()) { bytes += st.size; items += 1; }
+      } catch { /* gone meanwhile, or left */ }
+    }
+    return { bytes, items };
+  }
+
   /** Copies past their time go; then the oldest, until what is left fits. At most once an hour unless `now`. */
   tidy(now = false): void {
     const at = this.now();

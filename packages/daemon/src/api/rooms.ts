@@ -432,6 +432,17 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     } catch (err) { return refused(c, err); }
   });
 
+  // Files of the shared folder deleted (Settings › Storage, user #1031), by their paths under it as GET …/files lists
+  // them; each one's outcome.
+  app.post("/rooms/:id/files/remove", async (c) => {
+    const body = await parseBody(c, z.object({ paths: z.array(z.string().min(1).max(1024)).min(1).max(500) }));
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    try {
+      const results = rooms.removeFiles(c.req.param("id"), body.data.paths);
+      return c.json({ results, freed: results.reduce((n, r) => n + (r.size ?? 0), 0) });
+    } catch (err) { return refused(c, err); }
+  });
+
   app.patch("/rooms/:id", async (c) => {
     const body = await parseBody(c, Update);
     if (!body.ok) return c.json({ error: body.error }, 400);

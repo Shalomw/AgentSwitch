@@ -10,7 +10,7 @@ import { randomBytes } from "node:crypto";
 import { importFiles, RoomDb, type MessageFilter, type StoredMessage, type TopicRow } from "./db.js";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, join, sep } from "node:path";
+import { basename, dirname, extname, join, sep } from "node:path";
 import { faceOf, type Face } from "./face.js";
 import { avatarKeys, type Avatar, type ClassicAvatar, type PixelAvatar } from "./avatars.js";
 import { ALL, freeHandle, handleFrom, mentions, YOU } from "./names.js";
@@ -360,6 +360,37 @@ export class RoomStore {
     const stat = lstatSync(real);
     if (!stat.isFile()) throw new RoomError(400, "bad path");
     return { real, size: stat.size, name: basename(real) };
+  }
+
+  /** Files of a room's shared folder deleted (Settings › Storage, user #1031), by their paths under it as `files`
+   *  lists them: a file itself, never what a link points at, nor a folder, nor the room's own record. Folders left
+   *  empty by it go too. Each path's outcome: its size when it went, else why not. */
+  removeFiles(id: string, paths: readonly string[]): { readonly path: string; readonly size?: number; readonly error?: string }[] {
+    const folder = realpathSync(this.folder(id));
+    return paths.map((path) => {
+      if (!path || path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "" || part.startsWith(".")) || /[\0\n\r]/.test(path)) return { path, error: "bad path" };
+      if (path.split("/")[0] === RECORD_DIR) return { path, error: "房间自己的记录不能在这里删" };
+      let parent: string;
+      try { parent = realpathSync(join(folder, dirname(path))); } catch { return { path, error: "这个文件不在共享文件夹里了" }; }
+      if (parent !== folder && !parent.startsWith(folder + sep)) return { path, error: "bad path" };
+      const at = join(parent, basename(path));
+      let stat;
+      try { stat = lstatSync(at); } catch { return { path, error: "这个文件不在共享文件夹里了" }; }
+      if (!stat.isFile()) return { path, error: "不是文件" };
+      try { rmSync(at); } catch (err) { return { path, error: err instanceof Error ? err.message : "删不掉" }; }
+      for (let dir = parent; dir !== folder && dir.startsWith(folder + sep); dir = dirname(dir)) {
+        try { rmdirSync(dir); } catch { break; }
+      }
+      return { path, size: stat.size };
+    });
+  }
+
+  /** Shared folders no room has any more: what `sweep` puts in the Trash. */
+  orphanFolders(): string[] {
+    let names: string[];
+    try { names = readdirSync(this.filesDir); } catch { return []; }
+    const rooms = this.all();
+    return names.filter((name) => ID.test(name) && !rooms.has(name)).map((name) => join(this.filesDir, name));
   }
 
   /** A file a message of the room came with, by the path it was sent with (one outside the shared folder too), for a

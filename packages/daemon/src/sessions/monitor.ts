@@ -330,6 +330,10 @@ export class SessionMonitor {
     this.sources.pictures?.keepIn(dir);
   }
 
+  /** Where the copies of those pictures are, if any are kept; and all of them gone (Settings › Storage). */
+  get picturesDir(): string | undefined { return this.sources.pictures?.dir; }
+  clearPictures(): { bytes: number; items: number } { return this.sources.pictures?.clear() ?? { bytes: 0, items: 0 }; }
+
   /** What a session changed, file by file: in one run of work, else in its last turn. Null when it is not listed, the
    *  run is not there, or the agent's record carries no changes (OpenCode, pi). */
   changes(harness: SessionHarness, id: string, work?: string, ours = false): FileDiff[] | null {

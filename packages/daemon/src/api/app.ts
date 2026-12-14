@@ -11,6 +11,7 @@ import { mountFiles } from "./files.js";
 import { mountLive } from "./live.js";
 import { mountSessions } from "./sessions.js";
 import { mountSettings } from "./settings.js";
+import { mountStorage } from "./storage.js";
 import { type ApiDeps } from "./shared.js";
 import { mountTerminals } from "./terminals.js";
 import { mountProfiles } from "./profiles.js";
@@ -30,7 +31,8 @@ export function createApp(deps: ApiDeps): Hono {
   const app = new Hono();
   mountUi(app);
   mountSettings(app, deps);
-  mountUpdate(app, deps);
+  const update = mountUpdate(app, deps);
+  mountStorage(app, deps, update);
   mountFiles(app, deps);
   if (deps.fileAccess) { mountBrowse(app, deps.fileAccess); mountFileChanges(app, deps.fileAccess); }
   mountSessions(app, deps);
