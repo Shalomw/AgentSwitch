@@ -146,6 +146,7 @@ final class RoomsModel {
             topicOpenings += 1
             topicLit = nil
             litWanted = nil
+            topicRoot = nil
             topicThread = []
             topicDraft = ""
             topicFiles = []
@@ -182,14 +183,19 @@ final class RoomsModel {
         topicLoads += 1
         let mine = topicLoads, node = nodeId, round = resets, entered = roomOpenings, opening = topicOpenings
         let ask = self.client()
+        // A message to light asks for the page that has it; else the conversation's first, for its last page — one
+        // said in it just now too (review #1703).
+        let wanted = litWanted.flatMap { $0.go == numberGoes && $0.topic == n ? $0.n : nil }
+        let known = topicRoot
         let still = {
             self.topicLoads == mine && self.nodeId == node && self.resets == round && self.roomOpenings == entered
                 && self.topicOpenings == opening && self.selected == id && self.openTopic == n
         }
         do {
-            let thread = try await ask.topicMessages(n, in: id)
+            let thread = try await ask.topicMessages(n, in: id, at: wanted ?? known, head: known)
             guard still() else { return }
             topicThread = thread
+            if known == nil { topicRoot = RoomThread.head(thread, of: n) }
             // A message to light there (`#n`): lit if the load has it, not deleted (review #1639) — and only for the
             // last `#n` clicked, in this topic (review #1647); a click since has its own way.
             if let wanted = litWanted {
@@ -200,7 +206,7 @@ final class RoomsModel {
                 }
             }
             // Read: as far as it goes now.
-            let head = RoomThread.head(thread, of: n)
+            let head = topicRoot ?? n
             if let last = thread.last, last.seq > (room?.topics[head]?.seen ?? 0) { try? await ask.markTopic(head, seen: last.seq, in: id) }
         } catch {
             // Not loaded: no message is lit there either; one lit since by another click stays. A load for a `#n`
@@ -214,7 +220,9 @@ final class RoomsModel {
     /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
     @ObservationIgnored private var litWanted: (n: Int, go: Int, topic: Int)?
     /// The open topic's conversation's first (`RoomThread.head`): what is written of it is written there (review #1687).
-    var topicHead: Int? { openTopic.map { RoomThread.head(topicThread, of: $0) } }
+    var topicHead: Int? { openTopic.map { topicRoot ?? $0 } }
+    /// Found at the topic's first load (`RoomThread.head`); a later page of a long one may not hold the one opened.
+    private(set) var topicRoot: Int?
     /// Counts the topic's loads asked for (`loadTopic`).
     @ObservationIgnored private var topicLoads = 0
     /// Counts the rooms opened (`selected`): A, B, then A again is another opening (review #1627).

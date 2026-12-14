@@ -1589,9 +1589,11 @@ public extension DaemonClient {
 
     /// A topic whole (user #568): the message it hangs from first, then its replies — with the answers to it said in
     /// the room (user #724: 回复和话题用同一个面板), each where it falls.
-    func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
+    /// `at`: the page of a long one that has this message (lead #1681: it gives 500 at most, around the one asked
+    /// by, its first always first; asked by its first, its last 500). `head`: its first, known from a page before.
+    func topicMessages(_ topic: Int, in room: String, at: Int? = nil, head: Int? = nil) async throws -> [RoomMessage] {
         // A service before 1.5.8 knows no `topic` and answers with the room's last page (user #675): its own only.
-        RoomThread.keep(try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(topic)", timeout: 10)).messages, of: topic)
+        RoomThread.keep(try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(at ?? topic)", timeout: 10)).messages, of: topic, head: head)
     }
 
     /// One message of a room by its number (lead #1582: `#n` clicked, n older than the page the room has), wherever it
@@ -1791,7 +1793,7 @@ public extension DaemonClient {
 /// whose chain leads up to it (c answers b, b answers a: both a's), with what is said in a topic hanging from one of
 /// them (the service gives those too, lead #1504) — not the rest of a page an older service gives.
 public enum RoomThread {
-    public static func keep(_ messages: [RoomMessage], of topic: Int) -> [RoomMessage] {
+    public static func keep(_ messages: [RoomMessage], of topic: Int, head known: Int? = nil) -> [RoomMessage] {
         let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
         func leads(_ m: RoomMessage, to roots: Set<Int>) -> Bool {
             var at: RoomMessage? = m
@@ -1804,7 +1806,8 @@ public enum RoomThread {
             }
             return false
         }
-        return messages.filter { leads($0, to: [topic, head(messages, of: topic)]) }
+        // Its first as known before, else as this page says (one of its last 500 may not hold the one opened).
+        return messages.filter { leads($0, to: [topic, known ?? head(messages, of: topic)]) }
     }
 
     /// The conversation's own first message (lead #1681): the service gives it first, and the one opened says it is

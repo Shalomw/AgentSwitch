@@ -174,6 +174,10 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(RoomThread.keep(older, of: 2).map(\.seq), [2], "no `thread`: #2 is no answer of a chain it knows")
         // What is written of it goes to its first (review #1687).
         XCTAssertEqual([RoomThread.head(page, of: 2), RoomThread.head(page, of: 1), RoomThread.head(older, of: 2)], [1, 1, 2])
+        // A long one's last page, asked by its first (review #1703): #2 opened is not on it; its first, known before, is.
+        let last = Array(page.dropFirst(4))
+        XCTAssertEqual(RoomThread.keep(last, of: 2).map(\.seq), [], "not known: nothing on it leads to #2")
+        XCTAssertEqual(RoomThread.keep(last, of: 2, head: 1).map(\.seq), [5, 6])
     }
 
     /// Audit #1069: the user's name is each node's own — two nodes read in turn say their own, and a node let go
