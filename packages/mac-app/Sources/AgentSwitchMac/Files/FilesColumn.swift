@@ -163,8 +163,12 @@ final class FilesColumn {
         if downloadsClaim == nil { downloadsClaim = MacCopyClaims.shared.claim(folder) }
         return folder
     }
-    /// The column's folder held while it is open: Settings › Storage leaves it be (review #1130, #1140).
+    /// The column's folder held while it is open: Settings › Storage leaves it be (review #1130, #1140); let go when the
+    /// column closes or goes, taken again when it fetches.
     @ObservationIgnored private var downloadsClaim: MacCopyClaim?
+    /// Counts the column's goings (`stop`): a fetch that comes back after one is thrown away, not shown nor opened
+    /// (review #1153).
+    @ObservationIgnored private var fetchRound = 0
 
     init(node: String?, nodeName: String, client: @escaping () -> DaemonClient, defaults: UserDefaults?) {
         self.node = node
@@ -258,6 +262,7 @@ final class FilesColumn {
 
     func close() {
         awaitsPlace = false
+        downloadsClaim = nil
         open = false
         keep("open", false)
         polling?.cancel()
@@ -586,12 +591,27 @@ final class FilesColumn {
     }
 
     /// Another node's file on this Mac, for Quick Look and Open: fetched into the column's own folder.
+    /// Each fetch holds its own folder until it is done (Settings › Storage leaves it be meanwhile); one the column
+    /// went before it came back is removed and nil.
     private func fetched(_ path: String) async -> URL? {
         let size = entry(path)?.size ?? 0
         guard size <= 25 * 1024 * 1024 else { notice = FilesRefusal.tooLarge.sentence(); return nil }
-        let to = downloads.appendingPathComponent(UUID().uuidString.prefix(8).description).appendingPathComponent((path as NSString).lastPathComponent)
-        do { return try await client().downloadFile(path: path, to: to) } catch {
-            notice = FilesRefusal(error).sentence(node: nodeName)
+        let round = fetchRound
+        let column = downloads
+        let slot = column.appendingPathComponent(UUID().uuidString.prefix(8).description, isDirectory: true)
+        let claim = MacCopyClaims.shared.claim(slot)
+        defer { withExtendedLifetime(claim) {} }
+        let to = slot.appendingPathComponent((path as NSString).lastPathComponent)
+        do {
+            let url = try await client().downloadFile(path: path, to: to)
+            guard round == fetchRound else {
+                try? FileManager.default.removeItem(at: slot)
+                rmdir(column.path)
+                return nil
+            }
+            return url
+        } catch {
+            if round == fetchRound { notice = FilesRefusal(error).sentence(node: nodeName) }
             return nil
         }
     }
@@ -858,10 +878,12 @@ final class FilesColumn {
         if quickLooking { return endQuickLook() }
         let files = selection.filter { !(entry($0)?.isFolder ?? true) }
         guard !files.isEmpty else { return }
+        let round = fetchRound
         Task { [weak self] in
             guard let self else { return }
             var urls: [URL] = []
             for path in files { if self.local { urls.append(URL(fileURLWithPath: path)) } else if let url = await self.fetched(path) { urls.append(url) } }
+            guard round == self.fetchRound else { return }
             self.lookItems = urls
             QLPanelHost.open(for: self)
         }
@@ -882,6 +904,7 @@ final class FilesColumn {
         polling?.cancel()
         detailing?.cancel()
         endQuickLook()
+        fetchRound += 1
         if let downloadsFolder { try? FileManager.default.removeItem(at: downloadsFolder) }
         downloadsClaim = nil
     }

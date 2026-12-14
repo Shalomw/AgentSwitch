@@ -491,8 +491,9 @@ final class RoomsModel {
 
     // what floats
     /// The file shown in a preview (Quick Look) now.
-    var previewing: URL?
-    /// The folder of the copy shown last, held from before it is fetched until another is (review #1140).
+    /// Its copy's folder is let go when the preview closes (review #1153).
+    var previewing: URL? { didSet { if previewing == nil { shownCopy = nil } } }
+    /// The folder of the copy shown, held from before it is fetched until the preview closes or another is shown (review #1140).
     @ObservationIgnored private var shownCopy: MacCopyClaim?
     var card: String?
     var sheet: Sheet?
@@ -832,6 +833,7 @@ final class RoomsModel {
             target = dir.appendingPathComponent(name)
         }
         guard let target else { return }
+        let node = nodeId
         Task {
             do {
                 let data = try await client().roomFile(wanted, in: id)
@@ -839,7 +841,11 @@ final class RoomsModel {
                 try data.write(to: target)
                 switch how {
                 case .open: NSWorkspace.shared.open(target)
-                case .preview: shownCopy = claim; previewing = target
+                case .preview:
+                    // A room left meanwhile (or another node's page): not shown.
+                    guard selected == id, nodeId == node else { try? FileManager.default.removeItem(at: target); return }
+                    shownCopy = claim
+                    previewing = target
                 case .saveAs: NSWorkspace.shared.activateFileViewerSelecting([target])
                 }
             } catch {
