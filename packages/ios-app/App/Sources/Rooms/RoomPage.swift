@@ -252,75 +252,7 @@ struct RoomPage: View {
         // The sample screens' sheets, as taps would open them.
         .onAppear {
             guard DemoRooms.isDemo else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                switch DemoRooms.screen {
-                case "roommembers": members = MembersRequest()
-                case "roomcard": members = MembersRequest(card: "android")
-                case "roomturn", "roomturnfailed": members = MembersRequest(card: "daemon")
-                case "roomcarriedcard": members = MembersRequest(card: "mac-app")
-                case "roomavatar", "roomavatarclassic": members = MembersRequest(card: "daemon")
-                // The user's own name and avatar (user #591).
-                case "roomname": ownAvatar = true
-                // A topic on its page (the Mac's #568): an open one, and a closed one.
-                case "roomtopic": openTopic = 34
-                case "roomtopicclosed": openTopic = 31
-                // One without a status (user #837): 设状态.
-                case "roomtopicnostatus": openTopic = 36
-                // The room's topics listed (user #833); narrowed to the tasks'; one opened from it.
-                case "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen": topicList = true
-                // The pictures large, paged through (user #813): on the first; on the second; zoomed.
-                case "roompicture", "roompicturepage", "roompicturezoom":
-                    if let m = model.roomMessages.first(where: { $0.files.contains(where: RoomMessage.isPicture) }), let first = m.files.first(where: RoomMessage.isPicture) {
-                        viewing = RoomPictureSet.of(model.roomMessages, tapped: first, in: m)
-                    }
-                // Opened out of the last picture as a tap would (user #978), then closed into it, or paged back first.
-                case "roompictureopen", "roompictureback":
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                        if let m = model.roomMessages.last(where: { $0.files.contains(where: RoomMessage.isPicture) }), let last = m.files.last(where: RoomMessage.isPicture) {
-                            openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: last, in: m), into: $viewing)
-                        }
-                    }
-                // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
-                case "roomtopics": model.focus = 33
-                case "roomswipe": model.focus = 38
-                // Answered, then said (user #995): 回复 … slides in and the message answered stands out; the message
-                // flies from the box to its row.
-                case "roomsend":
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.replyTo = 38 }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { model.demoSend("好，我先把 PROCESS-NAME 的规则去掉，再拉一次配置。") }
-                // Review #1078: the room has it before the Mac's answer, and another's after it; two said at once.
-                case "roomsendslow":
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                        let seq = model.demoSend("好，我先把 PROCESS-NAME 的规则去掉。", receipt: false)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.demoSend("收到。", from: "daemon") }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { model.demoReceipt(seq) }
-                    }
-                case "roomsendtwo":
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                        model.demoSend("第一条。")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { model.demoSend("第二条，紧跟着。") }
-                    }
-                case "roomadd": adding = true
-                case "roomnotes": notes = true
-                case "roomboard": board = true
-                case "roomfiles": files = true
-                case "roomsearch": searching = true
-                // A picture named in a member's words, from its folder (§9.3), brought into view.
-                case "roomtextfiles": DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { model.focus = 39 }
-                // What the room's `+` picks, waiting above the box: a photo, a file of this phone's, the Mac's file and folder.
-                case "roomattach":
-                    let photo = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 120)).jpegData(withCompressionQuality: 0.9) { ctx in
-                        UIColor.systemTeal.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
-                        UIColor.systemOrange.setFill(); ctx.fill(CGRect(x: 30, y: 40, width: 60, height: 50))
-                    }
-                    Task {
-                        await model.attach([UploadFile(name: "photo.jpg", type: "image/jpeg", data: photo), UploadFile(name: "report.pdf", type: "application/pdf", data: Data("%PDF-1.4".utf8))])
-                        model.attach(mac: [MacPick(path: "/Users/demo/Projects/web/src/login.ts", isFolder: false), MacPick(path: "/Users/demo/Projects/web/docs", isFolder: true)])
-                        model.draft += "看下这几个"
-                    }
-                default: break
-                }
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { openSampleSheets() }
         }
         #endif
         .confirmationDialog("删除 #\(deletingMessage?.seq ?? 0)？", isPresented: Binding(get: { deletingMessage != nil }, set: { if !$0 { deletingMessage = nil } }),
@@ -343,6 +275,84 @@ struct RoomPage: View {
                      actions: [.init(label: "Dissolve", role: .destructive) { Task { await model.delete(app.api) } }])
         }
     }
+
+    #if DEBUG
+    /// What a sample screen opens on the room, as a tap would — a method of its own, not a closure in `body`, which
+    /// GitHub's Xcode could not type-check in time with it there (CI run 49232703108).
+    private func openSampleSheets() {
+        switch DemoRooms.screen {
+        case "roommembers": members = MembersRequest()
+        case "roomcard": members = MembersRequest(card: "android")
+        case "roomturn", "roomturnfailed": members = MembersRequest(card: "daemon")
+        case "roomcarriedcard": members = MembersRequest(card: "mac-app")
+        case "roomavatar", "roomavatarclassic": members = MembersRequest(card: "daemon")
+        // The user's own name and avatar (user #591).
+        case "roomname": ownAvatar = true
+        // A topic on its page (the Mac's #568): an open one, and a closed one.
+        case "roomtopic": openTopic = 34
+        case "roomtopicclosed": openTopic = 31
+        // One without a status (user #837): 设状态.
+        case "roomtopicnostatus": openTopic = 36
+        // The room's topics listed (user #833); narrowed to the tasks'; one opened from it.
+        case "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen": topicList = true
+        // The pictures large, paged through (user #813): on the first; on the second; zoomed.
+        case "roompicture", "roompicturepage", "roompicturezoom":
+            if let m = model.roomMessages.first(where: { $0.files.contains(where: RoomMessage.isPicture) }), let first = m.files.first(where: RoomMessage.isPicture) {
+                viewing = RoomPictureSet.of(model.roomMessages, tapped: first, in: m)
+            }
+        // Opened out of the last picture as a tap would (user #978), then closed into it, or paged back first.
+        case "roompictureopen", "roompictureback":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                if let m = model.roomMessages.last(where: { $0.files.contains(where: RoomMessage.isPicture) }), let last = m.files.last(where: RoomMessage.isPicture) {
+                    openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: last, in: m), into: $viewing)
+                }
+            }
+        // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
+        case "roomtopics": model.focus = 33
+        case "roomswipe": model.focus = 38
+        // Answered, then said (user #995): 回复 … slides in and the message answered stands out; the message
+        // flies from the box to its row.
+        case "roomsend":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { model.replyTo = 38 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { model.demoSend("好，我先把 PROCESS-NAME 的规则去掉，再拉一次配置。") }
+        // Review #1078: the room has it before the Mac's answer, and another's after it; two said at once.
+        case "roomsendslow":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                let seq = model.demoSend("好，我先把 PROCESS-NAME 的规则去掉。", receipt: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { model.demoSend("收到。", from: "daemon") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { model.demoReceipt(seq) }
+            }
+        case "roomsendtwo":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                model.demoSend("第一条。")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { model.demoSend("第二条，紧跟着。") }
+            }
+        case "roomadd": adding = true
+        case "roomnotes": notes = true
+        case "roomboard": board = true
+        case "roomfiles": files = true
+        case "roomsearch": searching = true
+        // A picture named in a member's words, from its folder (§9.3), brought into view.
+        case "roomtextfiles": DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { model.focus = 39 }
+        // What the room's `+` picks, waiting above the box: a photo, a file of this phone's, the Mac's file and folder.
+        case "roomattach":
+            // Typed in full: the line GitHub's Xcode stopped at (CI run 49232703108).
+            let renderer = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 120))
+            let photo: Data = renderer.jpegData(withCompressionQuality: 0.9) { (ctx: UIGraphicsImageRendererContext) in
+                UIColor.systemTeal.setFill()
+                ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 120))
+                UIColor.systemOrange.setFill()
+                ctx.fill(CGRect(x: 30, y: 40, width: 60, height: 50))
+            }
+            Task {
+                await model.attach([UploadFile(name: "photo.jpg", type: "image/jpeg", data: photo), UploadFile(name: "report.pdf", type: "application/pdf", data: Data("%PDF-1.4".utf8))])
+                model.attach(mac: [MacPick(path: "/Users/demo/Projects/web/src/login.ts", isFolder: false), MacPick(path: "/Users/demo/Projects/web/docs", isFolder: true)])
+                model.draft += "看下这几个"
+            }
+        default: break
+        }
+    }
+    #endif
 
     /// Search and Members, at the top of the room's menu.
     @ViewBuilder private func findItems(_ detail: RoomDetail?) -> some View {
