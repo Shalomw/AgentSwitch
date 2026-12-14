@@ -101,6 +101,8 @@ final class RoomsModel {
     /// the same words typed again after are a new one (review #1305).
     @ObservationIgnored private var draftEdits = 0
     @ObservationIgnored private var restoringDraft = false
+    /// Counts the nodes taken up (`reset`): an answer to a message sent before touches no draft after (review #1319).
+    @ObservationIgnored private var resets = 0
     private func edited() { if !restoringDraft { draftEdits += 1 } }
 
     /// The channels read since the page opened, each as it was last answered (with the version to ask after).
@@ -192,12 +194,12 @@ final class RoomsModel {
         let text = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let also = topicAlso, sent = topicFiles
         // The draft it was written in: this node, this room, this opening of the topic (review #1299).
-        let node = nodeId, opening = topicOpenings, edits = topicEdits
+        let node = nodeId, opening = topicOpenings, edits = topicEdits, round = resets
         topicSending = true
         // The node's client as of the press, not as of whenever the task runs (review #1306).
         let api = client()
         Task {
-            let here = { self.nodeId == node && self.selected == id && self.topicOpenings == opening }
+            let here = { self.resets == round && self.nodeId == node && self.selected == id && self.topicOpenings == opening }
             do {
                 try await api.say(text, files: sent, topic: n, alsoRoom: also, in: id)
                 // Another room's, another topic's, the same topic opened again: its draft is not this one's.
@@ -577,6 +579,7 @@ final class RoomsModel {
         kept = [:]
         you.forget()
         asks.forget()
+        resets += 1
         followed = []
         followedVersion = nil
         rooms = []
@@ -1023,7 +1026,7 @@ final class RoomsModel {
         offered = []
         sending = true
         let after = room?.messages.last?.seq ?? 0, shownAt = Date()
-        let node = nodeId, edits = draftEdits
+        let node = nodeId, edits = draftEdits, round = resets
         let flying = RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last)
         outgoing = (flying, after, id, node)
         // The node's client as of the press, not as of whenever the task runs (review #1306).
@@ -1031,14 +1034,14 @@ final class RoomsModel {
         Task {
             // The room it was sent in is still the one shown (review #1299): another's draft is not touched — one
             // left meanwhile has its own kept draft let go instead, when it is still what was sent.
-            let here = { self.nodeId == node && self.selected == id }
+            let here = { self.resets == round && self.nodeId == node && self.selected == id }
             do {
                 try await api.say(text, replyTo: reply, files: sent, task: task, in: id)
                 // The draft as it was sent, untouched since (review #1305): on screen, or kept for the room left.
                 if here() {
                     if draftEdits == edits { draft = ""; files = []; attachTokens.clear(); replyTo = nil }
                     problem = nil
-                } else if nodeId == node, let kept = drafts[id], kept.edits == edits {
+                } else if resets == round, nodeId == node, let kept = drafts[id], kept.edits == edits {
                     drafts[id] = Draft(task: kept.task, edits: kept.edits + 1)
                 }
             } catch {
