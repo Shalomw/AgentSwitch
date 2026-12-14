@@ -1,0 +1,27 @@
+# Without Docker: node 24 on the server, this package in /opt/agentswitch-push-relay, the settings in
+# /etc/agentswitch-push-relay.env (RELAY_SECRETS, APNS_KEY_ID, APNS_TEAM_ID; chmod 600), the key in
+# /etc/agentswitch-push-relay/AuthKey.p8 (chmod 600; handed to the service by systemd, which reads it as root), and a
+# proxy doing HTTPS in front (Caddy: deploy/Caddyfile with reverse_proxy 127.0.0.1:8787).
+[Unit]
+Description=AgentSwitch push relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/agentswitch-push-relay.env
+Environment=HOST=127.0.0.1 PORT=8787 TRUST_PROXY=1
+LoadCredential=apns.p8:/etc/agentswitch-push-relay/AuthKey.p8
+Environment=APNS_KEY_FILE=%d/apns.p8
+StateDirectory=agentswitch-push-relay
+Environment=STATE_DIR=/var/lib/agentswitch-push-relay
+WorkingDirectory=/opt/agentswitch-push-relay
+ExecStart=/usr/bin/node src/main.ts
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

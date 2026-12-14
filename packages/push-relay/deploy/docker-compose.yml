@@ -1,0 +1,32 @@
+# The relay behind Caddy, which gets and renews the HTTPS certificate itself. On the server, beside this file:
+#   relay.env   RELAY_SECRETS, APNS_KEY_ID, APNS_TEAM_ID (and APNS_TOPIC if not com.agentswitch.ios); chmod 600
+#   AuthKey.p8  the team's push key from the developer site; chmod 600
+#   Caddyfile   with the relay's domain name
+# then: docker compose up -d --build
+services:
+  relay:
+    build: ..
+    restart: unless-stopped
+    env_file: relay.env
+    environment:
+      APNS_KEY_FILE: /run/secrets/apns.p8
+      TRUST_PROXY: "1"
+    volumes:
+      - ./AuthKey.p8:/run/secrets/apns.p8:ro
+      - relay-state:/state
+    expose:
+      - "8787"
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  relay-state:
+  caddy-data:
+  caddy-config:

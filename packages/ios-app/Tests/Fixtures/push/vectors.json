@@ -1,0 +1,137 @@
+{
+  "about": "Push v2's formats (push-v2-plan.md §2, docs/push-v0.md): the service's and the relay's tests and the phone's check these. Byte strings are base64 (standard) unless named base64url.",
+  "e2e": {
+    "aad": "agentswitch.push.v1.<purpose>",
+    "sealed": "base64(nonce[12] ‖ ciphertext ‖ tag[16]) of AES-256-GCM over the raw DEFLATE of the JSON",
+    "cases": [
+      {
+        "about": "A Live Activity's state (purpose live).",
+        "key": "vNdtBhxJuhxcNIxBk1l8bRC43+WXO4N0ecMlu9+NcVE=",
+        "kid": "96d41aaf",
+        "purpose": "live",
+        "nonce": "Z2uLuEznJn3VIN7K",
+        "json": "{\"rows\":[{\"doing\":\"Answer\",\"id\":\"t-q\",\"model\":\"Claude Code\",\"needsYou\":true,\"startedAt\":787095180.25,\"step\":\"目录分三级还是两级？\",\"title\":\"docs-plan\"}],\"running\":0,\"waiting\":1}",
+        "deflated": "q1Yqyi8vVrKKrlZKyc/MS1eyUnLMKy5PLVLSUcpMAfJKdAuBzNz8lNQcIM85J7E0JVXBGcgFiualpqYUR+aXKlmVFJWm6igVlyQWlaSmOJYoWZlbmBtYmhpaGOgZmYIkUguAup/PXvd079SnHW1PdnQ+37X8xf4Zz2asf7JjCZD9fs98oIElmSU5qUCFKfnJxboFOYl5SrWxOkpFpXl5YKcZ6CiVJ2aWgNmGtQA=",
+        "sealed": "Z2uLuEznJn3VIN7KO8umAtWK0kDbfx/keKEPFwk5FcNEa1W/FOZUMQ+TIJHNUhLGEK8oXvaoL2Rsr0Bk3spBL6wl/ixXPHFBVe/9AxAOOkGF30CEk7WV4CXdH/zqZ80BijpW+Gn5ZwjI40DEz+sP+04yy68O65b8xDe4GdlAY0dkBzxE961syBzKVNmC48C7RNR0rUnk4agu0JRWp1VN9rj3a6iULuarVmZDOkk05V2qDKwNMOxMP1/7Xs9KOEYZBNFgTKtkSWAk",
+        "envelope": {
+          "v": 1,
+          "k": "96d41aaf",
+          "s": "Z2uLuEznJn3VIN7KO8umAtWK0kDbfx/keKEPFwk5FcNEa1W/FOZUMQ+TIJHNUhLGEK8oXvaoL2Rsr0Bk3spBL6wl/ixXPHFBVe/9AxAOOkGF30CEk7WV4CXdH/zqZ80BijpW+Gn5ZwjI40DEz+sP+04yy68O65b8xDe4GdlAY0dkBzxE961syBzKVNmC48C7RNR0rUnk4agu0JRWp1VN9rj3a6iULuarVmZDOkk05V2qDKwNMOxMP1/7Xs9KOEYZBNFgTKtkSWAk"
+        }
+      },
+      {
+        "about": "A notification for what waits for you (purpose alert).",
+        "key": "vNdtBhxJuhxcNIxBk1l8bRC43+WXO4N0ecMlu9+NcVE=",
+        "kid": "96d41aaf",
+        "purpose": "alert",
+        "nonce": "BICpPS6bCUuJ4I4B",
+        "json": "{\"kind\":\"needsYou\",\"title\":\"docs-plan\",\"body\":\"Bash: npm test\",\"terminal\":\"t-q\",\"at\":1765402380250}",
+        "deflated": "FcpNDkAwEEDhq8isSeqnSJduYVk6iUZN0bEQcXdj+733wOrJgQFCdGmMF+TAngMKuTinYg+WxKbobqHBpsVktG8ZY+L/xXPzZIM0Lg4By2DKrtWNqupeVVq9Hw==",
+        "sealed": "BICpPS6bCUuJ4I4BxREKfY56t0Msb4jMoclkmGoRspuI6nUfntSLzwBmwH/GeCDbELT5JeNMkmloPd2f3HceHbbD0cdylEvXeXx3IN7r0jgoxsERjQyZzhCiqFy25oSYRtDXCDOEpXngNrkStkEsDzpuWAJCsS8=",
+        "envelope": {
+          "v": 1,
+          "k": "96d41aaf",
+          "s": "BICpPS6bCUuJ4I4BxREKfY56t0Msb4jMoclkmGoRspuI6nUfntSLzwBmwH/GeCDbELT5JeNMkmloPd2f3HceHbbD0cdylEvXeXx3IN7r0jgoxsERjQyZzhCiqFy25oSYRtDXCDOEpXngNrkStkEsDzpuWAJCsS8="
+        }
+      },
+      {
+        "about": "A mention, with emoji, quotes and a slash, under another key.",
+        "key": "5SDjUJhLZkGLR2MKCaF8AaqXua27tbhVeVY/p3s0fkc=",
+        "kid": "59668e1d",
+        "purpose": "alert",
+        "nonce": "hyHWZO9gCWqlWeGq",
+        "json": "{\"kind\":\"mention\",\"title\":\"开发组\",\"subtitle\":\"@lead\",\"body\":\"@you 好了，请看 🔒密文 👩‍👩‍👧 \\\"引号\\\" / 斜线\",\"room\":\"r-1\",\"seq\":42,\"at\":1765402390000}",
+        "deflated": "q1bKzsxLUbJSyk3NK8nMz1PSUSrJLMlJBYo83dPwtH/i890tQLHi0iSYsENOamIKUCgpP6USxK3ML1V4unTvk11t7/f0vFi//fmcboUP86dMerq+7dm0diBz4spHDb0IarlCDNDoqU/7t8coKegrPJs25/mu/UDzivLzc4HmFekaguxLLVSyMjHSUUosUbIyNDczNTEwMrY0AIJaAA==",
+        "sealed": "hyHWZO9gCWqlWeGqu9nEASLeyUNR9vjEmP76QT4dtvBGCImEvDXfG48A+O2O3F3H+fy29H4MkEhtrXIgHSl3UKiCKTPf/tiXACJDk/WTfwgaWY7nt3pJ21J7Fs9tB3wuFzYsBDEvR8dnQsbINBoVSzgtUWtzaUVNNgE/FM8q+vO7i7VxFTMlBjgLfVw9ZVZSQPYRTgNZotRKOeOJlc9v/1ahtBaYgKJHfRuVyV8QGGqedFOxTmISqYQ=",
+        "envelope": {
+          "v": 1,
+          "k": "59668e1d",
+          "s": "hyHWZO9gCWqlWeGqu9nEASLeyUNR9vjEmP76QT4dtvBGCImEvDXfG48A+O2O3F3H+fy29H4MkEhtrXIgHSl3UKiCKTPf/tiXACJDk/WTfwgaWY7nt3pJ21J7Fs9tB3wuFzYsBDEvR8dnQsbINBoVSzgtUWtzaUVNNgE/FM8q+vO7i7VxFTMlBjgLfVw9ZVZSQPYRTgNZotRKOeOJlc9v/1ahtBaYgKJHfRuVyV8QGGqedFOxTmISqYQ="
+        }
+      }
+    ]
+  },
+  "relay": {
+    "secrets": "1:TWtTyGmzJ/+MbYZn16l2cvbtyDC+8/rbfzLblsCzvHE=,2:jo0JPxj4fzo+OsSX3+JfTaOqa6XkHSn21ap5kA2e+Lw=",
+    "phones": {
+      "secret": "base64url(HMAC-SHA256(master[epoch], \"agentswitch.relay.phone.\" + phone)); phone = epoch + base64url(random[16])",
+      "cases": [
+        {
+          "epoch": 1,
+          "random": "9kVR_NbweCPLh5cc-5FEZA",
+          "phone": "19kVR_NbweCPLh5cc-5FEZA",
+          "secret": "3vR0INxBzwxROwX2DQyXI1IQTPKrJQCuDq-vRpy3PZw"
+        },
+        {
+          "epoch": 2,
+          "random": "OUbKZP942TymEJCkN8u2sw",
+          "phone": "2OUbKZP942TymEJCkN8u2sw",
+          "secret": "MSeWYUNON5k3ICKVqvjDy48ZaZ9cVodbdKnMlH6XKq8"
+        }
+      ]
+    },
+    "handles": {
+      "aad": "agentswitch.relay.handle.v1.<phone>",
+      "handle": "\"h1.\" + phone + \".\" + base64url(nonce[12] ‖ ciphertext ‖ tag[16]) of AES-256-GCM over the plaintext, with the phone's secret",
+      "cases": [
+        {
+          "about": "A device token, for notifications.",
+          "phone": "2OUbKZP942TymEJCkN8u2sw",
+          "secret": "MSeWYUNON5k3ICKVqvjDy48ZaZ9cVodbdKnMlH6XKq8",
+          "nonce": "MxEu4U7kacPrUv6Q",
+          "plaintext": "{\"kind\":\"alert\",\"token\":\"a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90\",\"env\":\"production\",\"until\":1768000000}",
+          "body": {
+            "kind": "alert",
+            "token": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "env": "production",
+            "until": 1768000000
+          },
+          "handle": "h1.2OUbKZP942TymEJCkN8u2sw.MxEu4U7kacPrUv6Qzzx6CKCQykzzh8AECU8mmur2p3y--dcNG-rlT3_nB3QxNxBn0GmW7d9E0VdZfCe-VtrgL5cihnDvY1jvAF_bbiB8c6gjcelBe_wjDhi87b_Ph0RdGflcguEkouZkspb2DH527WL2t7DokOLD26xNsjHuZXcDyet0bnRb162TMBF5XhyebZjh7tiMLXVd3bLbYQ"
+        },
+        {
+          "about": "A push-to-start token.",
+          "phone": "2OUbKZP942TymEJCkN8u2sw",
+          "secret": "MSeWYUNON5k3ICKVqvjDy48ZaZ9cVodbdKnMlH6XKq8",
+          "nonce": "+Zj+Bq+gz75z4ESd",
+          "plaintext": "{\"kind\":\"start\",\"token\":\"0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0\",\"env\":\"sandbox\",\"until\":1768000000}",
+          "body": {
+            "kind": "start",
+            "token": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
+            "env": "sandbox",
+            "until": 1768000000
+          },
+          "handle": "h1.2OUbKZP942TymEJCkN8u2sw.-Zj-Bq-gz75z4ESde0YE6KGi2xgN70O8ALABZCxnAF420EGI6n2qc2RKtqlCjrPzHsP49rCgTE3mFP6JYh0drWMYDNGYBTS0N9D2ShtAeH7wpxzchcIQl7KVwUuRcYdeR_NvfSLESG7ftnz4wiRDl7gIIL_FmbAKffSUSiyOS-iijrjvUKULjqlXp7unLkjH9T85FCazh5ipug"
+        },
+        {
+          "about": "A Live Activity's token, from a phone of the older epoch.",
+          "phone": "19kVR_NbweCPLh5cc-5FEZA",
+          "secret": "3vR0INxBzwxROwX2DQyXI1IQTPKrJQCuDq-vRpy3PZw",
+          "nonce": "l/tfhTi4n2wazP0Z",
+          "plaintext": "{\"kind\":\"activity\",\"token\":\"deadbeefcafebabe0123456789abcdefdeadbeefcafebabe0123456789abcdef\",\"env\":\"production\",\"until\":1768000000}",
+          "body": {
+            "kind": "activity",
+            "token": "deadbeefcafebabe0123456789abcdefdeadbeefcafebabe0123456789abcdef",
+            "env": "production",
+            "until": 1768000000
+          },
+          "handle": "h1.19kVR_NbweCPLh5cc-5FEZA.l_tfhTi4n2wazP0ZYMJBj_xbvJsMf7b8ouzNDUMcdQFxYwUY72YH9Az67T-ZZSr1D_jwQDeuZ5asTKrYBWYuqInV5Da_BFaGLSh6qI3jDDv8yvw8zA-UOxbc04fYiH5o6dzgsGn7r_VLplSgBRpuY45KC4YnqTnUb7zWLs9qx_hGSLxZ_ilfB5ARXjmdQNY7yql0OyyD2_MjW5acpsBTXw"
+        }
+      ]
+    },
+    "revoke": {
+      "proof": "base64url(HMAC-SHA256(secret, \"agentswitch.relay.revoke.\" + phone))",
+      "cases": [
+        {
+          "phone": "19kVR_NbweCPLh5cc-5FEZA",
+          "secret": "3vR0INxBzwxROwX2DQyXI1IQTPKrJQCuDq-vRpy3PZw",
+          "proof": "0geDFXZMO7zwEsWry2rkcZ18BPPlr2iQ-PE9DiqBry8"
+        },
+        {
+          "phone": "2OUbKZP942TymEJCkN8u2sw",
+          "secret": "MSeWYUNON5k3ICKVqvjDy48ZaZ9cVodbdKnMlH6XKq8",
+          "proof": "RSMvD627HoPx-wxf2H-9dqknUHOV-NmxFcy7grQNMI4"
+        }
+      ]
+    }
+  }
+}

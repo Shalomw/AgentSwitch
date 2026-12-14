@@ -1,0 +1,53 @@
+# AgentSwitch push relay
+
+What lets a Mac's service reach the user's iPhone while its app is suspended (`docs/push-v0.md`): the Mac seals a
+Live Activity's state or a notification for the phone alone and hands it here with a handle the phone made; the relay
+checks the handle and passes the payload on to Apple's push service with the developer team's key. It cannot read
+what it passes on, keeps nothing per phone (only the ids of phones that gave their permission up, for 31 days), and
+logs only counts.
+
+Node 24 or later, no dependencies: `node src/main.ts`. HTTP on `HOST:PORT`; HTTPS is a proxy's (Caddy) in front.
+
+## Settings (environment)
+
+| Name | |
+|---|---|
+| `RELAY_SECRETS` | `1:<base64>[,2:<base64>…]`: the master secret of each epoch, at least 32 bytes (`openssl rand -base64 32`). Required. |
+| `RELAY_EPOCH` | The epoch new phones get; default the highest. To change the secret, add an epoch, and remove the old one 31 days later. |
+| `APNS_KEY_FILE`, `APNS_KEY_ID`, `APNS_TEAM_ID` | The team's push key (`AuthKey_<id>.p8`) and its ids. Without them permissions are given and pushes refused (503). |
+| `APNS_TOPIC` | The app's bundle id; default `com.agentswitch.ios`. |
+| `HOST`, `PORT` | Default `127.0.0.1`, `8787`. |
+| `STATE_DIR` | Where the revocations are kept; without it, in memory only. |
+| `TRUST_PROXY` | `1`: the caller's address is the last in `X-Forwarded-For` (for the limits). Only behind a proxy that sets it. |
+
+## Deploying
+
+With Docker, on a server the Macs reach directly, a domain name pointing at it:
+
+```sh
+cd packages/push-relay/deploy
+cp relay.env.example relay.env && chmod 600 relay.env   # fill it in
+cp ~/Downloads/AuthKey_XXXXXXXXXX.p8 AuthKey.p8 && chmod 600 AuthKey.p8
+sed -i 's/push.example.com/<your domain>/' Caddyfile
+docker compose up -d --build
+curl https://<your domain>/v1/health   # {"ok":true,"version":"…","pushing":true}
+```
+
+Without Docker: `deploy/agentswitch-push-relay.service` (systemd) and Caddy with `deploy/Caddyfile`
+(`reverse_proxy 127.0.0.1:8787`).
+
+Then on each Mac: Settings › General › Push › Relay, with `https://<your domain>`.
+
+## API
+
+- `GET /v1/health` → `{ok, version, pushing}`
+- `POST /v1/phones` → `{phone, secret}`: a phone's permission (10 an hour from one address).
+- `POST /v1/phones/revoke` `{phone, proof}` → 204.
+- `POST /v1/push` `{handle, priority, payload, collapseId?, expiration?}` → `{sent: true}`, `{sent: false, gone: true}`
+  (the token is no more: forget the handle), or an error `{error}`: 400 `bad-handle` / `bad-priority` / `bad-payload` /
+  `wrong-kind` / …, 410 `expired` / `revoked`, 413 `too-large`, 429 `too-many` (`Retry-After`), 502 `{sent: false, reason}`
+  (Apple's), 503 `no-apns-key`.
+
+The formats, byte for byte: `docs/push-v0.md` §2 and `packages/ios-app/Tests/Fixtures/push/vectors.json`.
+
+`npm test` (node's own runner); `npm run typecheck` uses the daemon's TypeScript.

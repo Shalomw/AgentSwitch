@@ -1,0 +1,13 @@
+{
+  "name": "agentswitch-push-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Passes the AgentSwitch services' sealed pushes on to Apple for the iPhones that allowed them (docs/push-v0.md)",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "../daemon/node_modules/.bin/tsc -p ."
+  }
+}

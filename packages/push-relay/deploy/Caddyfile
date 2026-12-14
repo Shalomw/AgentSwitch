@@ -1,0 +1,10 @@
+# Replace with the relay's own domain name (its DNS A record pointing at this server).
+push.example.com {
+	reverse_proxy relay:8787
+	request_body {
+		max_size 16KB
+	}
+	log {
+		output discard
+	}
+}

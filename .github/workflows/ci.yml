@@ -51,6 +51,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      # The push relay has no dependencies of its own; it is checked with the daemon's TypeScript (docs/push-v0.md §3).
+      - name: Push relay · typecheck, tests
+        working-directory: packages/push-relay
+        run: npm run typecheck && npm test
 
   secret-gate:
     name: secret-gate · pytest
