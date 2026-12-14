@@ -209,6 +209,7 @@ describe("what is pushed when", () => {
       alert: h.alert ? handle(1) : null, start: h.start ? handle(3) : null, activity: h.activity ? { id: "a1", handle: handle(2) } : null,
     });
     const sent: Record<string, unknown>[] = [];
+    const relays: string[] = [];
     const rooms: PushRooms = {
       list: () => [{ id: "r1", name: "开发组" }],
       messages: (id, q) => { const all = messages.get(id) ?? []; return q.after === undefined ? all.slice(-(q.limit ?? all.length)) : all.filter((m) => m.seq > q.after!).slice(0, q.limit); },
@@ -217,19 +218,19 @@ describe("what is pushed when", () => {
     const snapshot = (): LiveSnapshot => ({ rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: [] });
     const pusher = new Pusher({
       settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {},
-      send: async (relay, request) => { expect(relay).toBe(RELAY); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
+      send: async (relay, request) => { relays.push(relay); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
     });
     return {
-      pusher, targets, settings, sent,
+      pusher, targets, settings, sent, relays,
       set: (r: LiveRow[]) => { rows = r; },
       later: (ms: number) => { now += ms; },
       say: (m: Partial<Message>) => { const all = messages.get("r1")!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
     };
   }
-  const opened = (request: Record<string, unknown>) => {
+  const opened = (request: Record<string, unknown>, key = PHONE_KEY) => {
     const payload = request.payload as { aps: Record<string, unknown>; e2e?: Envelope };
     const sealed = payload.e2e ?? (payload.aps["content-state"] as Envelope);
-    return JSON.parse(openEnvelope([PHONE_KEY], sealed, payload.e2e ? "alert" : "live")!) as Record<string, unknown>;
+    return JSON.parse(openEnvelope([key], sealed, payload.e2e ? "alert" : "live")!) as Record<string, unknown>;
   };
 
   it("nothing while the Mac pushes through no relay", async () => {
@@ -405,6 +406,49 @@ describe("what is pushed when", () => {
       await w.pusher.look();
       expect(w.sent, change).toHaveLength(change === "unwanted" ? 2 : 1);
     }
+  });
+
+  it("the relay or the key changed while a push was out: the rest of the old batch never goes, what came for the new one does (review #1622)", async () => {
+    const OTHER = "https://other.example.com", NEW_KEY = Buffer.alloc(32, 4);
+    const answers: Record<string, RelayAnswer> = { gone: { status: 410, body: { error: "expired" } }, busy: { status: 502, body: { sent: false } }, sent: { status: 200, body: { sent: true } } };
+    for (const [change, answer] of [["relay", "gone"], ["relay", "busy"], ["relay", "sent"], ["key", "sent"], ["key", "busy"]] as const) {
+      let first = true;
+      const w = world({ handles: { alert: true }, answer: () => {
+        if (!first) return answers.sent!;
+        first = false;
+        if (change === "relay") { w.settings.set({ mode: "relay", relay: OTHER }); w.targets.register("p1", { relay: OTHER, alert: handle(8) }); }
+        else w.targets.register("p1", { key: { id: kidOf(NEW_KEY), secret: NEW_KEY } });
+        w.set([waiting("t1"), waiting("t2", "p2"), waiting("t3", "p3")]);
+        void w.pusher.look();
+        return answers[answer]!;
+      } });
+      await w.pusher.look();
+      w.set([waiting("t1"), waiting("t2", "p2")]);
+      await w.pusher.look();
+      w.later(60_000);
+      await w.pusher.look();
+      await w.pusher.look();
+      const label = `${change} ${answer}`;
+      expect(w.relays, label).toEqual(change === "relay" ? [RELAY, OTHER] : [RELAY, RELAY]);
+      expect(w.sent.map((r) => r.handle), label).toEqual([handle(1), change === "relay" ? handle(8) : handle(1)]);
+      expect([opened(w.sent[0]!).terminal, opened(w.sent[1]!, change === "key" ? NEW_KEY : PHONE_KEY).terminal], label).toEqual(["t1", "t3"]);
+    }
+  });
+
+  it("a Live Activity ended is not pushed to again; a new one is told its state at once (review #1610)", async () => {
+    const w = world({ handles: { activity: true, start: true } });
+    w.set([row("t1")]);
+    await w.pusher.look();
+    w.set([]);
+    await w.pusher.look();
+    w.set([waiting("t2")]);
+    await w.pusher.look();
+    const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
+    expect(events()).toEqual([[handle(2), "update"], [handle(2), "end"], [handle(3), "start"]]);
+    // The phone tells of the activity the push started: its state goes to it now, the same as was started.
+    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
+    await w.pusher.look();
+    expect(events().at(-1)).toEqual([handle(4), "update"]);
   });
 
   it("a handle given up after the phone registered another: the new one stays, and the push goes with it (review #1609)", async () => {
