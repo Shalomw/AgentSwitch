@@ -8,21 +8,44 @@ import SwiftUI
 
 /// The card's This Turn: its session's record from the last thing it was asked, then what it is doing now.
 struct SeatTurnSection: View {
+    let model: RoomPageModel
     let seat: RoomSeat
-    /// Retry pressed: `continue` typed into its terminal.
-    let retry: () -> Void
-    let busy: Bool
     @Environment(AppModel.self) private var app
     @State private var record: SessionRecord?
     @State private var info: TerminalInfo?
     @State private var problem: String?
+    /// Retry on its way.
+    @State private var retrying = false
+    /// What became of the last Retry, when it did not go.
+    @State private var said: String?
 
     private var turn: [RecordItem] { RoomTurn.last(record?.items ?? []) }
     private var working: Bool { info?.status == .working }
+    /// The Mac's turn (`MacTurn`) when the card came up: once another Mac is chosen — or this one paired again —
+    /// nothing more is read or sent from this card (review #1204).
+    @State private var ticket: Int?
+
+    private func live(_ ticket: Int?) -> Bool {
+        guard let ticket else { return false }
+        return app.rooms.turn.isNow(ticket) && app.profile?.fingerprint == model.mac
+    }
+
+    /// The connection to the Mac the card came up on; nil once that is not the one.
+    private var api: AgentSwitchAPI? { live(ticket) ? app.api : nil }
+
+    /// Retry can go: the Mac is still the one (the sample screens: shown as it would be, nothing sent).
+    private var reachable: Bool {
+        #if DEBUG
+        if DemoRooms.isDemo { return true }
+        #endif
+        return api != nil
+    }
 
     var body: some View {
         Section {
-            if let line = seat.failedLine, seat.state != .exited { FailedTurnRow(line: line, busy: busy, retry: retry) }
+            if let line = seat.failedLine, seat.state != .exited {
+                FailedTurnRow(line: line, said: said, busy: retrying || info == nil || !reachable) { retry() }
+            }
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 if let problem {
                     Text(problem).font(.footnote).foregroundStyle(Theme.failed)
@@ -41,7 +64,40 @@ struct SeatTurnSection: View {
         } header: {
             SectionLabel("This Turn")
         }
-        .task(id: Follow(terminal: seat.terminal, mac: app.profile?.fingerprint)) { await follow() }
+        // Bound to the Mac the room was opened on: another chosen ends the reading, it does not move to that one.
+        .task(id: seat.terminal) { await follow() }
+        .onChange(of: seat.failedAt) { said = nil }
+    }
+
+    /// `continue` typed into its terminal — only if, read again just before, it is still the failure Retry was
+    /// pressed on: the same terminal and session, at rest, the room still saying that failure; and the Mac still the
+    /// one (review #1204). Otherwise nothing goes and the card shows what is there now.
+    private func retry() {
+        // Pressed on what the card has read: its terminal as it was, the failure the room said.
+        guard let api, let ticket, let terminal = seat.terminal, let seen = info, seen.id == terminal, !retrying else { return }
+        let failure = RoomTurn.Failure(terminal: terminal, session: seen.agentSessionId, at: seat.failedAt)
+        let handle = seat.handle
+        retrying = true
+        said = nil
+        Task {
+            defer { retrying = false }
+            do {
+                await model.refresh(api)
+                let now = try await api.terminal(terminal)
+                guard live(ticket) else { return }
+                info = now
+                guard RoomTurn.mayRetry(failure, seat: model.detail?.seat(handle), terminal: now) else {
+                    said = "它已经不在这次出错的状态了，没有发送。"
+                    return
+                }
+                _ = try await api.sendTerminalInput(terminal, text: RoomTurn.retry, sealed: false)
+                guard live(ticket) else { return }
+                await model.refresh(api)
+            } catch {
+                guard live(ticket) else { return }
+                said = "没重试：\(error.localizedDescription)"
+            }
+        }
     }
 
     private var source: RecordPictureSource? {
@@ -64,8 +120,6 @@ struct SeatTurnSection: View {
         }
     }
 
-    private struct Follow: Equatable { let terminal: String?; let mac: String? }
-
     /// Read again every two seconds while the card is up; what came back for another Mac, or another terminal, is
     /// not kept.
     private func follow() async {
@@ -79,23 +133,26 @@ struct SeatTurnSection: View {
         }
         #endif
         guard let id = seat.terminal else { problem = "它在这个节点上没有终端。"; return }
-        let mac = app.profile?.fingerprint
-        while !Task.isCancelled {
-            guard let api = app.api, app.profile?.fingerprint == mac else { return }
+        // The Mac the card came up on: once it is not the one any more, reading stops.
+        if ticket == nil, app.profile?.fingerprint == model.mac { ticket = app.rooms.turn.ticket }
+        let ticket = self.ticket ?? (app.profile?.fingerprint == model.mac ? app.rooms.turn.ticket : nil)
+        guard let ticket, live(ticket), let api = app.api else { return }
+        while !Task.isCancelled, live(ticket) {
             do {
                 let now = try await api.terminal(id)
-                guard !Task.isCancelled, app.profile?.fingerprint == mac else { return }
+                guard !Task.isCancelled, live(ticket) else { return }
                 info = now
                 if let session = now.agentSessionId {
                     let read = try await api.sessionRecord(harness: now.harness, id: session, limit: 40)
-                    guard !Task.isCancelled, app.profile?.fingerprint == mac else { return }
+                    guard !Task.isCancelled, live(ticket) else { return }
                     record = read
                     problem = nil
-                } else if record == nil {
+                } else {
+                    record = nil
                     problem = "它的会话还没开始。"
                 }
             } catch {
-                if !Task.isCancelled, record == nil { problem = error.localizedDescription }
+                if !Task.isCancelled, live(ticket), record == nil { problem = error.localizedDescription }
             }
             try? await Task.sleep(for: .seconds(2))
         }
@@ -105,6 +162,8 @@ struct SeatTurnSection: View {
 /// Its last turn ended on an error: what the error said, and Retry.
 private struct FailedTurnRow: View {
     let line: String
+    /// What became of the last Retry, when it did not go.
+    let said: String?
     let busy: Bool
     let retry: () -> Void
     @Environment(\.interfaceLook) private var look
@@ -114,6 +173,7 @@ private struct FailedTurnRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("上一轮出错结束").font(.system(size: 14, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.failed)
                 if !line.isEmpty { Text(line).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3).fixedSize(horizontal: false, vertical: true) }
+                if let said { Text(said).font(.footnote).foregroundStyle(Theme.waiting).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: Theme.Space.s)
             Button(action: retry) { Text("Retry") }

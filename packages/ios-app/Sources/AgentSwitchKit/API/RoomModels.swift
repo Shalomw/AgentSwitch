@@ -203,11 +203,13 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
     public var compacting = false
     /// Its last turn ended in an error and it has not worked since (the Mac's #350): the error's line.
     public var failedLine: String?
+    /// When that turn failed, in milliseconds: which failure it is (nil: none, or a Mac that does not say).
+    public var failedAt: Int64?
     /// It waits to try its service again.
     public var retrying = false
 
     private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, state, card, kit, muted, mutedBy, avatar, rewound, from, name, elsewhere, compacting, failed, retrying }
-    private struct Failed: Decodable { let line: String? }
+    private struct Failed: Decodable { let at: Int64?; let line: String? }
 
     public init(handle: String, isUser: Bool = false, terminal: String? = nil, face: RoomFace? = nil, joinedAt: Int64 = 0, addedBy: String = RoomSeat.you,
                 canAdd: Bool = false, byAgent: Bool = false, left: Int64? = nil, state: SeatState? = nil, card: SeatCard? = nil, kit: Bool? = nil, muted: Bool = false, mutedBy: String? = nil, avatar: RoomAvatar? = nil,
@@ -254,7 +256,9 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
         name = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         elsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .elsewhere)).flatMap { $0 } ?? false
         compacting = (try? c.decodeIfPresent(Bool.self, forKey: .compacting)).flatMap { $0 } ?? false
-        failedLine = (try? c.decodeIfPresent(Failed.self, forKey: .failed)).flatMap { $0 }.map { $0.line ?? "" }
+        let failed = (try? c.decodeIfPresent(Failed.self, forKey: .failed)).flatMap { $0 }
+        failedLine = failed.map { $0.line ?? "" }
+        failedAt = failed?.at
         retrying = ((try? c.decodeNil(forKey: .retrying)) == false)
     }
 }

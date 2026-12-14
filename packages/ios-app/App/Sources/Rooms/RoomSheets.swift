@@ -68,6 +68,8 @@ struct RoomMembersSheet: View {
             }
         }
         .presentationDetents([.medium, .large], selection: $detent)
+        // Another Mac chosen: its members and cards are not that one's (review #1204).
+        .onChange(of: app.profile?.fingerprint) { dismiss() }
     }
 }
 
@@ -146,10 +148,8 @@ private struct SeatCardPage: View {
                 }
                 // What it is at this turn (#1045): what it was asked, thought, did and said, read every two seconds;
                 // a failed turn with Retry. Then what is done with it at once: @ it, its terminal.
-                if seat.left == nil, !seat.carried, !seat.isUser, let terminal = seat.terminal {
-                    SeatTurnSection(seat: seat, retry: {
-                        Task { await act { _ = try await $0.sendTerminalInput(terminal, text: RoomTurn.retry, sealed: false) } }
-                    }, busy: busy)
+                if seat.left == nil, !seat.carried, !seat.isUser, seat.terminal != nil {
+                    SeatTurnSection(model: model, seat: seat)
                 }
                 if seat.left == nil {
                     Section {

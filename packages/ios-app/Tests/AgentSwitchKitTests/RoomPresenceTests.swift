@@ -69,4 +69,24 @@ final class RoomPresenceTests: XCTestCase {
         XCTAssertEqual(t.status, .working)
         XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/terminals/t 1"])
     }
+
+    func testRetryGoesOnlyOnTheFailureItWasPressedOn() throws {
+        func seat(_ extra: String) throws -> RoomSeat {
+            try JSONDecoder().decode(RoomSeat.self, from: Data(#"{"handle":"a","kind":"session","terminal":"t1","state":"idle"\#(extra)}"#.utf8))
+        }
+        func terminal(_ status: TerminalStatus, session: String? = "s1", id: String = "t1") -> TerminalInfo {
+            TerminalInfo(id: id, harness: "codex", cwd: "/w", name: "a", status: status, createdAt: 0, lastOutputAt: 0, agentSessionId: session)
+        }
+        let failed = try seat(#","failed":{"at":7,"line":"529"}"#)
+        XCTAssertEqual(failed.failedAt, 7)
+        let pressed = RoomTurn.Failure(terminal: "t1", session: "s1", at: 7)
+        XCTAssertTrue(RoomTurn.mayRetry(pressed, seat: failed, terminal: terminal(.idle)))
+        XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: failed, terminal: terminal(.working)), "at work again")
+        XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: failed, terminal: terminal(.idle, session: "s2")), "another session")
+        XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: failed, terminal: terminal(.idle, id: "t2")), "another terminal")
+        XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: try seat(#","failed":{"at":9,"line":"529"}"#), terminal: terminal(.idle)), "a later failure")
+        XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: try seat(""), terminal: terminal(.idle)), "no longer failed")
+        XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: try seat(#","left":5,"failed":{"at":7,"line":"529"}"#), terminal: terminal(.idle)), "gone from the room")
+        XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: nil, terminal: terminal(.idle)))
+    }
 }

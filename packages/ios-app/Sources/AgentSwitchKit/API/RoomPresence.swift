@@ -58,4 +58,19 @@ public enum RoomTurn {
 
     /// What Retry types into its terminal: it goes on from where it stopped (the Mac's).
     public static let retry = "continue"
+
+    /// The failure Retry was pressed on, as it was seen then.
+    public struct Failure: Sendable, Equatable {
+        public let terminal: String
+        public let session: String?
+        public let at: Int64?
+        public init(terminal: String, session: String?, at: Int64?) { self.terminal = terminal; self.session = session; self.at = at }
+    }
+
+    /// Retry still meets what it was pressed on (review #1204): the seat, read again, still in that terminal and still
+    /// failed of the same failure; the terminal, read again, the same, at rest, in the same session.
+    public static func mayRetry(_ failure: Failure, seat: RoomSeat?, terminal: TerminalInfo) -> Bool {
+        guard let seat, seat.here, seat.terminal == failure.terminal, seat.failedLine != nil, seat.failedAt == failure.at else { return false }
+        return terminal.id == failure.terminal && terminal.status == .idle && terminal.agentSessionId == failure.session
+    }
 }
