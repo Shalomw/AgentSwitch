@@ -271,6 +271,11 @@ describe("the routes", () => {
     expect(part.headers.get("content-range")).toBe("bytes 7-11/40");
     expect(await part.text()).toBe("const");
     expect((await s.get(`/files/content?path=${s.q(file)}`, { headers: { range: "bytes=99-" } })).status).toBe(416);
+    // An empty file asked for its start: nothing, whole (review #1873).
+    const empty = s.d.p("Projects/lumen/empty.md");
+    writeFileSync(empty, "");
+    const none = await s.get(`/files/content?path=${s.q(empty)}`, { headers: { range: "bytes=0-1048575" } });
+    expect([none.status, none.headers.get("content-range"), await none.text()]).toEqual([200, null, ""]);
     expect((await s.get(`/files/content?path=${s.q(s.d.p("Projects/lumen/src"))}`)).status).toBe(400);
     const big = s.d.p("Projects/lumen/huge.bin");
     writeFileSync(big, "");

@@ -117,6 +117,10 @@ describe("a file of the shared folder through the service", () => {
     expect(new Uint8Array(await part.arrayBuffer())).toEqual(png.slice(2, 5));
     expect(new Uint8Array(await (await app.request(`/rooms/${room.id}/files/content?path=photo.png`, { headers: { range: "bytes=5-" } })).arrayBuffer())).toEqual(png.slice(5));
     expect((await app.request(`/rooms/${room.id}/files/content?path=photo.png`, { headers: { range: "bytes=9-" } })).status).toBe(416);
+    // An empty one: nothing, whole (review #1873).
+    writeFileSync(join(store.folder(room.id), "empty.md"), "");
+    const empty = await app.request(`/rooms/${room.id}/files/content?path=empty.md`, { headers: { range: "bytes=0-1048575" } });
+    expect([empty.status, empty.headers.get("content-range"), (await empty.arrayBuffer()).byteLength]).toEqual([200, null, 0]);
     symlinkSync("/etc/hosts", join(store.folder(room.id), "out"));
     for (const path of ["../x", "/etc/hosts", "out", ".hidden", "a//b", "nope.png"]) expect((await app.request(`/rooms/${room.id}/files/content?path=${encodeURIComponent(path)}`)).status).toBeGreaterThanOrEqual(400);
     expect((await app.request(`/rooms/nosuchroom/files/content?path=photo.png`)).status).toBe(404);

@@ -170,7 +170,7 @@
 | `GET /files/stat?path=<abs>` | 一项：同上的字段，加 `type`（`text` `image` `pdf` `audio` `video` `archive` `binary`，按扩展名和前 8 KB 判断：有 NUL 或不是 UTF-8 就不当文字）、文字的行数（读到 256 KB 为止）、文件夹的项数、`sensitive?: {reason}`（§7.3） |
 | `GET /files/preview?path=<abs>` | 文字的前 64 KB（`{text, truncated, lines?, size}`，切在整字上）；不是文字回 415 `{error: "not-text", type}` |
 | `GET /files/thumbnail?path=<abs>` | 图片的小图：Mac 上用系统的 `sips` 做（长边 512 像素，JPEG），做不了时 5 MB 以内的原图照给；不是图片回 415 |
-| `GET /files/content?path=<abs>` | 原样的字节，支持 `Range`；超过上限（手机 25 MB）回 413。给手机的 Quick Look、别的节点上的文件的 Quick Look 用 |
+| `GET /files/content?path=<abs>` | 原样的字节，支持 `Range`（空文件不管 Range，回 200 和空内容）；超过上限（手机 25 MB）回 413。给手机的 Quick Look、别的节点上的文件的 Quick Look 用 |
 | `GET` / `PUT /settings/mesh` | 多一个 `files: boolean`（`Paired Nodes May Read Files`）；只在本机 |
 | `PUT /devices/:id/files` | 这个设备的范围 `{mode: home\|all\|folders\|none, folders?: [abs]}`（文件夹按真实位置存，须是在的文件夹）；`GET /devices` 每项带上它（`files`）；存在 `mesh.json`，设备吊销时删掉；只在本机 |
 

@@ -72,9 +72,11 @@ const CONTENT_HEADERS = {
   "content-security-policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox",
 } as const;
 
-/** `bytes=a-b`, `bytes=a-`, `bytes=-n` of a file `size` long; null for no range, "bad" for one that cannot be served. */
+/** `bytes=a-b`, `bytes=a-`, `bytes=-n` of a file `size` long; null for no range, "bad" for one that cannot be served.
+ *  An empty file has no part to give: the range is let be, and the file given whole, as nothing (review #1873: a
+ *  preview of an empty file asked for its start and was told 416). */
 export function rangeOf(header: string | undefined, size: number): { readonly start: number; readonly end: number } | null | "bad" {
-  if (!header) return null;
+  if (!header || size === 0) return null;
   const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
   if (!m || (m[1] === "" && m[2] === "")) return "bad";
   let start: number, end: number;
