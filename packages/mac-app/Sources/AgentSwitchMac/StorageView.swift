@@ -303,7 +303,10 @@ struct RoomStorageSheet: View {
     let changed: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var files: RoomFiles?
+    /// Why the list could not be read (cleared when it is read again).
     @State private var problem: String?
+    /// Why the last Delete failed: stays until the next Delete, whatever the list's reading does (review #1132).
+    @State private var refused: String?
     @State private var picked: Set<String> = []
     @State private var asking = false
     @State private var working = false
@@ -330,6 +333,7 @@ struct RoomStorageSheet: View {
                 Button("All Pictures") { picked = StorageWords.pictures(files?.files ?? []) }.disabled(files == nil)
                 Button("Older Than 30 Days") { picked = StorageWords.older(files?.files ?? []) }.disabled(files == nil)
             }
+            if let refused { Text(refused).font(.caption).foregroundStyle(Color.failed) }
             if let problem { Text(problem).font(.caption).foregroundStyle(Color.failed) }
             List {
                 ForEach(files?.files ?? []) { file in
@@ -383,14 +387,15 @@ struct RoomStorageSheet: View {
     private func remove() async {
         working = true
         defer { working = false }
+        refused = nil
         do {
             results = try await client.removeRoomFiles(Array(picked).sorted(), in: room.id)
             picked = []
             changed()
         } catch DaemonError.notSupported {
-            problem = "那台节点需要更新到新版本，才能在这里删除群文件。"
+            refused = "那台节点需要更新到新版本，才能在这里删除群文件。"
         } catch {
-            problem = "没删除：\(error.localizedDescription)"
+            refused = "没删除：\(error.localizedDescription)"
         }
         await load()
     }
