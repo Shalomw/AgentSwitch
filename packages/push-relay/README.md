@@ -20,6 +20,19 @@ Node 24 or later, no dependencies: `node src/main.ts`. HTTP on `HOST:PORT`; HTTP
 | `STATE_DIR` | Where the revocations are kept; without it, in memory only. |
 | `TRUST_PROXY` | `1`: the caller's address is the last in `X-Forwarded-For` (for the limits). Only behind a proxy that sets it. |
 
+## The push key
+
+Only the developer team's account holder or an admin can make it, once:
+
+1. developer.apple.com › Certificates, Identifiers & Profiles › Keys › ＋.
+2. A name; tick Apple Push Notifications service (APNs); environment Sandbox & Production.
+3. Register, then Download: `AuthKey_<Key ID>.p8`. Apple gives it out once; keep it out of chats and repositories.
+4. `APNS_KEY_ID` is the Key ID shown with it, `APNS_TEAM_ID` the team id (top right of the page).
+
+The app's identifier (Identifiers › `com.agentswitch.ios`) needs Push Notifications ticked; Xcode's automatic signing
+usually does it. One key serves the sandbox (builds run from Xcode) and production (TestFlight, the App Store): the
+relay picks Apple's host from the environment the phone said its token is for.
+
 ## Deploying
 
 With Docker, on a server the Macs reach directly, a domain name pointing at it:
