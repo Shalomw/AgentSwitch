@@ -13,8 +13,9 @@ enum LivePictureDrawer {
     static let side: CGFloat = 32
     static let scale: CGFloat = 3
 
-    /// The names of the pictures now there, after drawing what was missing and taking away the rest.
-    static func draw(_ pictures: [String: LiveSummary.Drawing], classic: Bool, in folder: URL? = LivePictures.folder) -> Set<String> {
+    /// The names of the pictures now there, after drawing what was missing and taking away the rest (`prune` false: the
+    /// rest stays — the island's demo screen, beside what the activity names).
+    static func draw(_ pictures: [String: LiveSummary.Drawing], classic: Bool, in folder: URL? = LivePictures.folder, prune: Bool = true) -> Set<String> {
         guard let folder else { return [] }
         let files = FileManager.default
         if !pictures.isEmpty { try? files.createDirectory(at: folder, withIntermediateDirectories: true) }
@@ -30,6 +31,7 @@ enum LivePictureDrawer {
             if let png = renderer.uiImage?.pngData(), (try? png.write(to: url, options: .atomic)) != nil { there.insert(name) }
         }
         // Only what is in use stays.
+        guard prune else { return there }
         for url in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         where !there.contains(url.deletingPathExtension().lastPathComponent) {
             try? files.removeItem(at: url)

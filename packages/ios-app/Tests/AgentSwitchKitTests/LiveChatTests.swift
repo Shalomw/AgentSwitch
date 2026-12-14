@@ -112,6 +112,35 @@ final class LiveChatTests: XCTestCase {
         }
     }
 
+    /// Review #977: an emoji of several joined is one character of 25 bytes — a text is cut by its bytes too, and a state
+    /// still over the budget goes without the pictures' names.
+    func testEmojiOfManyPartsDoNotTakeTheStateOverItsBudget() throws {
+        let family = String(repeating: "👨‍👩‍👧‍👦", count: 30)
+        let clipped = LiveSummary.clip(family, 40)
+        XCTAssertLessThanOrEqual(clipped.utf8.count, 120)
+        XCTAssertTrue(clipped.hasPrefix("👨‍👩‍👧‍👦") && clipped.hasSuffix("…"))
+        XCTAssertEqual(LiveSummary.clip("短的", 40), "短的")
+        let long = String(repeating: "群", count: 400)
+        let member = (0..<4).map { i in LiveFeed.Room.Member(handle: "成员\(i)", face: RoomFace(rows: ["#####", "#####", "#####", "#####", "#####"], color: i)) }
+        let rooms = (0..<3).map { i in
+            LiveFeed.Room(id: String(repeating: "r", count: 30) + "\(i)", name: long, unread: 120, forYou: true, questions: 2, working: 3,
+                          last: .init(seq: 1, from: long, text: i == 0 ? family : long, at: now, toYou: true, face: member[0].face), faces: member)
+        }
+        let feed = LiveFeed(rooms: rooms, now: now)
+        let terminals = (0..<3).map { i in
+            TerminalInfo(id: "t\(i)", harness: "claude-code", cwd: "/Users/me/p", name: family + long, status: .waiting, createdAt: 1, lastOutputAt: 1,
+                         permissions: [TerminalPermission(id: "p", tool: "Bash", summary: family + long, at: 1)])
+        }
+        let drawn = Set(LiveSummary.pictures(feed, classic: true).keys)
+        let state = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: drawn))
+        XCTAssertLessThanOrEqual(LiveSummary.bytes(state, classic: true), LiveSummary.maxBytes)
+        XCTAssertNotNil(state.roomList.first?.faces.first?.pic, "cut by its bytes, the names fit")
+        // Over the budget, the names go: the faces as bits.
+        let tight = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: drawn, budget: 1_000))
+        XCTAssertNil(tight.roomList.first?.faces.first?.pic)
+        XCTAssertNotNil(tight.roomList.first?.faces.first?.bits)
+    }
+
     /// The list's three: one waiting and one at work beside the rooms, the rest to the rooms.
     func testTheListShareOfEach() {
         func row(_ id: String, asks: Bool) -> LiveState.Row { .init(id: id, title: id, step: "", model: nil, startedAt: now, needsYou: asks) }

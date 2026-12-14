@@ -5,7 +5,8 @@ import AgentSwitchLiveUI
 import SwiftUI
 
 /// The rooms on the island as the app makes them (user #944): a made-up `GET /live` whose members chose an avatar or
-/// none, drawn by `LivePictureDrawer` into the app group and named in the state, as `syncLive` does.
+/// none, drawn by `LivePictureDrawer` into the app group and named in the state, as `syncLive` does — without taking
+/// away the pictures the activity names (the next `syncLive` takes the demo's).
 @MainActor
 enum LiveIslandDemo {
     static func state(classic: Bool, now: Date = Date()) -> LiveState? {
@@ -24,7 +25,7 @@ enum LiveIslandDemo {
                                      last: .init(seq: 4, from: "docs", text: "目录分三级还是两级？", at: now.addingTimeInterval(-300), face: docs.face),
                                      faces: [docs, lead])
         let feed = LiveFeed(rooms: [launch, docsRoom], now: now)
-        let drawn = LivePictureDrawer.draw(LiveSummary.pictures(feed, classic: classic), classic: classic)
+        let drawn = LivePictureDrawer.draw(LiveSummary.pictures(feed, classic: classic), classic: classic, prune: false)
         return LiveSummary.state(terminals: [], feed: feed, now: now, classic: classic, drawn: drawn)?.looking(classic: classic)
     }
 }

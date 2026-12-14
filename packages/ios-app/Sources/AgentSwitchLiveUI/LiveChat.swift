@@ -106,7 +106,8 @@ struct LiveRoomPicture: View {
             picture.resizable().interpolation(.high).scaledToFit().frame(width: cell, height: cell)
                 .clipShape(RoundedRectangle(cornerRadius: cell * 0.22, style: .continuous))
         } else if i < faces.count {
-            LiveAvatar(avatar: faces[i], side: cell * 1.3).frame(width: cell, height: cell).clipped()
+            // Not drawn (no app group, or not yet): the face whole in its square too (review #979).
+            LiveAvatar(avatar: faces[i], side: cell)
         } else {
             Color.white.opacity(0.08).frame(width: cell, height: cell)
         }

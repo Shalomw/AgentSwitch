@@ -14,9 +14,10 @@ public enum LiveSummary {
     /// With `GET /live` (user #418): each terminal's room and face, up to three rooms with something going on, and a
     /// room's new message for the user — never over a terminal waiting for you. Rooms alone keep the activity.
     /// `classic`: the look the members' chosen avatars are drawn in (`picture`); `drawn`: the pictures the app has in the
-    /// app group — only those are named (none without a group: the faces as before).
+    /// app group — only those are named (none without a group: the faces as before), unless the state would be over
+    /// `budget` bytes with them.
     public static func state(terminals: [TerminalInfo], feed: LiveFeed? = nil, message: LiveFeed.Room? = nil, now: Date = Date(), classic: Bool = false,
-                             drawn: Set<String> = []) -> LiveState? {
+                             drawn: Set<String> = [], budget: Int = maxBytes) -> LiveState? {
         let look = Look(classic: classic, drawn: drawn)
         let rows = terminals.filter { $0.waitsForYou || $0.status == .working }.map { row($0, seat: feed?.seats[$0.id], look: look) }
         let ordered = rows.sorted { ($0.needsYou ? 0 : 1, $1.startedAt) < ($1.needsYou ? 0 : 1, $0.startedAt) }
@@ -25,7 +26,19 @@ public enum LiveSummary {
         // Under a message on show only the rooms' counts are drawn: what they said waits for the next update.
         let rooms = (feed?.islandRooms(now: now) ?? []).prefix(maxRooms).map { room($0, text: lastChars, counts: shown != nil, look: look) }
         guard !rows.isEmpty || !rooms.isEmpty || shown != nil else { return nil }
-        return LiveState(rows: Array(ordered.prefix(maxRows)), running: rows.count - waiting, waiting: waiting, rooms: Array(rooms), message: shown)
+        let state = LiveState(rows: Array(ordered.prefix(maxRows)), running: rows.count - waiting, waiting: waiting, rooms: Array(rooms), message: shown)
+        // Over the budget (review #977): without the pictures' names, the faces as bits and letters.
+        if !drawn.isEmpty, bytes(state, classic: classic) > budget {
+            return self.state(terminals: terminals, feed: feed, message: message, now: now, classic: classic, drawn: [])
+        }
+        return state
+    }
+
+    /// What a state may take as the app sends it (its look with it): ActivityKit takes 4096 bytes at most.
+    public static let maxBytes = 3_800
+
+    static func bytes(_ state: LiveState, classic: Bool) -> Int {
+        (try? JSONEncoder().encode(state.looking(classic: classic)).count) ?? .max
     }
 
     public static let maxRooms = 3
@@ -133,8 +146,18 @@ public enum LiveSummary {
                              doing: ask?.tool == "AskUserQuestion" ? "Answer" : "Allow?", seat: seat)
     }
 
+    /// At most `limit` characters, and at most three bytes each on average (review #977: an emoji of several joined is one
+    /// character of 25 bytes): the longest state is the one of three-byte characters the tests measure.
     static func clip(_ text: String, _ limit: Int) -> String {
         let one = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        return one.count > limit ? String(one.prefix(limit - 1)) + "…" : one
+        let cut = one.count > limit ? String(one.prefix(limit - 1)) + "…" : one
+        guard cut.utf8.count > limit * 3 else { return cut }
+        var kept = "", bytes = 3   // the "…"
+        for c in one {
+            bytes += c.utf8.count
+            if bytes > limit * 3 { break }
+            kept.append(c)
+        }
+        return kept + "…"
     }
 }
