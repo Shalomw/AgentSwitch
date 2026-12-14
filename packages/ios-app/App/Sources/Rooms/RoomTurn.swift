@@ -11,15 +11,23 @@ struct SeatTurnSection: View {
     let model: RoomPageModel
     let seat: RoomSeat
     @Environment(AppModel.self) private var app
-    @State private var record: SessionRecord?
+    /// Its last turn as read, with the session it is of (`TurnRead`): never shown under another session's terminal.
+    @State private var read: TurnRead?
     @State private var info: TerminalInfo?
     @State private var problem: String?
+    /// The last reading again failed: what is shown is from before (review #1205).
+    @State private var stale: String?
     /// Retry on its way.
     @State private var retrying = false
     /// What became of the last Retry, when it did not go.
     @State private var said: String?
 
-    private var turn: [RecordItem] { RoomTurn.last(record?.items ?? []) }
+    /// The turn read, while it is of the session its terminal is in now.
+    private var shown: TurnRead? {
+        guard let read, let info, read.isOf(harness: info.harness, session: info.agentSessionId) else { return nil }
+        return read
+    }
+    private var turn: [RecordItem] { shown?.items ?? [] }
     private var working: Bool { info?.status == .working }
     /// The Mac's turn (`MacTurn`) when the card came up: once another Mac is chosen — or this one paired again —
     /// nothing more is read or sent from this card (review #1204).
@@ -49,10 +57,14 @@ struct SeatTurnSection: View {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 if let problem {
                     Text(problem).font(.footnote).foregroundStyle(Theme.failed)
-                } else if record == nil {
+                } else if shown == nil {
                     BrailleSpinner().frame(maxWidth: .infinity, alignment: .center)
                 } else if turn.isEmpty {
                     Text("它还没有做过什么。").font(.footnote).foregroundStyle(.secondary)
+                }
+                if let stale { Text(stale).font(.footnote).foregroundStyle(Theme.waiting).fixedSize(horizontal: false, vertical: true) }
+                if shown?.cut == true {
+                    Text("这一轮很长，只显示最近 \(turn.count) 项。").font(.footnote).foregroundStyle(.secondary)
                 }
                 let running = working ? turn.last(where: { $0.kind == .work })?.id : nil
                 ForEach(turn) { item in
@@ -100,10 +112,7 @@ struct SeatTurnSection: View {
         }
     }
 
-    private var source: RecordPictureSource? {
-        guard let info, let session = info.agentSessionId else { return nil }
-        return RecordPictureSource(harness: info.harness, session: session)
-    }
+    private var source: RecordPictureSource? { shown.map { RecordPictureSource(harness: $0.harness, session: $0.session) } }
 
     /// What it is at now: trying its service again, compacting, or the tool in hand — nothing once it has stopped.
     @ViewBuilder private var now: some View {
@@ -123,12 +132,16 @@ struct SeatTurnSection: View {
     /// Read again every two seconds while the card is up; what came back for another Mac, or another terminal, is
     /// not kept.
     private func follow() async {
-        record = nil
+        read = nil
         info = nil
         problem = nil
+        stale = nil
         #if DEBUG
         if DemoRooms.isDemo {
-            if let demo = DemoRooms.turn(seat.handle) { info = demo.info; record = demo.record }
+            if let demo = DemoRooms.turn(seat.handle) {
+                info = demo.info
+                read = TurnRead(harness: demo.info.harness, session: demo.record.session.sessionId, items: RoomTurn.last(demo.record.items), cut: false)
+            }
             return
         }
         #endif
@@ -142,17 +155,25 @@ struct SeatTurnSection: View {
                 let now = try await api.terminal(id)
                 guard !Task.isCancelled, live(ticket) else { return }
                 info = now
+                // Another session in the terminal (a /resume): the other's turn goes at once, before this one is read.
+                if let read, !read.isOf(harness: now.harness, session: now.agentSessionId) { self.read = nil; stale = nil }
                 if let session = now.agentSessionId {
-                    let read = try await api.sessionRecord(harness: now.harness, id: session, limit: 40)
+                    let fresh = try await api.lastTurn(harness: now.harness, session: session, previous: read)
                     guard !Task.isCancelled, live(ticket) else { return }
-                    record = read
-                    problem = nil
+                    // Kept only while its terminal is still in that session.
+                    if info?.agentSessionId == session {
+                        read = fresh
+                        problem = nil
+                        stale = nil
+                    }
                 } else {
-                    record = nil
                     problem = "它的会话还没开始。"
+                    stale = nil
                 }
             } catch {
-                if !Task.isCancelled, live(ticket), record == nil { problem = error.localizedDescription }
+                if !Task.isCancelled, live(ticket) {
+                    if shown == nil { problem = error.localizedDescription } else { stale = "刷新失败，显示的是上次读到的：\(error.localizedDescription)" }
+                }
             }
             try? await Task.sleep(for: .seconds(2))
         }

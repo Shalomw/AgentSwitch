@@ -50,11 +50,16 @@ public enum RoomTyping {
 /// A member's turn, read on its card (#1045, as the Mac's thinking sheet, user #350): what it was last asked and all it
 /// did after — what it thought, the steps it took, what it said.
 public enum RoomTurn {
-    /// The items from the last thing it was asked on; the last six when its record holds nothing asked.
+    /// The items from the last thing it was asked on; all of them when what is read holds nothing asked.
     public static func last(_ items: [RecordItem]) -> [RecordItem] {
-        guard let start = items.lastIndex(where: { $0.kind == .user }) else { return Array(items.suffix(6)) }
+        guard let start = items.lastIndex(where: { $0.kind == .user }) else { return items }
         return Array(items[start...])
     }
+
+    /// Pages read back at most for the last thing asked (review #1205): a turn longer than that is shown from where
+    /// the reading stopped, and says so.
+    public static let pages = 5
+    public static let pageSize = 40
 
     /// What Retry types into its terminal: it goes on from where it stopped (the Mac's).
     public static let retry = "continue"
@@ -72,5 +77,47 @@ public enum RoomTurn {
     public static func mayRetry(_ failure: Failure, seat: RoomSeat?, terminal: TerminalInfo) -> Bool {
         guard let seat, seat.here, seat.terminal == failure.terminal, seat.failedLine != nil, seat.failedAt == failure.at else { return false }
         return terminal.id == failure.terminal && terminal.status == .idle && terminal.agentSessionId == failure.session
+    }
+}
+
+/// A member's last turn as read from its session's record: which session it is of — what is shown is never another's
+/// (review #1205) — and whether its start was further back than was read.
+public struct TurnRead: Sendable, Equatable {
+    public let harness: String
+    public let session: String
+    public let items: [RecordItem]
+    /// What it was asked, and maybe more of the turn, lies before what was read.
+    public let cut: Bool
+
+    public init(harness: String, session: String, items: [RecordItem], cut: Bool) {
+        self.harness = harness
+        self.session = session
+        self.items = items
+        self.cut = cut
+    }
+
+    public func isOf(harness: String, session: String?) -> Bool { self.harness == harness && self.session == session }
+}
+
+extension AgentSwitchAPI {
+    /// A session's last turn: its record's last page, and the pages before it until what it was last asked is there —
+    /// `RoomTurn.pages` at most. `previous`: the turn read last time; when the last page goes on from inside it, what
+    /// was read of it before is kept rather than read again.
+    public func lastTurn(harness: String, session: String, previous: TurnRead? = nil, pageSize: Int = RoomTurn.pageSize,
+                         pages: Int = RoomTurn.pages) async throws -> TurnRead {
+        var page = try await sessionRecord(harness: harness, id: session, limit: pageSize)
+        if !page.items.contains(where: { $0.kind == .user }), let previous, previous.isOf(harness: harness, session: session),
+           let first = page.items.first, let at = previous.items.firstIndex(where: { $0.id == first.id }) {
+            return TurnRead(harness: harness, session: session, items: Array(previous.items[..<at]) + page.items, cut: previous.cut)
+        }
+        var items = page.items
+        var read = 1
+        while !items.contains(where: { $0.kind == .user }), page.more, read < pages {
+            page = try await sessionRecord(harness: harness, id: session, limit: pageSize, before: page.cursor)
+            items = page.items + items
+            read += 1
+        }
+        let asked = items.contains { $0.kind == .user }
+        return TurnRead(harness: harness, session: session, items: RoomTurn.last(items), cut: !asked && page.more)
     }
 }

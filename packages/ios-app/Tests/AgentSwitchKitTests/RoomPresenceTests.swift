@@ -53,7 +53,7 @@ final class RoomPresenceTests: XCTestCase {
                      RecordItem(id: "3", kind: .user, text: "second"), RecordItem(id: "4", kind: .work), RecordItem(id: "5", kind: .answer, text: "b")]
         XCTAssertEqual(RoomTurn.last(items).map(\.id), ["3", "4", "5"])
         let none = (1...8).map { RecordItem(id: "\($0)", kind: .answer) }
-        XCTAssertEqual(RoomTurn.last(none).map(\.id), ["3", "4", "5", "6", "7", "8"])
+        XCTAssertEqual(RoomTurn.last(none).count, 8, "nothing asked in what was read: all of it")
         XCTAssertEqual(RoomTurn.last([]).count, 0)
     }
 
@@ -88,5 +88,46 @@ final class RoomPresenceTests: XCTestCase {
         XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: try seat(""), terminal: terminal(.idle)), "no longer failed")
         XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: try seat(#","left":5,"failed":{"at":7,"line":"529"}"#), terminal: terminal(.idle)), "gone from the room")
         XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: nil, terminal: terminal(.idle)))
+    }
+
+    /// One question, then 45 steps (review #1205): the pages before are read until the question is there; a turn
+    /// longer than the pages read says it is cut.
+    func testALongTurnIsReadBackToItsQuestion() async throws {
+        let transport = FakeTransport { req, _ in (json(Self.page(req.url)), httpResponse(req.url)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(APIEndpoint(host: "192.168.1.5", port: 4713, kind: .lan)), transport: transport, token: "tok")
+        let whole = try await api.lastTurn(harness: "codex", session: "s1", pageSize: 20)
+        XCTAssertEqual(whole.items.first?.id, "1")
+        XCTAssertEqual(whole.items.count, 46)
+        XCTAssertFalse(whole.cut)
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertTrue(whole.isOf(harness: "codex", session: "s1"))
+        XCTAssertFalse(whole.isOf(harness: "codex", session: "s2"))
+
+        // Read again with what was read before: the last page alone, the rest kept.
+        let again = try await api.lastTurn(harness: "codex", session: "s1", previous: whole, pageSize: 20)
+        XCTAssertEqual(again, whole)
+        XCTAssertEqual(transport.requests.count, 4)
+        // Not over another session's.
+        let other = TurnRead(harness: "codex", session: "s0", items: whole.items, cut: false)
+        _ = try await api.lastTurn(harness: "codex", session: "s1", previous: other, pageSize: 20)
+        XCTAssertEqual(transport.requests.count, 7)
+
+        let cut = try await api.lastTurn(harness: "codex", session: "s1", pageSize: 20, pages: 2)
+        XCTAssertTrue(cut.cut)
+        XCTAssertEqual(cut.items.first?.id, "7")
+        XCTAssertEqual(cut.items.count, 40)
+    }
+
+    /// A record of one question, then 45 steps, served a page at a time as the Mac does (`limit`, `before`).
+    nonisolated(unsafe) private static let items: [[String: Any]] = [["id": "0", "type": "answer", "ts": 1, "text": "before"], ["id": "1", "type": "user", "ts": 2, "text": "go"]]
+        + (2...46).map { ["id": "\($0)", "type": "answer", "ts": $0 + 1, "text": "step \($0)"] }
+
+    private static func page(_ path: URL?) -> [String: Any] {
+        let q = URLComponents(url: path!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let limit = Int(q.first { $0.name == "limit" }?.value ?? "") ?? 40
+        let before = Int(q.first { $0.name == "before" }?.value ?? "") ?? items.count
+        let start = max(0, before - limit)
+        return ["session": ["harness": "codex", "id": "s1", "cwd": "/w", "title": "t", "lastText": "", "updatedAt": 1, "active": true],
+                "items": Array(items[start..<before]), "more": start > 0, "cursor": start, "rev": "r"]
     }
 }
