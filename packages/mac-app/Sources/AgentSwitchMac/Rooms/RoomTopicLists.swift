@@ -238,10 +238,11 @@ struct RoomTopicListPanel: View {
         let title: String
         let task: RoomTask?
         /// A chain of answers said in the room, no topic hanging from it (user #1508, lead #1514): not followed nor
-        /// closed — the user's if they took part in it, new to them past where they read the room to.
+        /// closed — the user's if they began it or answered in it, new to them past where they read the room to.
         var thread = false
+        var began = false
         var id: Int { n }
-        var following: Bool { thread ? info.people.contains(Room.you) : info.following }
+        var following: Bool { thread ? began || info.people.contains(Room.you) : info.following }
     }
 
     private var items: [Item] {
@@ -253,7 +254,10 @@ struct RoomTopicListPanel: View {
             let task = room.tasks.first { $0.topic == n }
             return Item(n: n, info: info, title: title(n, info, task), task: task)
         }
-        let threads = room.threads.map { n, info in Item(n: n, info: info, title: title(n, info, nil), task: nil, thread: true) }
+        // `people` are those who answered (as a topic's): the one who began it is the first message's.
+        let threads = room.threads.map { n, info in
+            Item(n: n, info: info, title: title(n, info, nil), task: nil, thread: true, began: room.messages.first { $0.seq == n }?.from == Room.you)
+        }
         return (topics + threads).sorted { ($0.info.last?.at ?? 0) > ($1.info.last?.at ?? 0) }
     }
 
