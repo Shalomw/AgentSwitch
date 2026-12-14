@@ -124,6 +124,23 @@ The simulator has no camera; use "粘贴配对链接".
 5. Pair: on the Mac, AgentSwitch › 配对新设备…; on the iPhone, scan the code (same Wi-Fi as the Mac, or the Tailscale
    app on the iPhone logged in to the same tailnet).
 
+### TestFlight
+
+A paid team only. Once, on developer.apple.com: register at least one iPhone (Devices: a team with none gets no
+profile, and `xcodebuild` from the command line does not register one); create the App Group
+`group.<bundle id>` and turn App Groups on, with that group, for the App IDs `<bundle id>` and `<bundle id>.widgets`
+(the first archive registers both App IDs). In App Store Connect, App › ＋ New App with the same bundle id. Then:
+
+```sh
+TEAM=<paid team ID> scripts/testflight.sh            # archive, sign for the App Store, upload
+TEAM=<paid team ID> BUILD=26 scripts/testflight.sh   # a second upload of one version: a higher build number
+TEAM=<paid team ID> UPLOAD=NO scripts/testflight.sh  # an .ipa in build/testflight/export only
+```
+
+After App Store Connect has processed the build it is in TestFlight › Internal Testing for the team's testers.
+A build from another team than the one the iPhone's copy was signed by is a different keychain to iOS: the saved Macs
+are not there, pair again. With the paid team, `install-device.sh` takes `USE_APP_GROUP=YES` too.
+
 Alternatively open the generated project (`xcodegen generate && open AgentSwitch.xcodeproj`), pick your team under
 Signing & Capabilities and press Run — but `xcodegen generate` (also run by the scripts) discards that change.
 
