@@ -94,7 +94,13 @@ public struct RoomFilesRemoved: Decodable, Equatable, Sendable {
         public let path: String
         public let size: Int64?
         public let error: String?
+        /// Why it was not deleted, by code (lead #1808): `no-folder`, `bad-path`, `record`, `gone`, `not-file`,
+        /// `failed`; nil from a Mac before.
+        public let code: String?
         public var id: String { path }
+
+        /// Why it was not deleted, in the app's words; the service's for a code the app does not know.
+        public var errorWords: String? { error.map { said in code.flatMap(StorageWords.notRemoved) ?? said } }
     }
 
     public let results: [Result]
@@ -163,6 +169,19 @@ public enum StorageWords {
         case "no-copies": "Kept attachments from \(count(n, "terminal")): they hold pictures this Mac keeps no copies of, and old sessions would lose them."
         case "unsure": "Kept the files of \(count(n, "terminal")) that may still be in use."
         case "trash": "\(count(n, "folder")) could not be moved to the Trash and stayed."
+        default: nil
+        }
+    }
+
+    /// Why a file of a room's shared folder was not deleted, by its code (lead #1808); nil for one the app does not know.
+    public static func notRemoved(_ code: String) -> String? {
+        switch code {
+        case "no-folder": "The channel has no shared folder yet."
+        case "bad-path": "Not a path in the shared folder."
+        case "record": "The channel's own record; not deleted."
+        case "gone": "Already gone."
+        case "not-file": "Not a file."
+        case "failed": "Could not be deleted."
         default: nil
         }
     }

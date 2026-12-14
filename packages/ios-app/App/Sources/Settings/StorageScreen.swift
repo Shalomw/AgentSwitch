@@ -284,7 +284,7 @@ struct RoomStorageView: View {
                 Section {
                     Text(StorageWords.freed(results.freed)).font(.footnote)
                     ForEach(results.results.filter { $0.error != nil }) { r in
-                        Text("\(r.path): \(r.error ?? "")").font(.footnote).foregroundStyle(Theme.failed)
+                        Text("\(r.path): \(r.errorWords ?? "")").font(.footnote).foregroundStyle(Theme.failed)
                     }
                 }
             }

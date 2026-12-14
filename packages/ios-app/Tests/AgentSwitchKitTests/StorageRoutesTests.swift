@@ -25,7 +25,7 @@ final class StorageRoutesTests: XCTestCase {
                                           ["key": "terminal-files", "bytes": 0, "items": 0, "error": "新的原因", "code": "later"]],
                               "report": ["rooms": [], "places": []]]), httpResponse(req.url))
             default:
-                return (json(["results": [["path": "shots/a.png", "size": 70], ["path": "../x", "error": "不在共享文件夹里"]], "freed": 70]), httpResponse(req.url))
+                return (json(["results": [["path": "shots/a.png", "size": 70], ["path": "../x", "error": "不在共享文件夹里"], ["path": "_room/a.md", "error": "群自己的记录", "code": "record"], ["path": "b", "error": "新的原因", "code": "later"]], "freed": 70]), httpResponse(req.url))
             }
         }
         let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
@@ -54,7 +54,8 @@ final class StorageRoutesTests: XCTestCase {
 
         let removed = try await api.removeRoomFiles(["shots/a.png", "../x"], in: "r 1")
         XCTAssertEqual(removed.freed, 70)
-        XCTAssertEqual(removed.results.compactMap { $0.error }, ["不在共享文件夹里"])
+        // By code where the app knows it; a Mac before's words, or a code not known, as the service says them.
+        XCTAssertEqual(removed.results.compactMap { $0.errorWords }, ["不在共享文件夹里", "The channel's own record; not deleted.", "新的原因"])
 
         XCTAssertEqual(transport.requests.map { "\($0.httpMethod ?? "") \($0.url?.path ?? "")" },
                        ["GET /storage", "POST /storage/clear", "POST /rooms/r 1/files/remove"])
