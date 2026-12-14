@@ -82,7 +82,11 @@ final class RoomsStore {
         do {
             let fresh = try await api.rooms(etag: etag)
             guard turn.isNow(asked) else { return }
-            if let fresh { list = fresh.list; etag = fresh.etag; ChannelsWidgetFeed.save(fresh.list, you: YourName.of(mac)) }
+            if let fresh { list = fresh.list; etag = fresh.etag }
+            // The widget's copy written from the list — unchanged too (304): the user's name is not in the list, so a
+            // name the Mac said since, in a room's page, reaches the widget only so (review #1158). The same copy is
+            // not written twice.
+            ChannelsWidgetFeed.save(list, you: YourName.of(mac))
             keptAt = nil
             unsupported = false
             error = nil
