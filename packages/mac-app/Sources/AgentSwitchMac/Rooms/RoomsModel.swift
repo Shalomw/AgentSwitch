@@ -189,10 +189,16 @@ final class RoomsModel {
             let thread = try await ask.topicMessages(n, in: id)
             guard still() else { return }
             topicThread = thread
+            // A message to light there (`#n`) the load no longer has, or has deleted: not lit (review #1639).
+            if let lit = topicLit, !thread.contains(where: { $0.seq == lit && !$0.deleted }) {
+                topicLit = nil
+                problem = "#\(lit) 不在这个群里，或已经删除。"
+            }
             // Read: as far as it goes now.
             if let last = thread.last, last.seq > (room?.topics[n]?.seen ?? 0) { try? await ask.markTopic(n, seen: last.seq, in: id) }
         } catch {
-            if still() { problem = Self.say(error) }
+            // Not loaded: no message is lit there either.
+            if still() { topicLit = nil; problem = Self.say(error) }
         }
     }
     /// Counts the topic's loads asked for (`loadTopic`).
@@ -438,11 +444,14 @@ final class RoomsModel {
                 guard still() else { return }
                 guard let m = found, !m.deleted else { problem = gone; return }
                 if let at = m.topic {
+                    // Lit once the topic's load has it, not deleted, and is still the one open (`loadTopic`).
                     if openTopic == at {
+                        topicLit = n
                         await loadTopic()
-                        guard still() else { return }
-                    } else { openTopic = at }
-                    topicLit = n
+                    } else {
+                        openTopic = at
+                        topicLit = n
+                    }
                 } else {
                     searching = true
                     self.found = [m]
