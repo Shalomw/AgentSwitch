@@ -162,6 +162,46 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(mark("AgentSwitch.app"), "old")
     }
 
+    func testAStagingFolderWithAFolderNamedLikeFindersFileStays() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
+        _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        let odd = dir.appendingPathComponent("next/.DS_Store/sub")
+        try FileManager.default.createDirectory(at: odd, withIntermediateDirectories: true)
+        try "mine".write(to: odd.appendingPathComponent("mark"), atomically: true, encoding: .utf8)
+        try AppUpdate.swapIn(app: app, running: [])
+        XCTAssertEqual(try String(contentsOf: odd.appendingPathComponent("mark"), encoding: .utf8), "mine")
+    }
+
+    func testTheWayBackKeepsAnOlderFailedCopy() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        _ = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
+        _ = try bundle(AppUpdate.failedName, built: "2026-09-24T01:00:00Z", mark: "failed before")
+        let kept = try AppUpdate.swapBack(app: app)
+        XCTAssertEqual(kept.lastPathComponent, "failed-AgentSwitch-2.app")
+        XCTAssertEqual(mark(AppUpdate.failedName), "failed before")
+        XCTAssertEqual(mark("failed-AgentSwitch-2.app"), "new")
+        XCTAssertEqual(mark("AgentSwitch.app"), "old")
+    }
+
+    func testAWayBackThatCannotPutBackEitherSaysWhereBothAre() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        _ = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
+        // Given up on between the two moves, and the folder can no longer be changed: neither goes back.
+        let asked = Asked(yesFor: 2)
+        let folder = dir!
+        XCTAssertThrowsError(try AppUpdate.swapBack(app: app, proceed: {
+            let yes = asked.next()
+            if !yes { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path) }
+            return yes
+        })) { error in
+            let said = error.localizedDescription
+            XCTAssertTrue(said.contains(AppUpdate.failedName), said)
+            XCTAssertTrue(said.contains(AppUpdate.previousName), said)
+        }
+        XCTAssertEqual(mark(AppUpdate.failedName), "new")
+        XCTAssertEqual(mark(AppUpdate.previousName), "old")
+    }
+
     func testTheWayBackGivenUpOnTouchesNothing() throws {
         let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
         _ = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")

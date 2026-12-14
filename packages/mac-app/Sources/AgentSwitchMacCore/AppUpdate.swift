@@ -102,19 +102,34 @@ public enum AppUpdate {
         do {
             try fm.moveItem(at: staged, to: app)
         } catch {
-            try? fm.moveItem(at: previous, to: app)
-            throw error
+            try putBack(previous, to: app, other: staged, after: error)
         }
         removeIfEmpty(staged.deletingLastPathComponent())
         refreshIcon(app)
     }
 
+    /// A bundle moved aside put back where it was, after `error` stopped a step; when that fails too, the error says
+    /// where both bundles are, for the user to put one back by hand (review #1077).
+    static func putBack(_ bundle: URL, to app: URL, other: URL, after error: Error) throws -> Never {
+        do {
+            try FileManager.default.moveItem(at: bundle, to: app)
+        } catch {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey:
+                "\(app.path) 现在是空的：一个版本在 \(bundle.path)，另一个在 \(other.path)。请把其中一个改名为 \(app.lastPathComponent) 放回原处。"])
+        }
+        throw error
+    }
+
     /// The staging folder, once the bundle has gone from it, if nothing else is in it (review #1053: it was removed
-    /// whole, and whatever else was kept there with it). Finder's `.DS_Store` does not count.
+    /// whole, and whatever else was kept there with it). Finder's `.DS_Store` file does not count; a folder of that
+    /// name does, and stays (review #1077). Nothing is removed recursively.
     static func removeIfEmpty(_ folder: URL) {
-        let fm = FileManager.default
-        guard let names = try? fm.contentsOfDirectory(atPath: folder.path), names.allSatisfy({ $0 == ".DS_Store" }) else { return }
-        for name in names { try? fm.removeItem(at: folder.appendingPathComponent(name)) }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path), names.allSatisfy({ $0 == ".DS_Store" }) else { return }
+        for name in names {
+            let path = folder.appendingPathComponent(name)
+            guard let type = try? FileManager.default.attributesOfItem(atPath: path.path)[.type] as? FileAttributeType, type == .typeRegular else { return }
+            _ = path.withUnsafeFileSystemRepresentation { $0.map { Darwin.unlink($0) } }
+        }
         // rmdir: refused if something came in meanwhile.
         _ = folder.withUnsafeFileSystemRepresentation { $0.map { Darwin.rmdir($0) } }
     }
@@ -188,29 +203,24 @@ public enum AppUpdate {
             throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "\(previous.path) 不是可以恢复的 AgentSwitch 旧版本"])
         }
         guard proceed() else { throw CocoaError(.userCancelled) }
-        let failed = try failedPlace(in: dir)
+        let failed = failedPlace(in: dir)
         guard proceed() else { throw CocoaError(.userCancelled) }
         try fm.moveItem(at: app, to: failed)
         do {
             guard proceed() else { throw CocoaError(.userCancelled) }
             try fm.moveItem(at: previous, to: app)
         } catch {
-            try? fm.moveItem(at: failed, to: app)
-            throw error
+            try putBack(failed, to: app, other: previous, after: error)
         }
         return failed
     }
 
-    /// Where the bundle that did not start is kept: failed-AgentSwitch.app, an older AgentSwitch bundle there removed;
-    /// anything else under that name stays, and the next free failed-AgentSwitch-2.app, -3… is used.
-    static func failedPlace(in dir: URL) throws -> URL {
+    /// Where the bundle that did not start is kept: failed-AgentSwitch.app, or the next free failed-AgentSwitch-2.app,
+    /// -3… — whatever is under those names stays, an older failed copy too (it may still be running; review #1077).
+    static func failedPlace(in dir: URL) -> URL {
         let fm = FileManager.default
         let failed = dir.appendingPathComponent(failedName)
         guard fm.fileExists(atPath: failed.path) else { return failed }
-        if isOurs(failed) {
-            try fm.removeItem(at: failed)
-            return failed
-        }
         let stem = (failedName as NSString).deletingPathExtension
         var n = 2
         while fm.fileExists(atPath: dir.appendingPathComponent("\(stem)-\(n).app").path) { n += 1 }
