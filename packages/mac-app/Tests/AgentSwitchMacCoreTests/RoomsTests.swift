@@ -46,15 +46,49 @@ final class RoomsTests: XCTestCase {
     }
 
     /// Topics (user #568), a message relayed from a terminal (#586) and the user's own name (#591), as the service writes them.
-    func testAnswersRightUnderWhatTheyAnswerAreNotCountedUnderIt() throws {
-        // #1 answered at once by #2 and #3; #4 answered by #5 at once and by #7 further down (user #669).
-        let m = { (seq: Int, reply: Int?) in "{\"seq\":\(seq),\"from\":\"web\",\"to\":[],\"text\":\"t\",\"at\":\(seq * 1000)\(reply.map { ",\"replyTo\":\($0)" } ?? "")}" }
-        let messages = [m(1, nil), m(2, 1), m(3, 1), m(4, nil), m(5, 4), m(6, nil), m(7, 4)].joined(separator: ",")
+    func testAChainOfAnswersIsCountedUnderTheFirstOnly() throws {
+        // #1 answered at once by #2 and #3; #4 answered by #5 at once and by #7 further down; #8 answers #5, #9 answers
+        // #8 (user #1493: b answers a, c answers b — all a's); #10 is said in #4's topic answering #9.
+        let m = { (seq: Int, reply: Int?, topic: Int?) in "{\"seq\":\(seq),\"from\":\"web\",\"to\":[],\"text\":\"t\",\"at\":\(seq * 1000)\(reply.map { ",\"replyTo\":\($0)" } ?? "")\(topic.map { ",\"topic\":\($0)" } ?? "")}" }
+        let messages = [m(1, nil, nil), m(2, 1, nil), m(3, 1, nil), m(4, nil, nil), m(5, 4, nil), m(6, nil, nil), m(7, 4, nil),
+                        m(8, 5, nil), m(9, 8, nil), m(10, 9, 4)].joined(separator: ",")
         let json = """
-        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":7,"readSeq":7},"seats":[],"messages":[\(messages)]}
+        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":10,"readSeq":10},"seats":[],"messages":[\(messages)]}
         """
         let room = try JSONDecoder().decode(Room.self, from: Data(json.utf8))
-        XCTAssertEqual(RoomRow.rows(room).map(\.answers), [0, 0, 0, 2, 0, 0, 0])
+        let rows = RoomRow.rows(room)
+        // Not counted when all of the chain stands right under it (#669, kept: lead #1498); #4's goes further down.
+        XCTAssertEqual(rows.map(\.answers), [0, 0, 0, 5, 0, 0, 0, 0, 0, 0])
+        XCTAssertEqual(rows.map(\.answersInRoom), [2, 0, 0, 4, 0, 0, 0, 0, 0, 0], "a topic's count has them all but the one said in it")
+        XCTAssertEqual(room.answerRoots(), [2: 1, 3: 1, 5: 4, 7: 4, 8: 4, 9: 4, 10: 4])
+        for seq in [5, 8, 9, 10] { XCTAssertEqual(room.threadRoot(of: seq), 4, "#\(seq) opens #4's panel") }
+    }
+
+    func testTheServiceSaysWhichChainAnAnswerIsIn() throws {
+        // lead #1496: `thread` is the message the chain begins with — taken as given, even when the one answered is not loaded.
+        let json = """
+        {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":9,"readSeq":9},"seats":[],"messages":[
+        {"seq":3,"from":"web","to":[],"text":"a","at":3000},{"seq":4,"from":"web","to":[],"text":"x","at":4000},
+        {"seq":7,"from":"web","to":[],"text":"c","at":7000,"replyTo":5,"thread":3},
+        {"seq":8,"from":"web","to":[],"text":"d","at":8000,"thread":3},
+        {"seq":9,"from":"web","to":[],"text":"e","at":9000,"replyTo":4,"thread":9}]}
+        """
+        let room = try JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        XCTAssertEqual(room.messages.map(\.thread), [nil, nil, 3, 3, nil], "a thread of itself is none")
+        XCTAssertEqual(room.answerRoots(), [7: 3, 8: 3, 9: 4])
+        XCTAssertEqual(room.threadRoot(of: 7), 3)
+        XCTAssertEqual(RoomRow.rows(room).map(\.answers), [2, 1, 0, 0, 0])
+        XCTAssertEqual(RoomThread.keep(room.messages, of: 3).map(\.seq), [3, 7, 8])
+    }
+
+    func testAChainLeadingUpIsKeptInThePanel() throws {
+        let m = { (seq: Int, reply: Int?, topic: Int?) in try JSONDecoder().decode(RoomMessage.self, from: Data("{\"seq\":\(seq),\"from\":\"web\",\"to\":[],\"text\":\"t\",\"at\":\(seq)\(reply.map { ",\"replyTo\":\($0)" } ?? "")\(topic.map { ",\"topic\":\($0)" } ?? "")}".utf8)) }
+        // An older service's whole page: #1 the topic, #2 answers it, #3 answers #2, #4 is said in it, #5 answers #4;
+        // #6 stands alone, #7 answers #6, #8 answers one not on the page, #9 answers itself.
+        let page = try [m(1, nil, nil), m(2, 1, nil), m(3, 2, nil), m(4, nil, 1), m(5, 4, nil), m(6, nil, nil), m(7, 6, nil), m(8, 99, nil), m(9, 9, nil)]
+        XCTAssertEqual(RoomThread.keep(page, of: 1).map(\.seq), [1, 2, 3, 4, 5])
+        XCTAssertEqual(RoomThread.keep(page, of: 6).map(\.seq), [6, 7])
+        XCTAssertEqual(RoomThread.keep(page, of: 9).map(\.seq), [9])
     }
 
     /// Audit #1069: the user's name is each node's own — two nodes read in turn say their own, and a node let go

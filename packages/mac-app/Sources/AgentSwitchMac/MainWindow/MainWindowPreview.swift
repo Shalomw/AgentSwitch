@@ -167,6 +167,23 @@ enum MainWindowPreview {
         try await shot(model: model, page: .rooms, system: NSAppearance(named: .aqua), size: NSSize(width: 1180, height: 860), to: directory.appendingPathComponent("fold-\(look)-table-short.png"))
     }
 
+    /// `-designPreviewOnly roomchain` (user #1493): a chain of answers — the timeline, then the panel opened from its
+    /// last answer (the one it begins with); in both timelines, light and dark.
+    static func renderChain(model: AppModel, into directory: URL) async throws {
+        let look = InterfaceLook.current.isClassic ? "classic" : "pixel"
+        RoomsDemo.instead = .chain
+        defer { RoomsDemo.instead = nil; RoomsDemo.openFrom = nil; UserDefaults.standard.removeObject(forKey: RoomTimeline.key) }
+        for timeline in ["stack", "table"] {
+            UserDefaults.standard.set(timeline, forKey: RoomTimeline.key)
+            for (tail, system) in [("", NSAppearance(named: .aqua)), ("-dark", NSAppearance(named: .darkAqua))] {
+                RoomsDemo.openFrom = nil
+                try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1180, height: 760), to: directory.appendingPathComponent("chain-\(look)-\(timeline)-1-timeline\(tail).png"))
+                RoomsDemo.openFrom = 4
+                try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1440, height: 760), to: directory.appendingPathComponent("chain-\(look)-\(timeline)-2-panel\(tail).png"))
+            }
+        }
+    }
+
     static func renderRooms(model: AppModel, into directory: URL) async throws {
         let name = InterfaceLook.current.isClassic ? "main-rooms-classic" : "main-rooms"
         // The layouts side by side on a busy room (user #548), and two members answering while the user's message

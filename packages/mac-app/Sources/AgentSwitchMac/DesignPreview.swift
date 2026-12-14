@@ -292,6 +292,10 @@ enum DesignPreview {
                     try await TopicsABPreview.render(model: model, into: directory)
                     exit(0)
                 }
+                if UserDefaults.standard.string(forKey: "designPreviewOnly") == "roomchain" {
+                    try await MainWindowPreview.renderChain(model: model, into: directory)
+                    exit(0)
+                }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "roomfold" {
                     try await MainWindowPreview.renderFolded(model: model, into: directory)
                     exit(0)

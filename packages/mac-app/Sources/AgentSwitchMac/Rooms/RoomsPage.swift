@@ -674,6 +674,7 @@ private struct RoomView: View {
         .onAppear {
             if RoomTopicDesign.on { model.show(demoFollowed: RoomTopicDesign.followed); model.topicList = RoomTopicDesign.list; model.topicsPage = RoomTopicDesign.page }
             if RoomTopicDesign.on, let n = RoomTopicDesign.open, let t = RoomTopicDesign.thread(n) { model.showTopic(demo: n, thread: t.0.messages) }
+            if let from = RoomsDemo.openFrom { let n = model.topicFor(from); model.showTopic(demo: n, thread: RoomThread.keep(room.messages, of: n)) }
         }
         #endif
     }
@@ -1088,7 +1089,8 @@ private struct RoomView: View {
             a.topic = RoomTopicPeek.of(info, root: m, room: room, you: youWord)
             // Its answers in the room are in the same panel (user #724): counted with the topic's, every one of them —
             // the panel counts the one right under it too, and the two numbers are to agree (user #765).
-            a.topic?.replies += room.messages.lazy.filter { $0.replyTo == m.seq && $0.topic != m.seq }.count
+            // A chain of answers is the first one's (user #1493): c answering b answering it counted too.
+            a.topic?.replies += row.answersInRoom
         }
         if m.alsoRoom, let n = m.topic { a.fromTopic = RoomTopicPeek.title(room.messages.first { $0.seq == n }, n: n, room: room) }
         a.openTopic = { model.openTopic = model.topicFor($0) }
@@ -1099,7 +1101,7 @@ private struct RoomView: View {
     private func actions(_ row: RoomRow) -> RoomRowActions {
         let key = "\(room.room.id)#\(row.id)"
         return dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.openTopic = $0 },
-                              jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = $0 }, onlyFrom: { model.showFrom($0) },
+                              jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = model.topicFor($0) }, onlyFrom: { model.showFrom($0) },
                               opened: model.openedMessages.contains(key), setOpened: { open in if open { model.openedMessages.insert(key) } else { model.openedMessages.remove(key) } }))
     }
 
@@ -1186,7 +1188,7 @@ private struct RoomView: View {
                         ForEach(shown) { row in
                             if let day = row.day { RoomDayLine(day: day) }
                             RoomMessageRow(row: row, room: room, actions: dressed(row, RoomRowActions(card: { if $0 == Room.you { model.chooseAvatar($0) } else { model.card = $0 } }, reply: { model.reply(to: $0) }, reveal: model.onThisMac ? { model.reveal($0) } : nil, preview: { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.onThisMac ? model.preview(file: $0) : model.fetch(file: $0, as: .preview) }, open: model.onThisMac ? nil : { RoomPictures.isPicture($0) ? model.view(picture: $0) : model.fetch(file: $0, as: .open) }, saveAs: model.onThisMac ? nil : { model.fetch(file: $0, as: .saveAs) }, picture: model.onThisMac ? nil : { model.picture($0) }, task: { model.openTopic = $0 },
-                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = $0 }, onlyFrom: { model.showFrom($0) })))
+                                                                                       jump: { model.go(to: $0) }, inTask: model.taskFilter != nil, lit: lit == row.id, poke: { model.poke($0) }, delete: { model.deletingMessage = $0 }, replies: { model.openTopic = model.topicFor($0) }, onlyFrom: { model.showFrom($0) })))
                                 .opacity(awaited(row.id) ? 0 : 1)
                                 .id(row.id)
                         }

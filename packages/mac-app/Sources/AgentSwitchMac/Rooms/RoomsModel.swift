@@ -687,8 +687,11 @@ final class RoomsModel {
                 seen(answer.value)
                 typed()
                 // The topic open at the side, read again when something was said in it.
-                // Its answers said in the room are in it too (user #724).
-                if let n = openTopic, max(answer.value.topics[n]?.last?.seq ?? n, answer.value.messages.last { $0.replyTo == n }?.seq ?? n) != topicThread.last?.seq { await loadTopic() }
+                // Its answers said in the room are in it too (user #724), a chain of them as well (user #1493).
+                if let n = openTopic {
+                    let roots = answer.value.answerRoots()
+                    if max(answer.value.topics[n]?.last?.seq ?? n, answer.value.messages.last { roots[$0.seq] == n }?.seq ?? n) != topicThread.last?.seq { await loadTopic() }
+                }
             }
             if let room, room.room.id == id, room.room.lastSeq > room.room.readSeq {
                 try? await client().markRead(room.room.lastSeq, in: id)

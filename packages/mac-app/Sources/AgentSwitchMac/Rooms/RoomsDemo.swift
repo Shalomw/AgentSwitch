@@ -155,6 +155,35 @@ extension RoomsDemo {
         return RoomsDemo(rooms: demo.rooms, room: room)
     }()
 
+    /// A chain of answers (user #1493): the user asks (#1), one answers it (#3), another answers that (#4) — #3 and #4
+    /// the chain #1 begins with (`thread`, lead #1496); #2 and #5 are of other things. Made up, all of it.
+    static let chain: RoomsDemo = {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        func at(_ minutes: Int64) -> Int64 { now - minutes * 60_000 }
+        let json = """
+        {"room":{"id":"chain","name":"发布","topic":"接口上线","paused":false,"lastSeq":5,"readSeq":5},
+         "seats":[
+          {"handle":"you","kind":"user","terminal":null,"face":null,"joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":null,"card":null},
+          {"handle":"daemon","kind":"session","terminal":"t1","avatar":{"pixel":null,"classic":{"kind":"emoji","emoji":"🦊","bg":2}},"face":{"rows":["#.#.#",".###.","##.##",".#.#.","#...#"],"color":0},"joinedAt":0,"addedBy":"you","canAdd":true,"byAgent":false,"left":null,"state":"idle",
+           "card":{"agent":"codex","name":"daemon","cwd":"/Users/you/Projects/Shop/server","model":"gpt-6-sol","profile":null,"mode":"default","node":null}},
+          {"handle":"web","kind":"session","terminal":"t4","avatar":{"pixel":null,"classic":{"kind":"emoji","emoji":"🐨","bg":5}},"face":{"rows":["#...#",".#.#.","#####","#.#.#",".###."],"color":8},"joinedAt":0,"addedBy":"you","canAdd":false,"byAgent":false,"left":null,"state":"idle",
+           "card":{"agent":"claude-code","name":"web","cwd":"/Users/you/Projects/Shop/web","model":"claude-opus-5-5","profile":null,"mode":null,"node":null}}],
+         "messages":[
+          {"seq":1,"from":"you","to":["daemon","web"],"text":"@daemon @web 今晚能发吗？","at":\(at(30))},
+          {"seq":2,"from":"web","to":["daemon"],"text":"@daemon 页面的改动我先合进去了。","at":\(at(25))},
+          {"seq":3,"from":"daemon","to":["you"],"replyTo":1,"thread":1,"text":"@you 接口这边可以，还差网页复测。","at":\(at(20))},
+          {"seq":4,"from":"web","to":["daemon","you"],"replyTo":3,"thread":1,"text":"@daemon 复测过了，可以发。","at":\(at(12))},
+          {"seq":5,"from":"daemon","to":[],"text":"磁盘告警阈值的事明天再说。","at":\(at(3))}],
+         "receipts":{},"reads":{},"notes":null,
+         "folder":"/Users/you/Library/Application Support/AgentSwitch/room-files/chain","tasks":[],"claims":[]}
+        """
+        let room = try! JSONDecoder().decode(Room.self, from: Data(json.utf8))
+        return RoomsDemo(rooms: demo.rooms, room: room)
+    }()
+    /// The chain's panel open, as from the message given (`chain`): the topic the room says it is in, its messages kept as
+    /// `topicMessages` keeps them.
+    @MainActor static var openFrom: Int?
+
     /// A made-up room for the design preview (`MainWindowPreview`): four sessions in their states, a reply, a message
     /// for the user not yet seen, and receipts still open.
     static let demo: RoomsDemo = {

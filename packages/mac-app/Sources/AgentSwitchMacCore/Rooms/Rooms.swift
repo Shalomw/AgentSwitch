@@ -354,13 +354,17 @@ public struct RoomMessage: Decodable, Equatable, Sendable, Identifiable {
     public let topic: Int?
     /// Said in a topic and sent to the room as well (「同时发到群」).
     public let alsoRoom: Bool
+    /// An answer in a chain of them (user #1493, lead #1496): the number of the message the chain begins with, as the
+    /// service has it; nil from a service before it (the chain then found up `replyTo`).
+    public let thread: Int?
 
     public var id: Int { seq }
     public var date: Date { Date(timeIntervalSince1970: Double(at) / 1000) }
 
-    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, deleted, rewound, aside, relayed, topic, alsoRoom }
+    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, deleted, rewound, aside, relayed, topic, alsoRoom, thread }
 
-    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, deleted: Bool = false, rewound: Bool = false, aside: Bool = false, relayed: Bool = false, topic: Int? = nil, alsoRoom: Bool = false) {
+    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, deleted: Bool = false, rewound: Bool = false, aside: Bool = false, relayed: Bool = false, topic: Int? = nil, alsoRoom: Bool = false, thread: Int? = nil) {
+        self.thread = thread
         self.relayed = relayed
         self.topic = topic
         self.alsoRoom = alsoRoom
@@ -393,6 +397,8 @@ public struct RoomMessage: Decodable, Equatable, Sendable, Identifiable {
         relayed = (try? c.contains(.relayed) && !c.decodeNil(forKey: .relayed)) ?? false
         topic = try? c.decodeIfPresent(Int.self, forKey: .topic)
         alsoRoom = (try? c.decodeIfPresent(Bool.self, forKey: .alsoRoom)) ?? false
+        let seq = seq, thread = (try? c.decodeIfPresent(Int.self, forKey: .thread)) ?? nil
+        self.thread = thread == seq ? nil : thread
     }
 }
 
@@ -1024,14 +1030,31 @@ public struct Room: Decodable, Equatable, Sendable {
     /// hangs from it, the topic it was said in, else up the answers to the first message — as far as these messages
     /// go (the one answered last found is taken when it is not among them).
     public func threadRoot(of seq: Int) -> Int {
+        threadRoot(of: seq) { at in messages.first { $0.seq == at } }
+    }
+
+    private func threadRoot(of seq: Int, _ message: (Int) -> RoomMessage?) -> Int {
         var at = seq
         var been: Set<Int> = []
-        while topics[at] == nil, been.insert(at).inserted, let m = messages.first(where: { $0.seq == at }) {
-            if let n = m.topic { return n }
+        while topics[at] == nil, been.insert(at).inserted, let m = message(at) {
+            if let n = m.topic ?? m.thread { return n }
             guard let up = m.replyTo, up != at else { break }
             at = up
         }
         return at
+    }
+
+    /// Each answer's place in a chain of answers (user #1493): b answers a and c answers b — both are a's, the message
+    /// the chain begins with (as `threadRoot` finds it). By the answer's seq; messages that answer nothing are not in it.
+    public func answerRoots() -> [Int: Int] {
+        let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        var out: [Int: Int] = [:]
+        for m in messages {
+            if let n = m.thread { out[m.seq] = m.topic ?? n; continue }
+            guard let up = m.replyTo, up != m.seq else { continue }
+            out[m.seq] = m.topic ?? threadRoot(of: up) { bySeq[$0] }
+        }
+        return out
     }
 
     /// The sessions seated now, in the order they sat down.
@@ -1279,14 +1302,17 @@ public struct RoomRow: Equatable, Sendable, Identifiable {
     public let forYou: Bool
     /// How many of the room's loaded messages answer it (user #554: 看某个消息被谁引用回复过).
     public var answers: Int = 0
+    /// Of those, the ones said in the room's talk (not in a topic hanging from it): a topic's count adds these.
+    public var answersInRoom: Int = 0
     public var id: Int { message.seq }
 
-    public init(message: RoomMessage, continues: Bool, day: String? = nil, forYou: Bool = false, answers: Int = 0) {
+    public init(message: RoomMessage, continues: Bool, day: String? = nil, forYou: Bool = false, answers: Int = 0, answersInRoom: Int = 0) {
         self.message = message
         self.continues = continues
         self.day = day
         self.forYou = forYou
         self.answers = answers
+        self.answersInRoom = answersInRoom
     }
 
     /// What the user is sending now, drawn at the timeline's end until the service has it (user #543): as the row it
@@ -1306,26 +1332,35 @@ public struct RoomRow: Equatable, Sendable, Identifiable {
     public static func rows(_ room: Room, task: Int? = nil, byLatestReply: Bool = false, now: Date = Date(), calendar: Calendar = .current) -> [RoomRow] {
         var out: [RoomRow] = []
         var previous: RoomMessage?
-        var answers: [Int: Int] = [:]
-        for message in room.messages { if let n = message.replyTo { answers[n, default: 0] += 1 } }
+        // A chain of answers counted under the message it begins with, and there only (user #1493: b answers a and c
+        // answers b — 2 under a, none under b).
+        var answers: [Int: Int] = [:], inRoom: [Int: Int] = [:]
+        let topicOf = Dictionary(room.messages.map { ($0.seq, $0.topic) }, uniquingKeysWith: { first, _ in first })
+        let roots = room.answerRoots()
+        for (seq, root) in roots where seq != root {
+            answers[root, default: 0] += 1
+            if topicOf[seq] ?? nil != root { inRoom[root, default: 0] += 1 }
+        }
         let ordered = !byLatestReply || room.topics.isEmpty ? room.messages : room.messages.enumerated().sorted { a, b in
             let ka = room.topics[a.element.seq].flatMap { $0.replies > 0 ? $0.last?.at : nil } ?? a.element.at
             let kb = room.topics[b.element.seq].flatMap { $0.replies > 0 ? $0.last?.at : nil } ?? b.element.at
             return ka == kb ? a.offset < b.offset : ka < kb
         }.map(\.element)
         // Answers that come straight after what they answer say so themselves (`↩ #n` on each): no `N 条回复` for
-        // those (user #669: 好难看). Counted only when one of them stands further down.
+        // those (user #669: 好难看; kept, lead #1498). Counted only when one of the chain stands further down. A topic's
+        // count (`answersInRoom`) has them all.
         let shown = ordered.filter { task == nil || $0.task == task }
         for (i, message) in shown.enumerated() where (answers[message.seq] ?? 0) > 0 {
             var next = i + 1, adjacent = 0
-            while next < shown.count, shown[next].replyTo == message.seq { adjacent += 1; next += 1 }
+            while next < shown.count, roots[shown[next].seq] == message.seq { adjacent += 1; next += 1 }
             if adjacent == answers[message.seq] { answers[message.seq] = 0 }
         }
         for message in shown {
             let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
             let continues = !newDay && previous?.from == message.from && message.replyTo == nil && previous?.task == message.task && message.at - (previous?.at ?? 0) <= together
             out.append(RoomRow(message: message, continues: continues, day: newDay ? TimeText.day(message.date, now: now, calendar: calendar) : nil,
-                               forYou: message.seq > room.room.readSeq && message.from != Room.you && message.to.contains(Room.you), answers: answers[message.seq] ?? 0))
+                               forYou: message.seq > room.room.readSeq && message.from != Room.you && message.to.contains(Room.you), answers: answers[message.seq] ?? 0,
+                               answersInRoom: inRoom[message.seq] ?? 0))
             previous = message
         }
         return out
@@ -1516,8 +1551,7 @@ public extension DaemonClient {
     /// the room (user #724: 回复和话题用同一个面板), each where it falls.
     func topicMessages(_ topic: Int, in room: String) async throws -> [RoomMessage] {
         // A service before 1.5.8 knows no `topic` and answers with the room's last page (user #675): its own only.
-        try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(topic)", timeout: 10)).messages
-            .filter { $0.seq == topic || $0.topic == topic || $0.replyTo == topic }
+        RoomThread.keep(try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(topic)", timeout: 10)).messages, of: topic)
     }
 
     /// A topic closed with what it came to (`closed` "" opens it again), followed or not, read this far.
@@ -1704,5 +1738,25 @@ public extension DaemonClient {
 
     func stageScreen(_ id: String, in room: String) async throws -> StageScreen {
         try decode(StageScreen.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/stage/\(DaemonClient.segment(id))/screen", timeout: 10))
+    }
+}
+
+/// A topic's messages as the panel shows them (user #1493): the one it hangs from, those said in it, and every answer
+/// whose chain leads up to it (c answers b, b answers a: both a's) — not the rest of a page an older service gives.
+public enum RoomThread {
+    public static func keep(_ messages: [RoomMessage], of topic: Int) -> [RoomMessage] {
+        let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
+        func leads(_ m: RoomMessage) -> Bool {
+            var at: RoomMessage? = m
+            var been: Set<Int> = []
+            while let x = at, been.insert(x.seq).inserted {
+                if x.seq == topic || x.topic == topic || x.thread == topic { return true }
+                guard let up = x.replyTo else { return false }
+                if up == topic { return true }
+                at = bySeq[up]
+            }
+            return false
+        }
+        return messages.filter(leads)
     }
 }
