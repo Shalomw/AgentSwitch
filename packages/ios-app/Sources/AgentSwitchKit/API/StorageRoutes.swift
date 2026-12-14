@@ -32,7 +32,7 @@ public struct StorageReport: Decodable, Equatable, Sendable {
         /// Its name as the app says it (user #1752): by its key; the service's label for one the app does not know.
         public var name: String { StorageWords.name(key) ?? label }
         /// Why it cannot be cleared now, as the app says it: by its key; the service's words for another.
-        public var busyWords: String? { busy.map { key == "release-update" ? "Downloading or waiting to install" : $0 } }
+        public var busyWords: String? { busy.map { key == "release-update" ? "Updating" : $0 } }
 
         public init(key: String, group: String, label: String, note: String, bytes: Int64, items: Int, busy: String? = nil) {
             self.key = key; self.group = group; self.label = label; self.note = note; self.bytes = bytes; self.items = items; self.busy = busy
@@ -135,11 +135,11 @@ public enum StorageWords {
     public static func name(_ key: String) -> String? {
         switch key {
         case "release-update": "Downloaded Updates"
-        case "kept-pictures": "Session Picture Copies"
-        case "attachments": "Closed Terminals' Attachments"
+        case "kept-pictures": "Session Image Copies"
+        case "attachments": "Closed Terminal Attachments"
         case "uploads": "Unsent Uploads"
-        case "terminal-files": "Closed Terminals' Settings"
-        case "room-folders": "Deleted Channels' Shared Folders"
+        case "terminal-files": "Closed Terminal Config Files"
+        case "room-folders": "Deleted Channel Folders"
         default: nil
         }
     }
@@ -177,7 +177,7 @@ public enum StorageWords {
         let trash = places.contains { $0.key == "room-folders" }
         let gone = places.contains { $0.key != "room-folders" }
         var message = "About \(FileSize.short(bytes)) will be freed. "
-        if trash { message += gone ? "Deleted channels' shared folders go to the Trash; the rest cannot be recovered." : "The folders go to the Trash, where they can be restored." }
+        if trash { message += gone ? "Deleted channel folders go to the Trash; the rest cannot be recovered." : "The folders go to the Trash, where they can be restored." }
         else { message += "This cannot be undone." }
         return (title, message)
     }

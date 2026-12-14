@@ -36,18 +36,18 @@ final class StorageRoutesTests: XCTestCase {
         XCTAssertEqual(got.orphans.map { $0.key }, ["room-folders", "uploads"])
         XCTAssertEqual(StorageWords.room(got.roomsBySize[0]), "4.8 MB · 34 files")
         XCTAssertEqual(StorageWords.room(got.roomsBySize[1]), "10 B · 1 file")
-        XCTAssertEqual(got.places.map(\.name), ["Downloaded Updates", "Deleted Channels' Shared Folders", "Unsent Uploads"])
-        XCTAssertEqual(got.caches.first?.busyWords, "Downloading or waiting to install")
+        XCTAssertEqual(got.places.map(\.name), ["Downloaded Updates", "Deleted Channel Folders", "Unsent Uploads"])
+        XCTAssertEqual(got.caches.first?.busyWords, "Updating")
         XCTAssertEqual(StorageReport.Place(key: "later", group: "cache", label: "以后的一项", note: "", bytes: 0, items: 0).name, "以后的一项")
 
         let cleared = try await api.clearStorage(["uploads", "room-folders"])
         XCTAssertEqual(cleared.freed, 1124)
         // By code where the app knows it; a Mac before's words, or a code not known, as the service says them.
         XCTAssertEqual(cleared.problems(names: [:]), [
-            "Deleted Channels' Shared Folders: 废纸篓拿不走 1 个",
-            "Closed Terminals' Attachments: Kept 2 terminals' attachments: they hold pictures this Mac keeps no copies of, and old sessions would lose them. Kept the files of 1 terminal that may still be in use.",
+            "Deleted Channel Folders: 废纸篓拿不走 1 个",
+            "Closed Terminal Attachments: Kept 2 terminals' attachments: they hold pictures this Mac keeps no copies of, and old sessions would lose them. Kept the files of 1 terminal that may still be in use.",
             "Downloaded Updates: An update is downloading or waiting to install. Try again once it is installed.",
-            "Closed Terminals' Settings: 新的原因",
+            "Closed Terminal Config Files: 新的原因",
         ])
         XCTAssertEqual(StorageWords.freed(cleared.freed), "Freed 1.1 KB.")
 
@@ -73,7 +73,7 @@ final class StorageRoutesTests: XCTestCase {
         XCTAssertEqual(StorageWords.clearWord([trash]), "Move to Trash")
         XCTAssertEqual(StorageWords.clearWord([trash, uploads]), "Clear")
         XCTAssertEqual(StorageWords.clearQuestion([trash]).message, "About 2.0 KB will be freed. The folders go to the Trash, where they can be restored.")
-        XCTAssertEqual(StorageWords.clearQuestion([trash]).title, "Clear Deleted Channels' Shared Folders?")
+        XCTAssertEqual(StorageWords.clearQuestion([trash]).title, "Clear Deleted Channel Folders?")
         XCTAssertEqual(StorageWords.clearQuestion([trash, uploads]).title, "Clear These 2 Items?")
         XCTAssertTrue(StorageWords.clearQuestion([uploads]).message.hasSuffix("This cannot be undone."))
         XCTAssertEqual(StorageWords.removeQuestion(count: 1, bytes: 2048).title, "Delete 1 file (2.0 KB)?")
