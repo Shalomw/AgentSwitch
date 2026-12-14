@@ -329,7 +329,9 @@ export class Pusher {
     }
     if (answer.status === 200 && body.gone === true) return this.dropped(t, kind, handle, "苹果说这个令牌已失效，等手机重新登记。");
     const error = typeof body.error === "string" ? body.error : null;
-    if (answer.status === 400 && error === "bad-handle") return this.dropped(t, kind, handle, "中转不认这张推送许可，等手机重新登记。");
+    // Not taken at all: most likely made with a permit from before the relay's keys changed — the phone is told to get
+    // a new one when it next registers (review #1615).
+    if (answer.status === 400 && error === "bad-handle") return this.dropped(t, kind, handle, "中转不认这张推送许可，等手机领新许可后重新登记。", true);
     if (answer.status === 410) return this.dropped(t, kind, handle, error === "revoked" ? "这台手机已收回推送许可。" : "推送许可过期了，等手机重新登记。");
     if (answer.status === 429 || answer.status >= 500) return this.later(t, `中转服务器暂时不能推送（${answer.status}${typeof body.reason === "string" ? ` ${body.reason}` : error ? ` ${error}` : ""}）`, answer.retryAfterMs);
     // The push itself was wrong (this service's mistake): said, and not sent again.
@@ -339,8 +341,8 @@ export class Pusher {
   }
 
   /** Only the handle this push went with goes: one the phone registered while it was out stays (review #1609). */
-  private dropped(t: PushTarget, kind: HandleKind, handle: string, why: string): "gone" | "changed" {
-    if (!this.o.targets.drop(t.deviceId, kind, handle)) return "changed";
+  private dropped(t: PushTarget, kind: HandleKind, handle: string, why: string, newPermit = false): "gone" | "changed" {
+    if (!this.o.targets.drop(t.deviceId, kind, handle, { newPermit })) return "changed";
     this.o.targets.noted(t.deviceId, { error: why });
     return "gone";
   }

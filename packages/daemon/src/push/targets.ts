@@ -29,6 +29,9 @@ export type PushTarget = Secret & {
   readonly updatedAt: number;
   readonly lastPushAt: number | null;
   readonly lastError: string | null;
+  /** The relay did not take a handle of this phone's (`bad-handle`: its permit from before the relay's keys changed,
+   *  review #1615): the phone is to get a new permit before it makes handles again. Until it registers a handle. */
+  readonly newPermit: boolean;
 };
 
 /** What a phone sends: a field left out stays as it was; null clears it. Handles come with the relay they are for. */
@@ -59,6 +62,8 @@ export class PushTargets {
   private readonly listeners = new Set<() => void>();
   /** Without a vault: the secrets, here only. */
   private readonly held = new Map<string, Secret>();
+  /** The phones whose permit the relay did not take (in memory: a handle made with it again is refused again). */
+  private readonly newPermit = new Set<string>();
   private readonly sealer: Sealer | null;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
@@ -88,6 +93,7 @@ export class PushTargets {
     };
     const look = r.look ?? old.look;
     const alerts = r.alerts ?? old.alerts;
+    if (r.alert || r.start || r.activity) this.newPermit.delete(deviceId);
     this.db.prepare(`INSERT INTO push_targets (device_id, sealed, look, alerts, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(device_id) DO UPDATE SET sealed = excluded.sealed, look = excluded.look, alerts = excluded.alerts, updated_at = excluded.updated_at`)
       .run(deviceId, this.sealed(deviceId, secret), JSON.stringify(look), JSON.stringify(alerts), this.now());
@@ -107,10 +113,11 @@ export class PushTargets {
   /** A handle the relay said is no more (the token gone, the handle expired or given up): not pushed with again — only
    *  when it is still the one kept, `sent`. One the phone has since replaced stays (review #1609: an answer to an older
    *  push came back after the phone registered anew, and took the new handle away). Whether it was dropped. */
-  drop(deviceId: string, kind: HandleKind, sent: string): boolean {
+  drop(deviceId: string, kind: HandleKind, sent: string, o: { readonly newPermit?: boolean } = {}): boolean {
     const t = this.get(deviceId);
     const kept = kind === "activity" ? t?.activity?.handle : t?.[kind];
     if (!t || kept !== sent) return false;
+    if (o.newPermit) this.newPermit.add(deviceId);
     this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(deviceId, { ...pick(t), [kind]: null }), deviceId);
     this.changed();
     return true;
@@ -119,6 +126,8 @@ export class PushTargets {
   /** This Mac's relay changed: the handles made for another are of no use with it. */
   relayIs(relay: string | null): void {
     let any = false;
+    // A permit is the relay's: another relay's, the phone gets anyway.
+    this.newPermit.clear();
     for (const t of this.all()) {
       if (t.relay === relay || (!t.alert && !t.start && !t.activity)) continue;
       this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(t.deviceId, { ...pick(t), alert: null, start: null, activity: null }), t.deviceId);
@@ -137,6 +146,7 @@ export class PushTargets {
   forget(deviceId: string): void {
     this.db.prepare("DELETE FROM push_targets WHERE device_id = ?").run(deviceId);
     this.held.delete(deviceId);
+    this.newPermit.delete(deviceId);
     this.changed();
   }
 
@@ -173,6 +183,7 @@ export class PushTargets {
       ...this.secret(r), deviceId: String(r.device_id), look: json<PushLook>(r.look), alerts: json<PushAlerts>(r.alerts), updatedAt: Number(r.updated_at),
       lastPushAt: r.last_push_at === null || r.last_push_at === undefined ? null : Number(r.last_push_at),
       lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
+      newPermit: this.newPermit.has(String(r.device_id)),
     };
   }
 

@@ -203,6 +203,23 @@ describe("the routes", () => {
   });
 });
 
+describe("a new permit", () => {
+  it("a handle the relay did not take: the phone hears to get a new permit, until it registers handles again (review #1615)", async () => {
+    const settings = new PushSettings(home(), () => {});
+    settings.set({ mode: "relay", relay: RELAY });
+    const targets = targetsAt();
+    const api = new Hono();
+    mountPush(api, { push: { settings, targets, deviceName: () => "iPhone" } } as never);
+    const register = async (body: unknown) => (await api.request("/push/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, markRemote(undefined, { deviceId: "p1", platform: "ios" }))).json();
+    await register({ key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY.toString("base64") }, relay: RELAY, alert: handle(1), activity: { id: "a1", handle: handle(2) } });
+    targets.drop("p1", "activity", handle(2));
+    expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true });
+    targets.drop("p1", "alert", handle(1), { newPermit: true });
+    expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, newPermit: true });
+    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: true });
+  });
+});
+
 describe("what is pushed when", () => {
   const row = (id: string, o: Partial<LiveRow> = {}): LiveRow => ({ id, kind: "terminal", title: `term ${id}`, step: "运行 npm test", doing: "Run", model: "Claude Code", agent: "claude-code", startedAt: 1_765_400_000_000, needsYou: false, ask: null, ...o });
   const waiting = (id: string, ask = "p1"): LiveRow => row(id, { needsYou: true, step: "Bash: rm -rf build", doing: "Allow?", ask: { kind: "permission", id: ask } as unknown as LiveRow["ask"] });
@@ -423,6 +440,21 @@ describe("what is pushed when", () => {
     answer({ status: 410, body: { error: "revoked" } });
     await expect(out).resolves.toBeUndefined();
     expect(w.sent).toHaveLength(1);
+  });
+
+  it("a handle the relay does not take at all: the phone is to get a new permit; one only out of date, not (review #1615)", async () => {
+    let answer: RelayAnswer = { status: 410, body: { error: "expired" } };
+    const w = world({ handles: { alert: true }, answer: () => answer });
+    await w.pusher.look();
+    w.set([waiting("t1")]);
+    await w.pusher.look();
+    expect(w.targets.get("p1")).toMatchObject({ alert: null, newPermit: false });
+    w.targets.register("p1", { relay: RELAY, alert: handle(5) });
+    answer = { status: 400, body: { error: "bad-handle" } };
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    await w.pusher.look();
+    expect(w.targets.get("p1")).toMatchObject({ alert: null, newPermit: true });
+    expect(w.targets.get("p1")!.lastError).toContain("领新许可");
   });
 
   it("one more coming while the oldest of a full queue is out: the one sent is the one taken out (review #1615)", async () => {

@@ -96,10 +96,10 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 |---|---|---|
 | 200 `{"sent":true}` | 已交给苹果 | — |
 | 200 `{"sent":false,"gone":true}` | 苹果说令牌已失效（410、BadDeviceToken、Unregistered、DeviceTokenNotForTopic） | 清掉这个句柄 |
-| 400 `bad-handle` / 410 `expired` / 410 `revoked` | 句柄坏了、过期、被作废 | 清掉这个句柄 |
+| 400 `bad-handle` / 410 `expired` / 410 `revoked` | 句柄坏了、过期、被作废 | 清掉这个句柄；`bad-handle` 还记下“这台手机要领新许可”（多半是中转换了密钥、旧纪元已删，见 §2.7 `newPermit`） |
 | 413 | payload 超 4096 字节 | 记日志（是 Mac 的错） |
-| 429（带 Retry-After） | 限流 | 退避重试 |
-| 502 `{"sent":false,"reason"}` / 503 | 苹果出错 / 中转没配钥匙 | 2 s、10 s、60 s 退避，之后放弃这一条 |
+| 429（带 Retry-After） | 限流 | 这台手机的推送都等到 Retry-After 之后 |
+| 502 `{"sent":false,"reason"}` / 503 | 苹果出错 / 中转没配钥匙 | 这一条 2 s、10 s、60 s 后重试，之后放弃，下一条从头算；卡片自己退避（2 s、10 s，之后每 60 s），不等提醒 |
 
 - 中转按句柄的 `kind` 定 topic 和类型：alert → `<bundle>` + `alert`；start / activity → `<bundle>.push-type.liveactivity` + `liveactivity`。
   start 句柄只收 `aps.event = start`，activity 句柄只收 `update` / `end`。只推给自己配置的那个 bundle。
@@ -116,7 +116,8 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 
 - 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址}`（句柄只对领它的那个中转有效）。
   Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
-- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool}`。
+- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"newPermit"?:true}`。
+  `newPermit`：中转不认这台手机做的句柄（400 `bad-handle`），手机要先领新许可、用它重做句柄再登记；登记了句柄就不再说。
 - 手机的流程：先登记 key、look、alerts → 看回答里的 mode / relay → 是 relay 就确保有这个中转的许可 → 做句柄 → 再登记一次带句柄。
   App 启动、回到前台、令牌变了、换当前 Mac、look / alerts 变了时登记；至少一天一次。
   老版本 Mac 回 404：跳过，下次连上再试（这就是“已配对的设备自动交换钥匙”，不用重新配对）。

@@ -95,6 +95,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
       ...(r.look ? { look: { ...(r.look.classic !== undefined ? { classic: r.look.classic } : {}), ...(r.look.pictures ? { pictures: r.look.pictures } : {}) } } : {}),
       ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}) } } : {}),
     });
-    return c.json({ mode: choice.mode, relay: choice.mode === "relay" ? choice.relay : null, pushing: pushing(t, choice) });
+    // `newPermit`: the relay did not take a handle the phone made — it gets a new permit before it makes them again.
+    return c.json({ mode: choice.mode, relay: choice.mode === "relay" ? choice.relay : null, pushing: pushing(t, choice), ...(t.newPermit && choice.mode === "relay" ? { newPermit: true } : {}) });
   });
 }
