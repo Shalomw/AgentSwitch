@@ -12,15 +12,61 @@ final class BrowserWindowTests: XCTestCase {
         // Asked for here a moment ago: Show Window, a tab opened on the Browser page.
         XCTAssertFalse(BrowserFrontPolicy.givesBack(sinceStarted: 0.4, sinceAsked: 1, hasPrevious: true, done: 0))
         // Still coming up with its tabs, twenty seconds in.
-        XCTAssertTrue(BrowserFrontPolicy.givesBack(sinceStarted: 20, sinceAsked: nil, sinceClick: 40, hasPrevious: true, done: 0))
+        XCTAssertTrue(BrowserFrontPolicy.givesBack(sinceStarted: 20, sinceAsked: nil, sinceInput: 40, hasPrevious: true, done: 0))
         // The person clicked it forward (its window, its Dock icon) a moment before.
-        XCTAssertFalse(BrowserFrontPolicy.givesBack(sinceStarted: 3, sinceAsked: nil, sinceClick: 0.2, hasPrevious: true, done: 0))
+        XCTAssertFalse(BrowserFrontPolicy.givesBack(sinceStarted: 3, sinceAsked: nil, sinceInput: 0.2, hasPrevious: true, done: 0))
         // It has been up for a while: whoever brings it forward now means it.
         XCTAssertFalse(BrowserFrontPolicy.givesBack(sinceStarted: 45, sinceAsked: nil, hasPrevious: true, done: 0))
         XCTAssertFalse(BrowserFrontPolicy.givesBack(sinceStarted: nil, sinceAsked: nil, hasPrevious: true, done: 0))
         // Brought forward again and again right after: the person insists.
         XCTAssertFalse(BrowserFrontPolicy.givesBack(sinceStarted: 2, sinceAsked: nil, hasPrevious: true, done: 2))
         XCTAssertFalse(BrowserFrontPolicy.givesBack(sinceStarted: 0.4, sinceAsked: nil, hasPrevious: false, done: 0))
+    }
+
+    /// Audit #1069: only a browser seen starting is looked after, until the person has a hand in it — the keyboard as
+    /// much as the mouse; and a give-back on its way stops when they do something meanwhile.
+    func testOnlyABrowserSeenStartingIsSentBackAndThePersonsOwnSwitchStands() {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var tracker = BrowserFrontTracker()
+        // Running before the app watched, first seen when the person ⌘-Tabs to it: theirs.
+        XCTAssertFalse(tracker.activated(7, at: t0, sinceAsked: nil, sinceInput: 5, hasPrevious: true))
+
+        // Started by the service in the background, comes forward by itself: sent back.
+        tracker.launched(9, at: t0)
+        XCTAssertTrue(tracker.activated(9, at: t0.addingTimeInterval(4), sinceAsked: nil, sinceInput: 12, hasPrevious: true))
+        // The person ⌘-Tabs to it a moment later (a key, 0.2 s before): it stays, and is theirs from then on.
+        XCTAssertFalse(tracker.activated(9, at: t0.addingTimeInterval(6), sinceAsked: nil, sinceInput: 0.2, hasPrevious: true))
+        XCTAssertNil(tracker.started[9])
+        XCTAssertFalse(tracker.activated(9, at: t0.addingTimeInterval(8), sinceAsked: nil, sinceInput: 9, hasPrevious: true),
+                       "coming forward later without a key is not taken for the service's start again")
+
+        // Clicked forward (its Dock icon) while still starting: theirs.
+        tracker.launched(11, at: t0)
+        XCTAssertFalse(tracker.activated(11, at: t0.addingTimeInterval(2), sinceAsked: nil, sinceInput: 0.1, hasPrevious: true))
+        XCTAssertNil(tracker.started[11])
+
+        // Asked for here (Show Window): theirs.
+        tracker.launched(13, at: t0)
+        XCTAssertFalse(tracker.activated(13, at: t0.addingTimeInterval(1), sinceAsked: 1, sinceInput: 9, hasPrevious: true))
+        XCTAssertNil(tracker.started[13])
+
+        // Long started: no longer looked after.
+        tracker.launched(15, at: t0)
+        XCTAssertFalse(tracker.activated(15, at: t0.addingTimeInterval(45), sinceAsked: nil, sinceInput: 50, hasPrevious: true))
+        XCTAssertNil(tracker.started[15])
+
+        // At most two give-backs for one start; an ended process forgotten.
+        tracker.launched(17, at: t0)
+        XCTAssertTrue(tracker.activated(17, at: t0.addingTimeInterval(1), sinceAsked: nil, sinceInput: 9, hasPrevious: true))
+        XCTAssertTrue(tracker.activated(17, at: t0.addingTimeInterval(3), sinceAsked: nil, sinceInput: 9, hasPrevious: true))
+        XCTAssertFalse(tracker.activated(17, at: t0.addingTimeInterval(5), sinceAsked: nil, sinceInput: 9, hasPrevious: true))
+        tracker.ended(17)
+        XCTAssertNil(tracker.started[17])
+
+        // The give-back's second step: on only if nothing was pressed since it began.
+        XCTAssertTrue(BrowserFrontPolicy.goesOn(sinceInput: 5, sinceBegun: 0.4))
+        XCTAssertFalse(BrowserFrontPolicy.goesOn(sinceInput: 0.1, sinceBegun: 0.4), "the person switched meanwhile")
+        XCTAssertTrue(BrowserFrontPolicy.goesOn(sinceInput: nil, sinceBegun: 0.4))
     }
 
     private func tab(_ owner: BrowserOwner = .you, held: String? = nil, url: String = "https://github.com/l0tk3/AgentSwitch/pulls",

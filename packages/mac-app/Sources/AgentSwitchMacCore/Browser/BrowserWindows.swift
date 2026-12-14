@@ -137,21 +137,61 @@ public enum BrowserEngineLocation {
 /// The browser's app comes to the front of the Mac by itself when the service starts it (docs/browser-v0.md §7.3 窗口).
 /// Unless the person asked for its window here a moment ago, the app that was in front gets its place back.
 public enum BrowserFrontPolicy {
-    /// A browser seen for the first time less than this ago came forward because it was just started (it takes about
-    /// ten seconds to show its first window, longer with tabs to bring back).
+    /// A browser seen starting less than this ago came forward because it was just started (it takes about ten seconds
+    /// to show its first window, longer with tabs to bring back).
     public static let startWindow: TimeInterval = 30
-    /// A mouse button pressed less than this before the browser came forward: the person clicked it forward.
-    public static let clickWindow: TimeInterval = 0.6
+    /// A mouse button or a key pressed less than this before the browser came forward: the person brought it forward
+    /// (a click on its window or Dock icon, ⌘-Tab, a shortcut). Audit #1069: the keyboard counts as much as the mouse.
+    public static let inputWindow: TimeInterval = 0.6
     /// After `Show Window`, or a tab opened on the Browser page, the browser coming forward is what was asked for.
     public static let askedWindow: TimeInterval = 8
-    /// A person who brings the browser forward again right after it was sent back means it: no more than this many
-    /// times for one start.
+    /// No more than this many give-backs for one start.
     public static let attempts = 2
 
-    public static func givesBack(sinceStarted: TimeInterval?, sinceAsked: TimeInterval?, sinceClick: TimeInterval? = nil, hasPrevious: Bool, done: Int) -> Bool {
+    public static func givesBack(sinceStarted: TimeInterval?, sinceAsked: TimeInterval?, sinceInput: TimeInterval? = nil, hasPrevious: Bool, done: Int) -> Bool {
         guard hasPrevious, done < attempts, let sinceStarted, sinceStarted < startWindow else { return false }
         if let sinceAsked, sinceAsked < askedWindow { return false }
-        if let sinceClick, sinceClick < clickWindow { return false }
+        if let sinceInput, sinceInput < inputWindow { return false }
+        return true
+    }
+
+    /// A give-back on its way (the browser hidden and shown again, a moment later) goes on only if the person has not
+    /// touched the mouse or the keyboard since it began: they may have gone to the browser, or elsewhere, themselves.
+    public static func goesOn(sinceInput: TimeInterval?, sinceBegun: TimeInterval) -> Bool {
+        guard let sinceInput else { return true }
+        return sinceInput >= sinceBegun
+    }
+}
+
+/// Which browser processes the keeper looks after (audit #1069): only one it saw being started while it watched — the
+/// service starting it in the background — and only until the person has had a hand in it. A browser already running,
+/// one first seen when it came forward, or one the person brought forward (asked for here, clicked, a key) is theirs.
+public struct BrowserFrontTracker: Sendable {
+    public struct Started: Equatable, Sendable {
+        public let at: Date
+        public var done: Int
+    }
+
+    public private(set) var started: [Int32: Started] = [:]
+
+    public init() {}
+
+    /// A browser process was started while the keeper watched.
+    public mutating func launched(_ pid: Int32, at: Date) {
+        if started[pid] == nil { started[pid] = Started(at: at, done: 0) }
+    }
+
+    public mutating func ended(_ pid: Int32) { started[pid] = nil }
+
+    /// The browser `pid` came forward: whether the front goes back to the app before it. The person's own doing lets
+    /// the process go for good; so does its start being long past.
+    public mutating func activated(_ pid: Int32, at now: Date, sinceAsked: TimeInterval?, sinceInput: TimeInterval?, hasPrevious: Bool) -> Bool {
+        guard let entry = started[pid] else { return false }
+        let sinceStarted = now.timeIntervalSince(entry.at)
+        let theirs = (sinceAsked.map { $0 < BrowserFrontPolicy.askedWindow } ?? false) || (sinceInput.map { $0 < BrowserFrontPolicy.inputWindow } ?? false)
+        if theirs || sinceStarted >= BrowserFrontPolicy.startWindow { started[pid] = nil; return false }
+        guard BrowserFrontPolicy.givesBack(sinceStarted: sinceStarted, sinceAsked: sinceAsked, sinceInput: sinceInput, hasPrevious: hasPrevious, done: entry.done) else { return false }
+        started[pid]?.done += 1
         return true
     }
 }

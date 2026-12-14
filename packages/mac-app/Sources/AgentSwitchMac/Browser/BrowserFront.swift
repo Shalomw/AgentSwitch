@@ -61,16 +61,18 @@ enum BrowserFront {
 }
 
 /// Keeps the browser from taking the front when the service starts it (BrowserFrontPolicy): it remembers which app was
-/// in front, and when the browser comes forward just after it was started — and nobody asked for its window here — it
-/// puts that app back. The browser's windows stay where they are, behind.
+/// in front, and when a browser it saw being started (BrowserFrontTracker) comes forward just after — nobody having
+/// asked for its window here, clicked or pressed a key — it puts that app back. The browser's windows stay where they
+/// are, behind. A browser it did not see start, or one the person has had a hand in, is left alone (audit #1069).
 @MainActor
 final class BrowserFrontKeeper {
     private let home: URL
     private var previous: NSRunningApplication?
-    /// When each browser process was first seen, and how often it was sent back.
-    private var started: [pid_t: (at: Date, done: Int)] = [:]
+    private var tracker = BrowserFrontTracker()
     private var askedAt: Date?
     private var observers: [NSObjectProtocol] = []
+    /// The give-back on its way (the browser hidden and shown again a moment later): one at a time.
+    private var giving: Task<Void, Never>?
     /// What was done, in words (the probe's log).
     var onNote: (String) -> Void = { _ in }
 
@@ -90,9 +92,12 @@ final class BrowserFrontKeeper {
             })
         }
         observe(NSWorkspace.didLaunchApplicationNotification) { keeper, pid in
-            if let app = NSRunningApplication(processIdentifier: pid), BrowserFront.isBrowser(app, agentswitchHome: keeper.home) { keeper.seen(app) }
+            if let app = NSRunningApplication(processIdentifier: pid), BrowserFront.isBrowser(app, agentswitchHome: keeper.home) {
+                keeper.tracker.launched(pid, at: Date())
+                keeper.note("a browser was started (pid \(pid)): looked after until the person has a hand in it")
+            }
         }
-        observe(NSWorkspace.didTerminateApplicationNotification) { keeper, pid in keeper.started[pid] = nil }
+        observe(NSWorkspace.didTerminateApplicationNotification) { keeper, pid in keeper.tracker.ended(pid) }
         observe(NSWorkspace.didActivateApplicationNotification) { keeper, pid in
             if let app = NSRunningApplication(processIdentifier: pid) { keeper.activated(app) }
         }
@@ -101,42 +106,49 @@ final class BrowserFrontKeeper {
     /// The person asked for the browser's window here (`Show Window`, a tab opened on the Browser page).
     func asked() { askedAt = Date() }
 
-    @discardableResult
-    private func seen(_ app: NSRunningApplication) -> (at: Date, done: Int) {
-        if let known = started[app.processIdentifier] { return known }
-        let entry = (at: Date(), done: 0)
-        started[app.processIdentifier] = entry
-        return entry
+    /// Seconds since the person last pressed a mouse button or a key (⌘-Tab, a shortcut, typing) anywhere.
+    static func sinceInput() -> TimeInterval {
+        let kinds: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .flagsChanged]
+        return kinds.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? .infinity
     }
 
     private func activated(_ app: NSRunningApplication) {
         guard BrowserFront.isBrowser(app, agentswitchHome: home) else { previous = app; return }
-        let entry = seen(app), now = Date()
+        let pid = app.processIdentifier, now = Date()
+        let tracked = tracker.started[pid]
         let target = previous.flatMap { $0.isTerminated ? nil : $0 }
-        let sinceStarted = now.timeIntervalSince(entry.at), sinceAsked = askedAt.map { now.timeIntervalSince($0) }
-        let sinceClick = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-        let gives = BrowserFrontPolicy.givesBack(sinceStarted: sinceStarted, sinceAsked: sinceAsked, sinceClick: sinceClick, hasPrevious: target != nil, done: entry.done)
-        note(String(format: "the browser came forward %.1f s after it was first seen (asked here %@, last click %.1f s ago, sent back %d): %@",
-                    sinceStarted, sinceAsked.map { String(format: "%.1f s ago", $0) } ?? "never", sinceClick, entry.done,
+        let sinceAsked = askedAt.map { now.timeIntervalSince($0) }, sinceInput = Self.sinceInput()
+        let gives = tracker.activated(pid, at: now, sinceAsked: sinceAsked, sinceInput: sinceInput, hasPrevious: target != nil)
+        note(String(format: "the browser came forward (%@, asked here %@, last input %.1f s ago): %@",
+                    tracked.map { String(format: "started %.1f s ago, sent back %d", now.timeIntervalSince($0.at), $0.done) } ?? "not one started while watched",
+                    sinceAsked.map { String(format: "%.1f s ago", $0) } ?? "never", sinceInput,
                     gives ? "gives the front back to \(target?.localizedName ?? "?")" : "stays"))
         guard gives, let target else { return }
-        started[app.processIdentifier] = (entry.at, entry.done + 1)
         giveBack(to: target, from: app)
     }
 
     /// The app that was in front, in front again. Asking it to come forward is refused by the system at times (this app
-    /// is not the one in front); hiding the browser and showing it again hands the front back without asking.
+    /// is not the one in front); hiding the browser and showing it again hands the front back without asking — unless
+    /// the person has pressed a key or a button since, or the browser is no longer in front.
     private func giveBack(to target: NSRunningApplication, from browser: NSRunningApplication) {
         let name = target.localizedName ?? "?"
+        let begun = Date()
         let asked = target == NSRunningApplication.current ? { NSApp.activate(ignoringOtherApps: true); return true }() : target.activate()
-        Task { @MainActor in
+        giving?.cancel()
+        giving = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
+            if Task.isCancelled { return }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != browser.processIdentifier {
                 note("front given back to \(name) (asked: \(asked))")
                 return
             }
+            guard BrowserFrontPolicy.goesOn(sinceInput: Self.sinceInput(), sinceBegun: Date().timeIntervalSince(begun)) else {
+                note("the person did something meanwhile: the browser stays in front")
+                return
+            }
             browser.hide()
             try? await Task.sleep(for: .milliseconds(350))
+            // Shown again whatever happened meanwhile: hidden, it would stay so.
             browser.unhide()
             try? await Task.sleep(for: .milliseconds(350))
             let front = NSWorkspace.shared.frontmostApplication
