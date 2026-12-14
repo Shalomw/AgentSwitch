@@ -32,8 +32,10 @@ public enum Markdown {
     public static func inline(_ text: String, keeping: ((URL) -> Bool)? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        let source = cjkEmphasis(singleTildes(text))
+        let mark = tildeMark(for: text)
+        let source = cjkEmphasis(mark.map { singleTildes(text, mark: $0) } ?? text)
         var out = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
+        if let mark { out = tildesBack(out, mark: mark) }
         for run in out.runs {
             if let link = run.link, !isWebLink(link), !(keeping?(link) ?? false) { out[run.range].link = nil }
         }
@@ -45,8 +47,10 @@ public enum Markdown {
     }
 
     /// A lone `~` as it is (lead #1778): `~/a 和 ~/b` is two paths, not struck through between them — only `~~x~~` is.
-    /// Each `~` alone escaped, outside code spans (whose text is shown as is anyway).
-    public static func singleTildes(_ text: String) -> String {
+    /// Each `~` alone, outside code spans (shown as written anyway), stands in as `mark` while the text is parsed — not
+    /// escaped: a backslash stays in a bare address (review #1820) — and is a `~` again after (`tildesBack`), in the
+    /// words and in the links. `mark`: a character of the private-use area the text has in no form (`tildeMark`).
+    static func singleTildes(_ text: String, mark: Character) -> String {
         guard text.contains("~") else { return text }
         let chars = Array(text)
         var out = ""
@@ -67,11 +71,44 @@ public enum Markdown {
                 out.append(contentsOf: chars[i..<stop]); i = stop
             } else if c == "~" {
                 let n = run("~", from: i)
-                out += n == 1 ? "\\~" : String(repeating: "~", count: n)
+                if n == 1 { out.append(mark) } else { out += String(repeating: "~", count: n) }
                 i += n
             } else {
                 out.append(c); i += 1
             }
+        }
+        return out
+    }
+
+    /// A private-use character `text` has in no form — as itself, percent-encoded, or as an HTML entity — to stand in
+    /// for a lone `~` (review #1817: one the text has would come out a `~` too); nil where every one of them is there.
+    static func tildeMark(for text: String) -> Character? {
+        guard text.contains("~") else { return nil }
+        let lower = text.lowercased()
+        for value in 0xE000...0xE0FF {
+            guard let scalar = Unicode.Scalar(value) else { continue }
+            let c = Character(scalar)
+            let encoded = String(c).addingPercentEncoding(withAllowedCharacters: .alphanumerics)?.lowercased() ?? ""
+            if text.contains(c) || lower.contains(encoded) || lower.contains("&#x\(String(value, radix: 16))") || lower.contains("&#\(value)") { continue }
+            return c
+        }
+        return nil
+    }
+
+    /// The stand-ins for a lone `~` (`singleTildes`) made `~` again: in the words, keeping their look, and in the
+    /// links' addresses.
+    static func tildesBack(_ input: AttributedString, mark: Character) -> AttributedString {
+        var out = input
+        let encoded = String(mark).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        for run in out.runs {
+            guard let link = run.link else { continue }
+            var address = link.absoluteString
+            for form in [encoded, encoded.lowercased(), String(mark)] { address = address.replacingOccurrences(of: form, with: "~") }
+            if address != link.absoluteString { out[run.range].link = URL(string: address) }
+        }
+        while let at = out.characters.firstIndex(of: mark) {
+            let range = at..<out.characters.index(after: at)
+            out.replaceSubrange(range, with: AttributedString("~", attributes: out[range].runs.first?.attributes ?? AttributeContainer()))
         }
         return out
     }
