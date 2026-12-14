@@ -35,6 +35,8 @@ private struct TabBarHider: UIViewControllerRepresentable {
         var on: Bool
         /// The tab bar controller, kept for when the page has left it.
         private weak var tabs: UITabBarController?
+        /// Been on screen once: its tab is built.
+        private var seen = false
 
         init(on: Bool) {
             self.on = on
@@ -75,11 +77,16 @@ private struct TabBarHider: UIViewControllerRepresentable {
             transitionCoordinator?.animate(alongsideTransition: nil) { _ in OpenClock.mark("push done") }
             if let found = tabBarController { tabs = found }
             guard on, let tabs, !tabs.isTabBarHidden else { return }
-            // Not pushed but coming in with its tab (a room opened from a notification or a link while the Rooms tab
-            // was never shown): the bar is not hidden here. Hiding it lays the tab out at once, while SwiftUI is still
-            // putting the tab in, and its views, not given the app's model yet, stop the app. Just after, before the
-            // frame is drawn, it is.
+            // Not pushed but coming in with its tab, never seen before (a room opened from a notification or a link
+            // while the Rooms tab was never shown): the bar is not hidden here. Hiding it lays the tab out at once,
+            // while SwiftUI is still putting the tab in, and its views, not given the app's model yet, stop the app.
+            // Just after, it is. A page seen before (its tab chosen again) has it hidden at once, as before: a block run
+            // later could come after the frame and show the bar for it.
             guard let transition = transitionCoordinator else {
+                guard !seen else {
+                    tabs.setTabBarHidden(true, animated: false)
+                    return
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.on, let tabs = self.tabs, !tabs.isTabBarHidden, self.view.window != nil else { return }
                     tabs.setTabBarHidden(true, animated: false)
@@ -105,6 +112,7 @@ private struct TabBarHider: UIViewControllerRepresentable {
         /// back as it goes. Once this page is in and on top, it is away.
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            seen = true
             if let found = tabBarController { tabs = found }
             guard on, let tabs, !tabs.isTabBarHidden, let page, (page.parent as? UINavigationController)?.topViewController === page else { return }
             tabs.tabBar.transform = .identity
