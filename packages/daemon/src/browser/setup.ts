@@ -150,6 +150,8 @@ export function engineDriver(opts: { readonly kit?: EngineKit; readonly chrome: 
   const executable = () => opts.kit?.executable() ?? null;
   return {
     engine: () => executable() ? "camoufox" : "chrome",
+    // A switch of the engine being made is waited for, so no browser starts on a copy about to go (review #1145).
+    ready: async () => { await opts.kit?.switched(); },
     async launch(launch) {
       // The engine is fetched first when there is none, and looked after from here on (kit.ts `ensure`).
       await opts.kit?.ensure();

@@ -113,8 +113,50 @@ describe("the engine's folder (docs/browser-v0.md §7.3; review #1069 §2, §3)"
     expect(store.installed("camoufox")).toBeNull();
     expect(store.sweep()).toEqual([]);
     expect(existsSync(inUse)).toBe(true);
-    expect(() => one(store, "camoufox", "two", "156.0.1-beta.40")).toThrow("清单");
+    expect(() => one(store, "camoufox", "two", "156.0.1-beta.40")).toThrow("读不出来");
     expect(readdirSync(join(store.root, "camoufox"))).toEqual([basename(inUse)]);
+    expect(store.problem()).toContain("active.json");
+  });
+
+  it("a list there but not as it is written is not read at all: nothing swept, nothing switched (review #1144)", () => {
+    const lists: [string, (root: string) => void][] = [
+      ["a folder", (r) => { rmSync(join(r, "active.json")); mkdirSync(join(r, "active.json")); }],
+      ["a list at the top", (r) => writeFileSync(join(r, "active.json"), "[]")],
+      ["an entry with no version", (r) => writeFileSync(join(r, "active.json"), JSON.stringify({ camoufox: JSON.parse(readFileSync(join(r, "active.json"), "utf8")).camoufox, playwright: { folder: "x", installed: { digest: "d" } } }))],
+      ["an entry that is not one", (r) => writeFileSync(join(r, "active.json"), JSON.stringify({ camoufox: JSON.parse(readFileSync(join(r, "active.json"), "utf8")).camoufox, playwright: "x" }))],
+    ];
+    for (const [what, spoil] of lists) {
+      const store = new EngineStore(root());
+      one(store, "camoufox", "one", "156.0.1-beta.39");
+      const inUse = store.dir("camoufox");
+      mkdirSync(join(store.root, "incoming-camoufox-1a2b"));
+      spoil(store.root);
+      expect(store.installed("camoufox"), what).toBeNull();
+      expect(store.sweep(), what).toEqual([]);
+      expect(existsSync(inUse), what).toBe(true);
+      expect(() => one(store, "camoufox", "two", "156.0.1-beta.40"), what).toThrow("读不出来");
+      expect(() => store.remove("playwright"), what).toThrow("读不出来");
+    }
+  });
+
+  it("a copy from before the list whose note cannot be read is kept, as not in use, until it is replaced (review #1144)", () => {
+    const store = new EngineStore(root());
+    for (const part of ["camoufox", "playwright"] as const) {
+      mkdirSync(join(store.root, part, "current"), { recursive: true });
+      writeFileSync(join(store.root, part, "current", "installed.json"), "{half");
+    }
+    mkdirSync(join(store.root, "playwright", "previous-1a2b"));
+    expect(store.installed("camoufox")).toBeNull();
+    store.sweep();
+    expect(readdirSync(join(store.root, "playwright"))).toEqual(["current"]);
+    one(store, "camoufox", "new", "156.0.1-beta.39");
+    expect(readdirSync(join(store.root, "camoufox"))).toEqual([basename(store.dir("camoufox"))]);
+    store.sweep();
+    expect(readdirSync(join(store.root, "playwright"))).toEqual(["current"]);
+    expect(store.installed("playwright")).toBeNull();
+    store.remove("playwright");
+    store.sweep();
+    expect(readdirSync(join(store.root, "playwright"))).toEqual([]);
   });
 
   it("a list naming a folder outside its part is not followed", () => {
@@ -441,6 +483,59 @@ describe("the engine as the service has it (GET /browser/engine, POST /browser/e
     await k.settled();
     expect(order).toEqual(["stop (installed: none)", `start (installed: ${MAJOR}.0.1-beta.39)`]);
     expect(k.status().update).toMatchObject({ ok: true });
+  });
+
+  it("starts of a browser wait while a switch is made, and not past it (review #1145)", async () => {
+    const { kit: k } = kit();
+    const seen: string[] = [];
+    k.aroundSwitch(async (apply) => {
+      let waited = false;
+      const start = k.switched().then(() => { waited = true; });
+      await new Promise((r) => setImmediate(r));
+      seen.push(`before: ${waited ? "started" : "waiting"}`);
+      apply();
+      await start;
+      seen.push(`after: ${waited ? "started" : "waiting"}`);
+      // The browsers stopped for it start again from here, inside the switch: they do not wait for themselves.
+      await k.switched();
+      seen.push("again");
+    });
+    await k.update({ camoufox: "latest" });
+    await k.settled();
+    expect(seen).toEqual(["before: waiting", "after: started", "again"]);
+    await k.switched();
+  });
+
+  it("goes back to the bundled Playwright as an update goes: checked, around the browsers; a failing check keeps the pair (review #1145)", async () => {
+    const checks: unknown[] = [];
+    let pass = false;
+    const { kit: k } = kit({ selfCheck: async (candidate) => { checks.push(candidate); return pass ? { ok: true } : { ok: false, reason: "不相容" }; } });
+    k.store.switchTo([{ part: "playwright", from: k.store.incoming("playwright"), note: { version: "1.66.0", digest: "sha512-x", bytes: 1, installedAt: 1 } }]);
+    let rounds = 0;
+    k.aroundSwitch(async (apply) => { rounds += 1; apply(); });
+    expect(await k.update({ playwright: "bundled" })).toEqual({ ok: true });
+    await k.settled();
+    expect(checks).toEqual([{ camoufox: null, playwright: null, bundled: true }]);
+    expect(rounds).toBe(0);
+    expect(k.store.installed("playwright")?.version).toBe("1.66.0");
+    expect(k.status().update).toMatchObject({ ok: false, error: "不相容" });
+    pass = true;
+    await k.update({ playwright: "bundled" });
+    await k.settled();
+    expect(rounds).toBe(1);
+    expect(k.store.installed("playwright")).toBeNull();
+    expect(k.status().update).toMatchObject({ ok: true, to: { playwright: "bundled" } });
+    // Already the bundled one: nothing to do.
+    expect(await k.update({ playwright: "bundled" })).toEqual({ ok: true });
+    expect(rounds).toBe(1);
+  });
+
+  it("refuses an update while what is in use cannot be told, before anything is downloaded (review #1144)", async () => {
+    const { kit: k, asked } = kit();
+    mkdirSync(join(k.store.root, "active.json"), { recursive: true });
+    const answer = await k.update({ camoufox: "latest" });
+    expect(answer).toMatchObject({ ok: false, status: 409 });
+    expect(asked).toEqual([]);
   });
 
   it("clears an interrupted update's leftovers as it starts", () => {

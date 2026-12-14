@@ -31,8 +31,9 @@ export type UpdateState = {
   readonly finishedAt?: number | undefined;
 };
 
-/** The copies a check is given: folders of unpacked new copies, null for a part that is not changing. */
-export type Candidate = { readonly camoufox: string | null; readonly playwright: string | null };
+/** The copies a check is given: folders of unpacked new copies, null for a part that is not changing; `bundled`: the
+ *  pair is to go back to the Playwright that comes with the service (`playwright` is null then). */
+export type Candidate = { readonly camoufox: string | null; readonly playwright: string | null; readonly bundled?: boolean };
 export type CheckResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 export type UpdateDeps = {
@@ -76,6 +77,18 @@ export class EngineUpdater {
     return { ok: true };
   }
 
+  /** Back to the Playwright that comes with the service, as an update goes (review #1145): the pair it makes with the
+   *  Camoufox in use checks itself, and the switch is made around the browsers; a pair that fails leaves things as
+   *  they were. */
+  startBundled(): { ok: true } | { ok: false; reason: "busy" } {
+    if (this.current.running) return { ok: false, reason: "busy" };
+    const to = { playwright: "bundled" };
+    this.abort = new AbortController();
+    this.current = { running: true, to };
+    this.finished = this.run([], to, this.abort.signal, true);
+    return { ok: true };
+  }
+
   cancel(): void {
     this.abort?.abort();
   }
@@ -84,7 +97,7 @@ export class EngineUpdater {
     this.current = { ...this.current, ...patch };
   }
 
-  private async run(sources: readonly EngineSource[], to: Partial<Record<EnginePart, string>>, signal: AbortSignal): Promise<UpdateState> {
+  private async run(sources: readonly EngineSource[], to: Partial<Record<EnginePart, string>>, signal: AbortSignal, bundled = false): Promise<UpdateState> {
     const { store } = this.deps;
     const folders = new Map<EnginePart, string>();
     const end = (patch: Partial<UpdateState>): UpdateState => {
@@ -112,12 +125,13 @@ export class EngineUpdater {
         signal.throwIfAborted();
       }
       this.at({ part: undefined, phase: "check", received: undefined, total: undefined });
-      const checked = await this.deps.selfCheck({ camoufox: folders.get("camoufox") ?? null, playwright: folders.get("playwright") ?? null }, signal);
+      const checked = await this.deps.selfCheck({ camoufox: folders.get("camoufox") ?? null, playwright: folders.get("playwright") ?? null, ...(bundled ? { bundled } : {}) }, signal);
       signal.throwIfAborted();
       if (!checked.ok) return end({ ok: false, error: checked.reason });
       this.at({ phase: "switch" });
       // The pair in one step (review #1069 §2): both new copies are in use after, or neither is.
       const apply = (): void => {
+        if (bundled) { store.remove("playwright"); return; }
         const installedAt = this.deps.now();
         store.switchTo(sources.map((source) => ({ part: source.part, from: folders.get(source.part)!, note: { version: source.version, digest: source.digest, bytes: source.bytes, installedAt } })));
         folders.clear();

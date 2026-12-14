@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { camoufoxExecutable } from "./files.js";
-import { activePlaywright, playwrightIn, type PlaywrightCopy } from "./loader.js";
+import { activePlaywright, bundledPlaywright, playwrightIn, type PlaywrightCopy } from "./loader.js";
 import type { EngineStore } from "./store.js";
 import type { Candidate, CheckResult } from "./update.js";
 
@@ -45,7 +45,7 @@ export function engineSelfCheck(store: EngineStore, platform: string = process.p
   return async (candidate, signal) => {
     let step = "Playwright";
     const fail = (why: string): CheckResult => ({ ok: false, reason: `自检未通过：${step}：${why}` });
-    const copy: PlaywrightCopy | null = candidate.playwright ? playwrightIn(candidate.playwright) : activePlaywright(store);
+    const copy: PlaywrightCopy | null = candidate.bundled ? bundledPlaywright() : candidate.playwright ? playwrightIn(candidate.playwright) : activePlaywright(store);
     if (!copy) return fail("新的 playwright-core 无法加载。");
     const dir = candidate.camoufox ?? (store.installed("camoufox") ? store.dir("camoufox") : null);
     let core: Core, bundle: Tools;

@@ -134,4 +134,7 @@ export type LaunchOptions = {
 
 export interface BrowserDriver {
   launch(opts: LaunchOptions): Promise<DriverBrowser>;
+  /** Resolves once a browser may be started (an engine being switched to: once the switch is made or given up). Asked
+   *  before a start begins, not as part of it: a restart for that switch waits for a start under way. */
+  ready?(): Promise<void>;
 }

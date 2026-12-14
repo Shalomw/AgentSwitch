@@ -130,6 +130,10 @@ export class EngineKit {
   private idle: (() => boolean) | undefined;
   /** Starts of a browser waiting for the first engine to be installed. */
   private waiting = 0;
+  /** While a switch is made: from the browsers' stop to the new pair (or the old one kept). A browser that would start
+   *  meanwhile — one already stopped for the switch, or one new — waits for it (review #1145), and starts on the pair
+   *  then in use. */
+  private applying: Promise<void> | null = null;
   /** The update under way was begun by `ensure` over an engine in use: it switches once no tab is open. */
   private quiet = false;
   private abandoned = false;
@@ -182,7 +186,21 @@ export class EngineKit {
     } finally {
       this.holding = false;
     }
-    await this.switching(apply);
+    // Starts wait from before the first browser stops until the switch is made or given up — not past it: the browsers
+    // stopped for it come back with their tabs after, and would wait for themselves.
+    let open: () => void = () => {};
+    this.applying = new Promise<void>((resolve) => { open = resolve; });
+    const done = (): void => { this.applying = null; open(); };
+    try {
+      await this.switching(() => { try { apply(); } finally { done(); } });
+    } finally {
+      done();
+    }
+  }
+
+  /** Before a browser starts on the engine: once no switch is being made. */
+  async switched(): Promise<void> {
+    while (this.applying) await this.applying;
   }
 
   /** The build that waits for the tabs to be closed is switched to now: the browsers stop and come back with their
@@ -395,10 +413,15 @@ export class EngineKit {
     const refuse = (error: string, status: 400 | 409 | 502 = 400): EngineUpdateAnswer => ({ ok: false, status, error });
     if (this.updater.state().running) return refuse("引擎正在更新中。", 409);
     if (!req.camoufox && !req.playwright) return refuse("未指定要更新的内容。");
+    const unreadable = this.store.problem();
+    if (unreadable) return refuse(unreadable, 409);
     if (req.playwright === "bundled") {
       if (req.camoufox) return refuse("改回应用自带的 Playwright 时不能同时更新 Camoufox。");
-      this.store.remove("playwright");
-      return { ok: true };
+      if (!this.store.installed("playwright")) return { ok: true };
+      // As an update goes: the pair checks itself, the browsers stop and come back around the switch (review #1145).
+      this.quiet = false;
+      this.abandoned = false;
+      return this.updater.startBundled().ok ? { ok: true } : refuse("引擎正在更新中。", 409);
     }
     const sources: EngineSource[] = [];
     try {

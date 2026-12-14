@@ -576,6 +576,12 @@ export class BrowserHost {
 
   private async ensure(): Promise<DriverBrowser> {
     if (this.browser) return this.browser;
+    // An engine being switched to: a new start waits for it (review #1145: a browser stopped for the switch was started
+    // again on the copy about to go). Before `launching`, which `restart` waits for — and the switch waits for restart.
+    if (!this.launching && this.opts.driver.ready) {
+      await this.opts.driver.ready();
+      if (this.browser) return this.browser;
+    }
     this.launching ??= this.launch().finally(() => { this.launching = null; });
     return this.launching;
   }

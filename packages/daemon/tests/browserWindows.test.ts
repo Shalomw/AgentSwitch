@@ -183,6 +183,25 @@ describe("the browser restarted (an engine switched to, another fingerprint)", (
     expect(host.list().map((t) => t.url)).toEqual(["https://example.com/mine"]);
   });
 
+  it("a tab opened while it is down for an engine switch waits for the switch, and starts on what is in use after (review #1145)", async () => {
+    const { host, driver } = make(true);
+    let open: () => void = () => {};
+    let gate: Promise<void> = Promise.resolve();
+    Object.assign(driver, { ready: () => gate });
+    await host.open(YOU, "https://example.com/mine");
+    let late: Promise<unknown> = Promise.resolve();
+    await host.restart(async () => {
+      gate = new Promise<void>((resolve) => { open = resolve; });
+      late = host.open(CODEX, "https://example.com/late");
+      await new Promise((r) => setTimeout(r, 10));
+      expect(driver.launches).toHaveLength(1);   // not started on the engine about to go
+      open();
+    });
+    await late;
+    expect(driver.launches).toHaveLength(2);
+    expect(host.list().map((t) => t.url).sort()).toEqual(["https://example.com/late", "https://example.com/mine"]);
+  });
+
   it("with no tabs it only stops, to start afresh at the next tab", async () => {
     const { host, driver } = make(true);
     const tab = await host.open(YOU, "https://example.com/");
