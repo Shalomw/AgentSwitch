@@ -117,7 +117,7 @@ final class DispatchMarkdownTests: XCTestCase {
         XCTAssertEqual(text("~~删掉~~ 和 ~/a"), "删掉 和 ~/a")
         // Code, an address and an escape stay as written.
         XCTAssertEqual(text("`~/a` ~/b `x~y`"), "~/a ~/b x~y")
-        XCTAssertEqual(DispatchMarkdown.singleTildes("`~/a` https://a.com/~u ~/b \\~ <https://b.com/~v>"), "`~/a` https://a.com/~u \\~/b \\~ <https://b.com/~v>")
+        XCTAssertEqual(DispatchMarkdown.standIns("`~/a` ~~b~~ \\~ <https://b.com/~v>"), "`\u{2E2E}/a` ~~b~~ \\~ <https://b.com/~v>")
         let link = DispatchMarkdown.inline("见 https://a.com/~u/x 和 ~/b")
         XCTAssertEqual(link.runs.compactMap(\.link).map(\.absoluteString), ["https://a.com/~u/x"])
         // review #1791: addresses and links as Foundation reads them — the words, where they lead, what is struck.
@@ -130,7 +130,7 @@ final class DispatchMarkdownTests: XCTestCase {
         XCTAssertEqual(struck("[链接](https://example.org/)~/a和~/b"), [])
         XCTAssertEqual(text("[链接](https://example.org/)~/a和~/b"), "链接~/a和~/b")
         XCTAssertEqual(links("[链接](https://example.org/)~/a和~/b"), ["https://example.org/"])
-        // Both kinds in one text: the lone ones escaped, addresses (any case, `www.`) and autolinks left as written.
+        // Both kinds in one text: addresses (any case, `www.`) and autolinks as written.
         let both = "~~删~~ 和 WWW.x.com/~u、<a~b@x.com> 和 a~b~c"
         XCTAssertEqual(struck(both), ["删"])
         XCTAssertEqual(text(both).contains("\\"), false)
@@ -138,8 +138,36 @@ final class DispatchMarkdownTests: XCTestCase {
         // A `<` that never closes is passed over once (review #1792).
         let many = String(repeating: "<", count: 16_000) + "~/x ~~y~~"
         let start = Date()
-        _ = DispatchMarkdown.singleTildes(many)
+        _ = DispatchMarkdown.standIns(many)
         XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+    }
+
+    func testLoneTildesStayInLinksAddressesAndEmphasis() {
+        // review #1805, #1806: every character, what is bold or struck, and where each link leads, in full.
+        func runs(_ s: String) -> [String] {
+            let a = DispatchMarkdown.inline(s)
+            return a.runs.map { run in
+                var mark = ""
+                if run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true { mark += "*" }
+                if run.inlinePresentationIntent?.contains(.strikethrough) == true { mark += "-" }
+                return mark + String(a[run.range].characters) + (run.link.map { " -> " + $0.absoluteString } ?? "")
+            }
+        }
+        XCTAssertEqual(runs("[scp ~/a host:~/b](https://example.org)"), ["scp ~/a host:~/b -> https://example.org"])
+        XCTAssertEqual(runs("scp ~/a ~tmp~ host:~/b"), ["scp ~/a ~tmp~ host:~/b"])
+        XCTAssertEqual(runs("~a~**~b~**"), ["~a~", "*~b~"])
+        XCTAssertEqual(runs("~~删~~ https://example.org/中文/~name"),
+                       ["-删", " ", "https://example.org/中文/~name -> https://example.org/%E4%B8%AD%E6%96%87/~name"])
+        XCTAssertEqual(runs("~~删~~ https://x.org/a(b)/~u"), ["-删", " ", "https://x.org/a(b)/~u -> https://x.org/a(b)/~u"])
+        XCTAssertEqual(runs("[x](https://a.com/~u) ~~y~~"), ["x -> https://a.com/~u", " ", "-y"])
+        XCTAssertEqual(runs("<https://b.com/~v> 和 ~/b"), ["https://b.com/~v -> https://b.com/~v", " 和 ~/b"])
+        // An address ends before the punctuation it ends with, `~` too, as Foundation has it.
+        XCTAssertEqual(runs("https://a.com/x~ 和 ~/b"), ["https://a.com/x -> https://a.com/x", "~ 和 ~/b"])
+        XCTAssertEqual(runs("www.a.com/b~. ~~c~~"), ["www.a.com/b -> http://www.a.com/b", "~. ", "-c"])
+        XCTAssertEqual(runs("https://a.com/x~y~ z"), ["https://a.com/x~y -> https://a.com/x~y", "~ z"])
+        XCTAssertEqual(runs("<test~u@example.com> ~/b"), ["test~u@example.com ~/b"], "only web links stay links")
+        // Escaped, it is a `~` as Foundation has it; three in a row are as Foundation reads them.
+        XCTAssertEqual(runs("\\~a~ b"), ["~a~ b"])
     }
 
     func testAMarkdownFilesLinksByPlaceToOtherMarkdownFilesStay() {

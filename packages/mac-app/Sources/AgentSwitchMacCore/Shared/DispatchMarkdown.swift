@@ -49,70 +49,43 @@ public enum DispatchMarkdown {
     }
 
     /// Inline Markdown where only `~~a~~` strikes through (lead #1778: `~/Downloads … host:~/agentswitch-relay` came
-    /// out struck between the two). Parsed as written; struck nowhere, that is all (addresses and links untouched,
-    /// review #1791). Struck with no `~~` in it at all: each struck stretch was a pair of lone `~`, which are put back
-    /// and the stretch let be. Both in one text: parsed again with its lone `~` escaped (`singleTildes`).
+    /// out struck between the two). Each lone `~` is read as a stand-in (`loneTilde`: punctuation too, so emphasis
+    /// around it reads as before, and nothing Markdown acts on), then put back as `~` in the words and in the links;
+    /// nothing is worked out backwards from what came out struck (review #1805, #1806).
     public static func markdown(_ source: String, options: AttributedString.MarkdownParsingOptions) -> AttributedString? {
-        guard var out = try? AttributedString(markdown: source, options: options) else { return nil }
-        let struck = out.runs.filter { $0.inlinePresentationIntent?.contains(.strikethrough) == true }.map(\.range)
-        guard !struck.isEmpty else { return out }
-        if source.contains("~~") { return (try? AttributedString(markdown: singleTildes(source), options: options)) ?? out }
-        // The struck stretches, each as one (a stretch may be several runs: bold in it, a link).
-        var stretches: [Range<AttributedString.Index>] = []
-        for r in struck {
-            if let last = stretches.last, last.upperBound == r.lowerBound { stretches[stretches.count - 1] = last.lowerBound..<r.upperBound } else { stretches.append(r) }
+        guard source.contains("~"), !source.contains(loneTilde) else { return try? AttributedString(markdown: source, options: options) }
+        guard let read = try? AttributedString(markdown: standIns(source), options: options) else { return nil }
+        // Run by run, each as it was but its words (indexes do not outlive a change: no replacing in place).
+        var out = AttributedString()
+        for run in read.runs {
+            let words = String(read[run.range].characters)
+            out.append(AttributedString(words.replacingOccurrences(of: String(loneTilde), with: "~"), attributes: run.attributes))
         }
-        for stretch in stretches.reversed() {
-            for run in out[stretch].runs {
-                var intent = run.inlinePresentationIntent ?? []
-                intent.remove(.strikethrough)
-                out[run.range].inlinePresentationIntent = intent.isEmpty ? nil : intent
-            }
-            var tilde = AttributedString("~")
-            // As the words beside it look (bold, a colour), not a link.
-            if let look = out[stretch].runs.first?.attributes { tilde.mergeAttributes(look) }
-            tilde.link = nil
-            out.insert(tilde, at: stretch.upperBound)
-            out.insert(tilde, at: stretch.lowerBound)
+        var links: [(Range<AttributedString.Index>, URL)] = []
+        for run in out.runs {
+            guard let link = run.link, link.absoluteString.contains(loneTildeInLink) else { continue }
+            let written = link.absoluteString.replacingOccurrences(of: loneTildeInLink, with: "~")
+            links.append((run.range, URL(string: written) ?? link))
         }
+        for (range, link) in links.reversed() { addressEnd(of: range, link: link, in: &out) }
         return out
     }
 
-    /// Each `~` that is not next to another escaped, outside code spans, `<…>` autolinks and written-out addresses
-    /// (`http://`, `https://`, `www.`, any case, to a space, a bracket or a character past ASCII) — where an escape
-    /// is not undone; escaped already, it is left.
-    public static func singleTildes(_ text: String) -> String {
-        guard text.contains("~") else { return text }
-        let chars = Array(text)
+    /// A stand-in for a lone `~` while parsing: Unicode punctuation (as `~` counts for emphasis), not one Markdown
+    /// acts on, and not met in real text (one that has it is parsed as written).
+    static let loneTilde: Character = "\u{2E2E}"
+    private static let loneTildeInLink = "%E2%B8%AE"
+
+    /// `source` with each `~` that has no `~` beside it as `loneTilde`; not an escaped one (`\~`), nor one in a
+    /// `<…>` autolink (an address with a stand-in in it would no longer be one). One pass.
+    static func standIns(_ source: String) -> String {
+        let chars = Array(source)
         var out = ""
-        out.reserveCapacity(text.count + 8)
+        out.reserveCapacity(source.utf8.count)
         var i = 0
-        var address = false
         while i < chars.count {
             let c = chars[i]
-            if c.isWhitespace || !c.isASCII || ")]>".contains(c) { address = false }
-            if !address, "hHwW".contains(c) {
-                let ahead = String(chars[i..<min(chars.count, i + 8)]).lowercased()
-                if ahead.hasPrefix("http://") || ahead.hasPrefix("https://") || ahead.hasPrefix("www.") { address = true }
-            }
-            if c == "`" {
-                // A code span: as many backticks closing it as open it; none closing, the backticks are words.
-                var n = 0
-                while i + n < chars.count, chars[i + n] == "`" { n += 1 }
-                var j = i + n, close: Int?
-                while j < chars.count {
-                    if chars[j] == "`" {
-                        var m = 0
-                        while j + m < chars.count, chars[j + m] == "`" { m += 1 }
-                        if m == n { close = j; break }
-                        j += m
-                    } else { j += 1 }
-                }
-                let end = (close ?? i) + n
-                out += String(chars[i..<end])
-                i = end
-                continue
-            }
+            if c == "\\", i + 1 < chars.count { out.append(c); out.append(chars[i + 1]); i += 2; continue }
             // An autolink: `<scheme:…>` or `<a@b>`, no space nor `<` in it (the search ends at either: one pass).
             if c == "<", let close = chars[(i + 1)...].firstIndex(where: { $0 == ">" || $0 == "<" || $0.isWhitespace }), chars[close] == ">",
                chars[(i + 1)..<close].contains(where: { $0 == ":" || $0 == "@" }) {
@@ -120,11 +93,28 @@ public enum DispatchMarkdown {
                 i = close + 1
                 continue
             }
-            if c == "\\", i + 1 < chars.count { out.append(c); out.append(chars[i + 1]); i += 2; continue }
-            if c == "~", !address, (i == 0 || chars[i - 1] != "~"), (i + 1 == chars.count || chars[i + 1] != "~") { out += "\\~" } else { out.append(c) }
+            let alone = c == "~" && (i == 0 || chars[i - 1] != "~") && (i + 1 == chars.count || chars[i + 1] != "~")
+            out.append(alone ? loneTilde : c)
             i += 1
         }
         return out
+    }
+
+    /// A written-out address (`https://a.com/x~`) ends, as Foundation reads it, before the punctuation it ends with,
+    /// `~` among it; with a stand-in there it ran on. Its link is let go of those last characters again.
+    private static func addressEnd(of range: Range<AttributedString.Index>, link: URL, in out: inout AttributedString) {
+        let words = String(out[range].characters)
+        let trailing = words.reversed().prefix { "?!.,:*_~".contains($0) }
+        let address = link.absoluteString
+        guard trailing.contains("~"), address.hasSuffix(String(trailing.reversed())),
+              address == words || address == "http://" + words || address.removingPercentEncoding == words
+                || address.removingPercentEncoding == "http://" + words else {
+            out[range].link = link
+            return
+        }
+        let cut = out.characters.index(range.upperBound, offsetBy: -trailing.count)
+        out[range].link = URL(string: String(address.dropLast(trailing.count))) ?? link
+        out[cut..<range.upperBound].link = nil
     }
 
     private static let zeroWidthSpace = "\u{200B}"
