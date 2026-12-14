@@ -70,7 +70,7 @@ final class BrowserIdentityTests: XCTestCase {
         XCTAssertEqual(draft.request(ciphertext: "enc:v1:abcdefghijklmnopqrstuvwx", current: current).password, "enc:v1:abcdefghijklmnopqrstuvwx")
         XCTAssertNil(draft.request(ciphertext: "enc:v1:abcdefghijklmnopqrstuvwx", current: current).keepPassword)
         draft.username = " "
-        XCTAssertEqual(draft.problem, "带密码的代理需要用户名。")
+        XCTAssertEqual(draft.problem, "带密码的代理需要用户名")
         XCTAssertFalse(draft.canApply)
         XCTAssertNil(BrowserProxyDraft().problem)
         XCTAssertFalse(BrowserProxyDraft().canApply)

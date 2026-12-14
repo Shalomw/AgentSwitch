@@ -126,12 +126,12 @@ extension AgentText {
                                          home: String) -> (title: String, message: String) {
         let agent = install.agent
         let name = "\(agent.title) \(install.version ?? "")".trimmingCharacters(in: .whitespaces)
-        var lines = ["将从这台 Mac 上卸载 \(name)\(bytes.map { "（\(size($0))）" } ?? "")。命令行里的 \(agent.command) 将不可用。"]
+        var lines = ["将从这台 Mac 上卸载 \(name)\(bytes.map { "（\(size($0))）" } ?? "")，命令行里的 \(agent.command) 将不可用"]
         lines += paths.map { DisplayPath.short($0, home: home) }
-        lines.append("登录、配置和会话记录不受影响。")
+        lines.append("登录、配置和会话记录不受影响")
         if inUse {
-            lines.append(next.map { "AgentSwitch 正在使用此版本，卸载后改用 \($0.source.title) \($0.version ?? "")，重启服务后生效。" }
-                ?? "AgentSwitch 正在使用此版本，卸载后将没有可用的 \(agent.title)。")
+            lines.append(next.map { "AgentSwitch 正在使用此版本，卸载后改用 \($0.source.title) \($0.version ?? "")，重启服务后生效" }
+                ?? "AgentSwitch 正在使用此版本，卸载后将没有可用的 \(agent.title)")
         }
         return ("卸载 \(agent.title) Stable\(install.version.map { " \($0)" } ?? "")？", lines.joined(separator: "\n"))
     }
@@ -139,8 +139,8 @@ extension AgentText {
     /// The question before the versions a vendor keeps beside the current one are cleared.
     public static func cleanQuestion(_ agent: AgentCLI, leftovers: AgentLeftovers, current: String?, home: String) -> (title: String, message: String) {
         let folder = leftovers.paths.first.map { DisplayPath.short(($0 as NSString).deletingLastPathComponent, home: home) }
-        let what = "将删除 \(leftovers.versions.joined(separator: "、"))\(leftovers.bytes.map { "，共 \(size($0))" } ?? "")。"
-        let lines = [what + (current.map { "当前版本 \($0) 保留。" } ?? ""), folder].compactMap { $0 }
+        let what = "将删除 \(leftovers.versions.joined(separator: "、"))\(leftovers.bytes.map { "，共 \(size($0))" } ?? "")"
+        let lines = [what + (current.map { "，当前版本 \($0) 保留" } ?? ""), folder].compactMap { $0 }
         return ("清除 \(agent.title) 的旧版本？", lines.joined(separator: "\n"))
     }
 
@@ -149,11 +149,11 @@ extension AgentText {
     public static func deleteQuestion(_ install: AgentInstall, inUse: Bool, next: AgentInstall?, home: String) -> (title: String, message: String) {
         let name = "\(install.agent.title) \(install.source.title) \(install.version ?? "")".trimmingCharacters(in: .whitespaces)
         var lines = ["将从版本库中删除 \(name)\(install.bytes.map { "（\(size($0))）" } ?? "")：\(DisplayPath.short(install.location, home: home))"]
-        if let command = install.command { lines.append("命令行里的 \(command) 将不可用。") }
-        lines.append("登录、配置和会话记录不受影响。")
+        if let command = install.command { lines.append("命令行里的 \(command) 将不可用") }
+        lines.append("登录、配置和会话记录不受影响")
         if inUse {
-            lines.append(next.map { "AgentSwitch 正在使用此版本，删除后改用 \($0.source.title) \($0.version ?? "")，重启服务后生效。" }
-                ?? "AgentSwitch 正在使用此版本，删除后将没有可用的 \(install.agent.title)。")
+            lines.append(next.map { "AgentSwitch 正在使用此版本，删除后改用 \($0.source.title) \($0.version ?? "")，重启服务后生效" }
+                ?? "AgentSwitch 正在使用此版本，删除后将没有可用的 \(install.agent.title)")
         }
         return ("删除 \(name)？", lines.joined(separator: "\n"))
     }

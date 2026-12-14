@@ -27,13 +27,13 @@ final class PushSettingsTests: XCTestCase {
         for local in ["http://127.0.0.1:8787", "http://localhost:8787", "http://[::1]:8787"] {
             XCTAssertNil(PushWords.relayProblem(local), local)
         }
-        XCTAssertEqual(PushWords.relayProblem(""), "请填写中转服务器地址。")
-        XCTAssertEqual(PushWords.relayProblem("http://push.example.com"), "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。")
-        XCTAssertEqual(PushWords.relayProblem("http://192.168.1.2:8787"), "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。")
-        XCTAssertEqual(PushWords.relayProblem("ftp://push.example.com"), "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。")
-        XCTAssertEqual(PushWords.relayProblem("push.example.com"), "中转服务器地址不是一个网址。")
-        XCTAssertEqual(PushWords.relayProblem("https://me:pw@push.example.com"), "中转服务器地址里不能带用户名或密码。")
-        XCTAssertEqual(PushWords.relayProblem("https://push.example.com/?a=1"), "中转服务器地址里不能带 ? 或 #。")
+        XCTAssertEqual(PushWords.relayProblem(""), "请填写中转服务器地址")
+        XCTAssertEqual(PushWords.relayProblem("http://push.example.com"), "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）")
+        XCTAssertEqual(PushWords.relayProblem("http://192.168.1.2:8787"), "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）")
+        XCTAssertEqual(PushWords.relayProblem("ftp://push.example.com"), "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）")
+        XCTAssertEqual(PushWords.relayProblem("push.example.com"), "中转服务器地址不是一个网址")
+        XCTAssertEqual(PushWords.relayProblem("https://me:pw@push.example.com"), "中转服务器地址里不能带用户名或密码")
+        XCTAssertEqual(PushWords.relayProblem("https://push.example.com/?a=1"), "中转服务器地址里不能带 ? 或 #")
     }
 
     func testAPhonesState() {

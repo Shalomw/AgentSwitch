@@ -25,7 +25,7 @@ struct DispatchDeskView: View {
                 } header: {
                     SectionLabel("Dispatch")
                 } footer: {
-                    Footer("调度是一个普通会话，在「调度台」房间里等你说话：你说要做什么，它开房间、拉人或开新会话、写任务表、向你汇报。它不写代码。打开后一直在，结束了会自动恢复成同一个对话。")
+                    Footer("调度是一个普通会话，在「调度台」房间里等你说话：你说要做什么，它开房间、拉人或开新会话、写任务表、向你汇报，它不写代码，打开后一直在，结束了会自动恢复成同一个对话")
                 }
                 Section {
                     Picker("Agent", selection: Binding(get: { draft.agent }, set: { v in update { $0.agent = v; $0.profile = nil; $0.model = nil } })) {
@@ -42,7 +42,7 @@ struct DispatchDeskView: View {
                 } header: {
                     SectionLabel("Who Dispatches")
                 } footer: {
-                    Footer("换了 agent、配置或模型，保存后正在跑的调度不受影响；点「Replace」让它先写交接，再按新的设置开一个新的。")
+                    Footer("换了 agent、配置或模型，保存后正在跑的调度不受影响；点「Replace」让它先写交接，再按新的设置开一个新的")
                 }
                 Section {
                     Picker("Permissions", selection: binding(\.mode)) {
@@ -54,7 +54,7 @@ struct DispatchDeskView: View {
                 } header: {
                     SectionLabel("What It May Do")
                 } footer: {
-                    Footer("权限模式同时用于调度自己和它开的会话。它开出来、还在房间里的会话不超过这个数。哪些模型能用，在聊天室的 Models 里按配置管。")
+                    Footer("权限模式同时用于调度自己和它开的会话，它开出来、还在房间里的会话不超过这个数，哪些模型能用，在聊天室的 Models 里按配置管")
                 }
                 Section {
                     LabeledContent("Folder") { Text(model.shortPath(desk.folder)).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(desk.folder) }
@@ -63,12 +63,12 @@ struct DispatchDeskView: View {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: desk.instructions)]) }
                         Spacer()
                         Button("Replace…") { replace() }.disabled(!desk.settings.on || desk.replacing || saving)
-                            .help("旧调度先把交接写进 handoff.md，再按现在的设置开一个新的调度，从交接开始。")
+                            .help("旧调度先把交接写进 handoff.md，再按现在的设置开一个新的调度，从交接开始")
                     }
                 } header: {
                     SectionLabel("Instructions")
                 } footer: {
-                    Footer("工作说明是调度文件夹里的 AGENTS.md：它的职责、什么事必须先问你。改了下次叫醒它时生效。")
+                    Footer("工作说明是调度文件夹里的 AGENTS.md：它的职责、什么事必须先问你，改了下次叫醒它时生效")
                 }
                 if let problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
                 HStack {

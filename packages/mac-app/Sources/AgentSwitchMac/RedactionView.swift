@@ -61,12 +61,12 @@ struct RedactionView: View {
                 Toggle("Replace This Computer's Name", isOn: bind(\.host, "host"))
             }
             if !s.gateway && s.settings.enabled {
-                Text(node == nil ? "这台机器上没有找到网关程序，终端照常启动、不经过网关。" : "这个节点上没有找到网关程序，它的终端照常启动、不经过网关。").foregroundStyle(.orange)
+                Text(node == nil ? "这台机器上没有找到网关程序，终端照常启动、不经过网关" : "这个节点上没有找到网关程序，它的终端照常启动、不经过网关").foregroundStyle(.orange)
             }
         } header: {
             SectionLabel("Model Traffic")
         } footer: {
-            if !s.settings.enabled { Footer("已关闭：新开的终端不经过网关，替换词和各房间的替换词都不可用。") }
+            if !s.settings.enabled { Footer("已关闭：新开的终端不经过网关，替换词和各房间的替换词都不可用") }
         }
     }
 
@@ -214,7 +214,7 @@ struct RedactionView: View {
     }
 
     private func clean(_ days: Int?) async {
-        do { let n = try await client.cleanRedactLogs(olderThan: days); said = "已删除 \(n) 个日志文件。"; await load() } catch { said = explain(error) }
+        do { let n = try await client.cleanRedactLogs(olderThan: days); said = "已删除 \(n) 个日志文件"; await load() } catch { said = explain(error) }
     }
 
     /// A day's log shown where it is kept, in the Finder (user #398: 点击打开存储位置 而不是点击直接打开日志).
@@ -269,6 +269,6 @@ enum RedactionDemo {
              {"id":"r2","value":"falcon-[0-9]{4,}","restore":true,"regex":true,"addedAt":0}]
             """)
         else { return nil }
-        return Data(state: state, logs: logs, rooms: rooms, roomWords: roomWords, said: "「A」少于 6 个字符，换回时没法和普通文字区分：只替换，不还原（模型看到它，你看到的也是它）。")
+        return Data(state: state, logs: logs, rooms: rooms, roomWords: roomWords, said: "「A」少于 6 个字符，换回时没法和普通文字区分：只替换，不还原（模型看到它，你看到的也是它）")
     }
 }

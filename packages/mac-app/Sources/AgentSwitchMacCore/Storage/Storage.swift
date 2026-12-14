@@ -89,7 +89,7 @@ public struct StorageCleared: Decodable, Equatable, Sendable {
             let name = names[r.key] ?? StorageWords.name(r.key, zh: zh) ?? r.key
             let error = r.error.map { said in r.code.flatMap { StorageWords.refused($0, zh: zh) } ?? said }
             let known = r.held?.compactMap { StorageWords.held($0.code, $0.count, zh: zh) } ?? []
-            let left = r.held != nil && known.count == r.held?.count && !known.isEmpty ? known.joined(separator: zh ? "" : " ") : r.left
+            let left = r.held != nil && known.count == r.held?.count && !known.isEmpty ? known.joined(separator: zh ? "；" : " ") : r.left
             return [error, left].compactMap { $0 }.map { zh ? "“\(name)”：\($0)" : "\(name): \($0)" }
         }
     }
@@ -143,11 +143,11 @@ public enum StorageWords {
     /// Why a place was not cleared, by its code (409's `clearing` too); nil for one the app does not know.
     public static func refused(_ code: String, zh: Bool = AppLanguage.chinese) -> String? {
         switch code {
-        case "clearing": zh ? "已经在清理，请稍后再试。" : "Already clearing. Try again in a moment."
-        case "absent": zh ? "这台节点没有这一项。" : "Not on this node."
-        case "starting": zh ? "服务刚启动，终端还在接回，请稍后再试。" : "The service is still reconnecting its terminals. Try again in a moment."
-        case "updating": zh ? "更新正在下载或等待安装，装好后再试。" : "An update is downloading or waiting to install. Try again once it is installed."
-        case "failed": zh ? "没能清理。" : "Could not be cleared."
+        case "clearing": zh ? "已经在清理，请稍后再试" : "Already clearing. Try again in a moment."
+        case "absent": zh ? "这台节点没有这一项" : "Not on this node."
+        case "starting": zh ? "服务刚启动，终端还在接回，请稍后再试" : "The service is still reconnecting its terminals. Try again in a moment."
+        case "updating": zh ? "更新正在下载或等待安装，装好后再试" : "An update is downloading or waiting to install. Try again once it is installed."
+        case "failed": zh ? "没能清理" : "Could not be cleared."
         default: nil
         }
     }
@@ -155,10 +155,10 @@ public enum StorageWords {
     /// Why some of a place stayed, by its code and how many; nil for a code the app does not know.
     public static func held(_ code: String, _ n: Int, zh: Bool = AppLanguage.chinese) -> String? {
         switch code {
-        case "pictures": zh ? "保留了 \(n) 个终端的附件：里面有图片没能留副本。" : "Kept \(count(n, "terminal"))' attachments: they hold pictures no copy could be made of."
-        case "no-copies": zh ? "保留了 \(n) 个终端的附件：这台节点不保存图片副本，旧会话会丢失这些图片。" : "Kept \(count(n, "terminal"))' attachments: they hold pictures this node keeps no copies of, and old sessions would lose them."
-        case "unsure": zh ? "保留了 \(n) 个可能还在使用的终端的文件。" : "Kept the files of \(count(n, "terminal")) that may still be in use."
-        case "trash": zh ? "\(n) 个文件夹没能移到废纸篓，留在原处。" : "\(count(n, "folder")) could not be moved to the Trash and stayed."
+        case "pictures": zh ? "保留了 \(n) 个终端的附件：里面有图片没能留副本" : "Kept attachments from \(count(n, "terminal")): they hold pictures no copy could be made of."
+        case "no-copies": zh ? "保留了 \(n) 个终端的附件：这台节点不保存图片副本，旧会话会丢失这些图片" : "Kept attachments from \(count(n, "terminal")): they hold pictures this node keeps no copies of, and old sessions would lose them."
+        case "unsure": zh ? "保留了 \(n) 个可能还在使用的终端的文件" : "Kept the files of \(count(n, "terminal")) that may still be in use."
+        case "trash": zh ? "\(n) 个文件夹没能移到废纸篓，留在原处" : "\(count(n, "folder")) could not be moved to the Trash and stayed."
         default: nil
         }
     }
@@ -169,7 +169,7 @@ public enum StorageWords {
     }
 
     public static func freed(_ bytes: Int64, zh: Bool = AppLanguage.chinese) -> String {
-        zh ? "已释放 \(FilesText.size(bytes, short: false))。" : "Freed \(FilesText.size(bytes, short: false))."
+        zh ? "已释放 \(FilesText.size(bytes, short: false))" : "Freed \(FilesText.size(bytes, short: false))."
     }
 
     /// The question before a place is cleared: the shared folders of deleted rooms go to the Trash, the rest is gone.
@@ -179,9 +179,9 @@ public enum StorageWords {
         let gone = places.contains { $0.key != "room-folders" }
         if zh {
             let title = places.count == 1 ? "清理“\(places[0].name(zh: true))”？" : "清理这 \(places.count) 项？"
-            var message = "将释放约 \(bytes)。"
-            if trash { message += gone ? "已删除群的共享文件夹会移到废纸篓，其余删除后无法恢复。" : "这些文件夹会移到废纸篓，需要时还能从那里找回。" }
-            else { message += "删除后无法恢复。" }
+            var message = "将释放约 \(bytes)，"
+            if trash { message += gone ? "已删除群的共享文件夹会移到废纸篓，其余删除后无法恢复" : "这些文件夹会移到废纸篓，需要时还能从那里找回" }
+            else { message += "删除后无法恢复" }
             return (title, message)
         }
         let title = places.count == 1 ? "Clear \(places[0].name(zh: false))?" : "Clear These \(places.count) Items?"
@@ -193,7 +193,7 @@ public enum StorageWords {
 
     public static func removeQuestion(count n: Int, bytes: Int64, zh: Bool = AppLanguage.chinese) -> (title: String, message: String) {
         let size = FilesText.size(bytes, short: false)
-        return zh ? ("删除 \(n) 个文件（\(size)）？", "删除后无法恢复。") : ("Delete \(count(n, "file")) (\(size))?", "This cannot be undone.")
+        return zh ? ("删除 \(n) 个文件（\(size)）？", "删除后无法恢复") : ("Delete \(count(n, "file")) (\(size))?", "This cannot be undone.")
     }
 
     /// `1 file`, `3 files`.
@@ -202,7 +202,7 @@ public enum StorageWords {
     /// The dissolve question's extra sentence when the shared folder holds something (brief §4).
     public static func dissolveFolder(bytes: Int64, files: Int) -> String? {
         guard files > 0 || bytes > 0 else { return nil }
-        return "共享文件夹（\(FilesText.size(bytes, short: false))）会移到废纸篓。"
+        return "共享文件夹（\(FilesText.size(bytes, short: false))）会移到废纸篓"
     }
 
     /// `All Pictures`: the pictures among the files.

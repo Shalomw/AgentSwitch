@@ -31,11 +31,11 @@ struct NodesView: View {
             } header: {
                 SectionLabel("This Mac")
             } footer: {
-                Footer("Allow Pairing：手机和其他节点能否连接这台 Mac。Paired Nodes May Type：其他节点能否用键盘直接在这台 Mac 的终端里输入；关闭后它们只能使用回复框和指定按键。Paired Nodes May Read Files：手机和其他节点能否在文件栏中浏览这台 Mac 的文件，各自的范围在下面每一行的 Files 中设置。Paired Nodes May Change Files：它们能否在读得到的范围内新建、改名、移到废纸篓，以及从手机传文件进来；AgentSwitch 自己的文件夹不会被改动。")
+                Footer("Allow Pairing：手机和其他节点能否连接这台 Mac\nPaired Nodes May Type：其他节点能否用键盘直接在这台 Mac 的终端里输入；关闭后它们只能使用回复框和指定按键\nPaired Nodes May Read Files：手机和其他节点能否在文件栏中浏览这台 Mac 的文件，各自的范围在下面每一行的 Files 中设置\nPaired Nodes May Change Files：它们能否在读得到的范围内新建、改名、移到废纸篓，以及从手机传文件进来；AgentSwitch 自己的文件夹不会被改动")
             }
             Section {
                 if rows.isEmpty {
-                    Text(store.unsupported ? "内置服务版本较旧，不支持节点。" : "No Paired Nodes").foregroundStyle(.secondary)
+                    Text(store.unsupported ? "内置服务版本较旧，不支持节点" : "No Paired Nodes").foregroundStyle(.secondary)
                 }
                 ForEach(rows) { row in
                     NodeRowView(row: row, busy: store.busy, filesOn: store.mesh?.files ?? true,
@@ -47,7 +47,7 @@ struct NodesView: View {
             } header: {
                 SectionLabel("Nodes")
             } footer: {
-                Footer("每一行是一个已配对的节点或手机，两个方向各有一个开关。关闭立即生效；重新打开需要再次配对该方向。Files：它在文件栏中能浏览和附加这台 Mac 的哪些文件。范围只限制其他设备在文件栏中能浏览和附加的文件。配对的设备仍可在终端中让 agent 读取其他位置。SSH Host：这台 Mac 用 ssh 连接该节点时用的主机名（例如 ~/.ssh/config 里的 Host），终端的 Open in VS Code 通过它用 Remote - SSH 打开文件夹；只保存在这台 Mac 上。")
+                Footer("每一行是一个已配对的节点或手机，两个方向各有一个开关，关闭立即生效；重新打开需要再次配对该方向\nFiles：它在文件栏中能浏览和附加这台 Mac 的哪些文件，范围只限制其他设备在文件栏中能浏览和附加的文件，配对的设备仍可在终端中让 agent 读取其他位置\nSSH Host：这台 Mac 用 ssh 连接该节点时用的主机名（例如 ~/.ssh/config 里的 Host），终端的 Open in VS Code 通过它用 Remote - SSH 打开文件夹；只保存在这台 Mac 上")
             }
             Section {
                 HStack(spacing: 8) {
@@ -56,7 +56,7 @@ struct NodesView: View {
                     Spacer()
                 }
             } footer: {
-                Footer("要让手机或另一个节点使用这台 Mac：Show Pairing Code。要让这台 Mac 使用另一个节点：在那个节点上生成配对码，复制它的链接，然后 Pair With a Link。")
+                Footer("要让手机或另一个节点使用这台 Mac：Show Pairing Code，要让这台 Mac 使用另一个节点：在那个节点上生成配对码，复制它的链接，然后 Pair With a Link")
             }
         }
         .formStyle(.grouped)
@@ -77,7 +77,7 @@ struct NodesView: View {
         .confirmationDialog("移除「\(removing?.name ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) { if let row = removing { Task { await remove(row) } } }
         } message: {
-            Text(removing?.node != nil ? "两个方向都会断开；对方会把这台 Mac 从它的列表中移除。再次使用需重新配对。" : "该设备将立即断开连接，再次使用需重新配对。")
+            Text(removing?.node != nil ? "两个方向都会断开；对方会把这台 Mac 从它的列表中移除，再次使用需重新配对" : "该设备将立即断开连接，再次使用需重新配对")
         }
     }
 
@@ -211,7 +211,7 @@ struct PairWithLinkSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Pair With a Link").font(.headline)
-            Text("在另一个节点的设置中点 Show Pairing Code，复制它的链接，粘贴到这里。").font(.callout).foregroundStyle(.secondary)
+            Text("在另一个节点的设置中点 Show Pairing Code，复制它的链接，粘贴到这里").font(.callout).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 TextField("agentswitch://pair?p=…", text: $link).textFieldStyle(.roundedBorder).font(.callout.monospaced()).lineLimit(1)
                 Button("Paste") { link = NSPasteboard.general.string(forType: .string) ?? link }
@@ -228,10 +228,10 @@ struct PairWithLinkSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else if !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Label("不是 AgentSwitch 的配对链接。", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.attention).font(.callout)
+                Label("不是 AgentSwitch 的配对链接", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.attention).font(.callout)
             }
             Toggle("Let It Use This Mac Too", isOn: $back).disabled(!model.remoteEnabled)
-            Text(model.remoteEnabled ? "同时把这台 Mac 交给对方使用，一次配好两个方向。" : "这台 Mac 的 Allow Pairing 已关闭，对方无法使用它。")
+            Text(model.remoteEnabled ? "同时把这台 Mac 交给对方使用，一次配好两个方向" : "这台 Mac 的 Allow Pairing 已关闭，对方无法使用它")
                 .font(.caption).foregroundStyle(.secondary)
             if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.attention).font(.callout).textSelection(.enabled) }
             if let done { Label(done, systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout) }

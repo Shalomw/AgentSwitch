@@ -52,7 +52,7 @@ struct ReleaseUpdateSection: View {
         .confirmationDialog("安装 AgentSwitch \(state?.staged ?? "")？", isPresented: $confirm) {
             Button("Install & Restart") { run("install", version: state?.staged) }
         } message: {
-            Text("AgentSwitch 将退出并换成新版本，正在运行的任务会中断。新版本 \(AppUpdate.healthWait) 秒内未启动时，自动恢复当前版本。macOS 请求文件夹访问权限时，请选择允许。")
+            Text("AgentSwitch 将退出并换成新版本，正在运行的任务会中断，新版本 \(AppUpdate.healthWait) 秒内未启动时，自动恢复当前版本，macOS 请求文件夹访问权限时，请选择允许")
         }
         .task {
             await refresh()
@@ -72,12 +72,12 @@ struct ReleaseUpdateSection: View {
         if state.phase == "checked", !state.supported, let reason = state.reason { return (reason, true) }
         switch state.phase {
         case "downloading": return ("正在下载并校验安装包…", false)
-        case "ready": return ("安装包 \(state.staged ?? "") 已校验，等待确认安装。", false)
+        case "ready": return ("安装包 \(state.staged ?? "") 已校验，等待确认安装", false)
         case "installing": return ("正在安装，AgentSwitch 稍后会重新启动…", false)
-        case "checked": return (state.available.map { "有新版本 \($0)。" } ?? "当前已是最新版本。", false)
+        case "checked": return (state.available.map { "有新版本 \($0)" } ?? "当前已是最新版本", false)
         default: break
         }
-        if let last = state.last, !last.ok { return (last.reverted ? "上次更新到 \(last.version) 失败，已恢复原版本。" : "上次更新到 \(last.version) 失败。", true) }
+        if let last = state.last, !last.ok { return (last.reverted ? "上次更新到 \(last.version) 失败，已恢复原版本" : "上次更新到 \(last.version) 失败", true) }
         return nil
     }
 

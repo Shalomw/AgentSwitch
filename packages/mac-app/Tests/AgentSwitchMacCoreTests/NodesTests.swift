@@ -69,7 +69,7 @@ final class NodesTests: XCTestCase {
         let added = try JSONDecoder().decode(NodeAdded.self, from: Data(#"{"ok":true,"back":"paired","node":{"id":"f5e937d15369","name":"Mac mini","deviceId":"d"}}"#.utf8))
         XCTAssertEqual(added.back, .paired)
         XCTAssertEqual(added.node.state, .online)
-        XCTAssertEqual(NodeText.paired(added), "已与 Mac mini 配对，双向可用。")
+        XCTAssertEqual(NodeText.paired(added), "已与 Mac mini 配对，双向可用")
         let info = try JSONDecoder().decode(NodeInfo.self, from: Data(#"{"name":"Mac mini","kind":"mac","version":"0.1.0","home":"/Users/dev","has":["dispatch","terminals","keyboard"]}"#.utf8))
         XCTAssertTrue(info.has("keyboard"))
         XCTAssertFalse(info.has("clash"))

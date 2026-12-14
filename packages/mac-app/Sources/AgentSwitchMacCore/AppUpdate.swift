@@ -60,9 +60,9 @@ public enum AppUpdate {
         switch answer {
         case .done: return nil
         case .failed(let error):
-            return "AgentSwitch 无法修改 \(dir.path) 中的 App：\(error.localizedDescription)。请在「系统设置 › 隐私与安全性」的「App 管理」和「文件和文件夹」中允许 AgentSwitch。"
+            return "AgentSwitch 无法修改 \(dir.path) 中的 App：\(error.localizedDescription)，请在「系统设置 › 隐私与安全性」的「App 管理」和「文件和文件夹」中允许 AgentSwitch"
         case .timedOut:
-            return "macOS 正在等待授权，AgentSwitch 暂时无法修改 App。请在 Mac 上允许（「系统设置 › 隐私与安全性 › App 管理」；App 位于桌面、文稿或下载文件夹时，还需允许「文件和文件夹」），然后重新安装。"
+            return "macOS 正在等待授权，AgentSwitch 暂时无法修改 App，请在 Mac 上允许（「系统设置 › 隐私与安全性 › App 管理」；App 位于桌面、文稿或下载文件夹时，还需允许「文件和文件夹」），然后重新安装"
         }
     }
 
@@ -120,7 +120,7 @@ public enum AppUpdate {
             let there = fm.fileExists(atPath: app.path) ? "\(app.path) 处现在的不一定是能用的版本" : "\(app.path) 现在是空的"
             let found = places.isEmpty ? "另外两个版本都没找到" : "能用来恢复的在：\(places.joined(separator: "、"))"
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey:
-                "\(there)；\(found)。请把其中一个改名为 \(app.lastPathComponent) 放回原处。"])
+                "\(there)；\(found)，请把其中一个改名为 \(app.lastPathComponent) 放回原处"])
         }
         throw error
     }
@@ -172,9 +172,9 @@ public enum AppUpdate {
     public static func previousProblem(nextTo app: URL, running: [URL]) -> String? {
         let previous = app.deletingLastPathComponent().appendingPathComponent(previousName)
         guard FileManager.default.fileExists(atPath: previous.path) else { return nil }
-        if !isOurs(previous) { return "\(previous.path) 不是 AgentSwitch 的旧版本，请先移走它再安装。" }
+        if !isOurs(previous) { return "\(previous.path) 不是 AgentSwitch 的旧版本，请先移走它再安装" }
         let path = previous.standardizedFileURL.resolvingSymlinksInPath().path
-        if running.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == path }) { return "上一次更新留下的旧版本还在运行，请稍后再安装。" }
+        if running.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == path }) { return "上一次更新留下的旧版本还在运行，请稍后再安装" }
         return nil
     }
 

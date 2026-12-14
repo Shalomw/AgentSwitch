@@ -129,7 +129,7 @@ struct StorageView: View {
             if let report {
                 Section {
                     if report.rooms.isEmpty {
-                        Text(zh ? "没有群。" : "No channels.").foregroundStyle(.secondary)
+                        Text(zh ? "没有群" : "No channels.").foregroundStyle(.secondary)
                     }
                     ForEach(report.roomsBySize) { r in
                         Button { room = r } label: {
@@ -284,15 +284,15 @@ struct StorageView: View {
 
     static func olderWords(thisMac: Bool, zh: Bool) -> String {
         switch (thisMac, zh) {
-        case (true, true): "这台 Mac 的服务没有存储统计。请先更新 AgentSwitch。"
+        case (true, true): "这台 Mac 的服务没有存储统计，请先更新 AgentSwitch"
         case (true, false): "This Mac's service does not count its storage. Update AgentSwitch first."
-        case (false, true): "那台节点需要更新到新版本，才能在这里查看和清理它的存储。"
+        case (false, true): "那台节点需要更新到新版本，才能在这里查看和清理它的存储"
         case (false, false): "Update that node to see and clear its storage here."
         }
     }
 
     static func macQuestion(_ k: [MacKept], bytes: String, zh: Bool) -> (title: String, message: String) {
-        zh ? (k.count == 1 ? "清理“\(k[0].name(zh: true))”？" : "清理这 \(k.count) 项？", "将释放约 \(bytes)。再用到时会重新取回。")
+        zh ? (k.count == 1 ? "清理“\(k[0].name(zh: true))”？" : "清理这 \(k.count) 项？", "将释放约 \(bytes)，再用到时会重新取回")
            : (k.count == 1 ? "Clear \(k[0].name(zh: false))?" : "Clear These \(k.count) Items?", "About \(bytes) will be freed. They are fetched again when needed.")
     }
 }
@@ -352,8 +352,13 @@ struct RoomStorageSheet: View {
                     }
                     .toggleStyle(.checkbox)
                 }
-                if files?.files.isEmpty == true { Text(zh ? "共享文件夹是空的。" : "The shared folder is empty.").foregroundStyle(.secondary) }
-                if files?.more == true { Text(zh ? "只列出了最近的文件；删掉一些以后会列出更早的。" : "Only the latest files are listed; older ones show once some are deleted.").font(.caption).foregroundStyle(.secondary) }
+                // review #1787: only some listed — deleting them does not bring older ones into this list; the quick
+                // picks act on what it shows.
+                if files?.more == true {
+                    Text(zh ? "只列出了部分文件，快捷选择只作用于这些文件" : "Only some files are listed. Quick picks apply to this list.").font(.caption).foregroundStyle(.secondary)
+                } else if files?.files.isEmpty == true {
+                    Text(zh ? "共享文件夹是空的" : "The shared folder is empty.").foregroundStyle(.secondary)
+                }
             }
             .frame(minHeight: 260)
             if let results {
@@ -398,7 +403,7 @@ struct RoomStorageSheet: View {
             picked = []
             changed()
         } catch DaemonError.notSupported {
-            refused = zh ? "那台节点需要更新到新版本，才能在这里删除群文件。" : "Update that node to delete channel files here."
+            refused = zh ? "那台节点需要更新到新版本，才能在这里删除群文件" : "Update that node to delete channel files here."
         } catch {
             refused = (zh ? "没删除：" : "Not deleted: ") + error.localizedDescription
         }
@@ -415,12 +420,12 @@ enum StoragePreview {
         rooms: [.init(id: "r1", name: "AgentSwitch 开发组", bytes: 412_000_000, files: 318), .init(id: "r2", name: "lumen", bytes: 8_400_000, files: 12),
                 .init(id: "r3", name: "周报", bytes: 0, files: 0)],
         places: [
-            .init(key: "release-update", group: "cache", label: "下载的更新包", note: "安装完成后就用不到了；下次更新会重新下载。", bytes: 182_000_000, items: 3, busy: "更新正在下载或等待安装"),
-            .init(key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来。", bytes: 64_300_000, items: 220),
-            .init(key: "attachments", group: "orphan", label: "已结束终端收到的附件", note: "终端已经不在了，发给它的图片和文件没人再用。", bytes: 23_100_000, items: 41),
-            .init(key: "uploads", group: "orphan", label: "没发出去的上传", note: "选了文件但一天内没有发出去。", bytes: 0, items: 0),
-            .init(key: "terminal-files", group: "orphan", label: "已结束终端的设置文件", note: "终端已经不在了。", bytes: 1_200_000, items: 57),
-            .init(key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "移到废纸篓，需要时还能从那里找回。", bytes: 96_000_000, items: 4),
+            .init(key: "release-update", group: "cache", label: "下载的更新包", note: "安装完成后就用不到了；下次更新会重新下载", bytes: 182_000_000, items: 3, busy: "更新正在下载或等待安装"),
+            .init(key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来", bytes: 64_300_000, items: 220),
+            .init(key: "attachments", group: "orphan", label: "已结束终端收到的附件", note: "终端已经不在了，发给它的图片和文件没人再用", bytes: 23_100_000, items: 41),
+            .init(key: "uploads", group: "orphan", label: "没发出去的上传", note: "选了文件但一天内没有发出去", bytes: 0, items: 0),
+            .init(key: "terminal-files", group: "orphan", label: "已结束终端的设置文件", note: "终端已经不在了", bytes: 1_200_000, items: 57),
+            .init(key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "移到废纸篓，需要时还能从那里找回", bytes: 96_000_000, items: 4),
         ])
 
     static func render(model: AppModel, into directory: URL) async throws {

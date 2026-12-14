@@ -33,7 +33,7 @@ struct AcpSection: View {
         } header: {
             SectionLabel("New Sessions Use ACP")
         } footer: {
-            Footer("打开后，这个 agent 之后新开的会话改用 ACP 运行；已经打开的终端不受影响。")
+            Footer("打开后，这个 agent 之后新开的会话改用 ACP 运行；已经打开的终端不受影响")
         }
         .task { await follow() }
     }
@@ -66,14 +66,14 @@ struct AcpSection: View {
 
     private func caption(_ agent: AcpAgent) -> String {
         switch agent.needs {
-        case "install": return "需要先安装 ACP 适配程序。"
-        case "agent": return "这台机器上没有装这个 agent。"
+        case "install": return "需要先安装 ACP 适配程序"
+        case "agent": return "这台机器上没有装这个 agent"
         // Its protected paths are not yet checked over ACP (review r152): not offered until they are.
-        case "later": return "还不能用：经 ACP 时的禁区检查还没接上。"
+        case "later": return "还不能用：经 ACP 时的禁区检查还没接上"
         default: break
         }
         if let version = agent.version { return "Adapter \(version)" }
-        return agent.ready ? "Built In" : "暂时不能用 ACP。"
+        return agent.ready ? "Built In" : "暂时不能用 ACP"
     }
 
     /// Read now, and again every moment while an install goes on.

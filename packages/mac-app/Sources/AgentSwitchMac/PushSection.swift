@@ -46,7 +46,7 @@ struct PushSection: View {
     var body: some View {
         Section {
             if unsupported {
-                Text("内置服务版本较旧，不支持此设置。").foregroundStyle(.secondary)
+                Text("内置服务版本较旧，不支持此设置").foregroundStyle(.secondary)
             } else if let settings {
                 Picker("Delivery", selection: Binding(get: { picked }, set: { pick($0) })) {
                     Text("Phone Only").tag(PushSettings.Mode.phone)
@@ -67,7 +67,7 @@ struct PushSection: View {
                     if relayChanged, let why = PushWords.relayProblem(relay), !relay.isEmpty {
                         Text(why).foregroundStyle(.secondary)
                     } else if relayChanged, saved == .relay {
-                        Text("更换地址后，各手机需在打开 App 时重新登记，之前收不到推送。").foregroundStyle(.secondary)
+                        Text("更换地址后，各手机需在打开 App 时重新登记，之前收不到推送").foregroundStyle(.secondary)
                     }
                 }
                 ForEach(settings.phones) { phone in phoneRow(phone, mode: settings.mode) }
@@ -83,7 +83,7 @@ struct PushSection: View {
         } header: {
             SectionLabel("Push Notifications")
         } footer: {
-            Footer("Phone Only 不经过任何服务器：iPhone 上的 App 运行时自己刷新锁屏卡片、发提醒，被系统挂起后就停止。Relay 由这台 Mac 经中转服务器推送，App 没在运行也能收到；内容在 Mac 上加密，只有你的手机能解开，中转服务器和苹果都看不到。各手机在打开 App 时自动登记。")
+            Footer("Phone Only 不经过任何服务器：iPhone 上的 App 运行时自己刷新锁屏卡片、发提醒，被系统挂起后就停止，Relay 由这台 Mac 经中转服务器推送，App 没在运行也能收到；内容在 Mac 上加密，只有你的手机能解开，中转服务器和苹果都看不到，各手机在打开 App 时自动登记")
         }
         .task(id: model.daemonReady) {
             guard !staged, model.daemonReady else { return }
@@ -203,7 +203,7 @@ struct PushSection: View {
         let phones = [
             PushSettings.Phone(device: "d1", name: "My iPhone", pushing: true, lastPushAt: now.addingTimeInterval(-180)),
             PushSettings.Phone(device: "d2", name: "iPhone 17", pushing: false),
-            PushSettings.Phone(device: "d3", name: "Test iPhone", pushing: true, lastPushAt: now.addingTimeInterval(-3_900), lastError: "中转服务器暂时不可用（503），稍后重试。"),
+            PushSettings.Phone(device: "d3", name: "Test iPhone", pushing: true, lastPushAt: now.addingTimeInterval(-3_900), lastError: "中转服务器暂时不可用（503），稍后重试"),
         ]
         let scenes: [(String, PushSection)] = [
             ("push-phone", PushSection(staged: PushSettings(mode: .phone, phones: Array(phones.prefix(2))))),

@@ -87,7 +87,7 @@ final class AgentStoreTests: XCTestCase {
                 return data
             }
             store.download = { [self] from, to, progress in
-                guard let file = locked({ files[from.absoluteString] }) else { throw AgentError("发布地址上没有这个文件。") }
+                guard let file = locked({ files[from.absoluteString] }) else { throw AgentError("发布地址上没有这个文件") }
                 locked { downloads += 1 }
                 progress(1, 2)
                 try FileManager.default.copyItem(at: file, to: to)
@@ -325,7 +325,7 @@ final class AgentStoreTests: XCTestCase {
         // While it runs: not deleted, and said why.
         world.run(["/usr/bin/zsh", "\(beta.location)/claude"])
         let blocked = await world.store.blocker(beta)
-        XCTAssertEqual(blocked, "Claude Code 2.1.291 正在运行。请先关闭使用它的终端或任务。")
+        XCTAssertEqual(blocked, "Claude Code 2.1.291 正在运行，请先关闭使用它的终端或任务")
         do { try await world.store.remove(beta); XCTFail("deleted while running") } catch {}
         XCTAssertTrue(world.fm.fileExists(atPath: beta.location))
         world.run([])
@@ -440,12 +440,12 @@ final class AgentStoreTests: XCTestCase {
         let stable = AgentInstall(agent: .claude, source: .stable, key: "stable", binary: l.command(.claude), command: "claude", location: "/x", version: "2.1.285")
         let plain = AgentText.deleteQuestion(beta, inUse: false, next: stable, home: l.home)
         XCTAssertEqual(plain.title, "删除 Claude Code Beta 2.1.291？")
-        XCTAssertEqual(plain.message, "将从版本库中删除 Claude Code Beta 2.1.291（233 MB）：~/.local/share/agentswitch/cli/claude-code/beta/2.1.291\n命令行里的 claude-beta 将不可用。\n登录、配置和会话记录不受影响。")
+        XCTAssertEqual(plain.message, "将从版本库中删除 Claude Code Beta 2.1.291（233 MB）：~/.local/share/agentswitch/cli/claude-code/beta/2.1.291\n命令行里的 claude-beta 将不可用\n登录、配置和会话记录不受影响")
         let used = AgentText.deleteQuestion(beta, inUse: true, next: stable, home: l.home)
-        XCTAssertTrue(used.message.hasSuffix("AgentSwitch 正在使用此版本，删除后改用 Stable 2.1.285，重启服务后生效。"))
+        XCTAssertTrue(used.message.hasSuffix("AgentSwitch 正在使用此版本，删除后改用 Stable 2.1.285，重启服务后生效"))
         let pinned = AgentInstall(agent: .codex, source: .pinned, key: "pinned:0.158.0", binary: "/x", location: l.storeVersion(.codex, .pinned, "0.158.0"), version: "0.158.0")
         let last = AgentText.deleteQuestion(pinned, inUse: true, next: nil, home: l.home)
-        XCTAssertEqual(last.message, "将从版本库中删除 Codex Pinned 0.158.0：~/.local/share/agentswitch/cli/codex/pinned/0.158.0\n登录、配置和会话记录不受影响。\nAgentSwitch 正在使用此版本，删除后将没有可用的 Codex。")
+        XCTAssertEqual(last.message, "将从版本库中删除 Codex Pinned 0.158.0：~/.local/share/agentswitch/cli/codex/pinned/0.158.0\n登录、配置和会话记录不受影响\nAgentSwitch 正在使用此版本，删除后将没有可用的 Codex")
     }
 
     func testTheLauncherQuotesWhatItRuns() {

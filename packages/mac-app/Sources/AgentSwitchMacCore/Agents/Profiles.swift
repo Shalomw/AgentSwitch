@@ -138,12 +138,12 @@ public enum ProfileModelsAnswer: Decodable, Equatable, Sendable {
     /// What the sheet says when there is no list.
     public var problem: String? {
         switch self {
-        case .models(let list, _): list.isEmpty ? "这个地址没有列出模型，可以直接填写。" : nil
-        case .page: "这个地址返回的是网页，不是 API。请检查地址（OpenAI 风格的地址通常以 /v1 结尾）。"
-        case .refused(let code): "地址拒绝了这个 API key（\(code)）。"
-        case .unlisted: "这个地址没有列出模型，可以直接填写。"
-        case .status(let code): "地址回答了 \(code)，没有列出模型。"
-        case .unreachable(let why): why.isEmpty ? "连不上这个地址。" : "连不上这个地址：\(why)"
+        case .models(let list, _): list.isEmpty ? "这个地址没有列出模型，可以直接填写" : nil
+        case .page: "这个地址返回的是网页，不是 API，请检查地址（OpenAI 风格的地址通常以 /v1 结尾）"
+        case .refused(let code): "地址拒绝了这个 API key（\(code)）"
+        case .unlisted: "这个地址没有列出模型，可以直接填写"
+        case .status(let code): "地址回答了 \(code)，没有列出模型"
+        case .unreachable(let why): why.isEmpty ? "连不上这个地址" : "连不上这个地址：\(why)"
         }
     }
 }
@@ -188,9 +188,9 @@ public struct ApiKeyDraft: Equatable, Sendable {
     /// Why it cannot be saved yet, in the sheet's words; nil when it can, or nothing has been typed that is wrong.
     /// `kept`: the profile has a key already, on `keptSite` — none need be typed while the address stays there.
     public func problem(agent: String, keptSite: String? = nil) -> String? {
-        if cleanBaseUrl != nil, site(agent: agent) == nil { return "地址须是 http(s) 地址，不带用户名和参数。" }
-        if !cleanKey.isEmpty, cleanKey.count < 8 || cleanKey.contains(where: \.isWhitespace) { return "这不像一个 API key。" }
-        if cleanKey.isEmpty, let keptSite, site(agent: agent) != keptSite { return "地址换到了另一个站点：原来的 API key 是为原站点加密的，请一并填入新的。" }
+        if cleanBaseUrl != nil, site(agent: agent) == nil { return "地址须是 http(s) 地址，不带用户名和参数" }
+        if !cleanKey.isEmpty, cleanKey.count < 8 || cleanKey.contains(where: \.isWhitespace) { return "这不像一个 API key" }
+        if cleanKey.isEmpty, let keptSite, site(agent: agent) != keptSite { return "地址换到了另一个站点：原来的 API key 是为原站点加密的，请一并填入新的" }
         return nil
     }
 
@@ -354,7 +354,7 @@ public enum ProfileDirect {
     public static func problem(_ error: Error) -> String? {
         switch error as? DaemonError {
         case .notSupported, .http(status: 404, message: "not found"):
-            return "那台节点的 AgentSwitch 还不能从别的节点改直连规则：先把它更新到最新版，或者在那台节点上直接改。"
+            return "那台节点的 AgentSwitch 还不能从别的节点改直连规则：先把它更新到最新版，或者在那台节点上直接改"
         default: return nil
         }
     }
@@ -424,11 +424,11 @@ public enum SessionKeyText {
     public static func problem(_ typed: String) -> String? {
         let text = cleaned(typed)
         if text.isEmpty || valid(typed) { return nil }
-        if text.hasPrefix("sk-ant-api") { return "这是 API key，不是 claude.ai 的 session key。" }
-        if text.hasPrefix("sk-ant-oat") { return "这是 claude setup-token 的令牌，不是 claude.ai 的 session key。" }
+        if text.hasPrefix("sk-ant-api") { return "这是 API key，不是 claude.ai 的 session key" }
+        if text.hasPrefix("sk-ant-oat") { return "这是 claude setup-token 的令牌，不是 claude.ai 的 session key" }
         // Still being typed: nothing is said until it could not become one.
         if "sk-ant-sid".hasPrefix(text) || (text.hasPrefix("sk-ant-sid") && text.count < 40) { return nil }
-        return "Session key 应以 sk-ant-sid 开头。"
+        return "Session key 应以 sk-ant-sid 开头"
     }
 }
 

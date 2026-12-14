@@ -15,10 +15,10 @@ public enum ReleaseCheck {
         case noRelease, rateLimited, response(Int), invalidVersion
         public var errorDescription: String? {
             switch self {
-            case .noRelease: "GitHub 尚无正式发布的版本。"
-            case .rateLimited: "GitHub 请求受限，请稍后再试，或直接查看发布页。"
-            case .response(let code): "检查更新失败（HTTP \(code)）。"
-            case .invalidVersion: "版本信息无效，无法比较，请查看发布页。"
+            case .noRelease: "GitHub 尚无正式发布的版本"
+            case .rateLimited: "GitHub 请求受限，请稍后再试，或直接查看发布页"
+            case .response(let code): "检查更新失败（HTTP \(code)）"
+            case .invalidVersion: "版本信息无效，无法比较，请查看发布页"
             }
         }
     }

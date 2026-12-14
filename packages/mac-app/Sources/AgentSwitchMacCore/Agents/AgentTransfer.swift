@@ -61,7 +61,7 @@ public enum AgentTransfer {
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
             guard let http = downloadTask.response as? HTTPURLResponse, http.statusCode == 200, AgentReleases.allowed(http.url) else {
                 let code = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-                moved = .failure(AgentError(code == 404 ? "发布地址上没有这个文件。" : "下载未完成（HTTP \(code)）。"))
+                moved = .failure(AgentError(code == 404 ? "发布地址上没有这个文件" : "下载未完成（HTTP \(code)）"))
                 return
             }
             do {
@@ -83,7 +83,7 @@ public enum AgentTransfer {
                 let cancelled = (error as? URLError)?.code == .cancelled
                 finish?(.failure(cancelled ? CancellationError() : AgentError("下载失败：\(error.localizedDescription)")))
             } else {
-                finish?(moved ?? .failure(AgentError("下载未完成。")))
+                finish?(moved ?? .failure(AgentError("下载未完成")))
             }
         }
     }

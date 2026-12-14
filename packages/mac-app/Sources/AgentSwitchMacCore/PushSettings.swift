@@ -84,16 +84,16 @@ public enum PushWords {
     /// (127.0.0.1, localhost, ::1), where `http://` is let through for trying a relay out.
     public static func relayProblem(_ relay: String) -> String? {
         let s = normalized(relay)
-        if s.isEmpty { return "请填写中转服务器地址。" }
+        if s.isEmpty { return "请填写中转服务器地址" }
         guard let url = URLComponents(string: s), let scheme = url.scheme?.lowercased(), let host = url.host, !host.isEmpty else {
-            return "中转服务器地址不是一个网址。"
+            return "中转服务器地址不是一个网址"
         }
-        if url.user != nil || url.password != nil { return "中转服务器地址里不能带用户名或密码。" }
-        if url.query != nil || url.fragment != nil { return "中转服务器地址里不能带 ? 或 #。" }
+        if url.user != nil || url.password != nil { return "中转服务器地址里不能带用户名或密码" }
+        if url.query != nil || url.fragment != nil { return "中转服务器地址里不能带 ? 或 #" }
         switch scheme {
         case "https": return nil
-        case "http": return isLocal(host) ? nil : "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。"
-        default: return "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。"
+        case "http": return isLocal(host) ? nil : "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）"
+        default: return "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）"
         }
     }
 

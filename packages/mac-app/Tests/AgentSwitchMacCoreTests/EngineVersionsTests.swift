@@ -33,26 +33,26 @@ final class EngineVersionsTests: XCTestCase {
         XCTAssertEqual(v.rows.map(BrowserEngineVersionsText.channel), ["预发布", "正式", "预发布"])
         XCTAssertEqual(BrowserEngineVersionsText.date(v.rows[0]), "2026-12-07")
         XCTAssertNil(BrowserEngineVersionsText.refusal(v.rows[0]))
-        XCTAssertEqual(BrowserEngineVersionsText.refusal(v.rows[1]), "没有能驱动 Firefox 165 的 Playwright 正式版，无法安装。")
-        XCTAssertEqual(BrowserEngineVersionsText.refusal(v.rows[2]), "这是当前安装的版本。")
+        XCTAssertEqual(BrowserEngineVersionsText.refusal(v.rows[1]), "没有能驱动 Firefox 165 的 Playwright 正式版，无法安装")
+        XCTAssertEqual(BrowserEngineVersionsText.refusal(v.rows[2]), "这是当前安装的版本")
     }
 
     func testTheConfirmationSaysWhatComes() {
         let with = BrowserEngineVersions.Row(version: "159.0-beta.43", firefox: 159, bytes: 1_390_000_000, playwright: .version("1.65.2"), playwrightBytes: 13_500_000)
         XCTAssertEqual(BrowserEngineVersionsText.confirmTitle(with), "安装 Camoufox 159.0-beta.43？")
         XCTAssertEqual(BrowserEngineVersionsText.confirm(with, bundled: true), """
-        下载约 1.40 GB：Camoufox 1.39 GB，Playwright 1.65.2 14 MB。
-        Playwright 会一起换成 1.65.2（Firefox 159）。
-        装好后浏览器会重启，标签页随后恢复。
-        自检未通过时不切换，继续使用原来的版本。
+        下载约 1.40 GB：Camoufox 1.39 GB，Playwright 1.65.2 14 MB
+        Playwright 会一起换成 1.65.2（Firefox 159）
+        装好后浏览器会重启，标签页随后恢复
+        自检未通过时不切换，继续使用原来的版本
         """)
         let alone = BrowserEngineVersions.Row(version: "156.0.1-beta.40", firefox: 156, prerelease: true, bytes: 1_290_000_000, playwright: .current)
         XCTAssertEqual(BrowserEngineVersionsText.confirm(alone, bundled: true), """
-        下载约 1.29 GB。
-        Playwright 不变，继续使用应用自带的版本。
-        这是预发布版本。
-        装好后浏览器会重启，标签页随后恢复。
-        自检未通过时不切换，继续使用原来的版本。
+        下载约 1.29 GB
+        Playwright 不变，继续使用应用自带的版本
+        这是预发布版本
+        装好后浏览器会重启，标签页随后恢复
+        自检未通过时不切换，继续使用原来的版本
         """)
     }
 

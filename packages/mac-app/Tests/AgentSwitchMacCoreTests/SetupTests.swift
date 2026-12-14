@@ -48,10 +48,10 @@ final class HarnessLoginTests: XCTestCase {
         XCTAssertNil(HarnessLogin.problem(.claude, result: result(0, "")))
         let denied = HarnessLogin.problem(.codex, result: result(1, "execution error: Not authorized to send Apple events to Terminal. (-1743)"))
         XCTAssertTrue(denied?.contains("自动化") == true)
-        XCTAssertTrue(denied?.hasSuffix("也可在终端中手动运行 codex login。") == true)
+        XCTAssertTrue(denied?.hasSuffix("也可在终端中手动运行 codex login") == true)
         XCTAssertTrue(HarnessLogin.problem(.claude, result: result(-1, "", timedOut: true))?.hasPrefix("“终端”无响应") == true)
-        XCTAssertEqual(HarnessLogin.problem(.opencode, result: result(1, "boom\n")), "无法打开“终端”：boom。也可在终端中手动运行 opencode auth login。")
-        XCTAssertEqual(HarnessLogin.problem(.opencode, result: nil), "无法打开“终端”。也可在终端中手动运行 opencode auth login。")
+        XCTAssertEqual(HarnessLogin.problem(.opencode, result: result(1, "boom\n")), "无法打开“终端”：boom，也可在终端中手动运行 opencode auth login")
+        XCTAssertEqual(HarnessLogin.problem(.opencode, result: nil), "无法打开“终端”，也可在终端中手动运行 opencode auth login")
     }
 
     func testTheWatchRechecksUntilLoggedInOrTooLate() {

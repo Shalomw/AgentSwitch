@@ -258,10 +258,10 @@ public enum NodeText {
     /// How a pairing ended, for the sheet's last line.
     public static func paired(_ added: NodeAdded) -> String {
         switch added.back {
-        case .paired: return "已与 \(added.node.name) 配对，双向可用。"
-        case .none: return "已与 \(added.node.name) 配对：这台 Mac 可以使用它。"
-        case .declined: return "已与 \(added.node.name) 配对：这台 Mac 可以使用它；对方没有接受反向。"
-        case .failed: return "已与 \(added.node.name) 配对：这台 Mac 可以使用它；对方连不上这台 Mac，反向未建立。"
+        case .paired: return "已与 \(added.node.name) 配对，双向可用"
+        case .none: return "已与 \(added.node.name) 配对：这台 Mac 可以使用它"
+        case .declined: return "已与 \(added.node.name) 配对：这台 Mac 可以使用它；对方没有接受反向"
+        case .failed: return "已与 \(added.node.name) 配对：这台 Mac 可以使用它；对方连不上这台 Mac，反向未建立"
         }
     }
 

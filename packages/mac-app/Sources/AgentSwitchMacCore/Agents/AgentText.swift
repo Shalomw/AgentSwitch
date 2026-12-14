@@ -27,8 +27,8 @@ public enum AgentText {
 
     /// Said under the row when its version is one AgentSwitch does not run, or was not checked against.
     public static func caution(_ install: AgentInstall) -> String? {
-        if install.unsupportedLine { return "\(install.agent.title) 1.x 不受 AgentSwitch 支持，需要 2.x。" }
-        if install.belowVerified { return "低于 AgentSwitch 验证过的版本（\(install.agent.verifiedFloor)）。" }
+        if install.unsupportedLine { return "\(install.agent.title) 1.x 不受 AgentSwitch 支持，需要 2.x" }
+        if install.belowVerified { return "低于 AgentSwitch 验证过的版本（\(install.agent.verifiedFloor)）" }
         return nil
     }
 
@@ -55,7 +55,7 @@ public enum AgentText {
         }
         return folders.map { folder in
             let written = folder.hasPrefix(layout.home + "/") ? "$HOME" + folder.dropFirst(layout.home.count) : folder
-            return "\(DisplayPath.short(folder, home: layout.home)) 不在 PATH 中，新开的终端里还不能直接使用 \(commands[folder, default: []].joined(separator: "、"))。"
+            return "\(DisplayPath.short(folder, home: layout.home)) 不在 PATH 中，新开的终端里还不能直接使用 \(commands[folder, default: []].joined(separator: "、"))，"
                 + "可在 shell 配置中加入：export PATH=\"\(written):$PATH\""
         }
     }
@@ -64,7 +64,7 @@ public enum AgentText {
     /// `applied` is the program the service was started with for this agent.
     public static func pendingRestart(_ report: AgentReport, chosen: AgentInstall?, applied: String?) -> String {
         func name(_ install: AgentInstall) -> String { "\(install.source.title) \(install.version ?? "")".trimmingCharacters(in: .whitespaces) }
-        let next = chosen.map { "重启服务后改用 \(name($0))。" } ?? "重启服务后生效。"
+        let next = chosen.map { "重启服务后改用 \(name($0))" } ?? "重启服务后生效"
         guard let applied else { return "服务启动时还没有 \(report.agent.title)，" + next }
         guard let old = report.installs.first(where: { $0.binary == applied }) else { return "服务仍在使用原先的版本，" + next }
         return "服务仍在使用 \(name(old))，" + next
@@ -81,7 +81,7 @@ public enum AgentText {
     public static func failed(_ info: AgentReleaseInfo?) -> String? {
         guard let failed = info?.failed, !failed.isEmpty else { return nil }
         let names = failed.compactMap { AgentCLI(rawValue: $0)?.title }.joined(separator: "、")
-        return "未能读取 \(names) 的发布信息，显示的是上次的结果。"
+        return "未能读取 \(names) 的发布信息，显示的是上次的结果"
     }
 }
 

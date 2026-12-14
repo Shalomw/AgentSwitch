@@ -95,7 +95,7 @@ struct AddonsView: View {
                     ForEach(shown) { profile in
                         profileRow(profile, count: data.kinds.contains("mcp") ? data.items(of: profile.id).filter { $0.kind == "mcp" }.count : nil)
                     }
-                    if shown.isEmpty { Text("没有匹配的配置。").font(.callout).foregroundStyle(.secondary).padding(8) }
+                    if shown.isEmpty { Text("没有匹配的配置").font(.callout).foregroundStyle(.secondary).padding(8) }
                 }
             }
             Divider()
@@ -251,10 +251,10 @@ struct AddonsView: View {
                 details(item)
                 HStack(spacing: 8) {
                     if item.shared {
-                        Text("和 Default 共用，要改请到 Default。").font(.callout).foregroundStyle(.secondary)
+                        Text("和 Default 共用，要改请到 Default").font(.callout).foregroundStyle(.secondary)
                         Button("Show Default") { selected = ["default"] }
                     } else if item.kind == "plugins" {
-                        Text("插件由 agent 自己的 /plugin 安装和移除。").font(.callout).foregroundStyle(.secondary)
+                        Text("插件由 agent 自己的 /plugin 安装和移除").font(.callout).foregroundStyle(.secondary)
                     } else {
                         if AddonWords.files.contains(item.kind) { Button("Copy to Profiles…") { copying = item } }
                         Button("Remove", role: .destructive) { remove(item, from: [profile.id]) }

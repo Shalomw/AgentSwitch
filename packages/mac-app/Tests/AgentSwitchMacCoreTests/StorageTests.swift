@@ -35,7 +35,7 @@ final class StorageTests: XCTestCase {
 
     func testThePagesSentences() {
         XCTAssertEqual(StorageWords.room(.init(id: "a", name: "x", bytes: 2_100, files: 3), zh: true), "2.1 KB · 3 个文件")
-        XCTAssertEqual(StorageWords.freed(5_000_000, zh: true), "已释放 5.0 MB。")
+        XCTAssertEqual(StorageWords.freed(5_000_000, zh: true), "已释放 5.0 MB")
         let folders = StorageReport.Place(key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "", bytes: 1000, items: 1)
         let uploads = StorageReport.Place(key: "uploads", group: "orphan", label: "没发出去的上传", note: "", bytes: 1000, items: 1)
         XCTAssertTrue(StorageWords.clearQuestion([folders], zh: true).message.contains("移到废纸篓"))
@@ -43,9 +43,9 @@ final class StorageTests: XCTestCase {
         XCTAssertTrue(StorageWords.clearQuestion([uploads], zh: true).message.contains("删除后无法恢复"))
         XCTAssertEqual(StorageWords.clearQuestion([folders, uploads], zh: true).title, "清理这 2 项？")
         XCTAssertEqual(StorageWords.clearQuestion([uploads], zh: true).title, "清理“未发送的上传”？")
-        XCTAssertEqual(StorageWords.removeQuestion(count: 2, bytes: 2000, zh: true).message, "删除后无法恢复。")
+        XCTAssertEqual(StorageWords.removeQuestion(count: 2, bytes: 2000, zh: true).message, "删除后无法恢复")
         XCTAssertNil(StorageWords.dissolveFolder(bytes: 0, files: 0))
-        XCTAssertEqual(StorageWords.dissolveFolder(bytes: 3_000_000, files: 4), "共享文件夹（3.0 MB）会移到废纸篓。")
+        XCTAssertEqual(StorageWords.dissolveFolder(bytes: 3_000_000, files: 4), "共享文件夹（3.0 MB）会移到废纸篓")
         // English, as the iPhone says it (user #1752, lead #1759).
         XCTAssertEqual(StorageWords.room(.init(id: "a", name: "x", bytes: 2_100, files: 1), zh: false), "2.1 KB · 1 file")
         XCTAssertEqual(StorageWords.freed(5_000_000, zh: false), "Freed 5.0 MB.")
@@ -74,13 +74,13 @@ final class StorageTests: XCTestCase {
          "report":{"rooms":[],"places":[]}}
         """#.utf8))
         XCTAssertEqual(cleared.problems(names: [:], zh: false), [
-            "Closed Terminal Attachments: Kept 2 terminals' attachments: they hold pictures this node keeps no copies of, and old sessions would lose them. Kept the files of 1 terminal that may still be in use.",
+            "Closed Terminal Attachments: Kept attachments from 2 terminals: they hold pictures this node keeps no copies of, and old sessions would lose them. Kept the files of 1 terminal that may still be in use.",
             "Deleted Channel Folders: 废纸篓拿不走 1 个",
             "Unsent Uploads: Not on this node.",
             "Closed Terminal Config Files: 新的原因",
             "Session Image Copies: 旧节点的话",
         ])
-        XCTAssertEqual(cleared.problems(names: [:], zh: true).first, "“已关闭终端的附件”：保留了 2 个终端的附件：这台节点不保存图片副本，旧会话会丢失这些图片。保留了 1 个可能还在使用的终端的文件。")
+        XCTAssertEqual(cleared.problems(names: [:], zh: true).first, "“已关闭终端的附件”：保留了 2 个终端的附件：这台节点不保存图片副本，旧会话会丢失这些图片；保留了 1 个可能还在使用的终端的文件")
         XCTAssertEqual(StorageWords.refused("clearing", zh: false), "Already clearing. Try again in a moment.")
     }
 

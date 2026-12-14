@@ -137,8 +137,8 @@ public struct BrowserProxyDraft: Sendable, Equatable {
     /// What stands in the way of `Apply`, once something has been typed.
     public var problem: String? {
         if server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
-        if BrowserIdentityText.proxySite(server) == nil { return "代理地址须写作 scheme://host:port（http、https、socks4、socks5）。" }
-        if !password.isEmpty, user.isEmpty { return "带密码的代理需要用户名。" }
+        if BrowserIdentityText.proxySite(server) == nil { return "代理地址须写作 scheme://host:port（http、https、socks4、socks5）" }
+        if !password.isEmpty, user.isEmpty { return "带密码的代理需要用户名" }
         return nil
     }
 
@@ -232,10 +232,10 @@ public enum BrowserIdentityText {
         return (String(match.1), String(match.2), port)
     }
 
-    public static let fingerprintHint = "更换指纹将重新启动浏览器，已打开的标签按网址恢复，页面内未保存的内容会丢失。指纹与配置绑定，不随每次启动变化。"
-    public static let proxyHint = "更换代理立即生效，无需重新启动浏览器。代理密码以密文保存；使用时由凭据网关解密，明文只在服务的内存中。"
+    public static let fingerprintHint = "更换指纹将重新启动浏览器，已打开的标签按网址恢复，页面内未保存的内容会丢失，指纹与配置绑定，不随每次启动变化"
+    public static let proxyHint = "更换代理立即生效，无需重新启动浏览器，代理密码以密文保存；使用时由凭据网关解密，明文只在服务的内存中"
     /// The exit's time zone differs from the one the running browser was started in.
-    public static let restartHint = "时区随代理出口变化，将在浏览器下次启动时生效。"
+    public static let restartHint = "时区随代理出口变化，将在浏览器下次启动时生效"
     public static let sealedWord = "password sealed"
     /// The name a proxy's password is sealed under.
     public static let proxyLabel = "browser/proxy"
@@ -384,8 +384,8 @@ public enum BrowserEngineVersionsText {
 
     /// Why a row cannot be installed; nil when it can.
     public static func refusal(_ row: BrowserEngineVersions.Row) -> String? {
-        if row.installed { return "这是当前安装的版本。" }
-        if row.playwright == .none { return "没有能驱动 Firefox \(row.firefox) 的 Playwright 正式版，无法安装。" }
+        if row.installed { return "这是当前安装的版本" }
+        if row.playwright == .none { return "没有能驱动 Firefox \(row.firefox) 的 Playwright 正式版，无法安装" }
         return nil
     }
 
@@ -399,15 +399,15 @@ public enum BrowserEngineVersionsText {
         switch row.playwright {
         case .version(let v):
             let total = row.bytes + (row.playwrightBytes ?? 0)
-            lines.append("下载约 \(BrowserEngineText.size(total))：Camoufox \(BrowserEngineText.size(row.bytes))，Playwright \(v)\(row.playwrightBytes.map { " " + BrowserEngineText.size($0) } ?? "")。")
-            lines.append("Playwright 会一起换成 \(v)（Firefox \(row.firefox)）。")
+            lines.append("下载约 \(BrowserEngineText.size(total))：Camoufox \(BrowserEngineText.size(row.bytes))，Playwright \(v)\(row.playwrightBytes.map { " " + BrowserEngineText.size($0) } ?? "")")
+            lines.append("Playwright 会一起换成 \(v)（Firefox \(row.firefox)）")
         default:
-            lines.append("下载约 \(BrowserEngineText.size(row.bytes))。")
-            lines.append("Playwright 不变，继续使用\(bundled ? "应用自带的" : "当前的")版本。")
+            lines.append("下载约 \(BrowserEngineText.size(row.bytes))")
+            lines.append("Playwright 不变，继续使用\(bundled ? "应用自带的" : "当前的")版本")
         }
-        if row.prerelease { lines.append("这是预发布版本。") }
-        lines.append("装好后浏览器会重启，标签页随后恢复。")
-        lines.append("自检未通过时不切换，继续使用原来的版本。")
+        if row.prerelease { lines.append("这是预发布版本") }
+        lines.append("装好后浏览器会重启，标签页随后恢复")
+        lines.append("自检未通过时不切换，继续使用原来的版本")
         return lines.joined(separator: "\n")
     }
 }
@@ -472,7 +472,7 @@ public enum BrowserEngineText {
     }
 
     /// Under the steps while a build waits for the tabs.
-    public static let heldHint = "新版本已下载并通过自检，所有标签页关闭后自动切换。立即切换会重启浏览器，标签页随后恢复。"
+    public static let heldHint = "新版本已下载并通过自检，所有标签页关闭后自动切换，立即切换会重启浏览器，标签页随后恢复"
 
     /// What a check found: `156.0.1-beta.36 · 1.29 GB`; nil: nothing newer.
     public static func offer(_ engine: BrowserEngine) -> String? {
@@ -515,14 +515,14 @@ public enum BrowserEngineText {
         return StatusLine("Camoufox \(camoufox) · Playwright \(short(engine.playwright))", .ok)
     }
 
-    public static let environmentHint = "共享浏览器的引擎。在主窗口 Browser 页状态栏右端下载或更新；未安装时使用本机的 Google Chrome。"
+    public static let environmentHint = "共享浏览器的引擎，在主窗口 Browser 页状态栏右端下载或更新；未安装时使用本机的 Google Chrome"
 
     public static func size(_ bytes: Int64) -> String {
         bytes >= 1_000_000_000 ? String(format: "%.2f GB", Double(bytes) / 1e9) : String(format: "%.0f MB", Double(bytes) / 1e6)
     }
 
-    public static let hint = "两者成对更新。自检未通过时不切换，继续使用原版本并说明原因。切换成功后立即删除旧版本，磁盘上只保留一份。"
-    public static let missingHint = "下载完成前使用本机的 Chrome（无指纹与代理设置，页面以画面显示在此页）。下载后的文件按官方公布的校验值核对。"
+    public static let hint = "两者成对更新，自检未通过时不切换，继续使用原版本并说明原因，切换成功后立即删除旧版本，磁盘上只保留一份"
+    public static let missingHint = "下载完成前使用本机的 Chrome（无指纹与代理设置，页面以画面显示在此页），下载后的文件按官方公布的校验值核对"
 }
 
 extension DaemonClient {
@@ -541,7 +541,7 @@ extension DaemonClient {
     public func importFingerprint(json: Data) async throws -> BrowserIdentity {
         guard let config = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
               let body = try? JSONSerialization.data(withJSONObject: ["fingerprint": ["config": config]]) else {
-            throw DaemonError.decoding("所选文件不是一组 Camoufox 的属性（JSON 对象）。")
+            throw DaemonError.decoding("所选文件不是一组 Camoufox 的属性（JSON 对象）")
         }
         return try decode(BrowserIdentity.self, try await dispatchCall("PUT", "/browser/identity", body: body, timeout: BrowserTimeouts.open))
     }

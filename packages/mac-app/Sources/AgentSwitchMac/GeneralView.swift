@@ -57,7 +57,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("Appearance")
             } footer: {
-                Footer("Appearance 只换外观：图标、字体、按钮和提示的写法。功能、位置和快捷键不变。Pixel 是像素与字符的样子；Classic 是常见应用的样子。Pages 决定 Dispatch、Channels、Browser 的界面跟随系统的浅色/深色，还是总是暗色；终端本身总是暗色，网页本身由网站决定。Text Size 调整对话里文字的大小：消息、步骤、代码和回复框；侧栏、按钮和终端画面不变。")
+                Footer("Appearance 只换外观：图标、字体、按钮和提示的写法，功能、位置和快捷键不变，Pixel 是像素与字符的样子；Classic 是常见应用的样子，Pages 决定 Dispatch、Channels、Browser 的界面跟随系统的浅色/深色，还是总是暗色；终端本身总是暗色，网页本身由网站决定，Text Size 调整对话里文字的大小：消息、步骤、代码和回复框；侧栏、按钮和终端画面不变")
             }
 
             Section {
@@ -67,7 +67,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("Terminals")
             } footer: {
-                Footer("终端的 Open in 按钮（每块的标题栏、列表里终端的右键菜单）用它打开 agent 当前的文件夹。另一个节点上的终端通过 Remote - SSH 打开，要先在 Nodes 里填写那个节点的 SSH Host。")
+                Footer("终端的 Open in 按钮（每块的标题栏、列表里终端的右键菜单）用它打开 agent 当前的文件夹，另一个节点上的终端通过 Remote - SSH 打开，要先在 Nodes 里填写那个节点的 SSH Host")
             }
 
             Section {
@@ -75,7 +75,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("iPhone")
             } footer: {
-                Footer("关闭后 iPhone 无法连接或配对，已配对的设备保留。切换时服务将重启。")
+                Footer("关闭后 iPhone 无法连接或配对，已配对的设备保留，切换时服务将重启")
             }
 
             PushSection()
@@ -98,7 +98,7 @@ struct GeneralView: View {
                 SectionLabel("Ports")
             } footer: {
                 HStack(alignment: .top, spacing: 8) {
-                    Footer("更改远程端口后，局域网内的 iPhone 自动发现新端口；在局域网外使用的 iPhone 需重新扫码。")
+                    Footer("更改远程端口后，局域网内的 iPhone 自动发现新端口；在局域网外使用的 iPhone 需重新扫码")
                     Button("Reset") { fill(.defaults) }
                     Button("Save & Restart") { if let draft { save(draft) } }
                         .buttonStyle(.borderedProminent)
@@ -113,7 +113,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("Live Activity")
             } footer: {
-                Footer("任务或终端在进行、等你处理或刚有结果时显示：是菜单栏里的小胶囊，点一下展开，可以直接批准或拒绝。等你、完成、失败各有一段提示音；失败的结果会一直留着，直到你点开看过。")
+                Footer("任务或终端在进行、等你处理或刚有结果时显示：是菜单栏里的小胶囊，点一下展开，可以直接批准或拒绝，等你、完成、失败各有一段提示音；失败的结果会一直留着，直到你点开看过")
             }
 
             Section {
@@ -121,7 +121,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("Power")
             } footer: {
-                Footer("有任务在进行、手机连着，或（接着电源时）有终端开着，Mac 不会闲置睡眠，这些都结束后再保持 15 分钟；屏幕照常熄灭，手机和远程控制不会断。合盖且未接外接显示器时仍会睡眠。")
+                Footer("有任务在进行、手机连着，或（接着电源时）有终端开着，Mac 不会闲置睡眠，这些都结束后再保持 15 分钟；屏幕照常熄灭，手机和远程控制不会断，合盖且未接外接显示器时仍会睡眠")
             }
 
             Section {
@@ -139,7 +139,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("Launch")
             } footer: {
-                Footer("关闭时仅显示在菜单栏；打开设置窗口时临时显示在程序坞。")
+                Footer("关闭时仅显示在菜单栏；打开设置窗口时临时显示在程序坞")
             }
 
             Section {
@@ -155,7 +155,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("Logs & Data")
             } footer: {
-                Footer("日志位于 \(model.shortPath(model.paths.logsDir))，数据位于 \(model.shortPath(model.paths.agentswitchHome))。")
+                Footer("日志位于 \(model.shortPath(model.paths.logsDir))，数据位于 \(model.shortPath(model.paths.agentswitchHome))")
                     .textSelection(.enabled)
             }
 
@@ -180,7 +180,7 @@ struct GeneralView: View {
             } header: {
                 SectionLabel("Version")
             } footer: {
-                Footer("内置运行时位于 \(model.shortPath(model.paths.runtime.root))。")
+                Footer("内置运行时位于 \(model.shortPath(model.paths.runtime.root))")
                     .textSelection(.enabled)
             }
         }
@@ -245,7 +245,7 @@ private struct WorkDirSection: View {
             SectionLabel("Work Folder")
         } footer: {
             HStack(alignment: .top, spacing: 8) {
-                Footer("未指定文件夹的任务在此创建子文件夹，结果保留在其中。")
+                Footer("未指定文件夹的任务在此创建子文件夹，结果保留在其中")
                 Button("Reset") {
                     if let settings { Task { await control.setWorkDir(settings.defaultToRestore(home: model.paths.userHome.path), model.client) } }
                 }
@@ -302,7 +302,7 @@ private struct TrustedFoldersSection: View {
             HStack(alignment: .top, spacing: 8) {
                 Spacer()
                 Button("Add…") {
-                    guard let list, let url = FolderPanel.choose(message: "信任此文件夹及其所有子文件夹。", startingAt: list.folders.last) else { return }
+                    guard let list, let url = FolderPanel.choose(message: "信任此文件夹及其所有子文件夹", startingAt: list.folders.last) else { return }
                     save(list.adding(url.path))
                 }
                 .disabled(list == nil || saving)

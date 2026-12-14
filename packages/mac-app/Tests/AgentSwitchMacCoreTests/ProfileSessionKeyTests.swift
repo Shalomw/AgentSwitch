@@ -19,9 +19,9 @@ final class ProfileSessionKeyTests: XCTestCase {
             XCTAssertNil(SessionKeyText.problem(typing), typing)
             XCTAssertFalse(SessionKeyText.valid(typing), typing)
         }
-        XCTAssertEqual(SessionKeyText.problem("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"), "这是 API key，不是 claude.ai 的 session key。")
-        XCTAssertEqual(SessionKeyText.problem("sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"), "这是 claude setup-token 的令牌，不是 claude.ai 的 session key。")
-        XCTAssertEqual(SessionKeyText.problem("hunter2"), "Session key 应以 sk-ant-sid 开头。")
+        XCTAssertEqual(SessionKeyText.problem("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"), "这是 API key，不是 claude.ai 的 session key")
+        XCTAssertEqual(SessionKeyText.problem("sk-ant-oat01-abcdefghijklmnopqrstuvwxyz"), "这是 claude setup-token 的令牌，不是 claude.ai 的 session key")
+        XCTAssertEqual(SessionKeyText.problem("hunter2"), "Session key 应以 sk-ant-sid 开头")
         XCTAssertEqual(SessionKeyText.site, "claude.ai")
     }
 

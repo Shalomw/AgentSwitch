@@ -20,7 +20,7 @@ struct EnvironmentView: View {
             } header: {
                 SectionLabel("Executors")
             } footer: {
-                Footer("执行器需自行安装并登录。此处仅检查命令和登录凭据，不调用模型。")
+                Footer("执行器需自行安装并登录，此处仅检查命令和登录凭据，不调用模型")
             }
 
             Section {
@@ -55,7 +55,7 @@ struct EnvironmentView: View {
             } header: {
                 SectionLabel("File Access")
             } footer: {
-                Footer("项目位于桌面、文稿或下载文件夹时，需要为 AgentSwitch 授权，否则任务无法读取文件。建议将 AgentSwitch 放在“应用程序”文件夹中。")
+                Footer("项目位于桌面、文稿或下载文件夹时，需要为 AgentSwitch 授权，否则任务无法读取文件，建议将 AgentSwitch 放在“应用程序”文件夹中")
             }
 
             Section {
@@ -81,7 +81,7 @@ struct EnvironmentView: View {
             } header: {
                 SectionLabel("PATH")
             } footer: {
-                if let note = model.loginPath?.note { Footer("无法从登录 shell 读取 PATH：\(note)。") }
+                if let note = model.loginPath?.note { Footer("无法从登录 shell 读取 PATH：\(note)") }
             }
         }
         .formStyle(.grouped)
@@ -105,8 +105,8 @@ struct EnvironmentView: View {
 
     private var networkFooter: String? {
         switch model.tailscale?.state {
-        case .notInstalled: return "未安装 Tailscale 时，iPhone 仅可在同一局域网内连接。在 Mac 和 iPhone 上登录同一 Tailscale 账户并重新配对后，可在局域网外使用。"
-        case .stopped: return "打开并登录 Tailscale 后，iPhone 可在局域网外连接。"
+        case .notInstalled: return "未安装 Tailscale 时，iPhone 仅可在同一局域网内连接，在 Mac 和 iPhone 上登录同一 Tailscale 账户并重新配对后，可在局域网外使用"
+        case .stopped: return "打开并登录 Tailscale 后，iPhone 可在局域网外连接"
         default: return nil
         }
     }

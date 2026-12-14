@@ -46,7 +46,7 @@ public struct AgentNative: Sendable {
     /// Claude Code's download and OpenCode's line need it; Codex's and pi's installers pick their own latest.
     public func install(_ agent: AgentCLI, version: String?, report: @escaping @Sendable (AgentStore.Phase) -> Void = { _ in }) async throws {
         let fm = FileManager.default
-        guard AgentInventory.stable(agent, layout: layout, fm: fm) == nil else { throw AgentError("\(agent.title) 已经安装。") }
+        guard AgentInventory.stable(agent, layout: layout, fm: fm) == nil else { throw AgentError("\(agent.title) 已经安装") }
         let job = try AgentStore.jobFolder(layout)
         defer {
             try? fm.removeItem(atPath: job)
@@ -67,9 +67,9 @@ public struct AgentNative: Sendable {
             try await download(artifact.url, URL(fileURLWithPath: file)) { received, total in report(.downloading(received: received, total: total ?? artifact.size)) }
             try Task.checkCancellation()
             report(.verifying)
-            guard try artifact.digest.matches(file: URL(fileURLWithPath: file)) else { throw AgentError("下载的文件与官方校验值不符，已丢弃。未做任何更改。") }
+            guard try artifact.digest.matches(file: URL(fileURLWithPath: file)) else { throw AgentError("下载的文件与官方校验值不符，已丢弃，未做任何更改") }
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file)
-            guard await signer(file) == AgentStore.teams[.claude] else { throw AgentError("下载的程序没有 Claude Code 发行方的签名，已丢弃。") }
+            guard await signer(file) == AgentStore.teams[.claude] else { throw AgentError("下载的程序没有 Claude Code 发行方的签名，已丢弃") }
             report(.installing)
             try await ran(file, ["install", "stable"], doing: "安装")
         case .codex:
@@ -88,7 +88,7 @@ public struct AgentNative: Sendable {
             try await ran("/bin/sh", [script], doing: "安装")
         }
         report(.checking)
-        guard AgentInventory.stable(agent, layout: layout, fm: fm) != nil else { throw AgentError("安装程序已运行，但没有找到 \(agent.title) 的安装。") }
+        guard AgentInventory.stable(agent, layout: layout, fm: fm) != nil else { throw AgentError("安装程序已运行，但没有找到 \(agent.title) 的安装") }
     }
 
     /// What the agent's stable channel has now.
@@ -96,7 +96,7 @@ public struct AgentNative: Sendable {
         for lookup in AgentReleases.lookups(agent, platform: platform).stable {
             if let data = try? await fetch(lookup.url), let version = lookup.read(data) { return version }
         }
-        throw AgentError("未能读取 \(agent.title) 的正式版版本号，请检查网络后重试。")
+        throw AgentError("未能读取 \(agent.title) 的正式版版本号，请检查网络后重试")
     }
 
     /// The vendor's published installer, fetched to a file of the job's own. Only a shell script is taken.
@@ -104,10 +104,10 @@ public struct AgentNative: Sendable {
         guard let url = URL(string: address), AgentReleases.allowed(url) else { throw AgentError("不在允许的发布地址之内：\(address)") }
         let data: Data
         do { data = try await fetch(url) } catch { throw AgentError("未能取得官方安装脚本：\(error.localizedDescription)") }
-        guard data.count > 100, data.prefix(2) == Data("#!".utf8) else { throw AgentError("\(url.host ?? "") 给出的不是安装脚本。") }
+        guard data.count > 100, data.prefix(2) == Data("#!".utf8) else { throw AgentError("\(url.host ?? "") 给出的不是安装脚本") }
         log("installer \(address) sha256:\(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()) \(data.count) bytes")
         let path = "\(job)/install.sh"
-        guard FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o700]) else { throw AgentError("无法保存安装脚本。") }
+        guard FileManager.default.createFile(atPath: path, contents: data, attributes: [.posixPermissions: 0o700]) else { throw AgentError("无法保存安装脚本") }
         return path
     }
 
@@ -116,7 +116,7 @@ public struct AgentNative: Sendable {
         let result = try? await run("/usr/bin/env", ["node", "--version"], environment, 20)
         let version = result.flatMap { $0.ok ? HarnessEvaluator.parseVersion($0.stdoutText) : nil }
         guard let version, AgentVersion(version) >= AgentNative.piNodeFloor else {
-            throw AgentError("pi 需要 Node.js \(AgentNative.piNodeFloor) 或更新的版本\(version.map { "，当前为 \($0)" } ?? "，未找到 node")。请先安装 Node.js，再回到这里安装 pi。")
+            throw AgentError("pi 需要 Node.js \(AgentNative.piNodeFloor) 或更新的版本\(version.map { "，当前为 \($0)" } ?? "，未找到 node")，请先安装 Node.js，再回到这里安装 pi")
         }
     }
 
@@ -125,8 +125,8 @@ public struct AgentNative: Sendable {
     /// The installed program's own update: Claude Code's and Codex's `update`, OpenCode's `upgrade <version> --method
     /// curl`, pi's `update self`. `version` is what its channel now has.
     public func update(_ install: AgentInstall, to version: String, report: @escaping @Sendable (AgentStore.Phase) -> Void = { _ in }) async throws {
-        guard install.source == .stable, AgentVersion.isWellFormed(version) else { throw AgentError("这一项不是 \(install.agent.title) 自己的安装，不能在这里更新。") }
-        guard AgentInventory.stable(install.agent, layout: layout, fm: .default)?.binary == install.binary else { throw AgentError("\(install.agent.title) 的安装已有变化，请重新检查。") }
+        guard install.source == .stable, AgentVersion.isWellFormed(version) else { throw AgentError("这一项不是 \(install.agent.title) 自己的安装，不能在这里更新") }
+        guard AgentInventory.stable(install.agent, layout: layout, fm: .default)?.binary == install.binary else { throw AgentError("\(install.agent.title) 的安装已有变化，请重新检查") }
         report(.updating)
         switch install.agent {
         case .claude, .codex: try await ran(install.binary, ["update"], doing: "更新")
@@ -140,7 +140,7 @@ public struct AgentNative: Sendable {
         report(.checking)
         let said = try? await run(install.binary, ["--version"], environment.merging(install.agent.noSelfUpdate) { _, new in new }, 30)
         let now = said.flatMap { HarnessEvaluator.parseVersion($0.stdoutText + $0.stderrText) }
-        if let now, AgentVersion(now) < AgentVersion(version) { throw AgentError("更新程序已运行，但版本仍是 \(now)。") }
+        if let now, AgentVersion(now) < AgentVersion(version) { throw AgentError("更新程序已运行，但版本仍是 \(now)") }
     }
 
     /// Runs one of the vendor's programs to its end; a failure is said with the last thing it printed.
@@ -155,7 +155,7 @@ public struct AgentNative: Sendable {
         }
         for line in AgentNative.plainLines(result.stdoutText + "\n" + result.stderrText).suffix(80) { log("  \(line)") }
         log(result.timedOut ? "timed out" : "exit \(result.status)")
-        if result.timedOut { throw AgentError("\(doing)超时，已停止。") }
+        if result.timedOut { throw AgentError("\(doing)超时，已停止") }
         guard result.ok else {
             let said = AgentNative.lastWords(result.stderrText + "\n" + result.stdoutText)
             throw AgentError("\(doing)未完成\(said.isEmpty ? "（退出码 \(result.status)）" : "：\(said)")")
@@ -239,14 +239,14 @@ public struct AgentNative: Sendable {
 
     /// Removes the vendor's own install: its program files and its command. Logins, settings and sessions stay.
     public func uninstall(_ install: AgentInstall, report: @escaping @Sendable (AgentStore.Phase) -> Void = { _ in }) async throws {
-        guard install.source == .stable else { throw AgentError("这一项不是 \(install.agent.title) 自己的安装，不能在这里卸载。") }
+        guard install.source == .stable else { throw AgentError("这一项不是 \(install.agent.title) 自己的安装，不能在这里卸载") }
         let fm = FileManager.default
         // Still the install that was asked about: a command that has since become something else is not touched.
-        guard AgentInventory.stable(install.agent, layout: layout, fm: fm)?.binary == install.binary else { throw AgentError("\(install.agent.title) 的安装已有变化，请重新检查。") }
+        guard AgentInventory.stable(install.agent, layout: layout, fm: fm)?.binary == install.binary else { throw AgentError("\(install.agent.title) 的安装已有变化，请重新检查") }
         if let blocked = await blocker(install) { throw AgentError(blocked) }
         report(.removing)
         let paths = AgentNative.uninstallPaths(install.agent, layout: layout, fileManager: fm)
-        guard !paths.isEmpty else { throw AgentError("没有找到 \(install.agent.title) 的安装。") }
+        guard !paths.isEmpty else { throw AgentError("没有找到 \(install.agent.title) 的安装") }
         var failed: [String] = []
         for path in paths {
             do {
@@ -289,6 +289,6 @@ public struct AgentNative: Sendable {
                 failed.append(version)
             }
         }
-        guard failed.isEmpty else { throw AgentError("未能清除 \(failed.joined(separator: "、"))：仍在运行，或无法删除。") }
+        guard failed.isEmpty else { throw AgentError("未能清除 \(failed.joined(separator: "、"))：仍在运行，或无法删除") }
     }
 }

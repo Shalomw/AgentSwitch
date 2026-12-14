@@ -24,7 +24,7 @@ struct ProfilesSettingsView: View {
                 Spacer()
             }.padding()
             if !node.isEmpty {
-                Text("正在管理所选节点的配置；旧节点需先升级，才能使用远程账号设置与健康检查。")
+                Text("正在管理所选节点的配置；旧节点需先升级，才能使用远程账号设置与健康检查")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
             }
             AgentsView(profilesOnly: true)
@@ -81,7 +81,7 @@ struct RedactionSettingsView: View {
                     Spacer()
                 }.padding()
                 if !node.isEmpty {
-                    Text("正在设置所选节点的替换：开关和替换词都是那个节点的。日志留在那个节点上，这里不显示。")
+                    Text("正在设置所选节点的替换：开关和替换词都是那个节点的，日志留在那个节点上，这里不显示")
                         .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
                 }
             }

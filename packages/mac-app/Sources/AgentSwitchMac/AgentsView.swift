@@ -60,7 +60,7 @@ struct AgentsView: View {
             do {
                 let answer = try await profileClient.agentsBoard()
                 remote = answer.board
-                loadError = answer.fresh ? nil : "这个节点上的 AgentSwitch 应用没有在运行：显示的是它上一次报来的情况。"
+                loadError = answer.fresh ? nil : "这个节点上的 AgentSwitch 应用没有在运行：显示的是它上一次报来的情况"
             } catch { loadError = (error as? DaemonError)?.reason ?? error.localizedDescription }
             try? await Task.sleep(for: .seconds(remote?.jobs.isEmpty == false ? 1 : 3))
         }
@@ -112,7 +112,7 @@ struct AgentsView: View {
                 }
             } footer: {
                 if board.needsRestart {
-                    Footer("已更改 AgentSwitch 使用的版本，重启服务后生效。已打开的终端继续使用原来的程序。")
+                    Footer("已更改 AgentSwitch 使用的版本，重启服务后生效，已打开的终端继续使用原来的程序")
                 } else if let failed = AgentText.failed(board.releases) {
                     Footer(failed)
                 }
@@ -160,11 +160,11 @@ struct AgentsView: View {
             } header: {
                 SectionLabel("Store")
             } footer: {
-                Footer("Stable 由各家的官方安装程序安装在官方位置，与自行安装的完全相同：删除 AgentSwitch 后仍可使用并照常更新。Beta 与 Pinned 存放在上面的版本库中，可随时整个删除，不影响 Stable。")
+                Footer("Stable 由各家的官方安装程序安装在官方位置，与自行安装的完全相同：删除 AgentSwitch 后仍可使用并照常更新，Beta 与 Pinned 存放在上面的版本库中，可随时整个删除，不影响 Stable")
             }
             } else {
                 Section {
-                    Text("Check Health 检查这个配置的连接状态。订阅配置读取用量；Claude 会发出一次轻量探测，可能消耗少量额度。API 配置只请求模型列表，不生成内容。结果是上次检查的快照，可随时重新检查。")
+                    Text("Check Health 检查这个配置的连接状态，订阅配置读取用量；Claude 会发出一次轻量探测，可能消耗少量额度，API 配置只请求模型列表，不生成内容，结果是上次检查的快照，可随时重新检查")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -214,7 +214,7 @@ struct AgentsView: View {
         .confirmationDialog("重启服务？", isPresented: $confirmRestart) {
             Button("Restart Service") { act(AgentsAction(.restart)) }
         } message: {
-            Text("服务重启后改用新选择的版本。正在运行的任务和已打开的终端将中断。")
+            Text("服务重启后改用新选择的版本，正在运行的任务和已打开的终端将中断")
         }
         .confirmationDialog(deleteQuestion?.title ?? "", isPresented: deletingShown, presenting: deleting) { install in
             Button(install.source == .stable ? "Uninstall" : "Delete", role: .destructive) { act(AgentsAction(.delete, agent: install.agent, key: install.key)) }
@@ -241,7 +241,7 @@ struct AgentsView: View {
         } catch {
             profiles = [:]
             health = [:]
-            loadError = "无法读取所选节点的配置：\(error.localizedDescription)。请确认节点在线且已更新到支持远程 Profile 管理的版本。"
+            loadError = "无法读取所选节点的配置：\(error.localizedDescription)，请确认节点在线且已更新到支持远程 Profile 管理的版本"
         }
     }
 
@@ -331,7 +331,7 @@ private struct ProfileDialogs: ViewModifier {
             .confirmationDialog("删除这个配置？", isPresented: removing) {
                 Button("Delete \(removingName)", role: .destructive, action: remove)
             } message: {
-                Text("它的登录、API key 和专属目录会被删除，包含其中的会话、记忆、技能副本和文件；请先备份需要保留的内容。你选择的外部项目目录、旧版共享的会话不受影响。")
+                Text("它的登录、API key 和专属目录会被删除，包含其中的会话、记忆、技能副本和文件；请先备份需要保留的内容，你选择的外部项目目录、旧版共享的会话不受影响")
             }
     }
 }
@@ -364,7 +364,7 @@ struct CodexAuthSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("auth.json · \(profile.name)").font(.headline)
-            Text(profile.isDefault ? "替换 ~/.codex/auth.json。新终端将使用文件中的登录信息。" : "替换这个 Profile 独立目录里的 auth.json。导入后使用文件中的登录信息，替代原有 API Key 配置。")
+            Text(profile.isDefault ? "替换 ~/.codex/auth.json，新终端将使用文件中的登录信息" : "替换这个 Profile 独立目录里的 auth.json，导入后使用文件中的登录信息，替代原有 API Key 配置")
                 .font(.callout).foregroundStyle(.secondary)
             TextEditor(text: $content).font(.system(.body, design: .monospaced))
                 .frame(height: 230).border(Color.secondary.opacity(0.3))
@@ -482,7 +482,7 @@ struct ProfileProxySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("\(profile.name) · Proxy").font(.headline)
-            Text("在这个配置名下开的终端，agent 和它运行的命令发出去的流量都从这个代理走，它的浏览器（一个单独的窗口，登录页也开在里面）也是；这台 Mac 自己的地址不走。开终端之前会先查一次这个代理，不通就不开，不会改成直连。可以把整条代理地址（http://用户名:密码@主机:端口）直接粘进 Server，用户名和密码会自己分到下面两栏。密码在这台 Mac 上加密后才保存。")
+            Text("在这个配置名下开的终端，agent 和它运行的命令发出去的流量都从这个代理走，它的浏览器（一个单独的窗口，登录页也开在里面）也是；这台 Mac 自己的地址不走，开终端之前会先查一次这个代理，不通就不开，不会改成直连，可以把整条代理地址（http://用户名:密码@主机:端口）直接粘进 Server，用户名和密码会自己分到下面两栏，密码在这台 Mac 上加密后才保存")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Form {
                 TextField("Server", text: $draft.server, prompt: Text("http://user:pass@host:port"))
@@ -613,7 +613,7 @@ struct ProfileSessionKeySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("\(profile.name) · Session Key").font(.headline)
-            Text("claude.ai 网页的登录凭据（sk-ant-sid 开头）。保存后写进这个配置自己的浏览器，那里的 claude.ai 即为已登录；在这个配置名下开终端时，/login 的页面开在同一个浏览器里，只需点一次授权。它在这台 Mac 上加密后才保存，之后不再显示。浏览器里已有登录时，下次启动不会用保存的这一个去覆盖。")
+            Text("claude.ai 网页的登录凭据（sk-ant-sid 开头），保存后写进这个配置自己的浏览器，那里的 claude.ai 即为已登录；在这个配置名下开终端时，/login 的页面开在同一个浏览器里，只需点一次授权，它在这台 Mac 上加密后才保存，之后不再显示，浏览器里已有登录时，下次启动不会用保存的这一个去覆盖")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Form {
                 SecureField("Session Key", text: $key, prompt: Text(profile.hasSessionKey ? "Kept" : "sk-ant-sid…"))
@@ -755,7 +755,7 @@ struct ProfileNewSheet: View {
                 if byKey { ApiKeyFields(agent: agent, draft: $draft, kept: false) }
                 if agent.isClaude {
                     Toggle("Telemetry", isOn: $telemetry)
-                        .help("关掉后，在它名下开的终端里设 DISABLE_TELEMETRY=1，Claude Code 不再上报使用统计。之后可在配置那一行的右键菜单里改。")
+                        .help("关掉后，在它名下开的终端里设 DISABLE_TELEMETRY=1，Claude Code 不再上报使用统计，之后可在配置那一行的右键菜单里改")
                 }
             }
             .formStyle(.columns)
@@ -923,7 +923,7 @@ private struct ApiKeyFields: View {
     var body: some View {
         SecureField("API Key", text: $draft.key, prompt: Text(kept ? "Kept" : ""))
         TextField("Base URL", text: $draft.baseUrl, prompt: Text(ApiKeyDraft.home(agent.id) ?? ""))
-            .help(agent.id == "agy" ? "Gemini API 的地址（Gemini 协议的接口）。留空即 Google 官方接口。" : "")
+            .help(agent.id == "agy" ? "Gemini API 的地址（Gemini 协议的接口），留空即 Google 官方接口" : "")
         LabeledContent("Model") {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -936,7 +936,7 @@ private struct ApiKeyFields: View {
                         .help("Choose Model").accessibilityLabel("Choose Model")
                     }
                     Button(listing ? "Listing…" : "List Models", action: list).controlSize(.small).disabled(listing || !canList)
-                        .help(agent.id == "agy" ? "用这个 key 问一次地址；列出的是 Antigravity 在 key 模式下认的模型 id。" : "用这个 key 问一次地址有哪些模型，不生成内容。")
+                        .help(agent.id == "agy" ? "用这个 key 问一次地址；列出的是 Antigravity 在 key 模式下认的模型 id" : "用这个 key 问一次地址有哪些模型，不生成内容")
                 }
                 if let listProblem { Text(listProblem).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 else if corrected { Text("/v1 Added").font(.caption).foregroundStyle(.secondary) }
@@ -1027,7 +1027,7 @@ struct ProfilesSection: View {
         if agent.isClaude {
             Divider()
             if profile.isolated == true, let copies {
-                Button("Copies…") { copies(profile) }.help("这个配置从 Default 复制了哪些技能、插件、MCP 与设置。")
+                Button("Copies…") { copies(profile) }.help("这个配置从 Default 复制了哪些技能、插件、MCP 与设置")
             }
             // For the terminals started under it from now on: `DISABLE_TELEMETRY=1` when off.
             if !profile.isDefault, let telemetry {
@@ -1102,7 +1102,7 @@ struct ProfilesSection: View {
                             // One that pays by a key has nobody to sign in to claude.ai.
                             if agent.isClaude, !profile.paysByKey, let sessionKey {
                                 Button("Session Key…") { sessionKey(profile) }
-                                    .help(profile.hasSessionKey ? "已保存一个 session key。" : "")
+                                    .help(profile.hasSessionKey ? "已保存一个 session key" : "")
                             }
                             Button("Proxy…") { proxy(profile) }
                             Menu {
@@ -1141,7 +1141,7 @@ struct ProfilesSection: View {
         .confirmationDialog("重置 Default 的身份信息？", isPresented: $resettingIdentity) {
             Button("Reset Identity", role: .destructive) { resetIdentity?() }
         } message: {
-            Text("删除 ~/.claude.json 的 userID、machineID 和 oauthAccount，并清除钥匙串中 Default 的登录凭据；其他配置和历史记录保留。之后需重新登录 Claude Code。请先退出使用 Default 的 Claude Code。")
+            Text("删除 ~/.claude.json 的 userID、machineID 和 oauthAccount，并清除钥匙串中 Default 的登录凭据；其他配置和历史记录保留，之后需重新登录 Claude Code，请先退出使用 Default 的 Claude Code")
         }
     }
 }
@@ -1229,10 +1229,10 @@ private struct AgentSection: View {
     private var note: String? {
         if AgentSelection.lost(report, saved: board.use[report.agent.rawValue]) {
             let now = board.inUse(report).map { "，现改用 \($0.source.title) \($0.version ?? "")" } ?? ""
-            return "原先选用的版本已不存在\(now)。"
+            return "原先选用的版本已不存在\(now)"
         }
         guard report.agent == .pi else { return nil }
-        return report.install("stable") == nil ? "pi 没有测试通道。需要 Node.js 22.19 或更新的版本。" : "pi 没有测试通道。"
+        return report.install("stable") == nil ? "pi 没有测试通道，需要 Node.js 22.19 或更新的版本" : "pi 没有测试通道"
     }
 }
 
@@ -1335,7 +1335,7 @@ private struct InstallRow: View {
             .buttonStyle(.plain)
             .disabled(!install.selectable)
             .opacity(install.selectable ? 1 : 0.3)
-            .help(used ? "AgentSwitch 使用此版本。" : install.selectable ? "让 AgentSwitch 使用此版本。" : "此版本不可用于 AgentSwitch。")
+            .help(used ? "AgentSwitch 使用此版本" : install.selectable ? "让 AgentSwitch 使用此版本" : "此版本不可用于 AgentSwitch")
             .accessibilityLabel("Use \(install.source.title) \(install.version ?? "")")
             .accessibilityAddTraits(used ? .isSelected : [])
             VStack(alignment: .leading, spacing: 3) {
@@ -1364,7 +1364,7 @@ private struct InstallRow: View {
                             StatusDot(level: .warning)
                             Text("\(newer) Available").mono(12).foregroundStyle(.secondary)
                         }
-                        .help("有新版本 \(newer)。")
+                        .help("有新版本 \(newer)")
                     }
                 }
                 if let delete {
@@ -1477,14 +1477,14 @@ private struct PinSheet: View {
         let valid = AgentVersion.isWellFormed(text)
         VStack(alignment: .leading, spacing: 14) {
             Text("Install Version").font(.headline)
-            Text("安装 \(agent.title) 的某个指定版本，仅供 AgentSwitch 使用：不出现在命令行中，也不会更新。").font(.callout).foregroundStyle(.secondary)
+            Text("安装 \(agent.title) 的某个指定版本，仅供 AgentSwitch 使用：不出现在命令行中，也不会更新").font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             TextField("Version", text: $version, prompt: Text(example))
                 .textFieldStyle(.roundedBorder)
                 .font(.body.monospaced())
                 .onSubmit { if valid { submit(text) } }
             if !text.isEmpty && !valid {
-                Text("版本号的写法如 \(example)。").font(.caption).foregroundStyle(Color.waiting)
+                Text("版本号的写法如 \(example)").font(.caption).foregroundStyle(Color.waiting)
             }
             HStack {
                 Spacer()

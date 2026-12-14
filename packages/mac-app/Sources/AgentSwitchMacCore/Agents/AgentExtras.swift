@@ -127,7 +127,7 @@ public enum AgentExtras {
             if let current = object["currentVersion"] as? String, AgentVersion.isWellFormed(current) { extra.version = current }
             return extra
         }
-        extra.problem = "没有读到最新版本。"
+        extra.problem = "没有读到最新版本"
         return extra
     }
 
@@ -135,7 +135,7 @@ public enum AgentExtras {
     public static func update(_ extra: AgentExtra, environment: [String: String], path: String,
                               log: @escaping @Sendable (String) -> Void = { _ in },
                               report: @escaping @Sendable (AgentStore.Phase) -> Void = { _ in }) async throws {
-        guard let binary = extra.binary else { throw AgentError("\(extra.title) 没有安装。") }
+        guard let binary = extra.binary else { throw AgentError("\(extra.title) 没有安装") }
         let env = environment.merging(["PATH": path]) { _, new in new }
         report(.updating)
         log("$ \(binary) update")
@@ -149,7 +149,7 @@ public enum AgentExtras {
         for line in AgentExtras.lastLines(result.stdoutText) { log("  \(line)") }
         for line in AgentExtras.lastLines(result.stderrText) { log("  \(line)") }
         log(result.timedOut ? "timed out" : "exit \(result.status)")
-        guard result.ok else { throw AgentError(result.timedOut ? "更新超时。" : "更新失败（退出码 \(result.status)）。") }
+        guard result.ok else { throw AgentError(result.timedOut ? "更新超时" : "更新失败（退出码 \(result.status)）") }
     }
 
     /// The last lines of what a program printed, for the log (the same bound the vendors' own updaters are kept to).

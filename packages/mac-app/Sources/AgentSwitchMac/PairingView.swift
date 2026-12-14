@@ -9,7 +9,7 @@ struct PairingView: View {
 
     var body: some View {
         if !model.remoteEnabled {
-            EmptyPage(title: "iPhone Off", symbol: "iphone.slash", message: "配对和使用 iPhone 需要打开此连接。") {
+            EmptyPage(title: "iPhone Off", symbol: "iphone.slash", message: "配对和使用 iPhone 需要打开此连接") {
                 Button("Turn On") { model.setRemoteAccess(true) }
             }
         } else if !model.daemonReady {
@@ -19,19 +19,19 @@ struct PairingView: View {
                 Section {
                     PairingCodeView()
                 } footer: {
-                    Footer("iPhone：使用 AgentSwitch 扫描二维码。另一台电脑：Copy for Another Mac，然后在那台电脑的「Nodes」中 Pair With a Link。配对码 5 分钟内有效，仅可使用一次。")
+                    Footer("iPhone：使用 AgentSwitch 扫描二维码，另一台电脑：Copy for Another Mac，然后在那台电脑的「Nodes」中 Pair With a Link，配对码 5 分钟内有效，仅可使用一次")
                 }
                 Section {
                     Toggle("Use It Too", isOn: Binding(get: { session.back }, set: { session.back = $0 }))
                 } footer: {
-                    Footer("配对过来的是另一个节点时，这台 Mac 也使用它（一次配好两个方向）。更改后请重新生成配对码。")
+                    Footer("配对过来的是另一个节点时，这台 Mac 也使用它（一次配好两个方向），更改后请重新生成配对码")
                 }
                 if let paired = session.paired {
                     Section {
                         Label("Paired \(paired.name) (\(platformName(paired.platform)))", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                     } footer: {
-                        Footer("如非本人设备，请在「Nodes」中移除。")
+                        Footer("如非本人设备，请在「Nodes」中移除")
                     }
                 }
                 if let problem = session.problem {
@@ -51,7 +51,7 @@ struct PairingView: View {
                     } header: {
                         SectionLabel("QR Contents")
                     } footer: {
-                        Footer("仅包含地址、证书指纹和公钥，不含密码。")
+                        Footer("仅包含地址、证书指纹和公钥，不含密码")
                     }
                     .textSelection(.enabled)
                 }
@@ -97,7 +97,7 @@ struct PairingCodeView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("No Pairing Code").font(.title3.weight(.semibold))
-                        Text("生成后使用 iPhone 扫描。").foregroundStyle(.secondary)
+                        Text("生成后使用 iPhone 扫描").foregroundStyle(.secondary)
                     }
                 }
                 HStack(spacing: 8) {

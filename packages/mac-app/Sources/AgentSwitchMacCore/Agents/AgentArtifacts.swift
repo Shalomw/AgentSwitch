@@ -128,11 +128,11 @@ public enum AgentArtifacts {
     public static func resolve(_ agent: AgentCLI, version: String, platform: AgentPlatform = .current,
                                fetch: AgentReleases.Fetch = AgentReleases.fetch) async throws -> AgentArtifact {
         guard let lookup = lookup(agent, version: version, platform: platform) else {
-            throw AgentError(agent == .pi ? "pi 只能安装在它自己的位置。" : "“\(version)”不是一个版本号。")
+            throw AgentError(agent == .pi ? "pi 只能安装在它自己的位置" : "“\(version)”不是一个版本号")
         }
         let data: Data
         do { data = try await fetch(lookup.url) } catch { throw AgentError("未找到 \(agent.title) \(version)：\(error.localizedDescription)") }
-        guard let artifact = lookup.read(data) else { throw AgentError("\(agent.title) \(version) 没有适用于这台 Mac 的发布文件。") }
+        guard let artifact = lookup.read(data) else { throw AgentError("\(agent.title) \(version) 没有适用于这台 Mac 的发布文件") }
         return artifact
     }
 }

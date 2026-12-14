@@ -36,7 +36,7 @@ final class AgentNativeTests: XCTestCase {
                 return data
             }
             native.download = { [self] from, to, progress in
-                guard let file = locked({ files[from.absoluteString] }) else { throw AgentError("发布地址上没有这个文件。") }
+                guard let file = locked({ files[from.absoluteString] }) else { throw AgentError("发布地址上没有这个文件") }
                 try FileManager.default.copyItem(at: file, to: to)
                 progress(2, 2)
             }
@@ -488,16 +488,16 @@ final class AgentNativeTests: XCTestCase {
         let app = AgentInstall(agent: .codex, source: .app, key: "app", binary: "/Applications/ChatGPT.app/x", location: "/Applications/ChatGPT.app/x", version: "0.160.1")
         let plain = AgentText.uninstallQuestion(claude, paths: ["/Users/u/.local/bin/claude", "/Users/u/.local/share/claude"], bytes: 692_000_000, inUse: false, next: nil, home: l.home)
         XCTAssertEqual(plain.title, "卸载 Claude Code Stable 2.1.291？")
-        XCTAssertEqual(plain.message, "将从这台 Mac 上卸载 Claude Code 2.1.291（692 MB）。命令行里的 claude 将不可用。\n~/.local/bin/claude\n~/.local/share/claude\n登录、配置和会话记录不受影响。")
+        XCTAssertEqual(plain.message, "将从这台 Mac 上卸载 Claude Code 2.1.291（692 MB），命令行里的 claude 将不可用\n~/.local/bin/claude\n~/.local/share/claude\n登录、配置和会话记录不受影响")
         let codex = AgentInstall(agent: .codex, source: .stable, key: "stable", binary: l.command(.codex), command: "codex", location: l.programRoot(.codex))
         let used = AgentText.uninstallQuestion(codex, paths: [l.command(.codex)], bytes: nil, inUse: true, next: app, home: l.home)
         XCTAssertEqual(used.title, "卸载 Codex Stable？")
-        XCTAssertEqual(used.message, "将从这台 Mac 上卸载 Codex。命令行里的 codex 将不可用。\n~/.local/bin/codex\n登录、配置和会话记录不受影响。\nAgentSwitch 正在使用此版本，卸载后改用 ChatGPT App 0.160.1，重启服务后生效。")
-        XCTAssertTrue(AgentText.uninstallQuestion(claude, paths: [], bytes: nil, inUse: true, next: nil, home: l.home).message.hasSuffix("AgentSwitch 正在使用此版本，卸载后将没有可用的 Claude Code。"))
+        XCTAssertEqual(used.message, "将从这台 Mac 上卸载 Codex，命令行里的 codex 将不可用\n~/.local/bin/codex\n登录、配置和会话记录不受影响\nAgentSwitch 正在使用此版本，卸载后改用 ChatGPT App 0.160.1，重启服务后生效")
+        XCTAssertTrue(AgentText.uninstallQuestion(claude, paths: [], bytes: nil, inUse: true, next: nil, home: l.home).message.hasSuffix("AgentSwitch 正在使用此版本，卸载后将没有可用的 Claude Code"))
         let old = AgentLeftovers(versions: ["2.1.288", "2.1.289"], paths: ["/Users/u/.local/share/claude/versions/2.1.288", "/Users/u/.local/share/claude/versions/2.1.289"], bytes: 459_000_000)
         let clean = AgentText.cleanQuestion(.claude, leftovers: old, current: "2.1.291", home: l.home)
         XCTAssertEqual(clean.title, "清除 Claude Code 的旧版本？")
-        XCTAssertEqual(clean.message, "将删除 2.1.288、2.1.289，共 459 MB。当前版本 2.1.291 保留。\n~/.local/share/claude/versions")
+        XCTAssertEqual(clean.message, "将删除 2.1.288、2.1.289，共 459 MB，当前版本 2.1.291 保留\n~/.local/share/claude/versions")
     }
 
     func testAnOperationLeavesOneLogAndTheNextStartsItOver() async throws {
@@ -574,9 +574,9 @@ final class AgentNativeTests: XCTestCase {
         XCTAssertNil(AgentText.offPathFolder(app, layout: l, path: "/usr/bin"))
         // At the foot of the page: each folder once, its commands, the line to add. Nothing when the shell could not be asked.
         let reports = [AgentReport(agent: .claude, installs: [claude]), AgentReport(agent: .codex, installs: [beta, app]), AgentReport(agent: .opencode, installs: [opencode])]
-        XCTAssertEqual(AgentText.pathNotes(reports, layout: l, path: path), ["~/.opencode/bin 不在 PATH 中，新开的终端里还不能直接使用 opencode。可在 shell 配置中加入：export PATH=\"$HOME/.opencode/bin:$PATH\""])
+        XCTAssertEqual(AgentText.pathNotes(reports, layout: l, path: path), ["~/.opencode/bin 不在 PATH 中，新开的终端里还不能直接使用 opencode，可在 shell 配置中加入：export PATH=\"$HOME/.opencode/bin:$PATH\""])
         XCTAssertEqual(AgentText.pathNotes(reports, layout: l, path: "/usr/bin:/Users/u/.opencode/bin"),
-                       ["~/.local/bin 不在 PATH 中，新开的终端里还不能直接使用 claude、codex-beta。可在 shell 配置中加入：export PATH=\"$HOME/.local/bin:$PATH\""])
+                       ["~/.local/bin 不在 PATH 中，新开的终端里还不能直接使用 claude、codex-beta，可在 shell 配置中加入：export PATH=\"$HOME/.local/bin:$PATH\""])
         XCTAssertEqual(AgentText.pathNotes(reports, layout: l, path: "/Users/u/.local/bin:/Users/u/.opencode/bin"), [])
         XCTAssertEqual(AgentText.pathNotes(reports, layout: l, path: nil), [])
     }

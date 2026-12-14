@@ -95,7 +95,7 @@ struct RoomSettingsView: View {
                     ForEach(RoomTopicEntry.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
                 }
                 .pickerStyle(.radioGroup)
-                Text("Sidebar：频道列表最上面的 Topics，一页看完所有群里你关注的话题，能直接回复。Channel Bar：群顶部的「话题」按钮，在右侧列出这个群的全部话题。")
+                Text("Sidebar：频道列表最上面的 Topics，一页看完所有群里你关注的话题，能直接回复\nChannel Bar：群顶部的「话题」按钮，在右侧列出这个群的全部话题")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } header: {
                 SectionLabel("Topics")

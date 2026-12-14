@@ -51,8 +51,8 @@ public struct AgentStore: Sendable {
     @discardableResult
     public func install(_ agent: AgentCLI, _ source: AgentSource, version: String,
                         report: @escaping @Sendable (Phase) -> Void = { _ in }) async throws -> AgentInstall {
-        guard source == .beta || source == .pinned, agent.betaCommand != nil else { throw AgentError("\(agent.title) 不能安装到版本库。") }
-        guard AgentVersion.isWellFormed(version) else { throw AgentError("“\(version)”不是一个版本号。") }
+        guard source == .beta || source == .pinned, agent.betaCommand != nil else { throw AgentError("\(agent.title) 不能安装到版本库") }
+        guard AgentVersion.isWellFormed(version) else { throw AgentError("“\(version)”不是一个版本号") }
         let fm = FileManager.default
         report(.resolving)
         let artifact = try await AgentArtifacts.resolve(agent, version: version, platform: platform, fetch: fetch)
@@ -71,7 +71,7 @@ public struct AgentStore: Sendable {
         report(.verifying)
         let size = (try? fm.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value
         guard artifact.size == nil || artifact.size == size, try artifact.digest.matches(file: file) else {
-            throw AgentError("下载的文件与官方校验值不符，已丢弃。未做任何更改。")
+            throw AgentError("下载的文件与官方校验值不符，已丢弃，未做任何更改")
         }
 
         report(.unpacking)
@@ -90,17 +90,17 @@ public struct AgentStore: Sendable {
         }
         let staged = "\(tree)/\(artifact.program)"
         var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: staged, isDirectory: &isDirectory), !isDirectory.boolValue else { throw AgentError("发布文件里没有 \(agent.title) 的程序。") }
+        guard fm.fileExists(atPath: staged, isDirectory: &isDirectory), !isDirectory.boolValue else { throw AgentError("发布文件里没有 \(agent.title) 的程序") }
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged)
 
         report(.checking)
         if let team = AgentStore.teams[agent] {
-            guard await signer(staged) == team else { throw AgentError("下载的程序没有 \(agent.title) 发行方的签名，已丢弃。") }
+            guard await signer(staged) == team else { throw AgentError("下载的程序没有 \(agent.title) 发行方的签名，已丢弃") }
         }
         let said = await versionOf(staged, agent.noSelfUpdate)
         log("checked: digest matches, signed by \(AgentStore.teams[agent] ?? "-"), says \(said ?? "nothing")")
         guard let said, AgentVersion(said) == AgentVersion(version) else {
-            throw AgentError("下载的程序无法运行，或报告的版本不是 \(version)，已丢弃。")
+            throw AgentError("下载的程序无法运行，或报告的版本不是 \(version)，已丢弃")
         }
         try Task.checkCancellation()
 
@@ -182,13 +182,13 @@ public struct AgentStore: Sendable {
     /// Deletes a beta or a pinned version: its folder in the store, and the `*-beta` name when it pointed there.
     public func remove(_ install: AgentInstall) async throws {
         guard install.source == .beta || install.source == .pinned, let version = install.version, AgentVersion.isWellFormed(version) else {
-            throw AgentError("这一项不在版本库中，不能在这里删除。")
+            throw AgentError("这一项不在版本库中，不能在这里删除")
         }
         let folder = layout.storeVersion(install.agent, install.source, version)
         // Only ever a version's folder inside the store, by its real path.
         guard install.location == folder, AgentInventory.inside(folder, layout.storeFolder(install.agent, install.source)),
               AgentInventory.real(folder) != AgentInventory.real(layout.storeFolder(install.agent, install.source)) else {
-            throw AgentError("路径不在版本库之内，未删除。")
+            throw AgentError("路径不在版本库之内，未删除")
         }
         if let blocked = await blocker(install) { throw AgentError(blocked) }
         let fm = FileManager.default
@@ -202,7 +202,7 @@ public struct AgentStore: Sendable {
     }
 
     static func runningNotice(_ install: AgentInstall) -> String {
-        "\(install.agent.title) \(install.version ?? "") 正在运行。请先关闭使用它的终端或任务。".replacingOccurrences(of: "  ", with: " ")
+        "\(install.agent.title) \(install.version ?? "") 正在运行，请先关闭使用它的终端或任务".replacingOccurrences(of: "  ", with: " ")
     }
 
     // MARK: sweeping
@@ -267,12 +267,12 @@ public struct AgentStore: Sendable {
     static func unpack(_ archive: String, into folder: String) async throws {
         let tar = URL(fileURLWithPath: "/usr/bin/tar")
         let listed = try await ProcessRunner.run(tar, ["-tzf", archive], timeout: 120)
-        guard listed.ok else { throw AgentError("发布文件无法读取。") }
+        guard listed.ok else { throw AgentError("发布文件无法读取") }
         let entries = listed.stdoutText.split(separator: "\n").map(String.init)
-        guard !entries.isEmpty, entries.count < 50_000, entries.allSatisfy(AgentStore.safeEntry) else { throw AgentError("发布文件里有不该有的路径，已丢弃。") }
+        guard !entries.isEmpty, entries.count < 50_000, entries.allSatisfy(AgentStore.safeEntry) else { throw AgentError("发布文件里有不该有的路径，已丢弃") }
         let result = try await ProcessRunner.run(tar, ["-xzf", archive, "-C", folder], timeout: 300)
-        guard result.ok else { throw AgentError("发布文件无法解开。") }
-        guard linksStayInside(folder) else { throw AgentError("发布文件里有指向外面的链接，已丢弃。") }
+        guard result.ok else { throw AgentError("发布文件无法解开") }
+        guard linksStayInside(folder) else { throw AgentError("发布文件里有指向外面的链接，已丢弃") }
     }
 
     /// Every link under `folder` leads to something under it.

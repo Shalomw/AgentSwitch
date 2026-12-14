@@ -34,16 +34,16 @@ public enum HarnessLogin {
 
     /// Nil when Terminal opened; otherwise what went wrong and how to do it by hand.
     public static func problem(_ harness: Harness, result: CommandResult?) -> String? {
-        let byHand = "也可在终端中手动运行 \(displayCommand(harness))。"
-        guard let result else { return "无法打开“终端”。" + byHand }
+        let byHand = "，也可在终端中手动运行 \(displayCommand(harness))"
+        guard let result else { return "无法打开“终端”" + byHand }
         if result.ok { return nil }
-        if result.timedOut { return "“终端”无响应。" + byHand }
+        if result.timedOut { return "“终端”无响应" + byHand }
         let stderr = result.stderrText
         if stderr.contains("-1743") || stderr.localizedCaseInsensitiveContains("not authorized") || stderr.localizedCaseInsensitiveContains("not allowed") {
-            return "AgentSwitch 无权控制“终端”。请在“系统设置 › 隐私与安全性 › 自动化”中允许。" + byHand
+            return "AgentSwitch 无权控制“终端”，请在“系统设置 › 隐私与安全性 › 自动化”中允许" + byHand
         }
         let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "无法打开“终端”" + (detail.isEmpty ? "（退出码 \(result.status)）" : "：\(detail)") + "。" + byHand
+        return "无法打开“终端”" + (detail.isEmpty ? "（退出码 \(result.status)）" : "：\(detail)") + byHand
     }
 }
 
