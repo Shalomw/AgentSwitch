@@ -23,9 +23,12 @@ public enum PhoneStorage {
         case .files: return [caches.appendingPathComponent("agentswitch-files", isDirectory: true)]
         case .pages: return [caches.appendingPathComponent("responses", isDirectory: true)]
         case .temporary:
-            let exports = ((try? FileManager.default.contentsOfDirectory(at: temp, includingPropertiesForKeys: nil)) ?? [])
-                .filter { $0.lastPathComponent.hasPrefix("room-export-") }
-            return [temp.appendingPathComponent("record-pictures", isDirectory: true)] + exports
+            func named(_ folder: URL, _ prefix: String) -> [URL] {
+                ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent.hasPrefix(prefix) }
+            }
+            // And what a clearing moved aside and did not get to delete (the app stopped meanwhile).
+            return [temp.appendingPathComponent("record-pictures", isDirectory: true)] + named(temp, "room-export-")
+                + named(temp, ".cleared-") + named(caches, ".cleared-")
         }
     }
 
@@ -51,22 +54,49 @@ public enum PhoneStorage {
     }
 
     /// Gone, each folder whole — but what is in use (`hold`) and the folders it is in stay (review #1116, #1299): a
-    /// file downloading or shown in the system's viewer, a room's export on its way to the share sheet.
-    public static func clear(_ folders: [URL]) { clear(folders, keeping: Array(held.value.keys)) }
+    /// file downloading or shown in the system's viewer, a room's export on its way to the share sheet. What is in use
+    /// is asked again for each thing as it is taken, not once at the start (review #1311): a picture opened while the
+    /// clearing is under way stays too.
+    public static func clear(_ folders: [URL]) { clear(folders, before: nil) }
 
-    static func clear(_ folders: [URL], keeping: [String]) {
-        for folder in folders { remove(folder, keeping: keeping) }
+    /// `before`: called as each thing is come to (tests: to open something mid-way).
+    static func clear(_ folders: [URL], before: ((URL) -> Void)?) {
+        for folder in folders { take(folder, before: before) }
     }
 
-    private static func remove(_ url: URL, keeping: [String]) {
+    private enum Step: Sendable {
+        /// Moved out of the way, to be deleted.
+        case away(URL)
+        /// Something under it is in use: each thing in it on its own.
+        case into
+        case left
+    }
+
+    private static func take(_ url: URL, before: ((URL) -> Void)?) {
+        before?(url)
         let path = key(url)
-        let inside = keeping.filter { $0 == path || $0.hasPrefix(path + "/") }
-        if inside.isEmpty { try? FileManager.default.removeItem(at: url); return }
-        // Itself in use: left whole.
-        if inside.contains(path) { return }
-        for child in (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [] {
-            remove(child, keeping: inside)
+        // Asked and moved aside under the lock a hold takes: a hold either came first, and it stays, or comes after,
+        // and finds the place empty to make again. The deleting, which may be long, is outside.
+        let step: Step = held.withLock { held in
+            let inside = held.keys.filter { $0 == path || $0.hasPrefix(path + "/") }
+            if inside.contains(path) { return .left }
+            if !inside.isEmpty { return .into }
+            return aside(url).map(Step.away) ?? .left
         }
+        switch step {
+        case .away(let gone): try? FileManager.default.removeItem(at: gone)
+        case .into:
+            for child in (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [] {
+                take(child, before: before)
+            }
+        case .left: break
+        }
+    }
+
+    /// `url` renamed beside itself, out of every path a hold may name; nil when it is not there.
+    private static func aside(_ url: URL) -> URL? {
+        let gone = url.deletingLastPathComponent().appendingPathComponent(".cleared-\(UUID().uuidString)")
+        do { try FileManager.default.moveItem(at: url, to: gone); return gone } catch { return nil }
     }
 
     // MARK: - in use
@@ -78,15 +108,17 @@ public enum PhoneStorage {
 
     public static func release(_ url: URL) { release(url, removing: false) }
 
-    /// Let go, and gone once nothing else holds it — the same file opened twice (the Files page and a room) keeps its
-    /// folder until both are done; decided and removed under the one lock, so a hold taken meanwhile is not lost.
+    /// Let go, and — `removing` — gone once nothing else holds it: decided and moved aside under the one lock, so a
+    /// hold taken meanwhile is not lost; deleted outside it.
     public static func release(_ url: URL, removing: Bool) {
         let k = key(url)
-        held.withLock { held in
+        let gone: URL? = held.withLock { held in
             let n = held[k] ?? 0
             held[k] = n > 1 ? n - 1 : nil
-            if removing, held[k] == nil { try? FileManager.default.removeItem(atPath: k) }
+            guard removing, held[k] == nil else { return nil }
+            return aside(URL(fileURLWithPath: k))
         }
+        if let gone { try? FileManager.default.removeItem(at: gone) }
     }
 
     /// One path for one place: its folder's links followed (`/var` is `/private/var`), whether it is there yet or not.

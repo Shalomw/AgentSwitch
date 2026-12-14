@@ -103,6 +103,59 @@ final class PhoneStorageTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
     }
 
+    /// Opened while the clearing is under way (review #1311): what is in use is asked again as each thing is taken —
+    /// a picture opened after the files went, while the pages are being cleared, stays.
+    func testWhatIsOpenedMidwayStays() throws {
+        let caches = root.appendingPathComponent("Caches"), temp = root.appendingPathComponent("tmp")
+        try put("Caches/agentswitch-files/mac/ab/x/notes.md", 10)
+        for n in 0..<50 { try put("Caches/responses/\(n)/a.json", 10) }
+        try put("tmp/record-pictures/old/Image 1.png", 10)
+        let opened = temp.appendingPathComponent("record-pictures/\(UUID().uuidString)", isDirectory: true)
+        var done = false
+        let all = PhoneStorage.Part.allCases.filter { $0 != .island }.flatMap { PhoneStorage.folders($0, caches: caches, temp: temp, island: nil) }
+        PhoneStorage.clear(all) { url in
+            // As RecordPictures does it: held, then made and written — while the pages are cleared.
+            guard !done, url.lastPathComponent == "responses" else { return }
+            done = true
+            PhoneStorage.hold(opened)
+            try? FileManager.default.createDirectory(at: opened, withIntermediateDirectories: true)
+            try? Data(repeating: 1, count: 10).write(to: opened.appendingPathComponent("Image 1.png"))
+        }
+        defer { PhoneStorage.release(opened, removing: true) }
+        XCTAssertTrue(done)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: opened.appendingPathComponent("Image 1.png").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temp.appendingPathComponent("record-pictures/old").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: caches.appendingPathComponent("responses").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: caches.appendingPathComponent("agentswitch-files").path))
+        // Nothing left aside.
+        let left = ((try? FileManager.default.contentsOfDirectory(atPath: caches.path)) ?? []) + ((try? FileManager.default.contentsOfDirectory(atPath: temp.path)) ?? [])
+        XCTAssertEqual(left.filter { $0.hasPrefix(".cleared-") }, [])
+    }
+
+    /// Each opening its own folder (review #1311): two copies of one file, or two pictures both "Image 1", each let go
+    /// alone; and what a clearing moved aside and did not delete is counted and cleared next time.
+    func testEachOpeningIsLetGoAlone() throws {
+        let caches = root.appendingPathComponent("Caches"), temp = root.appendingPathComponent("tmp")
+        let one = caches.appendingPathComponent("agentswitch-files/mac/ab/\(UUID().uuidString)", isDirectory: true)
+        let two = caches.appendingPathComponent("agentswitch-files/mac/ab/\(UUID().uuidString)", isDirectory: true)
+        for dir in [one, two] {
+            PhoneStorage.hold(dir)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(repeating: 1, count: 10).write(to: dir.appendingPathComponent("notes.md"))
+        }
+        PhoneStorage.release(one, removing: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: one.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: two.appendingPathComponent("notes.md").path))
+        PhoneStorage.release(two, removing: true)
+
+        try put("Caches/.cleared-1/a", 10)
+        try put("tmp/.cleared-2/b", 10)
+        let temporary = PhoneStorage.folders(.temporary, caches: caches, temp: temp)
+        XCTAssertTrue(Set(temporary.map(\.lastPathComponent)).isSuperset(of: [".cleared-1", ".cleared-2"]))
+        PhoneStorage.clear(temporary)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: caches.appendingPathComponent(".cleared-1").path))
+    }
+
     func testOnePlaceHasOneKeyThroughTheSystemsLinks() {
         let tmp = URL(fileURLWithPath: "/var/folders/x/not-there/a.png")
         XCTAssertEqual(PhoneStorage.key(tmp), PhoneStorage.key(URL(fileURLWithPath: "/private/var/folders/x/not-there/a.png")))

@@ -52,17 +52,21 @@ final class RecordPictureStore {
     /// The picture whole, in a file for the system's viewer (named by what it is).
     func file(_ api: AgentSwitchAPI?, _ source: RecordPictureSource, item: String, step: Int? = nil, n: Int) async -> URL? {
         guard case .picture(let data) = await read(api, source, item: item, step: step, n: n) else { return nil }
+        // A folder of this opening's own (two pictures both "Image 1" do not meet, review #1311), in use until the
+        // viewer closes — the caller lets it go (`letGo`) — so Settings › Storage leaves it (review #1116, #1299).
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("record-pictures", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         let url = dir.appendingPathComponent("Image \(n + 1).\(RecordDisplay.pictureExtension(data))")
-        // In use until the viewer closes (the caller lets it go): Settings › Storage leaves it (review #1116, #1299).
-        PhoneStorage.hold(url)
+        PhoneStorage.hold(dir)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
-        } catch { PhoneStorage.release(url); return nil }
+        } catch { Self.letGo(url); return nil }
         return url
     }
+
+    /// Done with a picture `file` gave: its folder let go and gone.
+    static func letGo(_ file: URL) { PhoneStorage.release(file.deletingLastPathComponent(), removing: true) }
 
     private enum Read {
         case picture(Data)
@@ -121,7 +125,7 @@ struct RecordPictures: View {
             if count > Self.shown { Text("+\(count - Self.shown)").mono(11).foregroundStyle(.secondary).frame(height: height) }
         }
         .quickLookPreview($preview)
-        .onChange(of: preview) { old, _ in if let old { PhoneStorage.release(old) } }
+        .onChange(of: preview) { old, _ in if let old { RecordPictureStore.letGo(old) } }
     }
 
     private func open(_ n: Int) {

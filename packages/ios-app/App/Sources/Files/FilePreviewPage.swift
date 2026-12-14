@@ -206,17 +206,19 @@ struct FilePreviewPage: View {
         }
     }
 
-    /// Where the whole of `path` is put for the system's viewer — its folder held in use (`PhoneStorage.hold`) before
-    /// it is made, so Settings › Storage clearing meanwhile leaves it (review #1116, #1299). Let go with `letGo`.
+    /// Where the whole of `path` is put for the system's viewer — a folder of this opening's own, so the same file
+    /// opened twice is two copies, each let go alone (review #1311) — held in use (`PhoneStorage.hold`) before it is
+    /// made, so Settings › Storage clearing meanwhile leaves it (review #1116, #1299). Let go with `letGo`.
     static func cacheURL(_ path: String) throws -> URL {
         let digest = SHA256.hash(data: Data(path.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let dir = try FileCache.root().appendingPathComponent("mac", isDirectory: true).appendingPathComponent(digest, isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         PhoneStorage.hold(dir)
         do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) } catch { PhoneStorage.release(dir); throw error }
         return dir.appendingPathComponent(MacPath.name(path))
     }
 
-    /// Done with a file `cacheURL` gave: no longer held by this, and its folder gone once nothing else holds it.
+    /// Done with a file `cacheURL` gave: its own folder let go and gone.
     static func letGo(_ file: URL) { PhoneStorage.release(file.deletingLastPathComponent(), removing: true) }
 
     /// Checked before it is shown: a file not there is said so, not handed to the viewer (review #1116).
