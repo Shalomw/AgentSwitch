@@ -38,6 +38,9 @@ struct RoomPage: View {
     @AppStorage(RoomHeaderStyle.key) private var headerStyle = RoomHeaderStyle.compact.rawValue
     /// The pictures being looked at (user #813): the room's, from the one tapped.
     @State private var viewing: RoomPictureSet?
+    /// Messages for the user that were on the screen two seconds: their amber is gone (user #991), for as long as the
+    /// page is open.
+    @State private var seenForMe: Set<Int> = []
     /// The pictures drawn small, for the viewer to open out of (user #978).
     @Namespace private var pictureZoom
     /// How many of the timeline's last rows are drawn: `firstRows` at first, `moreRows` more each time the top comes near.
@@ -507,7 +510,7 @@ struct RoomPage: View {
                         } else {
                         RoomMessageRow(row: row, detail: detail, handles: handles,
                                        quoted: row.message.replyTo.flatMap { model.message($0) },
-                                       forMe: row.message.to.contains(RoomSeat.you) && row.message.seq > (model.seenAtOpen ?? .max),
+                                       forMe: row.message.to.contains(RoomSeat.you) && row.message.seq > (model.seenAtOpen ?? .max) && !seenForMe.contains(m.seq),
                                        flashing: flash == row.id,
                                        openCard: { if $0 == RoomSeat.you { ownAvatar = true } else { members = MembersRequest(card: $0) } },
                                        reply: { model.replyTo = row.message.seq; writing = true },
@@ -520,7 +523,8 @@ struct RoomPage: View {
                                        fromTopic: m.alsoRoom ? m.topic.map { n in RoomTopicWords.title(model.message(n), n: n, detail: detail) } : nil,
                                        openTopic: { openTopic = $0 },
                                        topicOf: { topicRoot(of: $0, detail: detail) },
-                                       viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $0), into: $viewing) })
+                                       viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $0), into: $viewing) },
+                                       seen: { withAnimation(.easeOut(duration: 0.8)) { _ = seenForMe.insert(m.seq) } })
                             .id(row.id)
                         }
                     }
@@ -695,6 +699,8 @@ struct RoomMessageRow: View {
     var topicOf: ((RoomMessage) -> Int)? = nil
     /// A picture tapped, by its path: the room's viewer (user #813).
     var viewPicture: ((String) -> Void)? = nil
+    /// Marked `forMe` and on the screen two seconds: seen, its amber fades (user #991).
+    var seen: (() -> Void)? = nil
     @Environment(\.interfaceLook) private var look
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
@@ -734,6 +740,7 @@ struct RoomMessageRow: View {
             .padding(.bottom, 2)
             .background(flashing ? Theme.signal.opacity(0.14) : forMe && look.isClassic ? Theme.waiting.opacity(0.09) : Color.clear)
             .overlay(alignment: .leading) { if forMe { Theme.waiting.frame(width: 3) } }
+            .modifier(SeenAfter(on: forMe && seen != nil, seconds: 2) { seen?() })
             .contentShape(Rectangle())
             .contextMenu {
                 if !m.deleted, let reply { Button("Reply", systemImage: "arrowshape.turn.up.left") { reply() } }
@@ -1090,5 +1097,30 @@ private struct TitleCapsule: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Calls `seen` once the view has been on the screen `seconds` (user #991): half of it in sight, in iOS 18; laid out
+/// in the timeline, before.
+private struct SeenAfter: ViewModifier {
+    let on: Bool
+    let seconds: Double
+    let seen: () -> Void
+    @State private var inSight = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollVisibilityChange(threshold: 0.5) { inSight = $0 }
+                .task(id: on && inSight) { await wait(on && inSight) }
+        } else {
+            content.task(id: on) { await wait(on) }
+        }
+    }
+
+    private func wait(_ going: Bool) async {
+        guard going else { return }
+        try? await Task.sleep(for: .seconds(seconds))
+        if !Task.isCancelled { seen() }
     }
 }
