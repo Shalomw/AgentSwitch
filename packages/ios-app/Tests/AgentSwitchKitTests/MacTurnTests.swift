@@ -38,4 +38,19 @@ final class MacTurnTests: XCTestCase {
         XCTAssertFalse(turn.isNow(0))
         XCTAssertTrue(turn.isNow(turn.ticket))
     }
+
+    /// A room read in the order asked (review #1251, #1276): an answer to an earlier one — new, unchanged, gone or an
+    /// error — after a later one was taken changes nothing; a later one after an earlier error still counts.
+    func testReadingsAreTakenInTheOrderAsked() {
+        var order = ReadOrder()
+        let old = order.ask()
+        let new = order.ask()
+        XCTAssertTrue(order.take(new), "the later one answered first")
+        XCTAssertFalse(order.take(old), "the earlier one, late: its 404 closes nothing, its error says nothing")
+        let third = order.ask()
+        let fourth = order.ask()
+        XCTAssertTrue(order.take(third), "an error, taken in its turn")
+        XCTAssertTrue(order.take(fourth))
+        XCTAssertFalse(order.take(fourth), "not taken twice")
+    }
 }

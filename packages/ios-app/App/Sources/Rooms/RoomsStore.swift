@@ -170,8 +170,7 @@ final class RoomPageModel {
     private(set) var confirmedAt: ContinuousClock.Instant?
     /// The readings in the order they were asked: an answer to one asked before the one last taken is late, and
     /// dropped (review #1251).
-    @ObservationIgnored private var asked = 0
-    @ObservationIgnored private var taken = 0
+    @ObservationIgnored private var order = ReadOrder()
     /// The room was deleted (here or elsewhere): the page closes.
     private(set) var gone = false
     var error: String?
@@ -285,16 +284,14 @@ final class RoomPageModel {
             OpenClock.mark("kept room read in \(OpenClock.ms(since: reading))ms, \(kept.map { "\($0.value.messages.count) messages" } ?? "none")")
             if let kept { take(kept.value, kept: true) }
         }
-        asked += 1
-        let mine = asked
+        let mine = order.ask()
         let startedAt = ContinuousClock.now
         do {
             let asking = CACurrentMediaTime()
             let fresh = try await api.room(id, etag: etag)
             // One asked later has been taken already: this answer is older than what is shown — even "unchanged",
             // which was against the version it was asked with.
-            guard mine > taken else { return }
-            taken = mine
+            guard order.take(mine) else { return }
             if let fresh { take(fresh.room); etag = fresh.etag }
             // What is shown is the Mac's as of when this was asked, not a copy kept from before.
             confirmedAt = startedAt
@@ -303,8 +300,12 @@ final class RoomPageModel {
             await markRead(api)
             if first { OpenClock.mark("marked read") }
         } catch APIError.http(let status, _) where status == 404 {
+            // Late, after a later reading was taken: not this room's state now — no closing the page on it, no stale
+            // error over what is shown (review #1276). Taken, it stands for this reading in the order too.
+            guard order.take(mine) else { return }
             gone = true
         } catch {
+            guard order.take(mine) else { return }
             self.error = error.localizedDescription
         }
     }
