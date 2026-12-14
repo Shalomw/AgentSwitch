@@ -420,11 +420,20 @@ final class AppModel {
     /// What newly waits in a room (等你处理), told while the app is not in front: one notification each.
     private func tellAttention(_ items: [RoomAttentionItem]) {
         guard !inFront else { return }
-        // Where the Mac pushes, a question to the user and a member waiting on them came from it already (§2.8).
-        for item in items where !(macPushes && [.question, .permission, .trust, .asks].contains(item.kind)) {
+        for item in items where !(macPushes && pushedByMac(item)) {
             let at = RoomAttentionPage.where(item)
             notifier.post(room: item.room, id: item.id, title: item.roomName.isEmpty ? "等你处理" : item.roomName,
                           body: "等你处理：" + item.noticeLine, topic: at.topic, seq: at.seq, card: at.card)
+        }
+    }
+
+    /// Where the Mac pushes (§2.8), what it told already: a question to the user, and a member waiting on them in a
+    /// terminal of its own (`GET /terminals` is its own; one on another node it does not push, lead #1542).
+    private func pushedByMac(_ item: RoomAttentionItem) -> Bool {
+        switch item.kind {
+        case .question: return true
+        case .permission, .trust, .asks: return item.terminal.map { id in terminals.terminals.contains { $0.id == id } } == true
+        default: return false
         }
     }
 
