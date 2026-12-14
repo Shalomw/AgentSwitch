@@ -94,7 +94,7 @@ import { ACP_DRIVER, agentLauncher, hookCommandOf, HOOK_SCRIPT, PERMISSION_HOOK_
 import { loadTrustList, sharedTrust } from "./terminals/trustedFolders.js";
 import { holding } from "./terminals/held.js";
 import { elsewhereCheck, type ElsewhereCheck } from "./terminals/elsewhere.js";
-import { readTerminalStyle, type TerminalStyle } from "./terminals/style.js";
+import { DEFAULT_STYLE } from "./terminals/style.js";
 import { endLeftHeld, TERMINAL_HARNESSES } from "./terminals/host.js";
 import { Leftovers } from "./terminals/leftovers.js";
 import { forgetTerminalFiles, heldTerminal, sweepAttachments, sweepTerminalFiles } from "./terminals/stateFiles.js";
@@ -600,7 +600,6 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   if (terminalHost && cfg.leftovers) {
     leftovers = new Leftovers({ url: () => `http://127.0.0.1:${localPort}`, live: () => new Set(terminalHost.list().filter((t) => t.status !== "exited").map((t) => t.id)), log: (line) => console.error(line) });
   }
-  let style: TerminalStyle | null = null;
   if (terminalHost) { roomSettle = (terminal) => terminalHost.restingOnScreen(terminal); roomSeat = (terminal) => seatLive(terminalHost.get(terminal)); roomSay = (terminal, text) => terminalHost.say(terminal, text); roomPoke = (terminal, text) => terminalHost.poke(terminal, text); roomAside = (terminal, question) => terminalHost.aside(terminal, question); }
   // A session's state changes without the rooms being told (it comes to rest, it ends): what has not arrived is
   // looked at again every little while.
@@ -631,7 +630,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
     // Claude Code and Codex say themselves whether they are signed in, in a profile's folder (terminals/signIn.ts).
     signedIn: (harness: TerminalHarness, home: string, isolated?: boolean) => (harness === "claude-code" && agentBinaries["claude-code"] ? claudeSignedIn(agentBinaries["claude-code"], home, isolated)
       : harness === "codex" && agentBinaries.codex ? codexSignedIn(agentBinaries.codex, home) : Promise.resolve(null)),
-    style: () => (style ??= readTerminalStyle()),
+    style: () => DEFAULT_STYLE,
     elsewhere: overrides.terminalElsewhere ?? (overrides.terminalLauncher ? async () => null : elsewhereCheck()),
     // Its seats in the rooms go with it (user #498).
     reidentified: (harness: string, from: string, to: string) => { sessionTitles.reidentified(harness, from, to); rooms.reidentified(harness, from, to); },

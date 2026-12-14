@@ -16,7 +16,7 @@ import { markRemote } from "../src/core/caller.js";
 import { registerDevice } from "../src/remote/devices.js";
 import { folderFiles, matchFiles } from "../src/terminals/files.js";
 import { answerText, askQuestions, checkPicks, cleanTitle, meaningfulTitle, permissionSummary, piTool, safeCut, TerminalHost, terminalName, type Launcher, type TerminalEvent, compactingOnScreen, codexCompactingOnScreen, workingOnScreen, choicesOnScreen, printedSince, isAgentCommand, commandRows, inputEmpty, screenRows, modeOnScreen, suggestionOnScreen, type ScreenRow } from "../src/terminals/host.js";
-import { DEFAULT_STYLE, parseItermFont, styleFromItermProfile } from "../src/terminals/style.js";
+import { DEFAULT_STYLE } from "../src/terminals/style.js";
 import { keySequence, replyBytes } from "../src/terminals/keys.js";
 import { agentLauncher, claudeHookSettings, CODEX_ATTENTION, codexRoomArgs, HOOK_SCRIPT, ROOM_KIT_SCRIPT, withoutParentSession } from "../src/terminals/launch.js";
 import { deleteTranscript } from "../src/terminals/transcripts.js";
@@ -2080,19 +2080,9 @@ describe("terminal pieces", () => {
     expect(terminalName("自己起的", "", "codex", "/x/MailLab", null, "读取一下项目现状")).toBe("自己起的");
   });
 
-  it("takes the iTerm2 profile's font, spacing and dark colors", () => {
-    expect(parseItermFont("MesloLGS-NF-Regular 15")).toEqual({ families: ["MesloLGS NF", "MesloLGS-NF-Regular"], size: 15 });
-    expect(parseItermFont("SFMono-Regular 12.5")).toEqual({ families: ["SF Mono", "SFMono-Regular"], size: 12.5 });
-    expect(parseItermFont("nonsense")).toBeNull();
-    const c = (r: number, g: number, b: number) => ({ "Red Component": String(r), "Green Component": g, "Blue Component": b });
-    const style = styleFromItermProfile({
-      "Normal Font": "MesloLGS-NF-Regular 15", "Vertical Spacing": 1, "Horizontal Spacing": 1, "Use Separate Colors for Light and Dark Mode": true,
-      "Background Color": c(1, 1, 1), "Background Color (Dark)": c(0, 0, 0), "Foreground Color (Dark)": c(1, 1, 1),
-      "Ansi 1 Color (Dark)": c(0.8, 0, 0), "Selection Color (Dark)": c(0.71, 0.835, 1),
-    });
-    expect(style).toMatchObject({ source: "iterm", fontSize: 15, lineHeight: 1, letterSpacing: 0 });
-    expect(style.fontFamily.startsWith('"MesloLGS NF", "MesloLGS-NF-Regular", "SF Mono"')).toBe(true);
-    expect(style.theme).toMatchObject({ background: "#000000", foreground: "#ffffff", red: "#cc0000", selectionBackground: "rgba(181,213,255,0.4)", blue: DEFAULT_STYLE.theme.blue });
+  it("draws on black in its own colors, the same on every Mac: no other program's profile (user #1753)", () => {
+    expect(DEFAULT_STYLE).toMatchObject({ source: "default", fontSize: 13 });
+    expect(DEFAULT_STYLE.theme).toMatchObject({ background: "#000000", cursorAccent: "#000000" });
   });
 
   it("keys follow the cursor mode; a reply is pasted as one block when the program asks for it", () => {

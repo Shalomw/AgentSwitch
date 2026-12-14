@@ -154,7 +154,7 @@ Linux 无头节点就是少一个窗口的 Mac 节点：能被别的节点用，
 | Clash Integration | 是把订阅交给 Clash Verge（桌面应用） | 无头节点没有这一页；配置自己的代理不受影响 |
 | Agents 页（安装、更新、换版本） | 在 Mac 应用里实现 | 没有；agent 自己装，`doctor` 报告找到了什么（`agents-v0.md` §9 已这样写） |
 | 局域网发现（Bonjour） | 由 Mac 应用发布 | 没有；靠配对载荷里的地址和 `/addresses`，和今天手机离开局域网时一样 |
-| 终端样式 | 读 iTerm2 的配置 | 读不到就是默认样式，已是这样 |
+| 终端样式 | 自己的默认样式，纯黑底（2026-12-14 起不读 iTerm2） | 各平台一样 |
 | 配置的浏览器用的 `open` 垫片 | 垫的是 `/usr/bin/open` | Linux 上要垫 `xdg-open`（`BROWSER` 那一半已通用） |
 | 保护规则 | `~/.agentswitch`、`~/.secret-gate` 按名字已覆盖；`Library`、数据卷那几条是 Mac 的 | 要逐条在 Linux 上试（§8） |
 | 文案 | `on this Mac`、`chosen on the Mac` 这类写死的句子 | 要改成不分主机种类的说法 |
