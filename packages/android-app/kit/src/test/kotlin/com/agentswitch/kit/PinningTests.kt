@@ -26,6 +26,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -262,7 +263,7 @@ class PinnedTransportTLSTests {
         assertFailsWith<IllegalStateException> { transport.stream(get(endpoint, "missing")) { _, _ -> error("given up") } }
         assertNull(withTimeoutOrNull(300.milliseconds) { transport.stream(get(endpoint, "events")) { _, _ -> awaitCancellation() } })
         assertEquals(200, transport.send(get(endpoint, "healthz")).second.statusCode)
-        val seen = List(6) { server!!.takeRequest() }
+        val seen = List(6) { assertNotNull(server!!.takeRequest(5, TimeUnit.SECONDS), "request ${it + 1} arrived") }
         assertEquals(listOf("HTTP/1.1"), seen.map { it.version }.distinct())
         assertEquals(listOf(0), seen.map { it.connectionIndex }.distinct(), "one connection")
         assertEquals(listOf(0, 1, 2, 3, 4, 5), seen.map { it.exchangeIndex })

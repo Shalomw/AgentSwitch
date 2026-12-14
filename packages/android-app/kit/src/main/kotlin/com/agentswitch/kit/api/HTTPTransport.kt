@@ -347,10 +347,10 @@ class PinnedSessionTransport(val fingerprint: String, private val direct: Direct
                     timedOut.set(true)
                     call.cancel()
                 }
-                try { call.await() } finally { timer.cancel() }
+                // Held where the caller closes it as soon as it is here: cancelled while the timer is let go, or before
+                // the pair reaches the caller, it is closed all the same.
+                try { call.await().also { held.set(it) } } finally { timer.cancel() }
             }
-            // Held where the caller closes it, though this were cancelled before the pair reaches it.
-            held.set(response)
             return@withContext call to response
         } catch (e: Throwable) {
             currentCoroutineContext().ensureActive()
