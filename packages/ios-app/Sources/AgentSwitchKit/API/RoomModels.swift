@@ -132,11 +132,10 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
     public static let you = "you"
     /// Everyone in the room; only the user may write it.
     public static let all = "all"
-    /// The name the user goes by, the same in every room (user #591; the Mac's `Room.youName`): taken from whichever
-    /// room was read last. nil: none, "You".
-    nonisolated(unsafe) public static var youName: String?
+    /// The name the user goes by on the Mac shown (`YourName`); nil: none, "You".
+    public static var youName: String? { YourName.shown }
     /// What the user is called where "You" was written.
-    public static var youWord: String { youName ?? "You" }
+    public static var youWord: String { YourName.word(YourName.mac) }
 
     /// What others write after `@`; never changes.
     public let handle: String

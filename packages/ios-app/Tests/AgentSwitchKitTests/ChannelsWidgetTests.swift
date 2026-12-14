@@ -16,7 +16,7 @@ final class ChannelsWidgetTests: XCTestCase {
     """#
 
     private func snapshot() throws -> ChannelsSnapshot {
-        ChannelsSnapshot(try JSONDecoder().decode(RoomList.self, from: Data(Self.list.utf8)), classic: true, savedAt: Date(timeIntervalSince1970: 9))
+        ChannelsSnapshot(try JSONDecoder().decode(RoomList.self, from: Data(Self.list.utf8)), classic: true, you: nil, savedAt: Date(timeIntervalSince1970: 9))
     }
 
     func testTheCopyKeepsTheListsOrderAndOneLineOfTheLastWord() throws {

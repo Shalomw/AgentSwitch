@@ -77,12 +77,22 @@ final class RoomTests: XCTestCase {
         XCTAssertFalse(try message(#"{"seq":5,"from":"daemon","text":"改好了"}"#).relayed)
         XCTAssertFalse(try message(#"{"seq":5,"from":"daemon","text":"改好了","relayed":null}"#).relayed)
 
-        let was = RoomSeat.youName
-        defer { RoomSeat.youName = was }
-        RoomSeat.youName = nil
+        // Each Mac its own (review #1037): a name read late from one is not the other's.
+        let was = YourName.mac
+        defer { YourName.show(was) }
+        YourName.show("mac-b")
         XCTAssertEqual(RoomSeat.youWord, "You")
-        RoomSeat.youName = "小林"
+        YourName.note("小林", mac: "mac-a")
+        XCTAssertEqual(RoomSeat.youWord, "You", "Mac A's name, read after B was shown")
+        YourName.note("阿B", mac: "mac-b")
+        XCTAssertEqual(RoomSeat.youWord, "阿B")
+        YourName.show("mac-a")
         XCTAssertEqual(RoomSeat.youWord, "小林")
+        XCTAssertEqual(YourName.word("mac-b"), "阿B")
+        YourName.show(nil)
+        XCTAssertEqual(RoomSeat.youWord, "You")
+        YourName.note(nil, mac: "mac-a")
+        XCTAssertNil(YourName.of("mac-a"))
     }
 
     /// Topics (the Mac's #568): read off the room and its messages, a topic's foot keeps the next message apart, and

@@ -39,7 +39,8 @@ public struct WidgetLink: Codable, Sendable, Hashable {
         let transport = PinnedSessionTransport(fingerprint: fingerprint, configuration: config)
         for endpoint in endpoints.prefix(tries) {
             let api = AgentSwitchAPI(endpoints: FixedEndpoint(endpoint), transport: transport, token: token)
-            if let read = try? await api.rooms(etag: nil) { return ChannelsSnapshot(read.list, classic: classic) }
+            // The widget knows no name the user goes by: "You", as before.
+            if let read = try? await api.rooms(etag: nil) { return ChannelsSnapshot(read.list, classic: classic, you: nil) }
         }
         return nil
     }

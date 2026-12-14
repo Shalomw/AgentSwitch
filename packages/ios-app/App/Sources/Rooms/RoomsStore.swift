@@ -19,6 +19,8 @@ final class RoomsStore {
     @ObservationIgnored private var etag: String?
     /// Moved on by `reset` (another Mac): a read or an action that started before it keeps nothing (review #1037 §5).
     @ObservationIgnored let turn = MacTurn()
+    /// The Mac the list is from, by its fingerprint: whose name the user goes by in the widget's copy.
+    @ObservationIgnored var mac: String?
 
     static let pollInterval: Duration = .seconds(3)
     static let backgroundInterval: Duration = .seconds(20)
@@ -80,7 +82,7 @@ final class RoomsStore {
         do {
             let fresh = try await api.rooms(etag: etag)
             guard turn.isNow(asked) else { return }
-            if let fresh { list = fresh.list; etag = fresh.etag; ChannelsWidgetFeed.save(fresh.list) }
+            if let fresh { list = fresh.list; etag = fresh.etag; ChannelsWidgetFeed.save(fresh.list, you: YourName.of(mac)) }
             keptAt = nil
             unsupported = false
             error = nil
@@ -128,6 +130,7 @@ final class RoomsStore {
 
     func reset() {
         turn.next()
+        mac = nil
         topics = []
         topicsEtag = nil
         ChannelsWidgetFeed.forget()
@@ -144,7 +147,7 @@ final class RoomsStore {
     #if DEBUG
     /// The sample screens' rooms.
     func show(_ list: RoomList, attention: [RoomAttentionItem] = [], topics: [RoomFollowedTopic] = []) {
-        self.list = list; self.attention = attention; self.topics = topics; attentionAt = list.attention; ChannelsWidgetFeed.save(list)
+        self.list = list; self.attention = attention; self.topics = topics; attentionAt = list.attention; ChannelsWidgetFeed.save(list, you: YourName.of(mac))
     }
     #endif
 }
@@ -184,16 +187,21 @@ final class RoomPageModel {
 
     static let pollInterval: Duration = .seconds(2)
 
-    init(id: String, detail: RoomDetail? = nil) {
+    /// The Mac the room is on, by its fingerprint: the one shown when the page opened.
+    let mac: String?
+
+    init(id: String, detail: RoomDetail? = nil, mac: String? = YourName.mac) {
         self.id = id
         self.detail = detail
+        self.mac = mac
         seenAtOpen = detail?.room.readSeq
-        Self.noteYourName(detail)
+        noteYourName(detail)
     }
 
-    /// The name the user goes by (user #591) is the same in every room: whichever is read says it.
-    private static func noteYourName(_ detail: RoomDetail?) {
-        if let you = detail?.seat(RoomSeat.you) { RoomSeat.youName = you.name }
+    /// The name the user goes by (user #591) is the same in every room of a Mac: whichever is read says it — for the
+    /// Mac it is on, whatever is shown when it comes (review #1037).
+    private func noteYourName(_ detail: RoomDetail?) {
+        if let you = detail?.seat(RoomSeat.you) { YourName.note(you.name, mac: mac) }
     }
 
     /// Words, or pictures alone.
@@ -320,7 +328,7 @@ final class RoomPageModel {
 
     private func take(_ fresh: RoomDetail) {
         if seenAtOpen == nil { seenAtOpen = fresh.room.readSeq }
-        Self.noteYourName(fresh)
+        noteYourName(fresh)
         detail = fresh
     }
 

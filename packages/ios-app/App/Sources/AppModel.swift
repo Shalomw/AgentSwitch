@@ -201,6 +201,7 @@ final class AppModel {
         terminals.reset()
         browser.reset()
         rooms.reset()
+        YourName.show(nil)
         liveFeed = nil
         liveUnsupported = false
         liveMessages = LiveMessages()
@@ -250,6 +251,9 @@ final class AppModel {
         api.cache = ResponseCache(fingerprint: profile.fingerprint)
         api.coalescer = ReadCoalescer()
         self.api = api
+        // The name the user goes by, and the widget's copy, are this Mac's (review #1037).
+        YourName.show(profile.fingerprint)
+        rooms.mac = profile.fingerprint
         watcher = Task { [weak self] in
             await manager.startMonitoring(NetworkPathMonitor())
             for await state in await manager.states() {
@@ -457,6 +461,8 @@ extension AppModel {
     /// Mac has not answered for three tries in a row, the last route choice found nothing.
     static func demo(offline: Bool = false) -> AppModel {
         let model = preview()
+        YourName.show(model.profile?.fingerprint ?? "demo")
+        model.rooms.mac = YourName.mac
         // `terminalprofiles`, `newterminalprofile`, `terminalmenuprofile`: Claude Code with more than the Mac's own
         // sign-in (docs/profiles-v0.md §3.3) — a `Profile` row in the new-terminal sheet, `Resume As` in a session's menu.
         let screen = UserDefaults.standard.string(forKey: "uiDemoScreen") ?? ""

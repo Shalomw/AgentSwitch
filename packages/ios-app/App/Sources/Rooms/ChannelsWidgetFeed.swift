@@ -9,9 +9,10 @@ import WidgetKit
 enum ChannelsWidgetFeed {
     fileprivate static var last: ChannelsSnapshot?
 
-    static func save(_ list: RoomList?) {
+    /// `you`: the name the user goes by on the Mac the list is from.
+    static func save(_ list: RoomList?, you: String?) {
         guard let list else { return }
-        let now = ChannelsSnapshot(list, classic: InterfaceLook.current.isClassic)
+        let now = ChannelsSnapshot(list, classic: InterfaceLook.current.isClassic, you: you)
         if let last, last.channels == now.channels, last.classic == now.classic { return }
         guard ChannelsShelf.write(now) else { return }
         last = now
