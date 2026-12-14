@@ -75,11 +75,23 @@ private struct TabBarHider: UIViewControllerRepresentable {
             transitionCoordinator?.animate(alongsideTransition: nil) { _ in OpenClock.mark("push done") }
             if let found = tabBarController { tabs = found }
             guard on, let tabs, !tabs.isTabBarHidden else { return }
+            // Not pushed but coming in with its tab (a room opened from a notification or a link while the Rooms tab
+            // was never shown): the bar is not hidden here. Hiding it lays the tab out at once, while SwiftUI is still
+            // putting the tab in, and its views, not given the app's model yet, stop the app. Just after, before the
+            // frame is drawn, it is.
+            guard let transition = transitionCoordinator else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.on, let tabs = self.tabs, !tabs.isTabBarHidden, self.view.window != nil else { return }
+                    tabs.setTabBarHidden(true, animated: false)
+                    self.draw(tabs.tabBar, false)
+                }
+                return
+            }
             let bar = tabs.tabBar
             // Out of the layout before this page is laid out: it comes in at the height it keeps.
             tabs.setTabBarHidden(true, animated: false)
             // SwiftUI tells the page's own controllers `animated` false even in a push: the transition says.
-            guard let transition = transitionCoordinator, transition.isAnimated else { return }
+            guard transition.isAnimated else { return }
             draw(bar, true)
             transition.animate(alongsideTransition: { _ in bar.transform = self.away(bar) }, completion: { context in
                 bar.transform = .identity
