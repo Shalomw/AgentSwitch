@@ -91,6 +91,18 @@ final class PhoneStorageTests: XCTestCase {
         PhoneStorage.hold(downloading)
     }
 
+    /// The same file opened twice: its folder stays until both are done (review #1308).
+    func testAFolderHeldTwiceGoesWithTheLast() throws {
+        try put("Caches/agentswitch-files/mac/ab/notes.md", 10)
+        let dir = root.appendingPathComponent("Caches/agentswitch-files/mac/ab", isDirectory: true)
+        PhoneStorage.hold(dir)
+        PhoneStorage.hold(dir)
+        PhoneStorage.release(dir, removing: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("notes.md").path), "the other still has it")
+        PhoneStorage.release(dir, removing: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+    }
+
     func testOnePlaceHasOneKeyThroughTheSystemsLinks() {
         let tmp = URL(fileURLWithPath: "/var/folders/x/not-there/a.png")
         XCTAssertEqual(PhoneStorage.key(tmp), PhoneStorage.key(URL(fileURLWithPath: "/private/var/folders/x/not-there/a.png")))

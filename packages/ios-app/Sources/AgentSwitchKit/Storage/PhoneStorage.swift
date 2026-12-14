@@ -76,11 +76,16 @@ public enum PhoneStorage {
     /// `url` — a file or a folder, there yet or not — is in use until `release`: a clearing leaves it.
     public static func hold(_ url: URL) { held.withLock { $0[key(url), default: 0] += 1 } }
 
-    public static func release(_ url: URL) {
+    public static func release(_ url: URL) { release(url, removing: false) }
+
+    /// Let go, and gone once nothing else holds it — the same file opened twice (the Files page and a room) keeps its
+    /// folder until both are done; decided and removed under the one lock, so a hold taken meanwhile is not lost.
+    public static func release(_ url: URL, removing: Bool) {
         let k = key(url)
         held.withLock { held in
-            guard let n = held[k] else { return }
+            let n = held[k] ?? 0
             held[k] = n > 1 ? n - 1 : nil
+            if removing, held[k] == nil { try? FileManager.default.removeItem(atPath: k) }
         }
     }
 

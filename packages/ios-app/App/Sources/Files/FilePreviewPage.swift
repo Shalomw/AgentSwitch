@@ -216,12 +216,8 @@ struct FilePreviewPage: View {
         return dir.appendingPathComponent(MacPath.name(path))
     }
 
-    /// Done with a file `cacheURL` gave: its folder gone, no longer held.
-    static func letGo(_ file: URL) {
-        let dir = file.deletingLastPathComponent()
-        try? FileManager.default.removeItem(at: dir)
-        PhoneStorage.release(dir)
-    }
+    /// Done with a file `cacheURL` gave: no longer held by this, and its folder gone once nothing else holds it.
+    static func letGo(_ file: URL) { PhoneStorage.release(file.deletingLastPathComponent(), removing: true) }
 
     /// Checked before it is shown: a file not there is said so, not handed to the viewer (review #1116).
     static func stillThere(_ file: URL) throws {
