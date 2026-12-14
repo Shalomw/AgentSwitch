@@ -21,13 +21,15 @@ struct MarkdownShowPicker: View {
 }
 
 /// A Markdown file rendered with the app's renderer (headings, lists, code with `Copy`, tables, quotes): a web link
-/// opens in the system's browser; one to another Markdown file beside it, `open` with that one's path; pictures are
+/// opens in the system's browser; one to another Markdown file within its folder, `open` with that one's path; pictures are
 /// not drawn, their words show.
 struct MarkdownFileBody: View {
     let text: String
     /// Where the file is: its links are from there.
     let path: String
     let open: (String) -> Void
+    /// A Markdown file's link not opened (absolute, `file://`, `//host`, up out of the folder), told why (lead #1809).
+    @State private var refused = false
 
     var body: some View {
         ScrollView(.vertical) {
@@ -38,8 +40,11 @@ struct MarkdownFileBody: View {
         .environment(\.openURL, OpenURLAction { url in
             if Markdown.isWebLink(url) { UIApplication.shared.open(url); return .handled }
             if let target = MarkdownFile.target(url, from: path) { open(target); return .handled }
+            // Neither opened here nor given to the system.
+            if MarkdownFile.isFileLink(url) { refused = true; return .handled }
             return .discarded
         })
+        .alert(MarkdownFile.onlyBeside, isPresented: $refused) { Button("OK", role: .cancel) {} }
     }
 }
 

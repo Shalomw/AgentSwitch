@@ -169,7 +169,10 @@ struct FilePreviewPage: View {
             case .text:
                 let got = try await source.filePreview(path)
                 preview = got
-                if MarkdownFile.isMarkdown(path), d.size <= MarkdownFile.renderedUpTo { markdown = got.truncated ? await whole(source) : got.text }
+                // Rendered only where every size told of it is within the limit, and what came is too (review #1821).
+                if MarkdownFile.isMarkdown(path), d.size <= MarkdownFile.renderedUpTo, got.size <= MarkdownFile.renderedUpTo {
+                    markdown = got.truncated ? await whole(source) : got.text
+                }
             case .image: thumbnail = (try? await source.fileThumbnail(path)).flatMap(UIImage.init(data:))
             default: break
             }
@@ -178,12 +181,13 @@ struct FilePreviewPage: View {
         }
     }
 
-    /// A Markdown file's whole text, read into the app's caches and the copy let go; nil where it could not be read
-    /// (its first 64 KB shown as text then).
+    /// A Markdown file's whole text, read into the app's caches and the copy let go; nil where it could not be read or
+    /// came larger than `renderedUpTo` (its first 64 KB shown as text then).
     private func whole(_ source: any MacFileSource) async -> String? {
         guard let url = try? Self.cacheURL(path) else { return nil }
         defer { Self.letGo(url) }
-        guard (try? await source.downloadFile(path, to: url) { _ in }) != nil, let data = try? Data(contentsOf: url) else { return nil }
+        guard (try? await source.downloadFile(path, to: url) { _ in }) != nil, let data = try? Data(contentsOf: url),
+              data.count <= MarkdownFile.renderedUpTo else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
 

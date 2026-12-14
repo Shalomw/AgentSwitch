@@ -50,7 +50,7 @@ struct DemoFiles: MacFileSource {
     | daemon | Mac 上的服务 |
     | ios-app | iPhone 应用 |
 
-    > 设计见 [文件 v0](docs/files-v0.md)，网站见 [example.com](https://example.com)。
+    > 设计见 [文件 v0](docs/files-v0.md)，网站见 [example.com](https://example.com)，旧稿 [/abs/old.md](/abs/old.md)。
     """
     private static let pkg = """
     {

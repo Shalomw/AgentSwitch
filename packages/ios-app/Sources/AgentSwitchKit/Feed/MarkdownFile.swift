@@ -1,8 +1,8 @@
 import Foundation
 
 /// A Markdown file opened (user #1764, lead #1765): shown rendered, its source a switch away; one over `renderedUpTo`
-/// shown as its source only, so a large one does not hold the page up. A link in it to another Markdown file beside it
-/// (relative: `other.md`, `../docs/a.md#part`) opens that one in the preview.
+/// shown as its source only, so a large one does not hold the page up. A relative link in it to another Markdown file
+/// within its folder (`other.md`, `sub/a.md#part`) opens that one in the preview (lead #1809).
 public enum MarkdownFile {
     /// The largest file shown rendered.
     public static let renderedUpTo: Int64 = 1 << 20
@@ -13,9 +13,9 @@ public enum MarkdownFile {
         return ext == "md" || ext == "markdown"
     }
 
-    /// A link to another Markdown file, by where it is from the one it is in: no scheme, no host, a Markdown name.
+    /// A link to a Markdown file not on the web: kept as a link in the preview, to be opened (`target`) or said why not.
     public static func isFileLink(_ url: URL) -> Bool {
-        url.scheme == nil && url.host == nil && isMarkdown(url.path)
+        (url.scheme == nil || url.scheme?.lowercased() == "file") && isMarkdown(url.path)
     }
 
     /// The links to keep besides the web's: a Markdown file's (`isFileLink`) where `files`, else none.
@@ -24,23 +24,27 @@ public enum MarkdownFile {
         return { isFileLink($0) }
     }
 
-    /// Where a link of `file`'s leads (`isFileLink`): its path from `file`'s folder, `.` and `..` taken — absolute
-    /// where `file` is, else from the same place; nil where it is not such a link or goes above where `file` is from.
+    /// What a link that is not opened is told (lead #1809).
+    public static let onlyBeside = "Only relative links within the same folder can be opened."
+
+    /// Where a link of `file`'s leads, opened in the preview: only one relative to `file`'s folder and within it (lead
+    /// #1809) — not an absolute path, `file://`, `//host`, nor one up out of the folder; `.` and `..` taken.
     public static func target(_ url: URL, from file: String) -> String? {
-        guard isFileLink(url) else { return nil }
+        guard url.scheme == nil, url.host == nil, isMarkdown(url.path) else { return nil }
         let link = url.path
-        let absolute = link.hasPrefix("/") || file.hasPrefix("/")
-        var parts: [Substring] = link.hasPrefix("/") ? [] : file.split(separator: "/").dropLast()
+        guard !link.hasPrefix("/") else { return nil }
+        var below: [Substring] = []
         for part in link.split(separator: "/") {
             switch part {
             case ".": continue
             case "..":
-                guard !parts.isEmpty else { return nil }
-                parts.removeLast()
-            default: parts.append(part)
+                guard !below.isEmpty else { return nil }
+                below.removeLast()
+            default: below.append(part)
             }
         }
-        guard !parts.isEmpty else { return nil }
-        return (absolute ? "/" : "") + parts.joined(separator: "/")
+        guard !below.isEmpty else { return nil }
+        let folder = file.split(separator: "/").dropLast()
+        return (file.hasPrefix("/") ? "/" : "") + (folder + below).joined(separator: "/")
     }
 }

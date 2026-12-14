@@ -11,20 +11,27 @@ final class MarkdownFileTests: XCTestCase {
         XCTAssertFalse(MarkdownFile.isMarkdown("md"))
     }
 
+    /// Only a relative link within the file's folder opens (lead #1809); an absolute one, `file://`, `//host`, or one up
+    /// out of the folder does not.
     func testALinkBesideItLeadsWhereItSays() throws {
         func target(_ link: String, _ file: String) -> String? { URL(string: link).flatMap { MarkdownFile.target($0, from: file) } }
         XCTAssertEqual(target("other.md", "/Users/dev/notes/a.md"), "/Users/dev/notes/other.md")
         XCTAssertEqual(target("./sub/b.md#part", "/Users/dev/notes/a.md"), "/Users/dev/notes/sub/b.md")
-        XCTAssertEqual(target("../docs/c.markdown", "/Users/dev/notes/a.md"), "/Users/dev/docs/c.markdown")
-        XCTAssertEqual(target("/Users/dev/x.md", "/Users/dev/notes/a.md"), "/Users/dev/x.md")
+        XCTAssertEqual(target("sub/../c.markdown", "/Users/dev/notes/a.md"), "/Users/dev/notes/c.markdown")
         XCTAssertEqual(target("My%20Notes.md", "/Users/dev/a.md"), "/Users/dev/My Notes.md")
-        // Within a room's shared folder, from where it is.
-        XCTAssertEqual(target("../plan.md", "docs/a.md"), "plan.md")
-        XCTAssertNil(target("../../plan.md", "docs/a.md"))
+        XCTAssertEqual(target("plan.md", "docs/a.md"), "docs/plan.md")   // within a room's shared folder
+        // Not opened: out of the folder, absolute, another scheme, another host.
+        XCTAssertNil(target("../docs/c.md", "/Users/dev/notes/a.md"))
+        XCTAssertNil(target("/abs/z.MD", "/Users/dev/notes/a.md"))
+        XCTAssertNil(target("file:///abs/z.md", "/Users/dev/notes/a.md"))
+        XCTAssertNil(target("//host/z.md", "/Users/dev/notes/a.md"))
         // Not a Markdown file's link: the web's, another file, an anchor.
         XCTAssertNil(target("https://example.com/a.md", "/Users/dev/a.md"))
         XCTAssertNil(target("shot.png", "/Users/dev/a.md"))
         XCTAssertNil(target("#part", "/Users/dev/a.md"))
+        // Kept as links all the same, to be told why when tapped.
+        for link in ["/abs/z.md", "file:///abs/z.md", "../c.md"] { XCTAssertTrue(MarkdownFile.isFileLink(URL(string: link)!), link) }
+        XCTAssertFalse(MarkdownFile.isFileLink(URL(string: "shot.png")!))
     }
 
     func testItsLinksAreKeptOnlyWhereAsked() {
