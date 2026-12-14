@@ -17,12 +17,17 @@ final class RoomRefsTests: XCTestCase {
     func testNotAfterALetterADigitOrASlash() {
         XCTAssertEqual(seqs("C#12 F#3 a#1 9#2"), [])
         XCTAssertEqual(seqs("https://example.com/#123 and /#4"), [])
+        // HTML's numbered characters, a name run into it (lead #1586).
+        XCTAssertEqual(seqs("&#123; foo_#1 x&#5"), [])
     }
 
     func testNotFollowedByALetterOrADigit() {
         XCTAssertEqual(seqs("#12abc #4_ #5."), [4, 5])
         XCTAssertEqual(seqs("#ff00ff #a1 #"), [])
         XCTAssertEqual(seqs("#1234567890"), [])
+        XCTAssertEqual(seqs("#123456789"), [123456789])
+        // Not starting with 0 (lead #1586).
+        XCTAssertEqual(seqs("#0 #012 #10"), [10])
     }
 
     func testLinkURLRoundTrip() {

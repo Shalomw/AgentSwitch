@@ -1,9 +1,10 @@
 import Foundation
 
 /// A message named by its number in another's words (`#1572`, lead #1582: 消息里的编号找不到，要做成超链接): a link a
-/// tap follows to it. Only a `#` standing alone: not after a letter, a digit or `/` (`C#`, an address's `/#123`), the
-/// digits not followed by a letter or a digit — Latin ones: Chinese is written right against it (`见#12里说的`); not
-/// in code (`inline`, a ``` block); only a number the room has.
+/// tap follows to it. Only a `#` standing alone: not after a letter, a digit, `/`, `&` or `_` (`C#`, an address's
+/// `/#123`, HTML's `&#123;`, `foo_#1`), the digits not followed by a letter or a digit — Latin ones: Chinese is written
+/// right against it (`见#12里说的`); at most 9 of them, not starting with 0 (`#0`, `#012`); not in code (`inline`, a ```
+/// block); only a number the room has (lead #1586).
 public enum RoomRefs {
     /// The links' own scheme: the page's open-URL action takes them, nothing outside it does.
     public static let scheme = "roommsg"
@@ -36,12 +37,12 @@ public enum RoomRefs {
         var before: Character?
         while i < text.endIndex {
             let c = text[i]
-            if c == "#", !(before.map { latin($0) || $0 == "/" } ?? false) {
+            if c == "#", !(before.map { latin($0) || "/&_".contains($0) } ?? false) {
                 let digits = text.index(after: i)
                 var j = digits
                 while j < text.endIndex, let d = text[j].wholeNumberValue, d < 10, text[j].isASCII { j = text.index(after: j) }
                 let after = j < text.endIndex ? text[j] : nil
-                if j > digits, text.distance(from: digits, to: j) <= 9, !(after.map(latin) ?? false), let n = Int(text[digits..<j]) {
+                if j > digits, text[digits] != "0", text.distance(from: digits, to: j) <= 9, !(after.map(latin) ?? false), let n = Int(text[digits..<j]) {
                     out.append((i..<j, n))
                     before = text[text.index(before: j)]
                     i = j
