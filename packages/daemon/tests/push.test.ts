@@ -218,9 +218,28 @@ describe("a new permit", () => {
     expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true });
     targets.drop("p1", "alert", handle(1), { newPermit: true });
     expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, newPermit: true });
-    // A handle of the permit refused (the refusal came between the two steps): told again (review #1653).
-    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, newPermit: true });
+    // A handle of the permit refused (the refusal came between the two steps): told again (review #1653), and not taken
+    // — not pushed with, nor counted as pushing (#1672).
+    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: false, newPermit: true });
+    expect(targets.get("p1")!.alert).toBeNull();
     expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true });
+  });
+
+  it("without a vault: what a phone told is kept here only once its row is written (review #1674)", () => {
+    const db = join(home(), "agentswitch.db");
+    const t = targetsAt(db, null);
+    t.register("p1", { key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY }, relay: RELAY, alert: handle(1) });
+    t.drop("p1", "alert", handle(1), { newPermit: true });
+    const generation = t.get("p1")!.generation;
+    const raw = new DatabaseSync(db);
+    raw.exec("CREATE TRIGGER no BEFORE UPDATE ON push_targets BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    const NEW_KEY = Buffer.alloc(32, 4);
+    expect(() => t.register("p1", { key: { id: kidOf(NEW_KEY), secret: NEW_KEY }, alert: ofNewPermit(6) })).toThrow("disk full");
+    expect(t.get("p1")).toMatchObject({ key: { id: kidOf(PHONE_KEY) }, alert: null, newPermit: true, generation });
+    expect(() => t.relayIs("https://other.example.com")).toThrow("disk full");
+    expect(t.get("p1")).toMatchObject({ relay: RELAY, newPermit: true, generation });
+    raw.exec("DROP TRIGGER no");
+    raw.close();
   });
 
   it("kept with the handles: past a restart, and not let go by a registration that could not be written (review #1654)", () => {
@@ -487,6 +506,42 @@ describe("what is pushed when", () => {
     await w.pusher.look();
     expect(w.targets.get("p1")).toMatchObject({ alert: null, newPermit: true });
     expect(w.targets.get("p1")!.lastError).toContain("领新许可");
+  });
+
+  it("a handle of the permit the relay refused is not taken, nor the others made with it: what waits goes with one of a new permit (review #1672)", async () => {
+    let answer: RelayAnswer = { status: 400, body: { error: "bad-handle" } };
+    const w = world({ handles: { alert: true, activity: true }, answer: () => answer });
+    await w.pusher.look();
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    await w.pusher.look();
+    expect(w.targets.get("p1")).toMatchObject({ alert: null, activity: null, newPermit: true });
+    answer = { status: 200, body: { sent: true } };
+    w.targets.register("p1", { relay: RELAY, alert: handle(5), activity: { id: "a1", handle: handle(6) } });
+    expect(w.targets.get("p1")).toMatchObject({ alert: null, activity: null, newPermit: true });
+    await w.pusher.look();
+    w.targets.register("p1", { relay: RELAY, alert: ofNewPermit(7) });
+    await w.pusher.look();
+    expect(w.sent.map((r) => r.handle)).toEqual([handle(1), ofNewPermit(7)]);
+    expect(opened(w.sent[1]!).terminal).toBe("t2");
+  });
+
+  it("the relay changed and back with nothing to clear, while a notification waited for a handle: it never goes (review #1673)", async () => {
+    const outs: ((a: RelayAnswer) => void)[] = [];
+    const w = world({ handles: { alert: true }, answer: () => new Promise<RelayAnswer>((r) => { outs.push(r); }) });
+    w.settings.watch((now, was) => { if (now.relay !== was.relay) w.targets.relayIs(now.relay); });
+    await w.pusher.look();
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    const out = w.pusher.look();
+    outs[0]!({ status: 410, body: { error: "expired" } });
+    await out;
+    w.settings.set({ mode: "relay", relay: "https://other.example.com" });
+    w.settings.set({ mode: "relay", relay: RELAY });
+    w.targets.register("p1", { relay: RELAY, alert: handle(7) });
+    w.set([waiting("t1"), waiting("t2", "p2"), waiting("t3", "p3")]);
+    const next = w.pusher.look();
+    outs.at(-1)!({ status: 200, body: { sent: true } });
+    await next;
+    expect(w.sent.map((r) => opened(r).terminal)).toEqual(["t1", "t3"]);
   });
 
   it("one more coming while the oldest of a full queue is out: the one sent is the one taken out (review #1615)", async () => {
