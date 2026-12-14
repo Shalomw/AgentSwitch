@@ -291,7 +291,7 @@ struct RoomStorageView: View {
             Section {
                 if let files {
                     ForEach(files.files) { file in row(file) }
-                    if files.files.isEmpty { Text("The shared folder is empty.").foregroundStyle(.secondary) }
+                    if files.files.isEmpty && !files.more { Text("The shared folder is empty.").foregroundStyle(.secondary) }
                     if files.more { Text("Only some files are listed; quick picks apply to this list.").font(.footnote).foregroundStyle(.secondary) }
                 } else if problem == nil {
                     BrailleSpinner(color: .secondary)

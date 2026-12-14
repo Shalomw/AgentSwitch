@@ -159,8 +159,8 @@ public enum StorageWords {
     /// Why some of a place stayed, by its code and how many (lead #1758); nil for a code the app does not know.
     public static func held(_ code: String, _ n: Int) -> String? {
         switch code {
-        case "pictures": "Kept \(count(n, "terminal"))' attachments: they hold pictures no copy could be made of."
-        case "no-copies": "Kept \(count(n, "terminal"))' attachments: they hold pictures this Mac keeps no copies of, and old sessions would lose them."
+        case "pictures": "Kept attachments from \(count(n, "terminal")): they hold pictures no copy could be made of."
+        case "no-copies": "Kept attachments from \(count(n, "terminal")): they hold pictures this Mac keeps no copies of, and old sessions would lose them."
         case "unsure": "Kept the files of \(count(n, "terminal")) that may still be in use."
         case "trash": "\(count(n, "folder")) could not be moved to the Trash and stayed."
         default: nil

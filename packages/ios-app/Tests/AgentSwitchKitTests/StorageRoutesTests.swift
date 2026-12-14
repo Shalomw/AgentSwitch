@@ -45,11 +45,12 @@ final class StorageRoutesTests: XCTestCase {
         // By code where the app knows it; a Mac before's words, or a code not known, as the service says them.
         XCTAssertEqual(cleared.problems(names: [:]), [
             "Deleted Channel Folders: 废纸篓拿不走 1 个",
-            "Closed Terminal Attachments: Kept 2 terminals' attachments: they hold pictures this Mac keeps no copies of, and old sessions would lose them. Kept the files of 1 terminal that may still be in use.",
+            "Closed Terminal Attachments: Kept attachments from 2 terminals: they hold pictures this Mac keeps no copies of, and old sessions would lose them. Kept the files of 1 terminal that may still be in use.",
             "Downloaded Updates: An update is downloading or waiting to install. Try again once it is installed.",
             "Closed Terminal Config Files: 新的原因",
         ])
         XCTAssertEqual(StorageWords.freed(cleared.freed), "Freed 1.1 KB.")
+        XCTAssertEqual(StorageWords.held("pictures", 1), "Kept attachments from 1 terminal: they hold pictures no copy could be made of.")
 
         let removed = try await api.removeRoomFiles(["shots/a.png", "../x"], in: "r 1")
         XCTAssertEqual(removed.freed, 70)
