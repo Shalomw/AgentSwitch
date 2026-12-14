@@ -92,6 +92,7 @@ export function relay(o: RelayOptions): Relay {
       take(revokes, address(req));
       const { phone, proof } = await body(req);
       if (typeof phone !== "string" || !proofHolds(o.secrets, phone, proof)) throw new HttpError(400, "bad-proof");
+      if (!o.revoked.has(phone) && o.revoked.full) throw new HttpError(503, "revocations-full");
       o.revoked.add(phone);
       count("phones:revoked");
       return { status: 204 };

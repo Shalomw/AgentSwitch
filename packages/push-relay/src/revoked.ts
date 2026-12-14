@@ -6,14 +6,19 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HANDLE_MAX_S } from "./handles.ts";
 
+/** At most this many kept (a few MB written whole): past it, permissions are not given up but expire. */
+export const MAX_REVOKED = 100_000;
+
 export class Revoked {
   private readonly ids = new Map<string, number>();
   private readonly file: string | null;
   private readonly now: () => number;
+  private readonly max: number;
 
-  constructor(dir: string | null, now: () => number = Date.now) {
+  constructor(dir: string | null, now: () => number = Date.now, max = MAX_REVOKED) {
     this.file = dir ? join(dir, "revoked.json") : null;
     this.now = now;
+    this.max = max;
     if (!this.file) return;
     mkdirSync(dir!, { recursive: true, mode: 0o700 });
     let kept: unknown = {};
@@ -28,6 +33,9 @@ export class Revoked {
     const until = this.ids.get(id);
     return until !== undefined && until > this.now();
   }
+
+  /** Whether there is room for one more (anyone may make permissions and give them up: the list is kept bounded). */
+  get full(): boolean { return this.ids.size >= this.max; }
 
   add(id: string): void {
     this.ids.set(id, this.now() + HANDLE_MAX_S * 1000);

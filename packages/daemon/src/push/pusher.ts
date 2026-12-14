@@ -5,10 +5,9 @@
  *  Looks every two seconds (what it looks at is in memory); nothing is pushed unless the user chose the relay
  *  (settings.ts), and what was there when it started, or while it was off, is not told again. */
 
-import type { LiveRow, LiveSnapshot } from "../api/live.js";
-import { plain } from "../api/live.js";
 import type { Message } from "../rooms/store.js";
-import { clip, liveState, readable, type PushState } from "./liveState.js";
+import { plain } from "../util/plainText.js";
+import { clip, liveState, readable, type LiveRow, type LiveSnapshot, type PushState } from "./liveState.js";
 import { opaque, seal } from "./seal.js";
 import type { PushSettings } from "./settings.js";
 import type { HandleKind, PushTarget, PushTargets } from "./targets.js";
@@ -186,6 +185,8 @@ export class Pusher {
     const now = this.now();
     const was = this.cards.get(t.deviceId) ?? { json: null, at: 0, needs: new Set<string>(), startedAt: 0 };
     const fitted = fit(key, snap, t, now);
+    // Too much to fit even cut down to its bones (not seen): the card stays as it was rather than ended.
+    if (fitted === undefined) return;
     const json = fitted ? JSON.stringify(fitted.state) : null;
     const needs = new Set(fitted?.state.rows.filter((r) => r.needsYou).map((r) => r.id) ?? []);
     const newlyWaits = [...needs].some((id) => !was.needs.has(id));
@@ -297,8 +298,9 @@ function livePush(key: Buffer, event: "update" | "end" | "start", state: PushSta
   return { priority, payload: { aps } };
 }
 
-/** The state for this phone, cut until its push fits in Apple's 4 KB; null when there is nothing to show. */
-function fit(key: Buffer, snap: LiveSnapshot, t: PushTarget, now: number): { readonly state: PushState; readonly push: (priority: 5 | 10) => { readonly priority: 5 | 10; readonly payload: object } } | null {
+/** The state for this phone, cut until its push fits in Apple's 4 KB; null when there is nothing to show, undefined
+ *  when no cut fits. */
+function fit(key: Buffer, snap: LiveSnapshot, t: PushTarget, now: number): { readonly state: PushState; readonly push: (priority: 5 | 10) => { readonly priority: 5 | 10; readonly payload: object } } | null | undefined {
   for (const budget of BUDGETS) {
     const state = liveState(snap, t.look, budget);
     if (!state) return null;
@@ -306,7 +308,7 @@ function fit(key: Buffer, snap: LiveSnapshot, t: PushTarget, now: number): { rea
     // Room kept for what a start adds (its attributes and alert).
     if (Buffer.byteLength(JSON.stringify(make(10).payload), "utf8") <= PAYLOAD_MAX_BYTES - 256) return { state, push: make };
   }
-  return null;
+  return undefined;
 }
 
 /** POST `<relay>/v1/push`: no redirect followed, 10 s at most. */

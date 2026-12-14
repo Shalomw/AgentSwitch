@@ -7,9 +7,23 @@
  *  Kept in step with LiveSummary.swift: the limits, the faces, the pictures' names, the budget and how a state over it
  *  is cut down. */
 
-import type { LiveRoom, LiveRow, LiveSnapshot } from "../api/live.js";
 import type { Avatar } from "../rooms/avatars.js";
 import type { Face } from "../rooms/face.js";
+
+/** `GET /live` (api/live.ts) as far as the card and the notifications read it. */
+export type LiveRow = {
+  readonly node?: unknown; readonly id: string; readonly kind: string; readonly title: string; readonly step: string; readonly doing: string;
+  readonly model: string | null; readonly agent: string | null; readonly startedAt: number; readonly needsYou: boolean;
+  readonly ask: { readonly id: string } | null;
+  readonly seat?: { readonly room: string; readonly roomName: string; readonly handle: string; readonly face: Face | null; readonly avatar: Avatar | null };
+};
+export type LiveRoom = {
+  readonly node?: unknown; readonly id: string; readonly name: string; readonly unread: number; readonly forYou: boolean;
+  readonly questions: number; readonly working: number;
+  readonly last: { readonly from: string; readonly text: string; readonly at: number; readonly face: Face | null; readonly avatar: Avatar | null } | null;
+  readonly faces: readonly { readonly handle: string; readonly face: Face | null; readonly avatar: Avatar | null }[];
+};
+export type LiveSnapshot = { readonly rows: readonly LiveRow[]; readonly running: number; readonly waiting: number; readonly now: number; readonly rooms?: readonly LiveRoom[] };
 
 export const MAX_ROWS = 3;
 export const MAX_ROOMS = 3;

@@ -260,6 +260,10 @@ describe("the relay", () => {
     assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.ok(Object.keys(JSON.parse(readFileSync(file, "utf8")) as object).includes(p.phone));
     assert.ok(new Revoked(stateDir, () => clock).has(p.phone));
+    // Kept bounded: past the most, a permission is not given up (it expires).
+    const few = new Revoked(null, () => clock, 1);
+    few.add("1x");
+    assert.ok(few.full);
     assert.ok(!new Revoked(stateDir, () => clock + HANDLE_MAX_S * 1000 + 1).has(p.phone), "let go once no handle could last");
   });
 

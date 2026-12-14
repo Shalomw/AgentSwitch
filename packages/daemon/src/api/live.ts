@@ -20,6 +20,9 @@ import type { RoomStore, Seat } from "../rooms/store.js";
 import { avatarFrom } from "../rooms/store.js";
 import type { Face } from "../rooms/face.js";
 import type { Avatar } from "../rooms/avatars.js";
+import { plain } from "../util/plainText.js";
+
+export { plain };
 
 /** A thing to answer on the card. A terminal's permission request: allow or deny. A terminal's question
  *  (AskUserQuestion, terminal-v0 §3 "选择题"): never answerable here, so the card opens the terminal, whose question
@@ -378,21 +381,6 @@ function terminalEnds(terminals: TerminalHost | undefined, now: number): LiveEnd
 /** Text as a person reads it: each ciphertext a lock. */
 function readable(text: string): string {
   return text.replace(TOKEN, "🔒");
-}
-
-/** A message as one plain line (user #445: \`**74\` on the lock screen): Markdown's marks off — emphasis, code, links,
- *  headings, quotes, list bullets — what they mark kept. */
-export function plain(text: string): string {
-  return text
-    .replace(/```[^\n]*\n?/g, " ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?)/gm, "")
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2")
-    .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?!\w)/g, "$1$2")
-    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1")
-    .replace(/`+([^`]*)`+/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function clip(text: string, n: number): string {

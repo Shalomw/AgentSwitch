@@ -36,7 +36,10 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   terminals: [...UPPER],
   /** browser-v0: the shared browser the daemon holds; below the API. */
   browser: [...UPPER],
-  api: [...UPPER, "terminals", "browser", "profiles", "clash", "rooms", "nodes", "vault"],
+  /** push-v0: what this node pushes to the paired iPhones through a relay — the card made of `GET /live` as given, the
+   *  rooms' messages to the user; below the API. */
+  push: ["util", "core", "rooms"],
+  api: [...UPPER, "terminals", "browser", "profiles", "clash", "rooms", "nodes", "vault", "push"],
   /** app-v0 §2: the remote listener, device tokens and pairing; a peer of api, which it reaches only over fetch. */
   remote: [...UPPER],
   /** mesh-v0: the other nodes this one uses — their book, the pinned connections to them, pairing with them. Above the
@@ -52,7 +55,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   /** tui-v0: `agentswitch config`, one more face of the HTTP API (given its client by the CLI), node.json through the
    *  keeper's own reading and writing of it. Only the CLI imports it. */
   tui: [...UPPER, "profiles", "keeper", "i18n"],
-  [ROOT]: [...UPPER, "terminals", "browser", "profiles", "clash", "rooms", "api", "remote", "nodes", "keeper", "i18n", "tui", "vault"],
+  [ROOT]: [...UPPER, "terminals", "browser", "profiles", "clash", "rooms", "api", "remote", "nodes", "keeper", "i18n", "tui", "vault", "push"],
 };
 
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|^\s*import\s+)(["'])(\.{1,2}\/[^"']+)\1/gm;
