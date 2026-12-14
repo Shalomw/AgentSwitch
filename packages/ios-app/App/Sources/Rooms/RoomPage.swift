@@ -103,59 +103,7 @@ struct RoomPage: View {
 
     var body: some View {
         let detail = model.detail
-        VStack(spacing: 0) {
-            HairRule()
-            // Who is here and what each is at, under the room's name (#1045); a face opens its card.
-            if let detail, !detail.strip.isEmpty {
-                RoomMemberStrip(room: detail.room.id, seats: detail.strip) { members = MembersRequest(card: $0) }
-                HairRule()
-            }
-            // No word any more of sessions going back and forth without the user (§7, user #575): the Mac says none.
-            if let detail, detail.room.paused { pausedBanner }
-            if let detail, !detail.ended.isEmpty { endedBanner(detail.ended) }
-            if let detail, let says = RoomCarry.carriedBanner(detail.carried) { carriedBanner(says) }
-            if let carrying { carryingLine(carrying) }
-            if let error = model.error {
-                ErrorText(message: Binding(get: { model.error }, set: { model.error = $0 }))
-                    .padding(.horizontal, Theme.Space.l).padding(.vertical, 6).id(error)
-            }
-            if let detail { timeline(detail) } else { Spacer(minLength: 0) }
-        }
-        // `#1572` in what is said, a link to it (lead #1582).
-        .environment(\.roomRefs, detail.map { RoomRefs.Known(last: $0.room.lastSeq, deleted: Set(model.shown.lazy.filter(\.deleted).map(\.seq))) })
-        .modifier(RoomRefTaps { go(to: $0) })
-        .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let detail {
-                RoomWriter(model: model, seats: detail.seats, writing: $writing) { Task { await model.send(app.api) } }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { writerHeight = $0 }
-            }
-        }
-        // Over the box too, so what flies from it is drawn whole (the Mac's #783: risen inside the timeline, it was cut).
-        .overlay(alignment: .topLeading) { flying }
-        .coordinateSpace(name: "roomPage")
-        // The message answered stands out a moment as the box says whom it answers (user #995).
-        .onChange(of: model.replyTo) { _, n in
-            guard let n else { return }
-            flash = n
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { withAnimation(.easeOut(duration: 0.4)) { if flash == n { flash = nil } } }
-        }
-        .navigationBarTitleDisplayMode(.inline)
-        .hidesTabBarWhenPushed(tabTitle == nil)
-        .navigationDestination(item: $openTopic) { n in
-            RoomTopicPage(room: model, n: n, focus: topicFocus) { seq in
-                // A `#n` not in this topic: the room's page, and from there to it.
-                openTopic = nil
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { go(to: seq) }
-            }
-            .followsLook()
-        }
-        .onChange(of: openTopic) { _, n in if n == nil { topicFocus = nil } }
-        .navigationDestination(isPresented: $topicList) { RoomTopicListPage(model: model).followsLook() }
-        .environment(\.roomPictureZoom, pictureZoom)
-        .fullScreenCover(item: $viewing) { set in
-            if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
-        }
+        page(detail)
         .toolbar {
             // Two looks of the bar, Settings › Topics (user #971): either way the name is seen whole.
             let titleMenu = RoomHeaderStyle.load(headerStyle) == .titleMenu
@@ -287,6 +235,73 @@ struct RoomPage: View {
             PixelBox(head: "Dissolve Room", tone: .red, message: "解散“\(detail?.room.name ?? "")”？房间、消息和共享文件夹一并删除。为这个房间新开的会话一起结束，对话记录留着可以恢复；原本就在跑的会话不受影响。",
                      actions: [.init(label: "Dissolve", role: .destructive) { Task { await model.delete(app.api) } }])
         }
+    }
+
+    /// The page under its bar and its sheets: the timeline, the box, what is laid over them, where they lead — a part of
+    /// `body` of its own, which GitHub's slower Xcode could not type-check in time as one expression (CI run 49298582588,
+    /// v1.5.14: "unable to type-check this expression in reasonable time").
+    private func page(_ detail: RoomDetail?) -> some View {
+        VStack(spacing: 0) {
+            HairRule()
+            // Who is here and what each is at, under the room's name (#1045); a face opens its card.
+            if let detail, !detail.strip.isEmpty {
+                RoomMemberStrip(room: detail.room.id, seats: detail.strip) { members = MembersRequest(card: $0) }
+                HairRule()
+            }
+            // No word any more of sessions going back and forth without the user (§7, user #575): the Mac says none.
+            if let detail, detail.room.paused { pausedBanner }
+            if let detail, !detail.ended.isEmpty { endedBanner(detail.ended) }
+            if let detail, let says = RoomCarry.carriedBanner(detail.carried) { carriedBanner(says) }
+            if let carrying { carryingLine(carrying) }
+            if let error = model.error {
+                ErrorText(message: Binding(get: { model.error }, set: { model.error = $0 }))
+                    .padding(.horizontal, Theme.Space.l).padding(.vertical, 6).id(error)
+            }
+            if let detail { timeline(detail) } else { Spacer(minLength: 0) }
+        }
+        // `#1572` in what is said, a link to it (lead #1582).
+        .environment(\.roomRefs, refsKnown(detail))
+        .modifier(RoomRefTaps { go(to: $0) })
+        .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let detail {
+                RoomWriter(model: model, seats: detail.seats, writing: $writing) { Task { await model.send(app.api) } }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { writerHeight = $0 }
+            }
+        }
+        // Over the box too, so what flies from it is drawn whole (the Mac's #783: risen inside the timeline, it was cut).
+        .overlay(alignment: .topLeading) { flying }
+        .coordinateSpace(name: "roomPage")
+        // The message answered stands out a moment as the box says whom it answers (user #995).
+        .onChange(of: model.replyTo) { _, n in
+            guard let n else { return }
+            flash = n
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { withAnimation(.easeOut(duration: 0.4)) { if flash == n { flash = nil } } }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .hidesTabBarWhenPushed(tabTitle == nil)
+        .navigationDestination(item: $openTopic) { n in topicPage(n) }
+        .onChange(of: openTopic) { _, n in if n == nil { topicFocus = nil } }
+        .navigationDestination(isPresented: $topicList) { RoomTopicListPage(model: model).followsLook() }
+        .environment(\.roomPictureZoom, pictureZoom)
+        .fullScreenCover(item: $viewing) { set in
+            if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
+        }
+    }
+
+    /// The numbers a `#n` may name here (lead #1582): up to the room's last, none of those known deleted.
+    private func refsKnown(_ detail: RoomDetail?) -> RoomRefs.Known? {
+        guard let detail else { return nil }
+        return RoomRefs.Known(last: detail.room.lastSeq, deleted: Set(model.shown.lazy.filter(\.deleted).map(\.seq)))
+    }
+
+    /// A topic's page, opened at the message a `#n` followed into it named; a `#n` there not in it goes by the room's page.
+    private func topicPage(_ n: Int) -> some View {
+        RoomTopicPage(room: model, n: n, focus: topicFocus) { seq in
+            openTopic = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { go(to: seq) }
+        }
+        .followsLook()
     }
 
     #if DEBUG
