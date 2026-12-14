@@ -20,4 +20,37 @@ public enum FilesDownloads {
         }
         return first
     }
+
+    /// A name in `folder` taken for a download, at once and for it alone (review #1066): the file made with `O_EXCL`,
+    /// so two downloads of one name, or a file put there meanwhile, never share it — the next number is taken instead.
+    public static func claim(in folder: URL, name: String) throws -> Claimed {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for _ in 0..<10_000 {
+            let url = free(in: folder, name: name)
+            let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+            if fd >= 0 {
+                var info = stat()
+                fstat(fd, &info)
+                return Claimed(url: url, handle: FileHandle(fileDescriptor: fd, closeOnDealloc: true), device: info.st_dev, inode: info.st_ino)
+            }
+            if errno != EEXIST { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO, userInfo: [NSFilePathErrorKey: url.path]) }
+        }
+        throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: folder.appendingPathComponent(name).path])
+    }
+
+    /// A file a download made, open for writing.
+    public struct Claimed {
+        public let url: URL
+        public let handle: FileHandle
+        let device: dev_t
+        let inode: ino_t
+
+        /// Removed when it did not all come — only while the path is still the file it made, never another put there.
+        public func discard() {
+            try? handle.close()
+            var info = stat()
+            guard stat(url.path, &info) == 0, info.st_dev == device, info.st_ino == inode else { return }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
 }

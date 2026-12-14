@@ -42,11 +42,13 @@ extension DaemonClient {
         return destination
     }
 
-    /// `Download` (files-v0 §13, user #1015): the file's bytes written to `destination` as they come — not held whole,
-    /// a paired Mac getting the whole file —, `progress` told the bytes so far and the length the service says (nil
-    /// when it does not). What was written is removed when it does not all come.
+    /// `Download` (files-v0 §13, user #1015): the file's bytes into `folder` as `name` — the next free number when that
+    /// is taken, the name claimed for this download alone once the service answers (`FilesDownloads.claim`, review
+    /// #1066) — written as they come, not held whole (a paired Mac gets the whole file). `progress` is told the file
+    /// and the bytes so far, and the length the service says (nil when it does not). What it wrote is removed when it
+    /// does not all come; nothing is made when the service refuses.
     @discardableResult
-    public func downloadFile(path: String, to destination: URL, progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> URL {
+    public func downloadFile(path: String, into folder: URL, name: String, progress: @escaping @Sendable (URL, Int64, Int64?) -> Void) async throws -> URL {
         var request = request("GET", "/files/content?path=\(Self.query(path))")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 120
@@ -61,28 +63,23 @@ extension DaemonClient {
             throw DaemonError.http(status: response.statusCode, message: DaemonClient.errorMessage(said))
         }
         let total: Int64? = response.expectedContentLength >= 0 ? response.expectedContentLength : nil
-        let fm = FileManager.default
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard fm.createFile(atPath: destination.path, contents: nil), let out = try? FileHandle(forWritingTo: destination) else {
-            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
-        }
+        let file = try FilesDownloads.claim(in: folder, name: name)
         var written: Int64 = 0
         do {
-            progress(0, total)
+            progress(file.url, 0, total)
             for try await chunk in body {
-                try out.write(contentsOf: chunk)
+                try file.handle.write(contentsOf: chunk)
                 written += Int64(chunk.count)
-                progress(written, total)
+                progress(file.url, written, total)
             }
-            try out.close()
+            try file.handle.close()
             if let total, written != total { throw DaemonError.unreachable("连接中断（\(written) / \(total) 字节）") }
         } catch {
-            try? out.close()
-            try? fm.removeItem(at: destination)
+            file.discard()
             if error is DaemonError || error is CancellationError { throw error }
             throw DaemonError.unreachable(error.localizedDescription)
         }
-        return destination
+        return file.url
     }
 
     /// `PUT /devices/:id/files`: what of this Mac's files a paired device may read. Always this Mac's own service.

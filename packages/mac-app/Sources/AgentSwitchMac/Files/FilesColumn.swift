@@ -520,15 +520,15 @@ final class FilesColumn {
             guard let self else { return }
             var saved: [URL] = []
             var before: Int64 = 0
+            let all = sizes.reduce(0, +)
             for (path, size) in zip(files, sizes) {
-                let to = FilesDownloads.free(in: FilesDownloads.folder(), name: (path as NSString).lastPathComponent)
-                let shown = FilesDownloadProgress(file: to, size: size)
-                let all = sizes.reduce(0, +)
+                // The file's progress, published once the name is claimed (the next number when it is taken).
+                let shown = FilesDownloadProgress(size: size)
                 let start = before
                 do {
-                    try await self.client().downloadFile(path: path, to: to) { done, total in
+                    let to = try await self.client().downloadFile(path: path, into: FilesDownloads.folder(), name: (path as NSString).lastPathComponent) { url, done, total in
                         Task { @MainActor [weak self] in
-                            guard let self, shown.tell(done: done, total: total) else { return }
+                            guard let self, shown.tell(file: url, done: done, total: total) else { return }
                             let whole = files.count == 1 ? (total ?? size) : all
                             self.said = FilesWords.downloading(files, done: start + done, total: whole > 0 ? whole : nil)
                         }

@@ -4,25 +4,21 @@ import Foundation
 /// Downloads stack draw on its icon; the stack bounced once the file is there.
 @MainActor
 final class FilesDownloadProgress {
-    private let progress: Progress
+    private var progress: Progress?
+    private let size: Int64
     private var ended = false
     private var toldAt = Date.distantPast
     private var toldPercent = -1
 
     /// `size`: what the list said of the file, until the service says its length.
-    init(file: URL, size: Int64) {
-        progress = Progress(totalUnitCount: size > 0 ? size : -1)
-        progress.kind = .file
-        progress.fileOperationKind = .downloading
-        progress.fileURL = file
-        progress.isCancellable = false
-        progress.publish()
-    }
+    init(size: Int64) { self.size = size }
 
-    /// The bytes so far, on the file's progress. True when the column's foot line is to say it too: a whole percent
-    /// more, or a fifth of a second on (it is not drawn again for every chunk).
-    func tell(done: Int64, total: Int64?) -> Bool {
+    /// The bytes so far of `file` (the name the download claimed), on its published progress — made the first time.
+    /// True when the column's foot line is to say it too: a whole percent more, or a fifth of a second on (it is not
+    /// drawn again for every chunk).
+    func tell(file: URL, done: Int64, total: Int64?) -> Bool {
         guard !ended else { return false }
+        let progress = self.progress ?? publish(file)
         if let total, total > 0, total != progress.totalUnitCount { progress.totalUnitCount = total }
         progress.completedUnitCount = done
         let percent = progress.totalUnitCount > 0 ? Int(done * 100 / progress.totalUnitCount) : -1
@@ -33,11 +29,22 @@ final class FilesDownloadProgress {
         return true
     }
 
+    private func publish(_ file: URL) -> Progress {
+        let made = Progress(totalUnitCount: size > 0 ? size : -1)
+        made.kind = .file
+        made.fileOperationKind = .downloading
+        made.fileURL = file
+        made.isCancellable = false
+        made.publish()
+        progress = made
+        return made
+    }
+
     /// Done, or given up: the progress off the file; what is told after is dropped.
     func end() {
         guard !ended else { return }
         ended = true
-        progress.unpublish()
+        progress?.unpublish()
     }
 
     /// The Dock's Downloads stack bounces, as it does for a browser's download.

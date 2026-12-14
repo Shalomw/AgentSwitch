@@ -28,34 +28,102 @@ final class FilesDownloadTests: XCTestCase {
             return (200, [Data("abc".utf8), Data("defg".utf8)], nil)
         }
         let client = DaemonClient(port: 4711, transport: transport).onNode("mini")
-        let to = folder.appendingPathComponent("report.xlsx")
         let told = Told()
-        try await client.downloadFile(path: "/Users/you/report.xlsx", to: to) { done, total in
+        let to = try await client.downloadFile(path: "/Users/you/report.xlsx", into: folder, name: "report.xlsx") { url, done, total in
             told.add(done)
+            XCTAssertEqual(url.lastPathComponent, "report.xlsx")
             XCTAssertNil(total, "the fake says no length")
         }
+        XCTAssertEqual(to, folder.appendingPathComponent("report.xlsx"))
         XCTAssertEqual(try String(contentsOf: to, encoding: .utf8), "abcdefg")
         XCTAssertEqual(told.all, [0, 3, 7])
     }
 
-    func testOneThatDoesNotAllComeLeavesNothingAndARefusalIsSaid() async throws {
+    func testOneThatDoesNotAllComeLeavesNothingAndARefusalMakesNothing() async throws {
         let broken = DispatchFakeTransport.streaming { _, _ in (200, [Data("abc".utf8)], URLError(.networkConnectionLost)) }
-        let to = folder.appendingPathComponent("big.zip")
         do {
-            try await DaemonClient(port: 4711, transport: broken).downloadFile(path: "/x/big.zip", to: to) { _, _ in }
+            try await DaemonClient(port: 4711, transport: broken).downloadFile(path: "/x/big.zip", into: folder, name: "big.zip") { _, _, _ in }
             XCTFail("a broken download is not done")
         } catch {}
-        XCTAssertFalse(FileManager.default.fileExists(atPath: to.path), "what came of it is removed")
+        XCTAssertEqual(try names(), [], "what came of it is removed")
 
         let refused = DispatchFakeTransport.streaming { _, _ in (403, [Data(#"{"error":"scope"}"#.utf8)], nil) }
         do {
-            try await DaemonClient(port: 4711, transport: refused).downloadFile(path: "/x/y", to: to) { _, _ in XCTFail("nothing told") }
+            try await DaemonClient(port: 4711, transport: refused).downloadFile(path: "/x/y", into: folder, name: "y") { _, _, _ in XCTFail("nothing told") }
             XCTFail("refused")
         } catch let DaemonError.http(status, message) {
             XCTAssertEqual(status, 403)
             XCTAssertEqual(message, "scope")
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: to.path))
+        XCTAssertEqual(try names(), [], "nothing made")
+    }
+
+    /// Review #1066: two downloads of one name at once, answered late, one of them failing — each its own file, and
+    /// the failing one removes only its own.
+    func testTwoDownloadsOfOneNameNeverShareAFile() async throws {
+        let transport = DispatchFakeTransport.streaming { request, _ in
+            if request.url?.query?.contains("a%2Freport") == true || request.url?.query?.contains("a/report") == true {
+                try await Task.sleep(for: .milliseconds(150))
+                return (200, [Data("first".utf8)], URLError(.networkConnectionLost))
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            return (200, [Data("second".utf8)], nil)
+        }
+        let client = DaemonClient(port: 4711, transport: transport)
+        let dir: URL = folder
+        async let first: URL? = try? client.downloadFile(path: "/a/report.xlsx", into: dir, name: "report.xlsx") { _, _, _ in }
+        async let second: URL? = try? client.downloadFile(path: "/b/report.xlsx", into: dir, name: "report.xlsx") { _, _, _ in }
+        let (a, b) = await (first, second)
+        XCTAssertNil(a, "the first failed")
+        let kept = try XCTUnwrap(b)
+        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "second", "the one that came is whole")
+        XCTAssertEqual(try names(), [kept.lastPathComponent], "the failed one removed its own file only")
+
+        // Both coming at once, slowly: two names.
+        let slow = DispatchFakeTransport.streaming { request, _ in
+            try await Task.sleep(for: .milliseconds(80))
+            return (200, [Data((request.url?.query ?? "").utf8)], nil)
+        }
+        let other = DaemonClient(port: 4711, transport: slow)
+        async let x = other.downloadFile(path: "/c/notes.md", into: dir, name: "notes.md") { _, _, _ in }
+        async let y = other.downloadFile(path: "/d/notes.md", into: dir, name: "notes.md") { _, _, _ in }
+        let (u, v) = try await (x, y)
+        XCTAssertNotEqual(u, v)
+        XCTAssertEqual(Set([u.lastPathComponent, v.lastPathComponent]), ["notes.md", "notes 2.md"])
+    }
+
+    /// Review #1066: a file of that name put there while the download waits is left alone, the download taking the next
+    /// number; and when that download fails it is still left alone.
+    func testAFilePutThereMeanwhileIsNeverTouched() async throws {
+        let theirs = folder.appendingPathComponent("plan.pdf")
+        let dir: URL = folder
+        let late = DispatchFakeTransport.streaming { _, _ in
+            try Data("theirs".utf8).write(to: dir.appendingPathComponent("plan.pdf"))
+            return (200, [Data("ours".utf8)], nil)
+        }
+        let ours = try await DaemonClient(port: 4711, transport: late).downloadFile(path: "/x/plan.pdf", into: folder, name: "plan.pdf") { _, _, _ in }
+        XCTAssertEqual(ours.lastPathComponent, "plan 2.pdf")
+        XCTAssertEqual(try String(contentsOf: theirs, encoding: .utf8), "theirs")
+        XCTAssertEqual(try String(contentsOf: ours, encoding: .utf8), "ours")
+
+        // Ours taken, then replaced by another file under the same name before it fails: that one stays.
+        let swapped = DispatchFakeTransport.streaming { _, _ in (200, [Data("a".utf8)], URLError(.networkConnectionLost)) }
+        let told = Told()
+        do {
+            try await DaemonClient(port: 4711, transport: swapped).downloadFile(path: "/x/memo.txt", into: folder, name: "memo.txt") { url, done, _ in
+                told.add(done)
+                if done == 0 {
+                    try? FileManager.default.removeItem(at: url)
+                    try? Data("someone else's".utf8).write(to: url)
+                }
+            }
+            XCTFail("broken")
+        } catch {}
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent("memo.txt"), encoding: .utf8), "someone else's")
+    }
+
+    private func names() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
     }
 
     func testTheFootLineSaysHowFar() {
