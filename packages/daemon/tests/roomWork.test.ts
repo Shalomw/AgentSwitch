@@ -111,6 +111,12 @@ describe("a file of the shared folder through the service", () => {
     expect(got.status).toBe(200);
     expect(got.headers.get("content-type")).toBe("image/png");
     expect(new Uint8Array(await got.arrayBuffer())).toEqual(png);
+    // A part of it (helper #1868).
+    const part = await app.request(`/rooms/${room.id}/files/content?path=photo.png`, { headers: { range: "bytes=2-4" } });
+    expect([part.status, part.headers.get("content-range"), part.headers.get("content-length")]).toEqual([206, "bytes 2-4/7", "3"]);
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(png.slice(2, 5));
+    expect(new Uint8Array(await (await app.request(`/rooms/${room.id}/files/content?path=photo.png`, { headers: { range: "bytes=5-" } })).arrayBuffer())).toEqual(png.slice(5));
+    expect((await app.request(`/rooms/${room.id}/files/content?path=photo.png`, { headers: { range: "bytes=9-" } })).status).toBe(416);
     symlinkSync("/etc/hosts", join(store.folder(room.id), "out"));
     for (const path of ["../x", "/etc/hosts", "out", ".hidden", "a//b", "nope.png"]) expect((await app.request(`/rooms/${room.id}/files/content?path=${encodeURIComponent(path)}`)).status).toBeGreaterThanOrEqual(400);
     expect((await app.request(`/rooms/nosuchroom/files/content?path=photo.png`)).status).toBe(404);

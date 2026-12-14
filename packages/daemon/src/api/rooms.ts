@@ -6,7 +6,7 @@
  *  The screens ask again and again: every list is under a version of its content (`versionedJson`), so an unchanged
  *  room costs nothing. */
 
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
 import type { Hono } from "hono";
 import { z } from "zod";
@@ -25,6 +25,7 @@ export type { SeatCard, SeatState } from "../rooms/state.js";
 import type { TerminalHost, TerminalInfo } from "../terminals/host.js";
 import { KIT_BROWSER_HARNESSES } from "../terminals/launch.js";
 import { profileModelLists } from "./profileModels.js";
+import { rangeOf } from "./browse.js";
 import { LIFETIME_MAX_MS, LIFETIME_MIN_MS } from "../rooms/lifetime.js";
 import { roomOrg } from "./roomOrg.js";
 import { closeSeat, dissolveRoom, owesHandoff } from "../rooms/kit.js";
@@ -419,9 +420,16 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const path = c.req.query("path") ?? "";
       const id = c.req.param("id");
       const file = path.startsWith("/") ? attachedOrMembers(id, path) : rooms.fileAt(id, path);
-      if (file.size > MAX_PUT) return c.json({ error: "too-large", size: file.size, limit: MAX_PUT }, 413);
-      const bytes = readFileSync(file.real);
-      return c.body(new Uint8Array(bytes), 200, { "content-type": contentType(file.name), "content-length": String(bytes.length), "cache-control": "private, no-cache", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" });
+      // A part of it, as /files/content gives one (helper #1868: a Markdown file's preview reads up to its limit).
+      const range = rangeOf(c.req.header("range"), file.size);
+      if (range === "bad") return c.body(null, 416, { "content-range": `bytes */${file.size}` });
+      const length = range ? range.end - range.start + 1 : file.size;
+      if (length > MAX_PUT) return c.json({ error: "too-large", size: file.size, limit: MAX_PUT }, 413);
+      const bytes = range ? readPart(file.real, range.start, length) : readFileSync(file.real);
+      return c.body(new Uint8Array(bytes), range ? 206 : 200, {
+        "content-type": contentType(file.name), "content-length": String(bytes.length), "accept-ranges": "bytes", "cache-control": "private, no-cache", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox",
+        ...(range ? { "content-range": `bytes ${range.start}-${range.start + bytes.length - 1}/${file.size}` } : {}),
+      });
     } catch (err) { return refused(c, err); }
   });
 
@@ -862,4 +870,15 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     if (!body.ok) return c.json({ error: body.error }, 400);
     try { const room = rooms.read(c.req.param("id"), body.data.seq); return c.json({ readSeq: room.readSeq }); } catch (err) { return refused(c, err); }
   });
+}
+
+/** `length` bytes of a file from `start`, or as many as there are now. */
+function readPart(path: string, start: number, length: number): Buffer {
+  const fd = openSync(path, "r");
+  try {
+    const out = Buffer.alloc(length);
+    let got = 0;
+    while (got < length) { const n = readSync(fd, out, got, length - got, start + got); if (!n) break; got += n; }
+    return out.subarray(0, got);
+  } finally { closeSync(fd); }
 }
