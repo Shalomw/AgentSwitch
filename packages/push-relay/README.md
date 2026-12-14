@@ -69,6 +69,10 @@ Then on each Mac: Settings › General › Push › Relay, with `https://<server
 fingerprint it took the first time: it should be the one `make-cert.sh` printed (the same at each Mac). A new
 certificate (`make-cert.sh` after moving `tls/` away) means saving the relay again on every Mac.
 
+Docker Hub out of reach or slow (a server in mainland China): pull the base image through a mirror, name it as the
+Dockerfile does, and build without pulling — `docker pull docker.m.daocloud.io/library/node:24-alpine && docker tag
+docker.m.daocloud.io/library/node:24-alpine node:24-alpine`, then `up -d --build --pull never`.
+
 Without Docker: `deploy/agentswitch-push-relay.service` (systemd) and Caddy with `deploy/Caddyfile`
 (`reverse_proxy 127.0.0.1:8787`), or `TLS_CERT_FILE`/`TLS_KEY_FILE` in place of Caddy.
 
