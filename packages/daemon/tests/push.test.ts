@@ -1,0 +1,344 @@
+/** Pushing to the paired iPhones through a relay (docs/push-v0.md): what a push says sealed for the phone alone, in
+ *  the formats the phone and the relay check too (vectors.json); how this Mac pushes, set on it alone; what each phone
+ *  told, sealed at rest; and what is pushed when — against a stand-in of the relay. */
+
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Hono } from "hono";
+import { afterEach, describe, expect, it } from "vitest";
+import type { LiveRow, LiveSnapshot } from "../src/api/live.js";
+import { mountPush } from "../src/api/push.js";
+import { markRemote } from "../src/core/caller.js";
+import { Pusher, REFRESH_MS, type PushRooms, type RelayAnswer } from "../src/push/pusher.js";
+import { kidOf, openEnvelope, opaque, seal, type Envelope } from "../src/push/seal.js";
+import { PushSettings, PushSettingsError, relayAddress } from "../src/push/settings.js";
+import { PushTargets, type Sealer } from "../src/push/targets.js";
+import type { Message } from "../src/rooms/store.js";
+import { remoteAllowed } from "../src/remote/routes.js";
+import { openValue, sealValue } from "../src/vault/seal.js";
+
+const home = () => mkdtempSync(join(tmpdir(), "agentswitch-push-"));
+const VAULT = Buffer.alloc(32, 7);
+const sealer: Sealer = { seal: (t) => sealValue(VAULT, t, "push-target"), open: (t) => openValue([VAULT], t, "push-target") };
+const RELAY = "https://push.example.com";
+const PHONE_KEY = Buffer.alloc(32, 9);
+const handle = (n: number) => `h1.1${"A".repeat(22)}.${String(n).padStart(2, "0")}${"B".repeat(60)}`;
+
+const closers: (() => void)[] = [];
+afterEach(() => { for (const c of closers.splice(0)) c(); });
+
+const targetsAt = (dbPath = ":memory:", s: Sealer | null = sealer) => {
+  const t = new PushTargets({ dbPath, sealer: s, log: () => {} });
+  closers.push(() => t.close());
+  return t;
+};
+
+describe("sealed for the phone alone", () => {
+  const v = JSON.parse(readFileSync(new URL("../../ios-app/Tests/Fixtures/push/vectors.json", import.meta.url), "utf8")) as {
+    e2e: { cases: { key: string; kid: string; purpose: "live" | "alert"; nonce: string; json: string; sealed: string; envelope: Envelope }[] };
+  };
+
+  it("as the formats shared with the phone have it", () => {
+    for (const c of v.e2e.cases) {
+      const key = Buffer.from(c.key, "base64");
+      expect(kidOf(key)).toBe(c.kid);
+      expect(seal(key, c.purpose, c.json, Buffer.from(c.nonce, "base64"))).toEqual(c.envelope);
+      expect(openEnvelope([key], c.envelope, c.purpose)).toBe(c.json);
+    }
+  });
+
+  it("opened only with its key, for what it was sealed for", () => {
+    const e = seal(PHONE_KEY, "live", "{\"rows\":[]}");
+    expect(openEnvelope([PHONE_KEY], e, "alert")).toBeNull();
+    expect(openEnvelope([Buffer.alloc(32, 1)], e, "live")).toBeNull();
+    expect(openEnvelope([Buffer.alloc(32, 1), PHONE_KEY], e, "live")).toBe("{\"rows\":[]}");
+    expect(seal(PHONE_KEY, "live", "x").s).not.toBe(seal(PHONE_KEY, "live", "x").s);
+    expect(opaque(PHONE_KEY, "thread.t1")).toMatch(/^[0-9a-f]{16}$/);
+    expect(opaque(PHONE_KEY, "thread.t1")).not.toBe(opaque(Buffer.alloc(32, 1), "thread.t1"));
+  });
+});
+
+describe("how this Mac pushes", () => {
+  it("only through a relay at an https address, kept while off", () => {
+    const h = home();
+    const s = new PushSettings(h, () => {});
+    expect(s.get()).toEqual({ mode: "phone", relay: null });
+    expect(() => s.set({ mode: "relay" })).toThrow(PushSettingsError);
+    for (const bad of ["http://push.example.com", "ftp://x", "not a url", "https://u:p@push.example.com", "https://push.example.com/?a=1", "https://push.example.com#x"]) {
+      expect(() => relayAddress(bad)).toThrow(PushSettingsError);
+    }
+    expect(relayAddress(" https://push.example.com/relay/ ")).toBe("https://push.example.com/relay");
+    expect(relayAddress("http://127.0.0.1:8787")).toBe("http://127.0.0.1:8787");
+    const told: string[] = [];
+    s.watch((now, was) => told.push(`${was.mode}:${was.relay}→${now.mode}:${now.relay}`));
+    s.set({ mode: "relay", relay: `${RELAY}/` });
+    s.set({ mode: "phone" });
+    expect(s.get()).toEqual({ mode: "phone", relay: RELAY });
+    expect(new PushSettings(h).get()).toEqual({ mode: "phone", relay: RELAY });
+    expect(statSync(join(h, "push.json")).mode & 0o777).toBe(0o600);
+    expect(told).toEqual([`phone:null→relay:${RELAY}`, `relay:${RELAY}→phone:${RELAY}`]);
+  });
+});
+
+describe("what each phone told", () => {
+  it("a field left out stays, null clears, handles for another relay go", () => {
+    const t = targetsAt();
+    t.register("p1", { key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY }, relay: RELAY, alert: handle(1), activity: { id: "a1", handle: handle(2) }, look: { classic: true }, alerts: { mentions: false } });
+    t.register("p1", { start: handle(3) });
+    let p = t.get("p1")!;
+    expect([p.alert, p.start, p.activity, p.look, p.alerts, p.key?.secret.equals(PHONE_KEY)]).toEqual([handle(1), handle(3), { id: "a1", handle: handle(2) }, { classic: true }, { mentions: false }, true]);
+    t.register("p1", { activity: null });
+    expect(t.get("p1")!.activity).toBeNull();
+    t.register("p1", { relay: "https://other.example.com", alert: handle(4) });
+    p = t.get("p1")!;
+    expect([p.relay, p.alert, p.start]).toEqual(["https://other.example.com", handle(4), null]);
+    t.relayIs(RELAY);
+    expect(t.get("p1")!.alert).toBeNull();
+    expect(t.get("p1")!.key).not.toBeNull();
+    t.register("p1", { relay: RELAY, alert: handle(5) });
+    t.drop("p1", "alert");
+    expect(t.get("p1")!.alert).toBeNull();
+    t.noted("p1", { error: "x" });
+    t.noted("p1", { at: 5 });
+    expect([t.get("p1")!.lastPushAt, t.get("p1")!.lastError]).toEqual([5, null]);
+    t.forget("p1");
+    expect(t.get("p1")).toBeNull();
+  });
+
+  it("the key and handles sealed with the vault's key; without a vault, in memory only", () => {
+    const db = join(home(), "agentswitch.db");
+    const t = targetsAt(db);
+    t.register("p1", { key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY }, relay: RELAY, alert: handle(1) });
+    const raw = new DatabaseSync(db);
+    const row = JSON.stringify(raw.prepare("SELECT * FROM push_targets").all());
+    raw.close();
+    expect(row).not.toContain(handle(1));
+    expect(row).not.toContain(PHONE_KEY.toString("base64"));
+    expect(targetsAt(db).get("p1")!.alert).toBe(handle(1));
+    // Another vault key: as if never told (the phone tells again).
+    expect(targetsAt(db, { seal: sealer.seal, open: (x) => openValue([Buffer.alloc(32, 1)], x, "push-target") }).get("p1")!.key).toBeNull();
+    const bare = join(home(), "agentswitch.db");
+    targetsAt(bare, null).register("p1", { relay: RELAY, alert: handle(1) });
+    expect(targetsAt(bare, null).get("p1")!.alert).toBeNull();
+  });
+});
+
+describe("the routes", () => {
+  function app(o: { mode?: "phone" | "relay"; names?: Record<string, string> } = {}) {
+    const settings = new PushSettings(home(), () => {});
+    if (o.mode === "relay") settings.set({ mode: "relay", relay: RELAY });
+    const targets = targetsAt();
+    const api = new Hono();
+    mountPush(api, { push: { settings, targets, deviceName: (id: string) => (o.names ?? { p1: "iPhone" })[id] ?? null } } as never);
+    const call = async (method: string, path: string, body?: unknown, from?: { deviceId: string; platform: string }) => {
+      const res = await api.request(path, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }, from ? markRemote(undefined, from) : undefined);
+      return { status: res.status, json: res.status === 204 ? null : (await res.json()) as Record<string, unknown> };
+    };
+    return { call, settings, targets };
+  }
+  const phone = { deviceId: "p1", platform: "ios" };
+  const key = { id: kidOf(PHONE_KEY), secret: PHONE_KEY.toString("base64") };
+
+  it("the settings: on this Mac alone; why not, in words", async () => {
+    const { call } = app();
+    expect(remoteAllowed("GET", "/push/settings")).toBe(false);
+    expect(remoteAllowed("PUT", "/push/settings")).toBe(false);
+    expect((await call("GET", "/push/settings", undefined, phone)).status).toBe(403);
+    expect((await call("PUT", "/push/settings", { mode: "phone" }, phone)).status).toBe(403);
+    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: null, phones: [] });
+    const bad = await call("PUT", "/push/settings", { mode: "relay", relay: "http://push.example.com" });
+    expect([bad.status, bad.json!.error]).toEqual([400, "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。"]);
+    expect((await call("PUT", "/push/settings", { mode: "relay", relay: RELAY })).status).toBe(204);
+    expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
+    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: RELAY, phones: [] });
+  });
+
+  it("a paired iPhone gives its key, then handles for this Mac's relay, and hears how this Mac pushes; nobody else", async () => {
+    const { call, settings, targets } = app({ mode: "relay" });
+    expect(remoteAllowed("POST", "/push/register")).toBe(true);
+    expect((await call("POST", "/push/register", { key })).status).toBe(403);
+    expect((await call("POST", "/push/register", { key }, { deviceId: "n1", platform: "macos" })).status).toBe(403);
+    expect((await call("POST", "/push/register", { key: { ...key, id: "00000000" } }, phone)).status).toBe(400);
+    expect((await call("POST", "/push/register", { alert: "zz" }, phone)).status).toBe(400);
+    expect((await call("POST", "/push/register", { key, look: { classic: true } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false });
+    const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
+    expect([wrong.status, wrong.json!.relay]).toEqual([409, RELAY]);
+    expect((await call("POST", "/push/register", { alert: handle(1) }, phone)).status).toBe(409);
+    expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true });
+    expect(targets.get("p1")!.look).toEqual({ classic: true });
+    expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, phones: [{ device: "p1", name: "iPhone", pushing: true }] });
+    settings.set({ mode: "phone" });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false });
+  });
+});
+
+describe("what is pushed when", () => {
+  const row = (id: string, o: Partial<LiveRow> = {}): LiveRow => ({ id, kind: "terminal", title: `term ${id}`, step: "运行 npm test", doing: "Run", model: "Claude Code", agent: "claude-code", startedAt: 1_765_400_000_000, needsYou: false, ask: null, ...o });
+  const waiting = (id: string, ask = "p1"): LiveRow => row(id, { needsYou: true, step: "Bash: rm -rf build", doing: "Allow?", ask: { kind: "permission", id: ask } as unknown as LiveRow["ask"] });
+
+  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer } = {}) {
+    let now = 1_765_400_000_000;
+    let rows: LiveRow[] = [];
+    const messages = new Map<string, Message[]>([["r1", []]]);
+    const settings = new PushSettings(home(), () => {});
+    settings.set({ mode: o.mode ?? "relay", relay: RELAY });
+    const targets = targetsAt();
+    const h = o.handles ?? { alert: true, activity: true };
+    targets.register("p1", {
+      key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY }, relay: RELAY,
+      alert: h.alert ? handle(1) : null, start: h.start ? handle(3) : null, activity: h.activity ? { id: "a1", handle: handle(2) } : null,
+    });
+    const sent: Record<string, unknown>[] = [];
+    const rooms: PushRooms = {
+      list: () => [{ id: "r1", name: "开发组" }],
+      messages: (id, q) => { const all = messages.get(id) ?? []; return q.after === undefined ? all.slice(-(q.limit ?? all.length)) : all.filter((m) => m.seq > q.after!).slice(0, q.limit); },
+      forYou: (_id, m) => m.from !== "you" && m.to.includes("you"),
+    };
+    const snapshot = (): LiveSnapshot => ({ rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: [] });
+    const pusher = new Pusher({
+      settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {},
+      send: async (relay, request) => { expect(relay).toBe(RELAY); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
+    });
+    return {
+      pusher, targets, sent,
+      set: (r: LiveRow[]) => { rows = r; },
+      later: (ms: number) => { now += ms; },
+      say: (m: Partial<Message>) => { const all = messages.get("r1")!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
+    };
+  }
+  const opened = (request: Record<string, unknown>) => {
+    const payload = request.payload as { aps: Record<string, unknown>; e2e?: Envelope };
+    const sealed = payload.e2e ?? (payload.aps["content-state"] as Envelope);
+    return JSON.parse(openEnvelope([PHONE_KEY], sealed, payload.e2e ? "alert" : "live")!) as Record<string, unknown>;
+  };
+
+  it("nothing while the Mac pushes through no relay", async () => {
+    const w = world({ mode: "phone" });
+    w.set([waiting("t1")]);
+    await w.pusher.look();
+    w.set([waiting("t1"), waiting("t2")]);
+    await w.pusher.look();
+    expect(w.sent).toEqual([]);
+  });
+
+  it("a terminal newly waiting: a notification that says nothing outside, its words sealed; what waited before is not told", async () => {
+    const w = world({ handles: { alert: true } });
+    w.set([waiting("t0")]);
+    await w.pusher.look();
+    expect(w.sent).toEqual([]);
+    w.set([waiting("t0"), waiting("t1", "p9")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    const r = w.sent[0]!;
+    const payload = r.payload as { aps: Record<string, unknown> };
+    expect(r.handle).toBe(handle(1));
+    expect(r.priority).toBe(10);
+    expect(payload.aps).toEqual({ alert: { title: "AgentSwitch", body: "有新提醒" }, sound: "default", "mutable-content": 1, "interruption-level": "time-sensitive", "thread-id": opaque(PHONE_KEY, "thread.t1") });
+    expect(r.collapseId).toBe(opaque(PHONE_KEY, "needs.t1.p9"));
+    expect(JSON.stringify(r)).not.toContain("term t1");
+    expect(opened(r)).toEqual({ kind: "needsYou", title: "term t1", subtitle: "Claude Code", body: "Bash: rm -rf build", terminal: "t1", at: 1_765_400_000_000 });
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("a room's message to the user: a notification, unless the phone wants none", async () => {
+    const w = world({ handles: { alert: true } });
+    w.say({ text: "早先的" });
+    await w.pusher.look();
+    w.say({ text: "**改好了**，请看 enc:v1:abcdefghijklmnopqrstuvwx" });
+    w.say({ from: "you", to: [], text: "我说的" });
+    w.say({ to: ["ios"], text: "不是给你的" });
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]!.priority).toBe(5);
+    expect((w.sent[0]!.payload as { aps: Record<string, unknown> }).aps["interruption-level"]).toBe("active");
+    expect(opened(w.sent[0]!)).toEqual({ kind: "mention", title: "开发组", subtitle: "@lead", body: "改好了，请看 🔒密文", room: "r1", seq: 2, at: 1_765_400_000_000 });
+    w.targets.register("p1", { alerts: { mentions: false } });
+    w.say({ text: "又一条" });
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("the card: its state when it changed, the same again after eight minutes, ended when there is nothing", async () => {
+    const w = world({ handles: { activity: true } });
+    w.set([row("t1")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    const first = w.sent[0]!;
+    const aps = (first.payload as { aps: Record<string, unknown> }).aps;
+    expect([first.handle, first.priority, aps.event, aps["stale-date"]]).toEqual([handle(2), 5, "update", 1_765_400_000 + 600]);
+    expect(opened(first)).toMatchObject({ rows: [{ id: "t1", title: "term t1", step: "运行 npm test" }], running: 1, waiting: 0 });
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    w.later(REFRESH_MS);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    w.set([row("t1"), waiting("t2")]);
+    await w.pusher.look();
+    expect(w.sent.at(-1)!.priority).toBe(10);
+    w.set([row("t1"), waiting("t2"), row("t3")]);
+    await w.pusher.look();
+    expect(w.sent.at(-1)!.priority).toBe(5);
+    w.set([]);
+    await w.pusher.look();
+    const end = (w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps;
+    expect([end.event, end["dismissal-date"]]).toEqual(["end", 1_765_400_000 + REFRESH_MS / 1000]);
+    const count = w.sent.length;
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(count);
+  });
+
+  it("no card: one started for something newly waiting, with nothing of the Mac's outside; not again soon", async () => {
+    const w = world({ handles: { start: true } });
+    w.set([row("t1")]);
+    await w.pusher.look();
+    expect(w.sent).toEqual([]);
+    w.set([row("t1"), waiting("t2")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    const aps = (w.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
+    expect([w.sent[0]!.handle, w.sent[0]!.priority, aps.event, aps["attributes-type"], aps.attributes, aps["input-push-token"]]).toEqual([handle(3), 10, "start", "AgentActivityAttributes", { macName: "" }, 1]);
+    w.set([row("t1"), waiting("t2"), waiting("t3")]);
+    w.later(60_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("a big card is cut until its push fits in Apple's 4 KB", async () => {
+    const w = world({ handles: { activity: true } });
+    const noise = () => randomBytes(200).toString("base64");
+    w.set([row("t1", { title: noise(), step: noise() }), waiting("t2"), row("t3", { step: noise() })]);
+    await w.pusher.look();
+    expect(Buffer.byteLength(JSON.stringify(w.sent[0]!.payload))).toBeLessThanOrEqual(4096);
+  });
+
+  it("a handle the relay says is no more is dropped; a relay out of reach is waited out, what is new kept", async () => {
+    let answer: RelayAnswer = { status: 200, body: { sent: false, gone: true } };
+    const w = world({ handles: { alert: true, activity: true }, answer: () => answer });
+    w.set([row("t1")]);
+    await w.pusher.look();
+    expect(w.targets.get("p1")!.activity).toBeNull();
+    expect(w.targets.get("p1")!.lastError).toContain("令牌已失效");
+    answer = { status: 502, body: { sent: false, reason: "InternalServerError" } };
+    w.set([row("t1"), waiting("t2")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    expect(w.targets.get("p1")!.lastError).toContain("InternalServerError");
+    w.set([row("t1"), waiting("t2"), waiting("t3")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    answer = { status: 200, body: { sent: true } };
+    w.later(2_000);
+    await w.pusher.look();
+    expect(w.sent.slice(2).map((r) => opened(r).terminal)).toEqual(["t2", "t3"]);
+    expect(w.targets.get("p1")!.lastError).toBeNull();
+    answer = { status: 410, body: { error: "revoked" } };
+    w.set([row("t1"), waiting("t2"), waiting("t3"), waiting("t4")]);
+    await w.pusher.look();
+    expect(w.targets.get("p1")!.alert).toBeNull();
+    expect(w.targets.get("p1")!.lastError).toBe("这台手机已收回推送许可。");
+  });
+});

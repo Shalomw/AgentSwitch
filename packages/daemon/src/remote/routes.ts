@@ -243,6 +243,10 @@ export const REMOTE_ROUTES: readonly (readonly [Method, string])[] = [
   // What is at work and what waits for the user here, as this node's own Live Activity counts it: another node's
   // screens show it beside their own (docs/mesh-v0.md §5).
   ["GET", "/live"],
+  // What lets this node push to the phone (docs/push-v0.md §2.7): the key its pushes are sealed with, the handles for
+  // this node's relay, its card's look, the notifications it wants. How this node pushes is set on it alone
+  // (`/push/settings`, never here).
+  ["POST", "/push/register"],
 ];
 
 /** Routes the remote app answers itself; every other allowed route goes on to the local API unchanged. */

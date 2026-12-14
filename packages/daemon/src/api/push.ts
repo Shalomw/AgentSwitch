@@ -1,0 +1,98 @@
+/** Pushing to the paired iPhones (docs/push-v0.md): how this Mac does it, set on the Mac (local only: `/push/settings`
+ *  is not among the remote routes, and a paired device is refused here too); and the phones telling it what lets it
+ *  push to them. */
+
+import type { Hono } from "hono";
+import { z } from "zod";
+import { remoteCaller } from "../core/caller.js";
+import { kidOf } from "../push/seal.js";
+import { PushSettingsError, relayAddress } from "../push/settings.js";
+import type { PushTarget } from "../push/targets.js";
+import type { PushChoice } from "../push/settings.js";
+import { parseBody, type ApiDeps } from "./shared.js";
+
+/** A handle the phone made with its relay's permission: `h1.<phone>.<sealed>`, opaque here. */
+const Handle = z.string().max(1024).regex(/^h1\.[1-9][A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{40,}$/, "not a push handle");
+
+const Registration = z.object({
+  key: z.object({ id: z.string().regex(/^[0-9a-f]{8}$/, "not a key id"), secret: z.string().max(64) }).strict().nullable().optional(),
+  relay: z.string().max(500).optional(),
+  alert: Handle.nullable().optional(),
+  start: Handle.nullable().optional(),
+  activity: z.object({ id: z.string().min(1).max(200), handle: Handle }).strict().nullable().optional(),
+  look: z.object({ classic: z.boolean().optional(), pictures: z.array(z.string().regex(/^[0-9a-f]{12}$/)).max(200).optional() }).strict().optional(),
+  alerts: z.object({ needsYou: z.boolean().optional(), mentions: z.boolean().optional() }).strict().optional(),
+}).strict();
+
+const Settings = z.object({ mode: z.enum(["phone", "relay"]), relay: z.string().max(500).optional() }).strict();
+
+/** Whether this Mac pushes to that phone now: through the relay chosen, with a key and a handle for it. */
+export const pushing = (t: PushTarget, choice: PushChoice): boolean =>
+  choice.mode === "relay" && !!choice.relay && t.relay === choice.relay && !!t.key && !!(t.alert || t.start || t.activity);
+
+export function mountPush(app: Hono, deps: ApiDeps): void {
+  const off = { error: "这个节点的服务不能推送（需要更新 AgentSwitch）。" };
+
+  app.get("/push/settings", (c) => {
+    if (remoteCaller(c.env)) return c.json({ error: "只有这台 Mac 能看推送设置。" }, 403);
+    const push = deps.push;
+    if (!push) return c.json(off, 503);
+    const choice = push.settings.get();
+    const phones = push.targets.all().flatMap((t) => {
+      const name = push.deviceName(t.deviceId);
+      if (name === null) return [];
+      return [{ device: t.deviceId, name, pushing: pushing(t, choice), ...(t.lastPushAt !== null ? { lastPushAt: t.lastPushAt } : {}), ...(t.lastError !== null ? { lastError: t.lastError } : {}) }];
+    });
+    return c.json({ mode: choice.mode, relay: choice.relay, phones });
+  });
+
+  app.put("/push/settings", async (c) => {
+    if (remoteCaller(c.env)) return c.json({ error: "只有这台 Mac 能改推送设置。" }, 403);
+    const push = deps.push;
+    if (!push) return c.json(off, 503);
+    const body = await parseBody(c, Settings);
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    try { push.settings.set(body.data); }
+    catch (err) {
+      if (err instanceof PushSettingsError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+    return c.body(null, 204);
+  });
+
+  // A paired iPhone: the key its pushes are sealed with, the handles for this Mac's relay; told back how this Mac
+  // pushes. Not a node, not this Mac.
+  app.post("/push/register", async (c) => {
+    const caller = remoteCaller(c.env);
+    if (!caller || caller.platform !== "ios") return c.json({ error: "只有配对的 iPhone 能登记推送。" }, 403);
+    const push = deps.push;
+    if (!push) return c.json(off, 503);
+    const body = await parseBody(c, Registration);
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    const r = body.data;
+    const choice = push.settings.get();
+    let key: { id: string; secret: Buffer } | null | undefined;
+    if (r.key) {
+      const secret = Buffer.from(r.key.secret, "base64");
+      if (secret.length !== 32 || kidOf(secret) !== r.key.id) return c.json({ error: "推送钥匙和它的编号对不上。" }, 400);
+      key = { id: r.key.id, secret };
+    } else key = r.key;
+    // Handles are good only with the relay that gave the phone its permission: this Mac's.
+    const handles = r.alert || r.start || r.activity;
+    let relay: string | undefined;
+    if (r.relay !== undefined || handles) {
+      try { relay = r.relay === undefined ? undefined : relayAddress(r.relay); } catch { relay = undefined; }
+      if (relay === undefined || relay !== choice.relay) return c.json({ error: "这些推送许可不是这台 Mac 的中转服务器的。", relay: choice.relay }, 409);
+    }
+    const t = push.targets.register(caller.deviceId, {
+      ...(key !== undefined ? { key } : {}),
+      ...(relay !== undefined ? { relay } : {}),
+      ...(r.alert !== undefined ? { alert: r.alert } : {}),
+      ...(r.start !== undefined ? { start: r.start } : {}),
+      ...(r.activity !== undefined ? { activity: r.activity } : {}),
+      ...(r.look ? { look: { ...(r.look.classic !== undefined ? { classic: r.look.classic } : {}), ...(r.look.pictures ? { pictures: r.look.pictures } : {}) } } : {}),
+      ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}) } } : {}),
+    });
+    return c.json({ mode: choice.mode, relay: choice.mode === "relay" ? choice.relay : null, pushing: pushing(t, choice) });
+  });
+}

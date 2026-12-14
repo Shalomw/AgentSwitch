@@ -1,0 +1,179 @@
+/** Where this Mac pushes to (docs/push-v0.md §2.7): what each paired iPhone told it (`POST /push/register`) — the key
+ *  its pushes are sealed with, the relay its handles are for, the handles (notifications, starting a Live Activity,
+ *  updating the one it has), how its card looks, which notifications it wants — and how the last push went. One row a
+ *  device in `agentswitch.db`; the key and the handles sealed with the vault's key, or, without a vault, kept in memory
+ *  only (the phone registers again when it next connects). */
+
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+/** How the phone draws its card: the classic look, and the avatar pictures it has drawn (LiveState `Avatar.p`). */
+export type PushLook = { readonly classic?: boolean; readonly pictures?: readonly string[] };
+export type PushAlerts = { readonly needsYou?: boolean; readonly mentions?: boolean };
+export type HandleKind = "alert" | "start" | "activity";
+
+/** What is sealed: what lets this Mac push to the phone. */
+type Secret = {
+  readonly key: { readonly id: string; readonly secret: Buffer } | null;
+  readonly relay: string | null;
+  readonly alert: string | null;
+  readonly start: string | null;
+  readonly activity: { readonly id: string; readonly handle: string } | null;
+};
+
+export type PushTarget = Secret & {
+  readonly deviceId: string;
+  readonly look: PushLook;
+  readonly alerts: PushAlerts;
+  readonly updatedAt: number;
+  readonly lastPushAt: number | null;
+  readonly lastError: string | null;
+};
+
+/** What a phone sends: a field left out stays as it was; null clears it. Handles come with the relay they are for. */
+export type PushRegistration = {
+  readonly key?: { readonly id: string; readonly secret: Buffer } | null | undefined;
+  readonly relay?: string | undefined;
+  readonly alert?: string | null | undefined;
+  readonly start?: string | null | undefined;
+  readonly activity?: { readonly id: string; readonly handle: string } | null | undefined;
+  readonly look?: PushLook | undefined;
+  readonly alerts?: PushAlerts | undefined;
+};
+
+export type Sealer = { readonly seal: (text: string) => string; readonly open: (token: string) => string };
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS push_targets (
+  device_id TEXT PRIMARY KEY, sealed TEXT, look TEXT NOT NULL DEFAULT '{}', alerts TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL, last_push_at INTEGER, last_error TEXT
+);`;
+
+const NONE: Secret = { key: null, relay: null, alert: null, start: null, activity: null };
+
+type Row = Record<string, unknown>;
+
+export class PushTargets {
+  private readonly db: DatabaseSync;
+  private readonly listeners = new Set<() => void>();
+  /** Without a vault: the secrets, here only. */
+  private readonly held = new Map<string, Secret>();
+  private readonly sealer: Sealer | null;
+  private readonly now: () => number;
+  private readonly log: (line: string) => void;
+
+  constructor(opts: { readonly dbPath: string; readonly sealer: Sealer | null; readonly now?: () => number; readonly log?: (line: string) => void }) {
+    if (opts.dbPath !== ":memory:") mkdirSync(dirname(opts.dbPath), { recursive: true });
+    this.db = new DatabaseSync(opts.dbPath);
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    this.db.exec(SCHEMA);
+    this.sealer = opts.sealer;
+    this.now = opts.now ?? Date.now;
+    this.log = opts.log ?? console.error;
+  }
+
+  register(deviceId: string, r: PushRegistration): PushTarget {
+    const was = this.get(deviceId);
+    const old = was ?? { ...NONE, look: {}, alerts: {} };
+    // Handles for another relay than the ones kept are not for this one: those kept go.
+    const sameRelay = r.relay === undefined || r.relay === old.relay;
+    const keep = <T>(given: T | undefined, kept: T | null): T | null => given !== undefined ? given : sameRelay ? kept : null;
+    const secret: Secret = {
+      key: r.key !== undefined ? r.key : old.key,
+      relay: r.relay ?? old.relay,
+      alert: keep(r.alert, old.alert),
+      start: keep(r.start, old.start),
+      activity: keep(r.activity, old.activity),
+    };
+    const look = r.look ?? old.look;
+    const alerts = r.alerts ?? old.alerts;
+    this.db.prepare(`INSERT INTO push_targets (device_id, sealed, look, alerts, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(device_id) DO UPDATE SET sealed = excluded.sealed, look = excluded.look, alerts = excluded.alerts, updated_at = excluded.updated_at`)
+      .run(deviceId, this.sealed(deviceId, secret), JSON.stringify(look), JSON.stringify(alerts), this.now());
+    this.changed();
+    return this.get(deviceId)!;
+  }
+
+  get(deviceId: string): PushTarget | null {
+    const r = this.db.prepare("SELECT * FROM push_targets WHERE device_id = ?").get(deviceId) as Row | undefined;
+    return r ? this.target(r) : null;
+  }
+
+  all(): PushTarget[] {
+    return (this.db.prepare("SELECT * FROM push_targets ORDER BY device_id").all() as Row[]).map((r) => this.target(r));
+  }
+
+  /** A handle the relay said is no more (the token gone, the handle expired or given up): not pushed with again. */
+  drop(deviceId: string, kind: HandleKind): void {
+    const t = this.get(deviceId);
+    if (!t || !t[kind]) return;
+    this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(deviceId, { ...pick(t), [kind]: null }), deviceId);
+    this.changed();
+  }
+
+  /** This Mac's relay changed: the handles made for another are of no use with it. */
+  relayIs(relay: string | null): void {
+    let any = false;
+    for (const t of this.all()) {
+      if (t.relay === relay || (!t.alert && !t.start && !t.activity)) continue;
+      this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(t.deviceId, { ...pick(t), alert: null, start: null, activity: null }), t.deviceId);
+      any = true;
+    }
+    if (any) this.changed();
+  }
+
+  /** How the last push to a device went: when it went, or why not. */
+  noted(deviceId: string, outcome: { readonly at: number } | { readonly error: string }): void {
+    if ("at" in outcome) this.db.prepare("UPDATE push_targets SET last_push_at = ?, last_error = NULL WHERE device_id = ?").run(outcome.at, deviceId);
+    else this.db.prepare("UPDATE push_targets SET last_error = ? WHERE device_id = ?").run(outcome.error.slice(0, 200), deviceId);
+  }
+
+  /** The device was unpaired. */
+  forget(deviceId: string): void {
+    this.db.prepare("DELETE FROM push_targets WHERE device_id = ?").run(deviceId);
+    this.held.delete(deviceId);
+    this.changed();
+  }
+
+  /** Called after every change (the pusher looks again). */
+  watch(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  close(): void { this.db.close(); }
+
+  private sealed(deviceId: string, s: Secret): string | null {
+    if (!this.sealer) { this.held.set(deviceId, s); return null; }
+    return this.sealer.seal(JSON.stringify({ ...s, key: s.key ? { id: s.key.id, secret: s.key.secret.toString("base64") } : null }));
+  }
+
+  private secret(r: Row): Secret {
+    const id = String(r.device_id);
+    if (!this.sealer || r.sealed === null || r.sealed === undefined) return this.held.get(id) ?? NONE;
+    try {
+      const s = JSON.parse(this.sealer.open(String(r.sealed))) as Omit<Secret, "key"> & { key: { id: string; secret: string } | null };
+      return { ...s, key: s.key ? { id: s.key.id, secret: Buffer.from(s.key.secret, "base64") } : null };
+    } catch (err) {
+      // Sealed with a vault key no longer there: as if never told; the phone tells again when it next connects.
+      this.log(`push: what device ${id} told could not be opened (${(err as Error).message})`);
+      return NONE;
+    }
+  }
+
+  private target(r: Row): PushTarget {
+    const json = <T>(v: unknown): T => { try { return JSON.parse(String(v ?? "{}")) as T; } catch { return {} as T; } };
+    return {
+      ...this.secret(r), deviceId: String(r.device_id), look: json<PushLook>(r.look), alerts: json<PushAlerts>(r.alerts), updatedAt: Number(r.updated_at),
+      lastPushAt: r.last_push_at === null || r.last_push_at === undefined ? null : Number(r.last_push_at),
+      lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
+    };
+  }
+
+  private changed(): void {
+    for (const l of this.listeners) { try { l(); } catch { /* a listener's own trouble */ } }
+  }
+}
+
+const pick = (t: PushTarget): Secret => ({ key: t.key, relay: t.relay, alert: t.alert, start: t.start, activity: t.activity });

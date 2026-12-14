@@ -39,6 +39,9 @@ export type ApiDeps = {
   readonly unseal?: (token: string, use: string) => string;
   /** The password book (vault/passwords.ts; api/passwords.ts). */
   readonly passwords?: import("../vault/passwords.js").PasswordBook;
+  /** Pushing to the paired iPhones (push/, docs/push-v0.md): how, what each phone told, a paired device's name (null:
+   *  none, or revoked). */
+  readonly push?: { readonly settings: import("../push/settings.js").PushSettings; readonly targets: import("../push/targets.js").PushTargets; readonly deviceName: (id: string) => string | null };
   readonly redaction?: { readonly store: import("../vault/words.js").RedactionStore; readonly gate: import("../vault/modelGate.js").ModelGate };
   /** Tests: how long a watch of the Kit's tools is held. */
   readonly roomWatchMs?: number;

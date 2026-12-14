@@ -77,6 +77,10 @@ import { listAgyKeyModels } from "./models/agyModels.js";
 import { ModelOffers } from "./models/modelOffers.js";
 import { readOpenCodeVariants } from "./models/opencodeVariants.js";
 import { DeviceStore } from "./remote/deviceStore.js";
+import { PushTargets } from "./push/targets.js";
+import { PushSettings } from "./push/settings.js";
+import { Pusher } from "./push/pusher.js";
+import { liveSnapshot } from "./api/live.js";
 import { DatabaseSync } from "node:sqlite";
 import { loadWorkdir } from "./files/workdir.js";
 import { defaultSessionSources, SessionMonitor, type SessionSources } from "./sessions/monitor.js";
@@ -459,6 +463,11 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   // The model traffic gateway and the words it replaces (vault/; user #320-#332): with real terminals only.
   const vault = vaultKeys ? new RedactionStore(cfg.home, vaultKeys) : null;
   const passwords = vaultKeys ? new PasswordBook(cfg.home, vaultKeys) : null;
+  // Pushing to the paired iPhones (docs/push-v0.md): how (push.json), and what each phone told, beside the devices —
+  // its key and handles sealed like the passwords, or kept in memory only without the vault.
+  const pushSettings = new PushSettings(cfg.home);
+  const pushTargets = new PushTargets({ dbPath: join(cfg.home, "agentswitch.db"), sealer: vaultKeys ? { seal: (text) => sealValue(vaultKeys[0]!, text, "push-target"), open: (token) => openValue(vaultKeys, token, "push-target") } : null });
+  pushSettings.watch((now, was) => { if (now.relay !== was.relay) pushTargets.relayIs(now.relay); });
   // The password book for the agents (vault/passwordTools.ts, user #865): its placeholders are the gateway's own, a
   // 2FA code asked for a replacement word for a while.
   let passwordTools: PasswordTools | null = null;
@@ -681,8 +690,14 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
     }, 60_000).unref();
   }
   const terminalsTaken = { done: !terminals };
-  const apiDeps: ApiDeps = { terminalsTaken, acp: acpAgents, seatRewind, rooms, roomKit, dispatchDesk, roomDelivery, roomPolicy, roomsChanged: () => { roomDelivery.look(); modelGate?.changed(); }, ...(vault && modelGate ? { redaction: { store: vault, gate: modelGate } } : {}), ...(passwords ? { passwords } : {}), ...(vaultKeys ? { seal: (value: string, use?: string) => sealValue(vaultKeys[0]!, value, use), unseal: (token: string, use: string) => openValue(vaultKeys, token, use) } : {}), callLocal: (method, path, body) => roomAsk ? roomAsk(method, path, body) : Promise.resolve({ status: 503, body: { error: "the service is not ready" } }), ...(cfg.forgetLogins ? { forgetClaudeLogin: (dir: string | null) => forgetClaudeLogin(dir, join(process.env.HOME ?? homedir(), ".claude")) } : {}), addons: new Addons({ binaries: agentBinaries }), profileHealth, sessionFolders, liveElsewhere: () => nodesMade?.lives() ?? [], nodeName: () => nodesMade?.self().name ?? hostname(), remoteKeyboard: () => loadMesh(cfg.home).keyboard, fileAccess, exits, profiles, sessionKeys, apiKeys, ...(profileBrowsers ? { profileBrowsers } : {}), clash, ...(browser ? { browser } : {}), ...(engineKit ? { engineKit } : {}), ...(sessions ? { sessions } : {}), ...(terminals ? { terminals } : {}), targets, cwdRules: defaultCwdRules(process.env, cfg.home), home: cfg.home, ...(cfg.appBundle ? { appBundle: cfg.appBundle } : {}), uploads, version: VERSION, ...(overrides.sseHeartbeatMs ? { sseHeartbeatMs: overrides.sseHeartbeatMs } : {}) };
+  const apiDeps: ApiDeps = { terminalsTaken, acp: acpAgents, seatRewind, rooms, roomKit, dispatchDesk, roomDelivery, roomPolicy, roomsChanged: () => { roomDelivery.look(); modelGate?.changed(); }, ...(vault && modelGate ? { redaction: { store: vault, gate: modelGate } } : {}), ...(passwords ? { passwords } : {}), push: { settings: pushSettings, targets: pushTargets, deviceName: (id: string) => { const d = devices.getDevice(id); return d && d.revokedAt === null ? d.name : null; } }, ...(vaultKeys ? { seal: (value: string, use?: string) => sealValue(vaultKeys[0]!, value, use), unseal: (token: string, use: string) => openValue(vaultKeys, token, use) } : {}), callLocal: (method, path, body) => roomAsk ? roomAsk(method, path, body) : Promise.resolve({ status: 503, body: { error: "the service is not ready" } }), ...(cfg.forgetLogins ? { forgetClaudeLogin: (dir: string | null) => forgetClaudeLogin(dir, join(process.env.HOME ?? homedir(), ".claude")) } : {}), addons: new Addons({ binaries: agentBinaries }), profileHealth, sessionFolders, liveElsewhere: () => nodesMade?.lives() ?? [], nodeName: () => nodesMade?.self().name ?? hostname(), remoteKeyboard: () => loadMesh(cfg.home).keyboard, fileAccess, exits, profiles, sessionKeys, apiKeys, ...(profileBrowsers ? { profileBrowsers } : {}), clash, ...(browser ? { browser } : {}), ...(engineKit ? { engineKit } : {}), ...(sessions ? { sessions } : {}), ...(terminals ? { terminals } : {}), targets, cwdRules: defaultCwdRules(process.env, cfg.home), home: cfg.home, ...(cfg.appBundle ? { appBundle: cfg.appBundle } : {}), uploads, version: VERSION, ...(overrides.sseHeartbeatMs ? { sseHeartbeatMs: overrides.sseHeartbeatMs } : {}) };
   const api = createApp(apiDeps);
+  // What is pushed: this node's own card and notifications, as a paired phone's GET /live has them.
+  const pusher = new Pusher({
+    settings: pushSettings, targets: pushTargets, rooms,
+    snapshot: () => liveSnapshot(terminalHost ?? undefined, Date.now(), rooms, (t) => roomDelivery.turnByRoom(t), (t, room) => roomDelivery.workingFor(t, room)),
+  });
+  pusher.start();
   // The Kit's organizing tools ask this API itself, as this Mac's own screens would.
   roomAsk = async (method, path, body) => {
     const res = await api.request(path, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) });
@@ -705,10 +720,10 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   });
   nodesMade = nodes;
   const fileScopes = { get: (id: string) => scopeOf(cfg.home, id), set: (id: string, scope: Parameters<typeof setScope>[2]) => setScope(cfg.home, id, scope) };
-  const app = mountNodes(mountRemoteAdmin(new Hono().route("/", api), { store: devices, remote, onRevoke: (id) => nodes.inboundGone(id), fileScopes }), { nodes, home: cfg.home });
+  const app = mountNodes(mountRemoteAdmin(new Hono().route("/", api), { store: devices, remote, onRevoke: (id) => { nodes.inboundGone(id); pushTargets.forget(id); }, fileScopes }), { nodes, home: cfg.home });
   return { app, api, remote, nodes, devices, targets, clash, clashPhone, terminals: terminalHost, terminalsTaken, modelGate, leftovers, sessions: sessions ?? null, browser: browser?.host ?? null, setLocalPort: (port) => { localPort = port; },
     stopBrowser: async () => { await Promise.all([profileBrowsers?.stop(), browser?.shutdown()]); },
-    close: () => { clearInterval(roomLooks); clearInterval(roomEnds); modelGate?.stop(); dispatchDesk.close(); sessionTitles.flush(); nodes.close(); thumbnails.close(); leftovers?.stop(); terminalHost?.closeAll(); void profileBrowsers?.stop(); void exits.stop(); void browser?.shutdown(); devices.close(); } };
+    close: () => { clearInterval(roomLooks); clearInterval(roomEnds); modelGate?.stop(); dispatchDesk.close(); sessionTitles.flush(); nodes.close(); thumbnails.close(); leftovers?.stop(); terminalHost?.closeAll(); void profileBrowsers?.stop(); void exits.stop(); void browser?.shutdown(); pusher.stop(); devices.close(); pushTargets.close(); } };
 }
 
 /** The port a proxy's address names, or undefined. */

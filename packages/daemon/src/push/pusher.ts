@@ -1,0 +1,322 @@
+/** What this Mac pushes to the paired iPhones through the relay (docs/push-v0.md §2.8): their Live Activity's state as
+ *  the phone would make it, and a notification for what waits for the user and for what a room says to the user —
+ *  each sealed for that phone alone (seal.ts) and handed to the relay with the handle the phone made for it.
+ *
+ *  Looks every two seconds (what it looks at is in memory); nothing is pushed unless the user chose the relay
+ *  (settings.ts), and what was there when it started, or while it was off, is not told again. */
+
+import type { LiveRow, LiveSnapshot } from "../api/live.js";
+import { plain } from "../api/live.js";
+import type { Message } from "../rooms/store.js";
+import { clip, liveState, readable, type PushState } from "./liveState.js";
+import { opaque, seal } from "./seal.js";
+import type { PushSettings } from "./settings.js";
+import type { HandleKind, PushTarget, PushTargets } from "./targets.js";
+
+/** Apple takes 4 KB a push. */
+export const PAYLOAD_MAX_BYTES = 4096;
+/** The budgets a state is tried at, the phone's own first, until its push fits. */
+const BUDGETS = [3_800, 3_000, 2_200, 1_500, 1_000, 600];
+const LOOK_MS = 2_000;
+/** A card's state unchanged is pushed again this often, its stale date moved on. */
+export const REFRESH_MS = 8 * 60_000;
+const STALE_S = 10 * 60;
+/** A card started by a push is not started again this soon (the phone registers its handle meanwhile). */
+const START_AGAIN_MS = 10 * 60_000;
+const TITLE = 40, BODY = 180;
+/** Notifications told at most this many at once a phone; more waiting are told as they come. */
+const ALERTS_AT_ONCE = 5;
+/** Notifications waiting to be told a phone, at most (while the relay is out of reach). */
+const QUEUED = 20;
+const BACKOFF_MS = [2_000, 10_000, 60_000];
+const SEND_MS = 10_000;
+
+/** The relay's answer (its status, its JSON). */
+export type RelayAnswer = { readonly status: number; readonly body: Record<string, unknown> | null; readonly retryAfterMs?: number };
+export type RelaySend = (relay: string, request: object) => Promise<RelayAnswer>;
+
+/** The rooms as far as notifications go. */
+export type PushRooms = {
+  list(): readonly { readonly id: string; readonly name: string }[];
+  messages(id: string, o: { readonly after?: number; readonly limit?: number }): readonly Message[];
+  forYou(id: string, m: Message): boolean;
+};
+
+export type PusherOptions = {
+  readonly settings: PushSettings;
+  readonly targets: PushTargets;
+  /** This node's own `GET /live` (no other node's: each pushes its own). */
+  readonly snapshot: () => LiveSnapshot;
+  readonly rooms?: PushRooms;
+  readonly send?: RelaySend;
+  readonly now?: () => number;
+  readonly log?: (line: string) => void;
+  /** Tests: look when told (`look()`), not on a timer. */
+  readonly manual?: boolean;
+};
+
+/** A notification as the phone's extension reads it once opened. */
+type Alert = {
+  readonly kind: "needsYou" | "mention";
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly body: string;
+  readonly terminal?: string;
+  readonly room?: string;
+  readonly seq?: number;
+  readonly at: number;
+  /** What the thread and the replacing go by (opaque outside). */
+  readonly thread: string;
+  readonly collapse: string;
+};
+
+/** What was last pushed to a phone's card, and when. */
+type Card = { readonly json: string | null; readonly at: number; readonly needs: ReadonlySet<string>; readonly startedAt: number };
+
+export class Pusher {
+  private readonly o: PusherOptions;
+  private readonly now: () => number;
+  private readonly log: (line: string) => void;
+  private readonly send: RelaySend;
+  private timer: NodeJS.Timeout | null = null;
+  /** The waits and the rooms' last messages already seen: only what comes after is told. */
+  private needsSeen: Set<string> | null = null;
+  private readonly lastSeq = new Map<string, number>();
+  private readonly cards = new Map<string, Card>();
+  private readonly queued = new Map<string, Alert[]>();
+  private readonly busy = new Set<string>();
+  private readonly retry = new Map<string, { readonly at: number; readonly tries: number }>();
+
+  constructor(o: PusherOptions) {
+    this.o = o;
+    this.now = o.now ?? Date.now;
+    this.log = o.log ?? console.error;
+    this.send = o.send ?? relaySend;
+  }
+
+  start(): void {
+    if (this.o.manual || this.timer) return;
+    this.timer = setInterval(() => { void this.look(); }, LOOK_MS);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** One look: what is new, and for each phone that may be pushed to, what to push. Resolves when those are sent. */
+  async look(): Promise<void> {
+    const choice = this.o.settings.get();
+    if (choice.mode !== "relay" || !choice.relay) {
+      // Off: nothing looked at; turned on again, the first look only takes note of what there is.
+      this.needsSeen = null;
+      this.lastSeq.clear();
+      this.cards.clear();
+      this.queued.clear();
+      return;
+    }
+    let snap: LiveSnapshot;
+    try { snap = this.o.snapshot(); } catch (err) { this.log(`push: the snapshot: ${(err as Error).message}`); return; }
+    const fresh = this.fresh(snap);
+    const sends: Promise<void>[] = [];
+    for (const t of this.o.targets.all()) {
+      if (!t.key || t.relay !== choice.relay) continue;
+      this.queue(t, fresh);
+      // One push at a time a phone; one waiting out the relay's trouble waits (what is new stays queued).
+      if (this.busy.has(t.deviceId) || (this.retry.get(t.deviceId)?.at ?? 0) > this.now()) continue;
+      sends.push(this.pushTo(t, choice.relay, snap));
+    }
+    await Promise.all(sends);
+  }
+
+  /** What came since the last look: a terminal newly waiting for the user, a room's message to the user. The first
+   *  look only takes note. */
+  private fresh(snap: LiveSnapshot): Alert[] {
+    const out: Alert[] = [];
+    const first = this.needsSeen === null;
+    const waits = new Map(snap.rows.filter((r) => r.needsYou && !r.node).map((r) => [`${r.id}.${r.ask?.id ?? r.startedAt}`, r] as const));
+    if (!first) for (const [k, r] of waits) if (!this.needsSeen!.has(k)) out.push(needsAlert(r, k));
+    this.needsSeen = new Set(waits.keys());
+    for (const room of this.o.rooms?.list() ?? []) {
+      const after = this.lastSeq.get(room.id);
+      const got = this.o.rooms!.messages(room.id, after === undefined ? { limit: 1 } : { after, limit: 50 });
+      const last = got.at(-1)?.seq;
+      if (last !== undefined) this.lastSeq.set(room.id, Math.max(after ?? 0, last));
+      else if (after === undefined) this.lastSeq.set(room.id, 0);
+      if (after === undefined) continue;
+      for (const m of got) if (!m.deleted && m.from !== "you" && this.o.rooms!.forYou(room.id, m)) out.push(mentionAlert(room, m));
+    }
+    return out;
+  }
+
+  /** What is new for this phone, after what waits to be told already (the oldest let go past QUEUED). */
+  private queue(t: PushTarget, fresh: readonly Alert[]): void {
+    const wanted = t.alert ? fresh.filter((a) => wants(t, a)) : [];
+    if (!wanted.length) return;
+    const q = this.queued.get(t.deviceId) ?? [];
+    q.push(...wanted);
+    q.splice(0, Math.max(0, q.length - QUEUED));
+    this.queued.set(t.deviceId, q);
+  }
+
+  private async pushTo(t: PushTarget, relay: string, snap: LiveSnapshot): Promise<void> {
+    this.busy.add(t.deviceId);
+    try {
+      const q = this.queued.get(t.deviceId) ?? [];
+      for (let n = 0; q.length && t.alert && n < ALERTS_AT_ONCE; n++) {
+        const a = q[0]!;
+        const r = await this.deliver(t, relay, "alert", t.alert, alertPush(t.key!.secret, a, a.kind === "needsYou" ? 10 : 5));
+        if (r === "again") return;
+        q.shift();
+        if (r === "gone") { q.length = 0; break; }
+      }
+      if (!q.length) this.queued.delete(t.deviceId);
+      await this.card(t, relay, snap);
+    } finally {
+      this.busy.delete(t.deviceId);
+    }
+  }
+
+  /** The phone's card: updated when its state changed (now, or 8 minutes on), ended when there is nothing, started
+   *  by a push when there is none and something newly waits. */
+  private async card(t: PushTarget, relay: string, snap: LiveSnapshot): Promise<void> {
+    if (!t.activity && !t.start) { this.cards.delete(t.deviceId); return; }
+    const key = t.key!.secret;
+    const now = this.now();
+    const was = this.cards.get(t.deviceId) ?? { json: null, at: 0, needs: new Set<string>(), startedAt: 0 };
+    const fitted = fit(key, snap, t, now);
+    const json = fitted ? JSON.stringify(fitted.state) : null;
+    const needs = new Set(fitted?.state.rows.filter((r) => r.needsYou).map((r) => r.id) ?? []);
+    const newlyWaits = [...needs].some((id) => !was.needs.has(id));
+    if (t.activity) {
+      if (json === null) {
+        if (was.json === null) return;
+        const ended = await this.deliver(t, relay, "activity", t.activity.handle, livePush(key, "end", { rows: [], running: 0, waiting: 0 }, now, 5));
+        if (ended !== "again") this.cards.set(t.deviceId, { json: null, at: now, needs, startedAt: was.startedAt });
+        return;
+      }
+      if (json === was.json && now - was.at < REFRESH_MS) return;
+      const sent = await this.deliver(t, relay, "activity", t.activity.handle, fitted!.push(newlyWaits ? 10 : 5));
+      if (sent === "sent") this.cards.set(t.deviceId, { json, at: now, needs, startedAt: was.startedAt });
+      return;
+    }
+    // No card the phone told of: one is started for something newly waiting, not again for a while.
+    if (json === null || !newlyWaits || now - was.startedAt < START_AGAIN_MS) { this.cards.set(t.deviceId, { ...was, needs }); return; }
+    const started = await this.deliver(t, relay, "start", t.start!, livePush(key, "start", fitted!.state, now, 10));
+    if (started === "sent") this.cards.set(t.deviceId, { json, at: now, needs, startedAt: now });
+  }
+
+  /** Handed to the relay: `sent`; `gone` — the handle is no more (dropped: the phone registers a new one); `refused`
+   *  — this push was wrong, not sent again; `again` — later (the relay or Apple busy, or out of reach). */
+  private async deliver(t: PushTarget, relay: string, kind: HandleKind, handle: string, push: { readonly priority: 5 | 10; readonly payload: object; readonly collapseId?: string }): Promise<"sent" | "gone" | "refused" | "again"> {
+    let answer: RelayAnswer;
+    try {
+      answer = await this.send(relay, { handle, ...push });
+    } catch (err) {
+      return this.later(t, `连不上中转服务器：${(err as Error).message}`);
+    }
+    const body = answer.body ?? {};
+    if (answer.status === 200 && body.sent === true) {
+      this.retry.delete(t.deviceId);
+      this.o.targets.noted(t.deviceId, { at: this.now() });
+      return "sent";
+    }
+    if (answer.status === 200 && body.gone === true) return this.dropped(t, kind, "苹果说这个令牌已失效，等手机重新登记。");
+    const error = typeof body.error === "string" ? body.error : null;
+    if (answer.status === 400 && error === "bad-handle") return this.dropped(t, kind, "中转不认这张推送许可，等手机重新登记。");
+    if (answer.status === 410) return this.dropped(t, kind, error === "revoked" ? "这台手机已收回推送许可。" : "推送许可过期了，等手机重新登记。");
+    if (answer.status === 429 || answer.status >= 500) return this.later(t, `中转服务器暂时不能推送（${answer.status}${typeof body.reason === "string" ? ` ${body.reason}` : error ? ` ${error}` : ""}）`, answer.retryAfterMs);
+    // The push itself was wrong (this service's mistake): said, and not sent again.
+    this.log(`push: the relay refused a ${kind} push: ${answer.status} ${error ?? ""}`);
+    this.o.targets.noted(t.deviceId, { error: `中转拒绝了推送（${answer.status} ${error ?? ""}）` });
+    return "refused";
+  }
+
+  private dropped(t: PushTarget, kind: HandleKind, why: string): "gone" {
+    this.o.targets.drop(t.deviceId, kind);
+    this.o.targets.noted(t.deviceId, { error: why });
+    return "gone";
+  }
+
+  private later(t: PushTarget, why: string, afterMs?: number): "again" {
+    const tries = (this.retry.get(t.deviceId)?.tries ?? 0) + 1;
+    const wait = Math.max(afterMs ?? 0, BACKOFF_MS[Math.min(tries, BACKOFF_MS.length) - 1]!);
+    this.retry.set(t.deviceId, { at: this.now() + wait, tries });
+    this.o.targets.noted(t.deviceId, { error: why });
+    return "again";
+  }
+}
+
+const wants = (t: PushTarget, a: Alert): boolean => a.kind === "needsYou" ? t.alerts.needsYou !== false : t.alerts.mentions !== false;
+
+function needsAlert(r: LiveRow, key: string): Alert {
+  return {
+    kind: "needsYou", title: clip(r.title, TITLE), ...(r.model ? { subtitle: clip(r.model, TITLE) } : {}), body: clip(r.step, BODY),
+    terminal: r.id, at: r.startedAt, thread: `thread.${r.id}`, collapse: `needs.${key}`,
+  };
+}
+
+function mentionAlert(room: { readonly id: string; readonly name: string }, m: Message): Alert {
+  const text = m.deleted ? "" : clip(readable(plain(m.text)), BODY);
+  return {
+    kind: "mention", title: clip(room.name, TITLE), subtitle: `@${m.from}`, body: text || (m.files?.length ? "[文件]" : ""),
+    room: room.id, seq: m.seq, at: m.at, thread: `thread.${room.id}`, collapse: `mention.${room.id}.${m.seq}`,
+  };
+}
+
+/** A notification as it goes to the relay: what shows outside is the same for all; what it says is sealed. */
+function alertPush(key: Buffer, a: Alert, priority: 5 | 10): { readonly priority: 5 | 10; readonly payload: object; readonly collapseId: string } {
+  const { thread, collapse, ...said } = a;
+  return {
+    priority,
+    collapseId: opaque(key, collapse),
+    payload: {
+      aps: {
+        alert: { title: "AgentSwitch", body: "有新提醒" }, sound: "default", "mutable-content": 1,
+        "interruption-level": a.kind === "needsYou" ? "time-sensitive" : "active", "thread-id": opaque(key, thread),
+      },
+      e2e: seal(key, "alert", JSON.stringify(said)),
+    },
+  };
+}
+
+/** A Live Activity's push: `update` or `end` of the card the phone has, `start` of one. */
+function livePush(key: Buffer, event: "update" | "end" | "start", state: PushState, now: number, priority: 5 | 10): { readonly priority: 5 | 10; readonly payload: object } {
+  const s = Math.floor(now / 1000);
+  const aps: Record<string, unknown> = { event, timestamp: s, "content-state": seal(key, "live", JSON.stringify(state)) };
+  if (event === "end") aps["dismissal-date"] = s;
+  else aps["stale-date"] = s + STALE_S;
+  if (event === "start") {
+    // The Mac's name stays here: what is outside the sealed state is read by Apple and the relay.
+    aps["attributes-type"] = "AgentActivityAttributes";
+    aps.attributes = { macName: "" };
+    aps.alert = { title: "AgentSwitch", body: "有终端等你处理" };
+    aps["input-push-token"] = 1;
+  }
+  return { priority, payload: { aps } };
+}
+
+/** The state for this phone, cut until its push fits in Apple's 4 KB; null when there is nothing to show. */
+function fit(key: Buffer, snap: LiveSnapshot, t: PushTarget, now: number): { readonly state: PushState; readonly push: (priority: 5 | 10) => { readonly priority: 5 | 10; readonly payload: object } } | null {
+  for (const budget of BUDGETS) {
+    const state = liveState(snap, t.look, budget);
+    if (!state) return null;
+    const make = (priority: 5 | 10) => livePush(key, "update", state, now, priority);
+    // Room kept for what a start adds (its attributes and alert).
+    if (Buffer.byteLength(JSON.stringify(make(10).payload), "utf8") <= PAYLOAD_MAX_BYTES - 256) return { state, push: make };
+  }
+  return null;
+}
+
+/** POST `<relay>/v1/push`: no redirect followed, 10 s at most. */
+export const relaySend: RelaySend = async (relay, request) => {
+  const res = await fetch(`${relay}/v1/push`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+    redirect: "error", signal: AbortSignal.timeout(SEND_MS),
+  });
+  let body: Record<string, unknown> | null = null;
+  try { body = await res.json() as Record<string, unknown>; } catch { /* none */ }
+  const after = Number(res.headers.get("retry-after"));
+  return { status: res.status, body, ...(Number.isFinite(after) && after > 0 ? { retryAfterMs: after * 1000 } : {}) };
+};

@@ -1,0 +1,170 @@
+# 推送 v0：中转 + 端到端加密（2026-12-14，用户 #1416、#1421、#1451、#1455、#1460）
+
+App 被 iOS 挂起、锁屏、没开时，锁屏卡片（实时活动）照样更新，等你处理和 @你 的消息照样响。
+
+起初的做法是每台 Mac 导入苹果的推送密钥、直接推给苹果；测试用户拿不到开发者团队的密钥（#1443），改成经一个中转。
+中转和苹果都读不到内容：每台手机和它的 Mac 之间端到端加密。
+
+代码：中转 `packages/push-relay/`；Mac 服务 `packages/daemon/src/push/`（`settings.ts` 方式、`targets.ts` 手机登记的、
+`seal.ts` 密封、`liveState.ts` 卡片内容、`pusher.ts` 什么时候推）、`src/api/push.ts`；格式样例
+`packages/ios-app/Tests/Fixtures/push/vectors.json`，卡片内容样例 `packages/ios-app/Tests/Fixtures/live-state/`（手机写，两边都对）。
+
+## 0. 两种推送方式（Mac：设置 › 通用 › 推送）
+
+| 方式 | 说明 |
+|---|---|
+| `phone` 只用手机（默认） | 和现在一样，不经任何服务器。App 运行时自己刷新卡片、发本地通知；被系统挂起后就停。 |
+| `relay` 中转推送 | 填中转服务器地址（必须 `https://`；只有 127.0.0.1 / localhost / ::1 可以 `http://`，供调试）。App 关着也能收到。 |
+
+每台 Mac 各选各的。服务端：
+
+- `GET /push/settings`（只认本机 local-token）→ `{mode, relay, phones: [{device, name, pushing, lastPushAt?, lastError?}]}`
+- `PUT /push/settings` `{mode: "phone"|"relay", relay?: string}` → 204；地址不合格 → 400（中文原因）。
+- 存在 `<home>/push.json`：`{mode, relay}`。
+
+## 1. 谁有什么
+
+```
+手机 ──(配对时锁定证书的连接)── Mac ──HTTPS── 中转 ──HTTP/2── 苹果 APNs ── 手机
+ E2E 钥匙                       E2E 钥匙        中转主密钥
+ 中转许可密钥(每个中转一把)      推送许可(句柄)  苹果 .p8
+ 推送令牌                                       (看得到令牌，看不到内容)
+```
+
+## 2. 格式（逐字节一致；样例见 `packages/ios-app/Tests/Fixtures/push/vectors.json`，两端测试都对它）
+
+### 2.1 E2E 钥匙（手机 ↔ 它的 Mac）
+
+- 手机生成 32 个随机字节，只生成一次。`kid` = SHA-256(钥匙) 前 4 字节的小写 hex（8 位）。
+- 手机存钥匙串：共享组 `$(AppIdentifierPrefix)com.agentswitch.shared`（App、小组件、通知扩展都能读），
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`，不同步、不进备份。
+- 换钥匙：手机删掉一台 Mac（解除配对）时换新的，发给其余 Mac；旧钥匙留 7 天给还在路上的推送解。
+
+### 2.2 密封
+
+```
+sealed    = base64（标准，带 =）( nonce[12] ‖ 密文 ‖ tag[16] )      ← 即 CryptoKit AES.GCM.SealedBox.combined
+算法      = AES-256-GCM
+明文      = UTF-8 JSON 的 raw DEFLATE（RFC 1951，无 zlib 头）       ← Node zlib.deflateRawSync；Swift (data as NSData).decompressed(using: .zlib)
+AAD       = UTF-8 "agentswitch.push.v1." + 用途                     ← 用途："live" | "alert"
+信封      = {"v":1,"k":"<kid>","s":"<sealed>"}
+```
+
+### 2.3 实时活动
+
+- `aps.content-state` = 信封（用途 live）。明文就是 LiveState JSON（和 live-state 样例的 `state` 同一种），
+  手机端 ContentState 要能解两种：本地更新的明文 LiveState，和推送来的信封（有 `"v"` 键）。解不开（钥匙不在、首次解锁前）就显示上一份。
+- `aps.event`：`update` | `end` | `start`；`aps.timestamp`（Unix 秒）；`aps.stale-date` = 现在 + 10 分钟；`end` 带 `aps.dismissal-date` = 现在。
+- `start`（推送新起一张，iOS 17.2+）：`"attributes-type":"AgentActivityAttributes"`、`"attributes":{"macName":""}`（Mac 名不出 Mac）、
+  `"alert":{"title":"AgentSwitch","body":"有终端等你处理"}`、`"input-push-token":1`（iOS 18 起系统为新卡片生成更新令牌，App 拿到后登记）。
+- 整个 APNs payload ≤ 4096 字节；Mac 按加密后的实际大小裁剪（同样的三档缩减）。
+
+### 2.4 通知
+
+```json
+{"aps":{"alert":{"title":"AgentSwitch","body":"有新提醒"},"sound":"default","mutable-content":1,
+        "interruption-level":"time-sensitive" | "active","thread-id":"<t>"},
+ "e2e":{"v":1,"k":"<kid>","s":"<sealed>"}}
+```
+
+- 明文（用途 alert）：`{"kind":"needsYou"|"mention","title":"…","subtitle"?:"…","body":"…","terminal"?:"<id>","room"?:"<id>","seq"?:n,"at":<毫秒>}`
+- 等你处理：time-sensitive；@你：active。
+- `thread-id` = HMAC-SHA256(E2E 钥匙, "thread." + 终端或群 id) 的前 16 位 hex；`apns-collapse-id` 同法取 "needs.<终端>.<请求 id>" / "mention.<群>.<seq>"。外面看不出是哪个终端或群，同一件事只响一次。
+- 通知扩展：解开后换上标题、副标题、正文；解不开就保持“有新提醒”。App 在前台、正看着那个终端或群时不弹（willPresent）。
+
+### 2.5 中转许可（手机 ↔ 中转）
+
+- 手机领许可：`POST <relay>/v1/phones`（空 JSON）→ `{"phone":"<id>","secret":"<base64url 32 字节，无 =>"}`
+  - `id` = 纪元位（一个数字）+ base64url(16 个随机字节)。中转不存：`secret = HMAC-SHA256(主密钥[纪元], "agentswitch.relay.phone." + id)`。
+- 手机自己做推送许可（句柄），Mac 看不懂也伪造不了：
+
+```
+handle = "h1." + phone + "." + base64url( nonce[12] ‖ AES-256-GCM(secret, JSON) ‖ tag[16] )
+AAD    = UTF-8 "agentswitch.relay.handle.v1." + phone
+JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"sandbox"|"production","until":<Unix 秒>}
+```
+
+- `until` 最多现在 + 31 天；手机用 30 天，每次登记都重做。
+- 作废：`POST <relay>/v1/phones/revoke` `{"phone":id,"proof":base64url(HMAC-SHA256(secret,"agentswitch.relay.revoke."+id))}` → 204。
+  中转把作废的 id 记 31 天（这是它唯一存的东西，不含令牌和内容）。手机解除配对一台 Mac 时：换 E2E 钥匙、领新许可、作废旧许可，再给其余 Mac 重新登记。
+
+### 2.6 Mac → 中转
+
+`POST <relay>/v1/push`：`{"handle":"h1…","priority":5|10,"payload":{…},"collapseId"?:"…","expiration"?:<Unix 秒>}`
+
+| 中转回答 | 含义 | Mac 怎么办 |
+|---|---|---|
+| 200 `{"sent":true}` | 已交给苹果 | — |
+| 200 `{"sent":false,"gone":true}` | 苹果说令牌已失效（410、BadDeviceToken、Unregistered、DeviceTokenNotForTopic） | 清掉这个句柄 |
+| 400 `bad-handle` / 410 `expired` / 410 `revoked` | 句柄坏了、过期、被作废 | 清掉这个句柄 |
+| 413 | payload 超 4096 字节 | 记日志（是 Mac 的错） |
+| 429（带 Retry-After） | 限流 | 退避重试 |
+| 502 `{"sent":false,"reason"}` / 503 | 苹果出错 / 中转没配钥匙 | 2 s、10 s、60 s 退避，之后放弃这一条 |
+
+- 中转按句柄的 `kind` 定 topic 和类型：alert → `<bundle>` + `alert`；start / activity → `<bundle>.push-type.liveactivity` + `liveactivity`。
+  start 句柄只收 `aps.event = start`，activity 句柄只收 `update` / `end`。只推给自己配置的那个 bundle。
+- `GET /v1/health` → `{"ok":true,"version":"…"}`。
+
+### 2.7 手机 ↔ Mac：`POST /push/register`（远程，只认 iOS 设备）
+
+```json
+{"key":{"id":"<kid>","secret":"<base64 32 字节>"},
+ "relay":"https://…",
+ "alert":"h1…"|null, "start":"h1…"|null, "activity":{"id":"<Activity.id>","handle":"h1…"}|null,
+ "look":{"classic":false,"pictures":["…"]}, "alerts":{"needsYou":true,"mentions":true}}
+```
+
+- 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址}`（句柄只对领它的那个中转有效）。
+  Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
+- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool}`。
+- 手机的流程：先登记 key、look、alerts → 看回答里的 mode / relay → 是 relay 就确保有这个中转的许可 → 做句柄 → 再登记一次带句柄。
+  App 启动、回到前台、令牌变了、换当前 Mac、look / alerts 变了时登记；至少一天一次。
+  老版本 Mac 回 404：跳过，下次连上再试（这就是“已配对的设备自动交换钥匙”，不用重新配对）。
+- 卡片只跟一台 Mac：`activity`、`start` 只登记给当前 Mac，其余 Mac 登记成 null；`alert` 给所有 Mac。
+- Mac 存：每台设备一行，钥匙和句柄整份用 vault 钥匙加密（`sealValue`，用途 "push-target"）；没有 vault 只放内存。
+  设备在 Mac 上被撤销时一起删。
+
+### 2.8 Mac 什么时候推
+
+- 卡片：快照变了，2 秒内合并；内容变了才推，没变每 8 分钟推一次续 stale-date。新出现“等你处理”的那次优先级 10，其余 5。
+  没东西了推 `end`。没有 activity 句柄、有 start 句柄、新出现等你处理时推 `start`，之后 10 分钟内不再 start。
+- 通知：终端新出现一个请求（等你处理），群里有消息 @你 或回复你，按手机的 alerts 开关。标题最多 40 字，正文最多 180 字。
+- 方式是 `phone` 时什么都不推。
+
+## 3. 中转服务（`packages/push-relay`）
+
+- Node 22+、TypeScript、没有运行时依赖。HTTP 服务，前面放 Caddy 做 HTTPS（自动 Let's Encrypt）；附 Dockerfile、docker-compose、systemd 单元、部署说明。
+- 配置（环境变量）：`RELAY_SECRETS="1:<base64>,2:<base64>"`、`RELAY_EPOCH`（发许可用的纪元，默认最大的）、`APNS_KEY_FILE`、`APNS_KEY_ID`、`APNS_TEAM_ID`、
+  `APNS_TOPIC`（默认 com.agentswitch.ios）、`PORT`（8787）、`HOST`（127.0.0.1）、`STATE_DIR`（作废名单）、`TRUST_PROXY`（取 X-Forwarded-For 限流）。
+- 限流：领许可每 IP 每小时 10 次；推送每台手机突发 120、持续每秒 1 条；每 IP 每秒 50 条。
+- 日志：每分钟一行各状态的计数；不记 IP、id、令牌、内容。
+- 主密钥要换：加一个新纪元，旧纪元留到最长的句柄过期（31 天）后删。
+
+## 4. 安全审查
+
+| 风险 | 做法 | 剩下的 |
+|---|---|---|
+| 中转、苹果读内容 | 卡片和通知都端到端加密（AES-256-GCM），钥匙只在手机和它的 Mac 上；外面只有固定字样，Mac 名也不发 | 能看到时间、大小、优先级、是否紧急 |
+| 交换钥匙时被截 | 走配对时锁定证书指纹的连接（远程连接本来就是这样） | — |
+| 钥匙放着被偷 | Mac：用钥匙串里的 vault 钥匙加密存库；手机：钥匙串，本机、首次解锁后可读、不备份 | 手机或 Mac 本身被攻破则无解 |
+| 别人借中转推送 | 要推必须有句柄，句柄只能由领了许可的手机做出，绑定令牌、有期限；中转只推自己的 App；限流 | 任何人都能领许可给自己的手机推（相当于开放注册）；以后可加 App Attest 只发给正版 App |
+| 解除配对的 Mac | 手机换钥匙、作废旧许可，旧句柄立刻失效 | 手机没机会运行时作废会晚到下次打开 |
+| Mac 填了恶意中转 | 只有 Mac 的主人能改设置；手机设置里显示在用哪个中转 | 那个中转能拿到令牌（但仍读不到内容） |
+| 中转被攻破 | 拿到 .p8 和主密钥也读不到内容 | 可给已知令牌的手机发垃圾推送；到苹果后台吊销 .p8 并换主密钥 |
+| 重放旧推送 | 苹果按 `aps.timestamp` 丢比已显示更旧的 | 恶意中转可改 timestamp 重放一张旧卡片或旧通知（读不到也改不了内容），下一次正常推送就盖掉 |
+| 明文链路 | 中转只收 HTTPS（本机调试除外）；Mac 不跟随重定向 | — |
+
+## 5. 卡片内容
+
+服务把手机的 `LiveSummary.state`（Swift）移植成 TS（`liveState.ts`）：最多 3 行 3 个群，同样的截断、头像、预算与缩减顺序，
+日期按 Swift 默认编码（2001-01-01 起的秒），agent 按手机的叫法。`classic` 和已画好的头像图只有手机知道，用登记里的 `look`。
+手机选中显示的群消息是手机自己的，不推。手机的 Swift 测试写出 live-state 样例，daemon 的测试读同一批，要求解码后相同。
+
+安卓（FCM）以后再说。
+
+## 6. 验证
+
+- 两端都对 vectors.json：固定的钥匙、nonce、JSON → 密封结果；主密钥 + id → 许可密钥；句柄能互相解。
+- 中转：本地起一个 TLS 的 HTTP/2 假 APNs，核对请求头、JWT、payload、kind 的限制、过期、作废、限流、410。
+- Mac：假中转；合并、优先级、8 分钟续期、end、start、清句柄、退避。
+- 真机：用户放好 .p8 后，本机起中转 + 模拟器（Apple 芯片上模拟器能收真实的 sandbox 推送），再 TestFlight。
