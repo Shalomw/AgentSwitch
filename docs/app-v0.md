@@ -61,7 +61,9 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
 
 **gate 公钥。** `GET /gate/pubkey` → `{publicKey, keypair}`，取 secret-gate 的当前密钥对（`secret-gate keys --json`）。
 
-## 3. 手机本地造密文
+## 3. 手机本地造密文（已移除）
+
+> 2026-11-25 起手机不再造密文（`fd3477e5`，用户 #369、#385）：Sodium 和“封装密文”页都删了，要加密的值（如代理密码）交给节点，由它的 gate 加密（`POST /vault/seal`），手机只拿到密文。下面是当时的设计，留作记录。
 
 与 `secret-gate enc` 逐字节兼容：明文载荷是 JSON `{"v":<值>,"host":[...],"use":["http"],"label":"<label>","kind":"secret"|"totp","seed_import_hosts":[]}`，用 libsodium `crypto_box_seal` 加密到 gate 公钥，输出 `enc:v1:` + base64url（无填充）。客户端先按 gate 的规则校验（label 形如 `^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`，host 小写、可带端口、可 `*.` 通配，`totp` 值须是 base32），最终仍以 gate 解密时的校验为准。测试用 Python gate 解开 Swift 造的密文来证明兼容。
 
@@ -130,7 +132,7 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
 
 ## 5. iPhone 应用（本轮做骨架）
 
-- SwiftUI，iOS 17+，Swift 6，xcodegen 生成工程；纯逻辑放在可在 macOS 上 `swift test` 的 `AgentSwitchKit` 包里（接口模型、配对链接解析、造密文、地址选择、SSE 解析）。密文用 `jedisct1/swift-sodium`（libsodium 的 `crypto_box_seal`，与 gate 用的 PyNaCl 同一实现），不手写密码学。
+- SwiftUI，iOS 17+，Swift 6，xcodegen 生成工程；纯逻辑放在可在 macOS 上 `swift test` 的 `AgentSwitchKit` 包里（接口模型、配对链接解析、地址选择、SSE 解析）。手机不做加密，也不手写密码学：要加密的值交给节点的 gate（§3）。只用仓库里的包，没有外部依赖（审计 #1069）。
 - 构建环境：Xcode 26.4（iOS 26.4 SDK）；部署目标 iOS 17，可装到 iOS 27 的手机上。用 iOS 27 SDK 构建需要 Xcode 27。模拟器构建需要安装 iOS 模拟器运行时（约 8.5 GB）。
 - **配对**：相机扫码或粘贴链接 → 钉住指纹调 `/pair` → 令牌存 Keychain（仅本机、解锁后可用），服务器信息存本地。
 - **两个标签页（2026-09-28）**：`Dispatch`（调度：现在的对话首页；2026-10-02 由 `Tasks` 改名，dispatch-v0 §0）与 `Terminals`（手动：AgentSwitch 的终端，terminal-v0 §1）。终端屏幕用 SwiftTerm（固定 1.18.x；构建需 Xcode 的 Metal Toolchain）。「设置 › 编码会话」移到 terminals 里。视觉按 ui-v0 §7。2026-10-02 加第三个标签页 `Browser`（Mac 上服务持有的浏览器，browser-v0 §1）：像素地球图标（2026-10-03 重画得更干净），按持有者分组的标签列表与本地服务、新标签、实时画面（点击、滚动、右键、本地缩放）、接手与交还、打字与密文填入；角标是等你的 agent 标签数。
