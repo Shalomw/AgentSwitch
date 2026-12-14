@@ -143,29 +143,54 @@ public enum PushRegister {
         return body
     }
 
+    /// What came of telling one Mac: its answer (nil: a Mac from before pushes), and whether that answer is what it
+    /// holds now — not where the handles were not taken (a relay moved twice, a Mac that stopped knowing pushes between
+    /// the steps, a new permit still asked for after one was had: review #1665). One not confirmed is not counted on.
+    public struct Reply: Equatable, Sendable {
+        public let answer: Answer?
+        public let confirmed: Bool
+        public init(answer: Answer?, confirmed: Bool) { self.answer = answer; self.confirmed = confirmed }
+    }
+
+    /// The telling stopped: the Mac was removed, or is to be asked again, while it went on (review #1663).
+    public struct Stopped: Error, Equatable { public init() {} }
+
     /// One Mac told, in its two steps: the key, the look and the alerts; then, where it pushes through a relay, the
     /// handles made with the phone's permit from that relay (`permit`: the one kept, or a new one — a new one where
     /// `renew`, the Mac having said the relay no longer takes the kept one's handles). A Mac whose relay changed in
-    /// between (409) is told again with its new one, once. Nil: a Mac from before pushes.
+    /// between (409) is told again with its new one, once. `still`: asked after each answer and before each request —
+    /// false stops it (`Stopped`); `giving`: told of a relay before handles for it are sent, so it is known even if
+    /// the answer is lost.
     public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, card: Bool = true, env: String,
-                            now: Date = Date(), permit: (_ relay: String, _ renew: Bool) async throws -> PushPermit) async throws -> Answer? {
+                            now: Date = Date(), still: () async -> Bool = { true }, giving: (String) async -> Void = { _ in },
+                            permit: (_ relay: String, _ renew: Bool) async throws -> PushPermit) async throws -> Reply {
+        func check() async throws { if !(await still()) { throw Stopped() } }
+        try await check()
         guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current, card: card)) else {
-            return nil
+            return Reply(answer: nil, confirmed: true)
         }
-        guard var relay = first.throughRelay else { return first }
+        try await check()
+        guard var relay = first.throughRelay else { return Reply(answer: first, confirmed: true) }
         var renew = first.newPermit, renewed = false, moved = false
         while true {
-            let body = try second(relay: relay, permit: try await permit(relay, renew), tokens: tokens, env: env, current: current, card: card, now: now)
+            let given = try await permit(relay, renew)
+            try await check()
+            let body = try second(relay: relay, permit: given, tokens: tokens, env: env, current: current, card: card, now: now)
             renewed = renewed || renew
             renew = false
-            switch try await api.pushRegister(body) {
+            await giving(relay)
+            try await check()
+            let outcome = try await api.pushRegister(body)
+            try await check()
+            switch outcome {
             case .answered(let answer):
                 // Refused between the two steps (review #1653): the handles made again once with a new permit.
-                guard answer.newPermit, !renewed else { return answer }
+                guard answer.newPermit else { return Reply(answer: answer, confirmed: true) }
+                guard !renewed else { return Reply(answer: answer, confirmed: false) }
                 renew = true
-            case .unsupported: return first
+            case .unsupported: return Reply(answer: first, confirmed: false)
             case .otherRelay(let now):
-                guard !moved, let now, now != relay else { return first }
+                guard !moved, let now, now != relay else { return Reply(answer: first, confirmed: false) }
                 moved = true
                 relay = now
             }
@@ -251,12 +276,24 @@ public enum PushPermitStore {
     }
 
     public static func load(_ relay: String) -> PushPermit? {
+        if case .kept(let permit) = find(relay) { return permit }
+        return nil
+    }
+
+    /// What the keychain has for `relay`: a permit, none, or what could not be read now (locked, failed) — to be
+    /// tried again, not taken for none (review #1664).
+    public enum Found: Equatable { case kept(PushPermit), none, unreadable }
+
+    public static func find(_ relay: String) -> Found {
         var q = query(relay)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return try? JSONDecoder().decode(PushPermit.self, from: data)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecItemNotFound { return .none }
+        guard status == errSecSuccess, let data = out as? Data else { return .unreadable }
+        guard let permit = try? JSONDecoder().decode(PushPermit.self, from: data) else { return .none }   // not one: nothing to revoke
+        return .kept(permit)
     }
 
     @discardableResult

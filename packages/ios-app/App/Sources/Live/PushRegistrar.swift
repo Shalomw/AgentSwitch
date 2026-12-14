@@ -29,8 +29,6 @@ final class PushRegistrar {
     /// Each Mac's asking, counted up as it is to be asked again or is removed: an answer to an asking before is not
     /// taken (review #1628, #1629).
     private var asking: [String: Int] = [:]
-    /// Macs removed, their relays' permits to be put aside at the next pass — after any telling still on its way.
-    private var forgetting: [String: Set<String>] = [:]
     /// The Live Activity's look as last drawn (`syncLive`): its classic or pixel marks, the avatars drawn as pictures.
     var look = PushRegister.Look(classic: true, pictures: [])
     private var running = false
@@ -48,7 +46,7 @@ final class PushRegistrar {
     /// connection to it. Not taken where the Mac was to be asked again, or removed, since `asked`: false.
     @discardableResult
     func record(_ mac: String, asked: Int, _ what: Told, answer: PushRegister.Answer?, at: Date) -> Bool {
-        guard asking[mac, default: 0] == asked, forgetting[mac] == nil else { return false }
+        guard still(mac, asked) else { return false }
         told[mac] = (what, at)
         answers[mac] = answer
         withDevice[mac] = what.tokens.device != nil
@@ -56,6 +54,25 @@ final class PushRegistrar {
         // them revoked — and a Mac gone over to pushing itself still holds those it had (review #1628).
         if let relay = answer?.throughRelay { Self.keepRelay(relay, of: mac) }
         return true
+    }
+
+    /// Mac `mac` is where it was in its asking (`ask`): not to be asked again since, not removed.
+    func still(_ mac: String, _ asked: Int) -> Bool { asking[mac, default: 0] == asked }
+
+    /// Handles for `relay` about to go to Mac `mac`: the relay kept as one it was given handles for first, so a Mac
+    /// removed with the answer lost still has them revoked (review #1663). False where it is not to be told now.
+    func giving(_ relay: String, to mac: String, _ asked: Int) -> Bool {
+        guard still(mac, asked) else { return false }
+        Self.keepRelay(relay, of: mac)
+        return true
+    }
+
+    /// The answer not confirmed (review #1665): not counted on, the Mac asked again with the next pass.
+    func unconfirmed(_ mac: String, _ asked: Int) {
+        guard still(mac, asked) else { return }
+        told[mac] = nil
+        answers[mac] = nil
+        withDevice[mac] = nil
     }
 
     /// The Mac pushes this phone's notifications: it said so, to a registration with a device token — a card's tokens
@@ -93,33 +110,58 @@ final class PushRegistrar {
         }
     }
 
-    /// Mac `mac` removed: nothing more told to it or taken from it; the permits of the relays it was given handles for
-    /// put aside to be revoked at the next pass.
+    /// Mac `mac` removed: nothing more told to it or taken from it; the relays it was given handles for written down
+    /// as to be put aside — kept past launches, before they are let go of as its own (review #1664) — and put aside at
+    /// the next pass.
     func forget(_ mac: String) {
         let relays = Set((answers[mac]?.throughRelay).map { [$0] } ?? []).union(Self.relays[mac] ?? [])
+        var pending = Self.forgetting
+        pending[mac] = Array(Set(pending[mac] ?? []).union(relays)).sorted()
+        Self.forgetting = pending
         told[mac] = nil
         answers[mac] = nil
         withDevice[mac] = nil
         asking[mac, default: 0] += 1
-        forgetting[mac, default: []].formUnion(relays)
         var all = Self.relays
         all[mac] = nil
         Self.relays = all
     }
 
-    /// The Macs removed since the last pass: their relays' permits put aside, to be revoked; the relays.
+    /// The relays of Macs removed whose permits are still to be put aside, by Mac: not secret (addresses).
+    private nonisolated static let forgettingKey = "pushForgetting"
+    nonisolated static var forgetting: [String: [String]] {
+        get { UserDefaults.standard.dictionary(forKey: forgettingKey) as? [String: [String]] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: forgettingKey) }
+    }
+
+    /// The permits with removed Macs' relays put aside, to be revoked; what could not be kept to be tried at the next
+    /// pass. The relays put aside.
     func putAside(now: Date = Date()) -> Set<String> {
-        let relays = forgetting.values.reduce(into: Set<String>()) { $0.formUnion($1) }
-        forgetting = [:]
-        for relay in relays {
-            guard let permit = PushPermitStore.load(relay) else { continue }
-            if PushRevokeStore.add(.init(relay: relay, permit: permit, since: now)) {
-                PushPermitStore.remove(relay)
-            } else {
-                Self.log.error("a relay permit could not be put aside to revoke")
+        var pending = Self.forgetting, done = Set<String>()
+        for (mac, relays) in pending {
+            var left: [String] = []
+            for relay in relays {
+                let permit: PushPermit
+                switch PushPermitStore.find(relay) {
+                case .kept(let kept): permit = kept
+                case .none: continue   // none had: nothing to revoke
+                case .unreadable:
+                    Self.log.error("a relay permit to put aside could not be read; tried again")
+                    left.append(relay)
+                    continue
+                }
+                if PushRevokeStore.add(.init(relay: relay, permit: permit, since: now)) {
+                    PushPermitStore.remove(relay)
+                    done.insert(relay)
+                } else {
+                    Self.log.error("a relay permit could not be put aside to revoke; tried again")
+                    left.append(relay)
+                }
             }
+            pending[mac] = left.isEmpty ? nil : left
         }
-        return relays
+        Self.forgetting = pending
+        return done
     }
 
     /// The permit with `relay` made anew (the Mac said the relay no longer takes it): every other Mac given handles
@@ -158,14 +200,15 @@ final class PushRegistrar {
     }
 
     /// One Mac told; and the relay whose permit was made anew for it, if one was.
-    nonisolated static func tell(_ api: AgentSwitchAPI, key: Data, what: Told, env: String) async throws -> (answer: PushRegister.Answer?, renewed: String?) {
+    nonisolated static func tell(_ api: AgentSwitchAPI, key: Data, what: Told, env: String, still: @escaping @Sendable () async -> Bool,
+                                 giving: @escaping @Sendable (String) async -> Bool) async throws -> (reply: PushRegister.Reply, renewed: String?) {
         let renewal = Renewal()
-        let answer = try await PushRegister.tell(api, key: key, look: what.look, alerts: what.alerts, tokens: what.tokens, current: what.current,
-                                                 card: what.card, env: env) { relay, renew in
+        let reply = try await PushRegister.tell(api, key: key, look: what.look, alerts: what.alerts, tokens: what.tokens, current: what.current,
+                                                card: what.card, env: env, still: still, giving: { _ = await giving($0) }) { relay, renew in
             if renew { renewal.relay = relay }
             return try await permit(relay, renew: renew)
         }
-        return (answer, renewal.relay)
+        return (reply, renewal.relay)
     }
 
     private final class Renewal: @unchecked Sendable { var relay: String? }
@@ -173,6 +216,8 @@ final class PushRegistrar {
     /// The phone's permit with `relay`: the one kept, or a new one asked for and kept — anew where `renew` (the relay
     /// changed its keys: the kept one's handles are refused, review #1615).
     nonisolated static func permit(_ relay: String, renew: Bool = false) async throws -> PushPermit {
+        // Still to be put aside for a removed Mac: neither used again nor written over (review #1664).
+        if forgetting.values.contains(where: { $0.contains(relay) }) { throw PushRegister.Stopped() }
         if !renew, let kept = PushPermitStore.load(relay) { return kept }
         let permit = try await PushRelay.permit(relay)
         PushPermitStore.save(permit, for: relay)
@@ -218,19 +263,30 @@ extension AppModel {
             let what = PushRegistrar.Told(kid: keys.kid, look: pushRegistrar.look, alerts: PushRegister.Alerts(), tokens: tokens, current: current, card: card)
             guard pushRegistrar.needs(mac.fingerprint, what, now: now) else { continue }
             let asked = pushRegistrar.ask(mac.fingerprint)
-            let key = keys.current
+            let key = keys.current, fp = mac.fingerprint
+            // Asked between its steps (review #1663): removed or to be asked again meanwhile, it is told no more.
+            let still: @Sendable () async -> Bool = { await MainActor.run { self.pushRegistrar.still(fp, asked) } }
+            let giving: @Sendable (String) async -> Bool = { relay in await MainActor.run { self.pushRegistrar.giving(relay, to: fp, asked) } }
             do {
-                let told: (answer: PushRegister.Answer?, renewed: String?)
+                let told: (reply: PushRegister.Reply, renewed: String?)
                 if current {
                     // Not connected yet: told once it is (connectionChanged).
                     guard let api, connection.endpoint != nil else { continue }
-                    told = try await PushRegistrar.tell(api, key: key, what: what, env: env)
+                    told = try await PushRegistrar.tell(api, key: key, what: what, env: env, still: still, giving: giving)
                 } else {
-                    told = try await onOtherMac(mac.fingerprint) { try await PushRegistrar.tell($0, key: key, what: what, env: env) }
+                    told = try await onOtherMac(fp) { try await PushRegistrar.tell($0, key: key, what: what, env: env, still: still, giving: giving) }
                 }
-                if let relay = told.renewed { pushRegistrar.renewed(relay, by: mac.fingerprint) }
-                let taken = pushRegistrar.record(mac.fingerprint, asked: asked, what, answer: told.answer, at: now)
-                PushRegistrar.log.notice("registered with a Mac: \(told.answer.map { "\($0.mode), pushing \($0.pushing)" } ?? "not supported", privacy: .public)\(taken ? "" : " (not taken: asked again since)", privacy: .public)")
+                if let relay = told.renewed { pushRegistrar.renewed(relay, by: fp) }
+                let answer = told.reply.answer
+                guard told.reply.confirmed else {
+                    pushRegistrar.unconfirmed(fp, asked)
+                    PushRegistrar.log.notice("a Mac's answer not confirmed; asked again later")
+                    continue
+                }
+                let taken = pushRegistrar.record(fp, asked: asked, what, answer: answer, at: now)
+                PushRegistrar.log.notice("registered with a Mac: \(answer.map { "\($0.mode), pushing \($0.pushing)" } ?? "not supported", privacy: .public)\(taken ? "" : " (not taken: asked again since)", privacy: .public)")
+            } catch is PushRegister.Stopped {
+                PushRegistrar.log.notice("registering with a Mac stopped: removed or asked again meanwhile")
             } catch {
                 PushRegistrar.log.error("registering with a Mac failed: \(String(describing: type(of: error)), privacy: .public)")
             }

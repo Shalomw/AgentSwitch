@@ -107,7 +107,7 @@ final class PushRegisterTests: XCTestCase {
             asked.append(relay)
             return self.permit
         }
-        XCTAssertEqual(answer, .init(mode: "relay", relay: "https://other.example", pushing: true))
+        XCTAssertEqual(answer, .init(answer: .init(mode: "relay", relay: "https://other.example", pushing: true), confirmed: true))
         XCTAssertEqual(asked, ["https://relay.example", "https://other.example"])
         let sent = try transport.requests.map { try JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any] ?? [:] }
         XCTAssertEqual(sent.count, 3)
@@ -121,9 +121,10 @@ final class PushRegisterTests: XCTestCase {
         let phone = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { _, _ in
             XCTFail("no relay, no permit"); return self.permit
         }
-        XCTAssertEqual(phone?.mode, "phone")
+        XCTAssertEqual(phone.answer?.mode, "phone")
+        XCTAssertTrue(phone.confirmed)
         let old = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: false, env: "sandbox") { _, _ in self.permit }
-        XCTAssertNil(old)
+        XCTAssertNil(old.answer)
         XCTAssertEqual(transport.requests.count, 5)
     }
 
@@ -141,7 +142,7 @@ final class PushRegisterTests: XCTestCase {
             return self.permit
         }
         XCTAssertEqual(renewed, [true])
-        XCTAssertEqual(answer, .init(mode: "relay", relay: "https://relay.example", pushing: true))
+        XCTAssertEqual(answer, .init(answer: .init(mode: "relay", relay: "https://relay.example", pushing: true), confirmed: true))
         XCTAssertEqual(try JSONDecoder().decode(PushRegister.Answer.self, from: Data(#"{"mode":"phone","relay":null,"pushing":false}"#.utf8)).newPermit, false)
     }
 
@@ -161,7 +162,47 @@ final class PushRegisterTests: XCTestCase {
         }
         XCTAssertEqual(renewed, [false, true])
         XCTAssertEqual(transport.requests.count, 3)
-        XCTAssertEqual(answer?.newPermit, true)
+        XCTAssertEqual(answer.answer?.newPermit, true)
+        XCTAssertFalse(answer.confirmed, "still refused after a new permit: not counted on (review #1665)")
+    }
+
+    /// The handles not taken — a relay moved twice, a Mac that stopped knowing pushes between the steps — leave the
+    /// first answer unconfirmed (review #1665).
+    func testAnswerNotConfirmedWhereTheHandlesWereNotTaken() async throws {
+        for second in [[(409, #"{"relay":"https://b.example"}"#), (409, #"{"relay":"https://c.example"}"#)], [(404, #"{"error":"not found"}"#)]] {
+            let replies = [(200, #"{"mode":"relay","relay":"https://relay.example","pushing":true}"#)] + second
+            let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+            let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+            let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
+                                                    tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, _ in self.permit }
+            XCTAssertEqual(reply.answer?.pushing, true)
+            XCTAssertFalse(reply.confirmed)
+        }
+    }
+
+    /// Removed while it is told (review #1663): stopped after the first answer, before a permit is had or handles
+    /// sent; the relay told of before its handles go.
+    func testTellingStopsOnceTheMacIsGone() async throws {
+        let relay = (200, #"{"mode":"relay","relay":"https://relay.example","pushing":true}"#)
+        let replies: [(Int, String)] = [relay, relay, relay]
+        let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        var paired = true, permits = 0
+        do {
+            _ = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(), tokens: .init(device: "aa01"),
+                                            current: true, env: "sandbox", still: { let p = paired; paired = false; return p }) { _, _ in
+                permits += 1
+                return self.permit
+            }
+            XCTFail("not stopped")
+        } catch is PushRegister.Stopped {}
+        XCTAssertEqual(transport.requests.count, 1)
+        XCTAssertEqual(permits, 0)
+        var given: [String] = []
+        let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(), tokens: .init(device: "aa01"),
+                                                current: true, env: "sandbox", giving: { given.append($0) }) { _, _ in self.permit }
+        XCTAssertTrue(reply.confirmed)
+        XCTAssertEqual(given, ["https://relay.example"])
     }
 
     /// A permit put aside for a removed Mac (review #1613): let go once the relay has it, or when it never will (a proof
