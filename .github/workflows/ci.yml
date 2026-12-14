@@ -84,6 +84,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      - name: test-install.sh (install.sh's update made to fail at each step after the switch, offline)
+        run: packages/linux/scripts/test-install.sh
       # The pinned Node and Python tarballs (checked against runtime-pins.sh on every build) and the wheels.
       - uses: actions/cache@v6
         with:

@@ -11,8 +11,10 @@
 # system install …`, which this script never runs. At the end it prints where the gate runs and that exact command
 # (`agentswitch gate`); with the gate service installed, it prints `system update` when this runtime's gate is newer.
 # An update builds the new runtime beside the old one, switches `current`, restarts the service and waits for the
-# daemon to answer; when it does not, `current` goes back and the old one is started again. The two newest runtimes
-# are kept, and any older one a terminal still runs on (its holder).
+# daemon to answer. Any step after the switch that fails — the unit written again, the restart, the restart started as
+# a unit of its own, or the daemon not answering — puts `current` back, and the unit as it was, and starts the old one
+# again (review #1069, #1298); `scripts/test-install.sh` makes each fail. The two newest runtimes are kept, and any
+# older one a terminal still runs on (its holder).
 #
 # The terminals outlive the restart (docs/terminal-v0.md §10: each program is held outside the service), so the
 # update waits for nothing. (It waited for Dispatch's tasks, asked through `agentswitch tasks`; Dispatch and that
@@ -33,6 +35,10 @@ REPO="$(cd "$HERE/../.." && pwd)"
 SHARE="${XDG_DATA_HOME:-$HOME/.local/share}/agentswitch"
 RUNTIMES="$SHARE/runtime"
 BIN="$HOME/.local/bin"
+# Where `agentswitch service install` writes the unit (daemon/src/keeper/systemd.ts unitPath).
+UNIT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/agentswitch.service"
+# Whose cgroup this script is in (scripts/test-install.sh gives another file).
+CGROUP="${AGENTSWITCH_INSTALL_CGROUP:-/proc/self/cgroup}"
 SERVICE=1
 case "${1:-}" in
   --no-service) SERVICE=0 ;;
@@ -57,30 +63,49 @@ healthy() {
   return 1
 }
 
-# (Re)start the service on the runtime `current` points at; back to $1 (the one before) when it does not answer.
-# Then keep the two newest runtimes, and any other a terminal's holder still runs on.
+# Once `current` was switched, a step that fails comes here: `current` back to $1 (the runtime before), the unit as it
+# was before this update wrote it (when there was one, $2 = 1; one written now for the first time stays, it runs
+# whatever `current` is), the service started again on it, and the install ends with an error. A first install has
+# nothing to go back to.
+back() {
+  local previous="$1" had_unit="$2" why="$3"
+  [ -n "$previous" ] || die "$why: agentswitch service logs"
+  set +e
+  log "$why; back to $previous"
+  switch "$previous" || { printf 'error: current could not be put back to %s\n' "$previous" >&2; exit 1; }
+  if [ "$had_unit" = 1 ]; then
+    cp -p "$RUNTIMES/.unit.before" "$UNIT_FILE" || echo "the unit could not be put back: $UNIT_FILE is the new runtime's"
+  fi
+  rm -f "$RUNTIMES/.unit.before"
+  systemctl --user daemon-reload
+  if systemctl --user cat agentswitch.service >/dev/null 2>&1; then
+    systemctl --user restart agentswitch.service
+    healthy && echo "the previous runtime answers again" || echo "the previous runtime does not answer either: agentswitch service logs"
+  fi
+  exit 1
+}
+
+# (Re)start the service on the runtime `current` points at; back to $1 (the one before) when any of it fails or the
+# daemon does not answer. Then keep the two newest runtimes, and any other a terminal's holder still runs on.
 finish() {
-  local previous="$1"
+  local previous="$1" had_unit=0
+  # The unit as it is, to put back with the runtime before.
+  if [ -f "$UNIT_FILE" ]; then cp -p "$UNIT_FILE" "$RUNTIMES/.unit.before" && had_unit=1; fi
   if systemctl --user cat agentswitch.service >/dev/null 2>&1; then
     # The unit is written again first: a newer runtime may write it differently (OOMPolicy, 2026-10-14).
-    "$BIN/agentswitch" service install >/dev/null
+    "$BIN/agentswitch" service install >/dev/null || back "$previous" "$had_unit" "writing the service's unit failed"
     log "restarting the service"
-    systemctl --user restart agentswitch.service
+    systemctl --user restart agentswitch.service || back "$previous" "$had_unit" "restarting the service failed"
   else
     log "installing the service"
-    "$BIN/agentswitch" service install
+    "$BIN/agentswitch" service install || back "$previous" "$had_unit" "installing the service failed"
   fi
   if healthy; then
     log "the daemon answers"
-  elif [ -n "$previous" ]; then
-    log "the new runtime did not answer within a minute; back to $previous"
-    switch "$previous"
-    systemctl --user restart agentswitch.service
-    healthy && echo "the previous runtime answers again" || echo "the previous runtime does not answer either: agentswitch service logs"
-    exit 1
   else
-    die "the daemon does not answer: agentswitch service logs"
+    back "$previous" "$had_unit" "the new runtime did not answer within a minute"
   fi
+  rm -f "$RUNTIMES/.unit.before"
   # Only the stamped folders (not `current`, not an unfinished `.partial`); oldest first.
   find "$RUNTIMES" -mindepth 1 -maxdepth 1 -type d -regex '.*/[0-9]\{8\}-[0-9]\{6\}-[^/.]*' | sort | head -n -2 | while read -r old; do
     [ "$(basename "$old")" = "$(readlink "$RUNTIMES/current")" ] && continue
@@ -111,10 +136,8 @@ trap 'rm -rf "$RUNTIMES/$STAMP.partial"' EXIT
 mv "$RUNTIMES/$STAMP.partial" "$RUNTIMES/$STAMP"
 trap - EXIT
 
-PREVIOUS="$(readlink "$RUNTIMES/current" 2>/dev/null || true)"
-switch "$STAMP"
-log "runtime $RUNTIMES/$STAMP is current${PREVIOUS:+ (was $PREVIOUS)}"
-
+# The command, the same for every runtime (through `current`): written before the switch, so that after it nothing
+# but the steps finish() goes back from can fail.
 cat > "$BIN/agentswitch.new" <<'SH'
 #!/bin/sh
 # AgentSwitch's command (packages/linux/scripts/install.sh): the runtime in use.
@@ -126,13 +149,21 @@ mv "$BIN/agentswitch.new" "$BIN/agentswitch"
 echo "command: $BIN/agentswitch"
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "note: $BIN is not on your PATH" ;; esac
 
+PREVIOUS="$(readlink "$RUNTIMES/current" 2>/dev/null || true)"
+switch "$STAMP"
+log "runtime $RUNTIMES/$STAMP is current${PREVIOUS:+ (was $PREVIOUS)}"
+
 [ "$SERVICE" = 1 ] || { log "done (the service was not restarted)"; exit 0; }
-if grep -q '/agentswitch\.service$' /proc/self/cgroup 2>/dev/null; then
+if grep -q '/agentswitch\.service$' "$CGROUP" 2>/dev/null; then
   delay="${AGENTSWITCH_UPDATE_DELAY:-10}"
   unit="agentswitch-update-$STAMP"
   systemd-run --user --quiet --collect --unit "$unit" --on-active="${delay}s" \
     ${AGENTSWITCH_HOME:+--setenv=AGENTSWITCH_HOME="$AGENTSWITCH_HOME"} ${XDG_DATA_HOME:+--setenv=XDG_DATA_HOME="$XDG_DATA_HOME"} \
-    "$HERE/scripts/install.sh" --finish "$PREVIOUS"
+    "$HERE/scripts/install.sh" --finish "$PREVIOUS" || {
+    # Nothing of the service was touched yet: only `current` goes back.
+    [ -z "$PREVIOUS" ] || switch "$PREVIOUS"
+    die "the restart could not be started as a unit of its own (systemd-run)${PREVIOUS:+; current is $PREVIOUS again}"
+  }
   log "run from one of this node's terminals: in ${delay}s the service restarts as $unit, and this terminal ends"
   echo "afterwards: journalctl --user -u $unit; resume the agent's conversation from the Sessions list"
   exit 0
