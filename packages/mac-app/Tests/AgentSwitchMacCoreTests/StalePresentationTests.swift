@@ -27,4 +27,20 @@ final class StalePresentationTests: XCTestCase {
         XCTAssertFalse(watch.shouldReset(options: 5, anyWindowFullScreen: false))
         XCTAssertTrue(watch.shouldReset(options: 5, anyWindowFullScreen: false))
     }
+
+    /// Audit #1069: the same request twice running, and only full screen's flags taken back.
+    func testOnlyTheSameLeftOverTwiceIsTakenBackAndOnlyFullScreensFlags() {
+        var watch = StalePresentation.Watch()
+        XCTAssertNil(watch.reset(options: 1029, anyWindowFullScreen: false))
+        XCTAssertNil(watch.reset(options: 5, anyWindowFullScreen: false), "another request the second time: not the same left over")
+        XCTAssertEqual(watch.reset(options: 5, anyWindowFullScreen: false), 0)
+        // Someone's own flags (switching processes disabled: 1 << 5) stay; full screen's go.
+        XCTAssertNil(watch.reset(options: 1029 | 32, anyWindowFullScreen: false))
+        XCTAssertEqual(watch.reset(options: 1029 | 32, anyWindowFullScreen: false), 32)
+        // Flags none of full screen's: nothing left over to take back.
+        XCTAssertFalse(StalePresentation.isStale(options: 32 | 2 | 8, anyWindowFullScreen: false))
+        XCTAssertNil(watch.reset(options: 2 | 8, anyWindowFullScreen: false))
+        XCTAssertNil(watch.reset(options: 2 | 8, anyWindowFullScreen: false))
+        XCTAssertEqual(StalePresentation.cleared(1029 | 2 | 8), 2 | 8, "the Dock and the menu bar hidden outright are kept together")
+    }
 }

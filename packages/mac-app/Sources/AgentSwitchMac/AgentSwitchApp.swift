@@ -321,9 +321,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard !Task.isCancelled, NSApp.isActive else { return }
                 let options = NSApp.presentationOptions
                 let fullScreen = NSApp.windows.contains { $0.styleMask.contains(.fullScreen) }
-                if watch.shouldReset(options: options.rawValue, anyWindowFullScreen: fullScreen) {
-                    presentationLog.error("presentation options \(options.rawValue, privacy: .public) with no window full screen (system: \(NSApp.currentSystemPresentationOptions.rawValue, privacy: .public)); taken back")
-                    NSApp.presentationOptions = []
+                if let left = watch.reset(options: options.rawValue, anyWindowFullScreen: fullScreen) {
+                    presentationLog.error("presentation options \(options.rawValue, privacy: .public) with no window full screen (system: \(NSApp.currentSystemPresentationOptions.rawValue, privacy: .public)); full screen's taken back, \(left, privacy: .public) left")
+                    NSApp.presentationOptions = NSApplication.PresentationOptions(rawValue: left)
                 }
             }
         }
