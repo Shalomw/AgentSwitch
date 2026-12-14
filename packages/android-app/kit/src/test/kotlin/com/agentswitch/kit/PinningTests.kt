@@ -32,10 +32,13 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -152,7 +155,7 @@ class PinnedTransportTLSTests {
         val transport = PinnedSessionTransport(fingerprint = wrong)
         val error = assertFailsWith<APIError> { transport.send(get(endpoint, "me", "good")) }
         assertEquals(APIError.PinMismatch(seen = fp), error)
-        val streamed = assertFailsWith<APIError> { transport.stream(get(endpoint, "events")) }
+        val streamed = assertFailsWith<APIError> { transport.stream(get(endpoint, "events")) { _, _ -> } }
         assertEquals(APIError.PinMismatch(seen = fp), streamed)
         // Through the prober and the API client (Swift's testAnyOtherCertificateIsRejected).
         assertEquals(ProbeOutcome.PinMismatch(seen = fp), HTTPEndpointProber(transport = transport).probe(endpoint, token = "good"))
@@ -216,8 +219,7 @@ class PinnedTransportTLSTests {
     @Test
     fun aStreamIsAskedAgainWhenItsConnectionDies() = runBlocking {
         val (endpoint, fingerprint, arrived) = startDroppingServer()
-        val (head, _) = PinnedSessionTransport(fingerprint).stream(get(endpoint, "events"))
-        assertEquals(200, head.statusCode)
+        assertEquals(200, PinnedSessionTransport(fingerprint).stream(get(endpoint, "events")) { head, _ -> head.statusCode })
         assertEquals(2, arrived.get())
     }
 
@@ -234,15 +236,36 @@ class PinnedTransportTLSTests {
     @Test
     fun streamYieldsLinesAndCapsChunksAt4096() = runBlocking {
         val (endpoint, fp) = startServer()
-        val (head, body) = PinnedSessionTransport(fingerprint = fp).stream(get(endpoint, "events"))
-        assertEquals(200, head.statusCode)
-        val chunks = body.toList()
+        val (status, chunks) = PinnedSessionTransport(fingerprint = fp).stream(get(endpoint, "events")) { head, body -> head.statusCode to body.toList() }
+        assertEquals(200, status)
         assertContentEquals(streamBody.toByteArray(), chunks.fold(ByteArray(0)) { a, b -> a + b })
         for (chunk in chunks.dropLast(1)) {
             assertTrue(chunk.last() == '\n'.code.toByte() || chunk.size == 4096, "chunk of ${chunk.size}")
         }
         assertEquals(listOf("event: a\n", "data: 1\n", "\n"), chunks.take(3).map { it.decodeToString() })
         assertEquals(listOf(4096, 4096, 10_000 - 8192 + 1, 4), chunks.drop(3).map { it.size })
+    }
+
+    /**
+     * However a stream's block ends, its response is closed (audit #1069): refusals one after another looked at by their
+     * status alone, a body read in part, a block that throws, one cancelled while it waits. Each gives its connection back, so all of
+     * them, and a request after, go over the one connection.
+     */
+    @Test
+    fun aStreamsResponseIsClosedHoweverItsBlockEnds() = runBlocking {
+        val (endpoint, fp) = startServer()
+        server!!.protocols = listOf(okhttp3.Protocol.HTTP_1_1)
+        val transport = PinnedSessionTransport(fingerprint = fp)
+        // Refusals one after another, looked at by their status alone: the body never collected.
+        repeat(2) { assertEquals(404, transport.stream(get(endpoint, "missing")) { head, _ -> head.statusCode }) }
+        assertEquals("event: a\n", transport.stream(get(endpoint, "events")) { _, body -> body.first().decodeToString() })
+        assertFailsWith<IllegalStateException> { transport.stream(get(endpoint, "missing")) { _, _ -> error("given up") } }
+        assertNull(withTimeoutOrNull(300.milliseconds) { transport.stream(get(endpoint, "events")) { _, _ -> awaitCancellation() } })
+        assertEquals(200, transport.send(get(endpoint, "healthz")).second.statusCode)
+        val seen = List(6) { server!!.takeRequest() }
+        assertEquals(listOf("HTTP/1.1"), seen.map { it.version }.distinct())
+        assertEquals(listOf(0), seen.map { it.connectionIndex }.distinct(), "one connection")
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), seen.map { it.exchangeIndex })
     }
 
     @Test
@@ -278,7 +301,7 @@ class PinnedTransportTLSTests {
     fun streamTimeoutBoundsOnlyTheHead() = runBlocking {
         val (endpoint, fp) = startServer()
         val request = get(endpoint, "slow").copy(timeout = 300.milliseconds)
-        val error = withTimeout(3.seconds) { assertFailsWith<APIError> { PinnedSessionTransport(fingerprint = fp).stream(request) } }
+        val error = withTimeout(3.seconds) { assertFailsWith<APIError> { PinnedSessionTransport(fingerprint = fp).stream(request) { _, _ -> } } }
         assertEquals(APIError.Transport("timeout"), error)
         assertTrue(error.isNetworkFailure)
     }

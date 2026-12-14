@@ -6,6 +6,7 @@ import com.agentswitch.kit.design.PixelArt
 import com.agentswitch.kit.support.KitJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.awaitCancellation
@@ -364,6 +365,8 @@ class BrowserTests {
         // An older Mac without the route: not known.
         val old = FakeTransport(streamHandler = { req, _ -> Triple(httpResponse(req.url, status = 404), listOf("""{"error":"not found"}""".toByteArray()), null) })
         assertNull(api(old).browserSpeed())
+        // The refusal's body, never read, is closed all the same (audit #1069).
+        assertEquals(0, old.openStreams.get())
     }
 
     @Test
@@ -372,10 +375,10 @@ class BrowserTests {
         // Sends its chunks, then nothing more and never ends (a stalled link).
         val transport = object : HTTPTransport {
             override suspend fun send(request: HTTPRequest) = throw APIError.Transport("no requests")
-            override suspend fun stream(request: HTTPRequest) = httpResponse(request.url) to flow<ByteArray> {
+            override suspend fun <T> stream(request: HTTPRequest, read: suspend (HTTPResponse, Flow<ByteArray>) -> T): T = read(httpResponse(request.url), flow<ByteArray> {
                 for (c in chunks) emit(c)
                 awaitCancellation()
-            }
+            })
         }
         val began = TimeSource.Monotonic.markNow()
         val mbps = api(transport).browserSpeed(limit = 300.milliseconds)

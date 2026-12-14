@@ -76,14 +76,25 @@ class FakeTransport(
         return handler(request, n)
     }
 
-    override suspend fun stream(request: com.agentswitch.kit.api.HTTPRequest): Pair<com.agentswitch.kit.api.HTTPResponse, kotlinx.coroutines.flow.Flow<ByteArray>> {
+    /** Streams whose block has not ended: each is closed when it does, however it does. */
+    val openStreams = java.util.concurrent.atomic.AtomicInteger(0)
+
+    override suspend fun <T> stream(
+        request: com.agentswitch.kit.api.HTTPRequest,
+        read: suspend (com.agentswitch.kit.api.HTTPResponse, kotlinx.coroutines.flow.Flow<ByteArray>) -> T,
+    ): T {
         log.add(request)
         val n = streamCount.getAndIncrement()
         val streamHandler = streamHandler ?: throw com.agentswitch.kit.api.APIError.Transport("no stream handler")
         val (response, chunks, failure) = streamHandler(request, n)
-        return response to kotlinx.coroutines.flow.flow {
-            for (chunk in chunks) emit(chunk)
-            if (failure != null) throw failure
+        openStreams.incrementAndGet()
+        try {
+            return read(response, kotlinx.coroutines.flow.flow {
+                for (chunk in chunks) emit(chunk)
+                if (failure != null) throw failure
+            })
+        } finally {
+            openStreams.decrementAndGet()
         }
     }
 }

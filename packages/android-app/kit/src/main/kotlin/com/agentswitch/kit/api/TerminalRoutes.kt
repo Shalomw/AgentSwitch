@@ -358,27 +358,28 @@ private suspend fun AgentSwitchAPI.followTerminalOnce(
     var delivered = false
     var ended = false
     try {
-        val (response, body) = transport.stream(req)
-        if (response.statusCode !in 200..299) {
-            val data = ByteArrayOutputStream()
-            body.collect { chunk -> if (data.size() < 64 * 1024) data.write(chunk) }
-            AgentSwitchAPI.check(data.toByteArray(), response)
-        }
-        val parser = SSEParser()
-        AgentSwitchAPI.idleGuarded(body, limit = policy.idleTimeout).transformWhile<ByteArray, Unit> { chunk ->
-            for (message in parser.feed(chunk)) {
-                val event = TerminalEvent.parse(message.event, message.data) ?: continue
-                if (record && event.seq != null) continue
-                // Output already shown (a replay after a reconnect) is skipped; a snapshot always draws.
-                val seen = last
-                if (event is TerminalEvent.Output && seen != null && event.seq <= seen) continue
-                event.seq?.let { last = it }
-                delivered = true
-                deliver(event)
-                if (event is TerminalEvent.Removed) { ended = true; break }
+        transport.stream(req) { response, body ->
+            if (response.statusCode !in 200..299) {
+                val data = ByteArrayOutputStream()
+                body.collect { chunk -> if (data.size() < 64 * 1024) data.write(chunk) }
+                AgentSwitchAPI.check(data.toByteArray(), response)
             }
-            !ended
-        }.collect()
+            val parser = SSEParser()
+            AgentSwitchAPI.idleGuarded(body, limit = policy.idleTimeout).transformWhile<ByteArray, Unit> { chunk ->
+                for (message in parser.feed(chunk)) {
+                    val event = TerminalEvent.parse(message.event, message.data) ?: continue
+                    if (record && event.seq != null) continue
+                    // Output already shown (a replay after a reconnect) is skipped; a snapshot always draws.
+                    val seen = last
+                    if (event is TerminalEvent.Output && seen != null && event.seq <= seen) continue
+                    event.seq?.let { last = it }
+                    delivered = true
+                    deliver(event)
+                    if (event is TerminalEvent.Removed) { ended = true; break }
+                }
+                !ended
+            }.collect()
+        }
     } catch (error: APIError) {
         if (!error.isNetworkFailure) throw error
         endpoints.reportFailure(endpoint)

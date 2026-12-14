@@ -222,10 +222,11 @@ suspend fun AgentSwitchAPI.browserSpeed(bytes: Int = BrowserSpeed.bytes, limit: 
     var complete = false
     withTimeoutOrNull(limit) {
         try {
-            val (response, body) = transport.stream(req)
-            if (response.statusCode in 200..299) {
-                body.collect { chunk -> meter.add(chunk.size, began.elapsedNow().inWholeNanoseconds / 1e9) }
-                complete = true
+            transport.stream(req) { response, body ->
+                if (response.statusCode in 200..299) {
+                    body.collect { chunk -> meter.add(chunk.size, began.elapsedNow().inWholeNanoseconds / 1e9) }
+                    complete = true
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -308,22 +309,23 @@ private suspend fun AgentSwitchAPI.followBrowserOnce(
     var delivered = false
     var closed = false
     try {
-        val (response, body) = transport.stream(req)
-        if (response.statusCode !in 200..299) {
-            val data = ByteArrayOutputStream()
-            body.collect { chunk -> if (data.size() < 64 * 1024) data.write(chunk) }
-            AgentSwitchAPI.check(data.toByteArray(), response)
-        }
-        val parser = SSEParser()
-        AgentSwitchAPI.idleGuarded(body, limit = policy.idleTimeout).transformWhile<ByteArray, Unit> { chunk ->
-            for (message in parser.feed(chunk)) {
-                val event = BrowserEvent.parse(message.event, message.data) ?: continue
-                delivered = true
-                deliver(event)
-                if (event is BrowserEvent.Closed) { closed = true; break }
+        transport.stream(req) { response, body ->
+            if (response.statusCode !in 200..299) {
+                val data = ByteArrayOutputStream()
+                body.collect { chunk -> if (data.size() < 64 * 1024) data.write(chunk) }
+                AgentSwitchAPI.check(data.toByteArray(), response)
             }
-            !closed
-        }.collect()
+            val parser = SSEParser()
+            AgentSwitchAPI.idleGuarded(body, limit = policy.idleTimeout).transformWhile<ByteArray, Unit> { chunk ->
+                for (message in parser.feed(chunk)) {
+                    val event = BrowserEvent.parse(message.event, message.data) ?: continue
+                    delivered = true
+                    deliver(event)
+                    if (event is BrowserEvent.Closed) { closed = true; break }
+                }
+                !closed
+            }.collect()
+        }
     } catch (error: APIError) {
         if (!error.isNetworkFailure) throw error
         endpoints.reportFailure(endpoint)

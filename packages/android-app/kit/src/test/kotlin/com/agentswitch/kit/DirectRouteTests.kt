@@ -138,7 +138,7 @@ class DirectRouteTransportTests {
         val (endpoint, fingerprint, served) = startServer()
         val factory = Counting { Socket() }
         val transport = PinnedSessionTransport(fingerprint, DirectRoute { factory })
-        assertEquals(200, transport.stream(get(endpoint)).first.statusCode)
+        assertEquals(200, transport.stream(get(endpoint)) { head, _ -> head.statusCode })
         assertEquals(1, served.get())
         assertEquals(2, factory.made.get())
     }

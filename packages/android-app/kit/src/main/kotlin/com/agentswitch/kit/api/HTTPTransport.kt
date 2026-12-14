@@ -17,6 +17,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
 import kotlin.coroutines.cancellation.CancellationException
@@ -24,6 +25,7 @@ import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -121,10 +123,12 @@ interface HTTPTransport {
     suspend fun send(request: HTTPRequest): Pair<ByteArray, HTTPResponse>
 
     /**
-     * Response head, then the body as it arrives, in chunks of any size. Collecting the flow reads; cancelling it
-     * closes the connection.
+     * Response head, then the body as it arrives, in chunks of any size, to `read`. Collecting the flow reads;
+     * cancelling it closes the connection. The response is the block's alone: when it returns or throws — its body
+     * read whole, in part or not at all (a refusal looked at by its status), cancelled — the response is closed. The
+     * flow is not to be collected after `read` is done.
      */
-    suspend fun stream(request: HTTPRequest): Pair<HTTPResponse, Flow<ByteArray>>
+    suspend fun <T> stream(request: HTTPRequest, read: suspend (HTTPResponse, Flow<ByteArray>) -> T): T
 
     /**
      * `request` with the bytes of `file` as its body, read as they go (not into memory); `progress` from 0 to 1.
@@ -332,7 +336,7 @@ class PinnedSessionTransport(val fingerprint: String, private val direct: Direct
      * One attempt at a stream's response head, the request's timeout bounding the wait. `null` (only with `again`):
      * it failed in the way [mayBeStale] describes and may be asked once more.
      */
-    private suspend fun streamHead(ok: Request, request: HTTPRequest, again: Boolean): Pair<Call, Response>? = withContext(Dispatchers.IO) {
+    private suspend fun streamHead(ok: Request, request: HTTPRequest, again: Boolean, held: AtomicReference<Response?>): Pair<Call, Response>? = withContext(Dispatchers.IO) {
         val via = clientFor(ok)
         val call = via.newCall(ok)
         val timedOut = AtomicBoolean(false)
@@ -345,6 +349,8 @@ class PinnedSessionTransport(val fingerprint: String, private val direct: Direct
                 }
                 try { call.await() } finally { timer.cancel() }
             }
+            // Held where the caller closes it, though this were cancelled before the pair reaches it.
+            held.set(response)
             return@withContext call to response
         } catch (e: Throwable) {
             currentCoroutineContext().ensureActive()
@@ -359,15 +365,16 @@ class PinnedSessionTransport(val fingerprint: String, private val direct: Direct
         }
     }
 
-    override suspend fun stream(request: HTTPRequest): Pair<HTTPResponse, Flow<ByteArray>> {
+    override suspend fun <T> stream(request: HTTPRequest, read: suspend (HTTPResponse, Flow<ByteArray>) -> T): T {
         freshen()
         val ok = okRequest(request, request.body?.toRequestBody(null))
-        val (call, response) = streamHead(ok, request, again = ok.method == "GET" || ok.method == "HEAD")
-            ?: streamHead(ok, request, again = false)!!
-        val head = head(response)
-        val body = flow {
-            response.use { resp ->
-                val source = resp.body.source()
+        // The response, once there is one: closed however this ends (audit #1069: a refusal never read was left open).
+        val held = AtomicReference<Response?>(null)
+        try {
+            val (call, response) = streamHead(ok, request, again = ok.method == "GET" || ok.method == "HEAD", held)
+                ?: streamHead(ok, request, again = false, held)!!
+            val body = flow {
+                val source = response.body.source()
                 try {
                     cancelling(call) {
                         while (true) {
@@ -386,9 +393,11 @@ class PinnedSessionTransport(val fingerprint: String, private val direct: Direct
                     currentCoroutineContext().ensureActive()
                     throw mapped(e, call, request)
                 }
-            }
-        }.flowOn(Dispatchers.IO)
-        return head to body
+            }.flowOn(Dispatchers.IO)
+            return read(head(response), body)
+        } finally {
+            held.get()?.let { response -> withContext(NonCancellable + Dispatchers.IO) { runCatching { response.close() } } }
+        }
     }
 
     private suspend fun exchange(request: HTTPRequest, body: RequestBody?): Pair<ByteArray, HTTPResponse> = withContext(Dispatchers.IO) {

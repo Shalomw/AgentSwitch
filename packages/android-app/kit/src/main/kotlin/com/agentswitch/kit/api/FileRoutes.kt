@@ -42,30 +42,31 @@ suspend fun AgentSwitchAPI.downloadFile(path: String, to: File, progress: (Doubl
     val req = request("GET", endpoint, listOf("files", "content"), pathQuery(path), null, accept = "*/*",
         timeout = AgentSwitchAPI.uploadTimeout)
     try {
-        val (response, body) = transport.stream(req)
-        if (response.statusCode !in 200..299) {
-            val data = java.io.ByteArrayOutputStream()
-            body.transformWhile<ByteArray, Unit> { chunk ->
-                data.write(chunk)
-                data.size() <= 4096
-            }.collect {}
-            AgentSwitchAPI.check(data.toByteArray(), response)
-            return
-        }
-        val total = (response.header("Content-Length")?.trim()?.toLongOrNull() ?: 0L).coerceAtLeast(0L).toDouble()
-        withContext(Dispatchers.IO) {
-            to.absoluteFile.parentFile?.mkdirs()
-            to.writeBytes(ByteArray(0))
-        }
-        to.outputStream().use { out ->
-            var got = 0.0
-            progress(0.0)
-            body.collect { chunk ->
-                withContext(Dispatchers.IO) { out.write(chunk) }
-                got += chunk.size.toDouble()
-                if (total > 0) progress(minOf(1.0, got / total))
+        transport.stream(req) { response, body ->
+            if (response.statusCode !in 200..299) {
+                val data = java.io.ByteArrayOutputStream()
+                body.transformWhile<ByteArray, Unit> { chunk ->
+                    data.write(chunk)
+                    data.size() <= 4096
+                }.collect {}
+                AgentSwitchAPI.check(data.toByteArray(), response)
+                return@stream
             }
-            progress(1.0)
+            val total = (response.header("Content-Length")?.trim()?.toLongOrNull() ?: 0L).coerceAtLeast(0L).toDouble()
+            withContext(Dispatchers.IO) {
+                to.absoluteFile.parentFile?.mkdirs()
+                to.writeBytes(ByteArray(0))
+            }
+            to.outputStream().use { out ->
+                var got = 0.0
+                progress(0.0)
+                body.collect { chunk ->
+                    withContext(Dispatchers.IO) { out.write(chunk) }
+                    got += chunk.size.toDouble()
+                    if (total > 0) progress(minOf(1.0, got / total))
+                }
+                progress(1.0)
+            }
         }
     } catch (error: APIError) {
         if (error.isNetworkFailure) endpoints.reportFailure(endpoint)
