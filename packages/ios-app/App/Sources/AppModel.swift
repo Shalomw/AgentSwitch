@@ -344,10 +344,11 @@ final class AppModel {
     /// phone slept (another Wi-Fi, Tailscale off), and a new one chosen if it does not answer. A connection that comes
     /// back reads the Mac's addresses by itself (connectionChanged).
     func resume() {
+        // The current Mac asked again: whether it pushes may have changed while the phone slept (review #1613); with
+        // no Mac left, the permits put aside still tried with their relays (review #1629).
+        registerPush(again: profile?.fingerprint)
         guard let manager, connection != .unauthorized else { return }
         let before = connection.endpoint
-        // The current Mac asked again: whether it pushes may have changed while the phone slept (review #1613).
-        registerPush(again: profile?.fingerprint)
         Task {
             let state = await manager.verify()
             if let endpoint = state.endpoint, endpoint == before { await refreshAddresses() }

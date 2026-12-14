@@ -68,7 +68,25 @@ public enum PushRegister {
         public let mode: String
         public let relay: String?
         public let pushing: Bool
-        public init(mode: String, relay: String?, pushing: Bool) { self.mode = mode; self.relay = relay; self.pushing = pushing }
+        /// The relay did not take a handle the phone made (400 `bad-handle`: it changed its keys): a new permit is to be
+        /// had before the handles are made again (docs/push-v0.md §2.7, lead #1648). Said until they are; never by a
+        /// Mac before it.
+        public let newPermit: Bool
+
+        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false) {
+            self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit
+        }
+
+        private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            mode = try c.decode(String.self, forKey: .mode)
+            relay = try c.decodeIfPresent(String.self, forKey: .relay)
+            pushing = try c.decode(Bool.self, forKey: .pushing)
+            newPermit = (try? c.decodeIfPresent(Bool.self, forKey: .newPermit)) ?? false
+        }
+
         public var throughRelay: String? { mode == "relay" ? relay : nil }
     }
 
@@ -126,16 +144,19 @@ public enum PushRegister {
     }
 
     /// One Mac told, in its two steps: the key, the look and the alerts; then, where it pushes through a relay, the
-    /// handles made with the phone's permit from that relay (`permit`: the one kept, or a new one). A Mac whose relay
-    /// changed in between (409) is told again with its new one, once. Nil: a Mac from before pushes.
+    /// handles made with the phone's permit from that relay (`permit`: the one kept, or a new one — a new one where
+    /// `renew`, the Mac having said the relay no longer takes the kept one's handles). A Mac whose relay changed in
+    /// between (409) is told again with its new one, once. Nil: a Mac from before pushes.
     public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, card: Bool = true, env: String,
-                            now: Date = Date(), permit: (String) async throws -> PushPermit) async throws -> Answer? {
+                            now: Date = Date(), permit: (_ relay: String, _ renew: Bool) async throws -> PushPermit) async throws -> Answer? {
         guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current, card: card)) else {
             return nil
         }
         guard var relay = first.throughRelay else { return first }
+        var renew = first.newPermit
         for _ in 0 ..< 2 {
-            let body = try second(relay: relay, permit: try await permit(relay), tokens: tokens, env: env, current: current, card: card, now: now)
+            let body = try second(relay: relay, permit: try await permit(relay, renew), tokens: tokens, env: env, current: current, card: card, now: now)
+            renew = false
             switch try await api.pushRegister(body) {
             case .answered(let answer): return answer
             case .unsupported: return first

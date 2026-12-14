@@ -102,7 +102,8 @@ final class PushRegisterTests: XCTestCase {
         let tokens = PushRegister.Tokens(device: "aa01", start: "bb02", activity: (id: "A-1", token: "cc03"))
         let look = PushRegister.Look(classic: false, pictures: [])
         var asked: [String] = []
-        let answer = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { relay in
+        let answer = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { relay, renew in
+            XCTAssertFalse(renew)
             asked.append(relay)
             return self.permit
         }
@@ -117,13 +118,31 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertNil(sent[2]["key"])
         XCTAssertNotNil(sent[2]["alert"] as? String)
 
-        let phone = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { _ in
+        let phone = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { _, _ in
             XCTFail("no relay, no permit"); return self.permit
         }
         XCTAssertEqual(phone?.mode, "phone")
-        let old = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: false, env: "sandbox") { _ in self.permit }
+        let old = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: false, env: "sandbox") { _, _ in self.permit }
         XCTAssertNil(old)
         XCTAssertEqual(transport.requests.count, 5)
+    }
+
+    /// The Mac says the relay no longer takes the phone's handles (`newPermit`, lead #1648): the permit is asked for
+    /// anew before the handles are made; a Mac before it says nothing of it.
+    func testANewPermitWhenTheMacSaysSo() async throws {
+        let replies: [(Int, String)] = [(200, #"{"mode":"relay","relay":"https://relay.example","pushing":true,"newPermit":true}"#),
+                                        (200, #"{"mode":"relay","relay":"https://relay.example","pushing":true}"#)]
+        let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        var renewed: [Bool] = []
+        let answer = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
+                                                 tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, renew in
+            renewed.append(renew)
+            return self.permit
+        }
+        XCTAssertEqual(renewed, [true])
+        XCTAssertEqual(answer, .init(mode: "relay", relay: "https://relay.example", pushing: true))
+        XCTAssertEqual(try JSONDecoder().decode(PushRegister.Answer.self, from: Data(#"{"mode":"phone","relay":null,"pushing":false}"#.utf8)).newPermit, false)
     }
 
     /// A permit put aside for a removed Mac (review #1613): let go once the relay has it, or when it never will (a proof
