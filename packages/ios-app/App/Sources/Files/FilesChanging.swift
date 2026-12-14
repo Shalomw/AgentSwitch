@@ -243,7 +243,7 @@ struct FileChangeQuestions: ViewModifier {
     private var mac: String { model.profile?.name ?? "Mac" }
 
     // The questions in three groups, each a function of its own, and their bindings typed apart: as one chain this
-    // took GitHub's Xcode-size time to type-check (4.1 s here, CI run 49232703108 measured it).
+    // took 4.1 s to type-check on this Mac (measured here; in CI run 49232703108 only RoomPage failed, this was split ahead).
     func body(content: Content) -> some View {
         shareSheet(questions(nameAlerts(content)))
     }
