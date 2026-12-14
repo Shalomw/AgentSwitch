@@ -95,6 +95,9 @@ final class FilesColumn {
     private(set) var root: String?
     /// Each place gone to: an answer for one asked before another is not taken for the shown folder.
     @ObservationIgnored private var goes = 0
+    /// Opened on a page whose place was not read yet (a channel loading), nothing gone to since: the place goes in when
+    /// it comes (review #1083). Any place gone to — the user's or the one followed — ends it.
+    @ObservationIgnored private(set) var awaitsPlace = false
     private(set) var expanded: Set<String> = []
     private(set) var recent: [String] = []
 
@@ -242,7 +245,11 @@ final class FilesColumn {
     /// The list has the keyboard.
     var hasKeys: Bool { keys.map { $0.window?.firstResponder === $0 } ?? false }
 
+    /// Opened where the page's place is not read yet: it goes there once read (`awaitsPlace`).
+    func awaitPlace() { if open { awaitsPlace = true } }
+
     func close() {
+        awaitsPlace = false
         open = false
         keep("open", false)
         polling?.cancel()
@@ -259,6 +266,7 @@ final class FilesColumn {
 
     /// A folder as the shown one (the path row, `../`, a double click, `Open`). Nil: where this viewer starts.
     func go(to folder: String?, history: Bool = true) {
+        if folder != nil { awaitsPlace = false }
         if folder == root, folder != nil { return refresh(folder!) }
         goes += 1
         if history, let root { back.append(root); forward = [] }

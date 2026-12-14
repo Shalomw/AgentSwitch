@@ -18,11 +18,13 @@ public struct FilesFollowing: Sendable, Equatable {
     }
 
     /// The window is at `here` (nil: a page with no place of its own, or the place not read yet) on `node`; the column is
-    /// `open` at `root` (nil: its start still being asked). Where it goes now, or nil to stay.
-    public mutating func at(_ here: String?, node: String?, open: Bool, root: String?) -> String? {
+    /// `open` at `root` (nil: its start still being asked). `awaiting`: it was opened on a page whose place was not read
+    /// yet, and nothing was gone to since — the place goes in when it comes, whatever start came first (review #1083).
+    /// Where it goes now, or nil to stay.
+    public mutating func at(_ here: String?, node: String?, open: Bool, root: String?, awaiting: Bool = false) -> String? {
         guard let here, node == self.node else { return nil }
         defer { followed = here }
-        guard open, here != root, root == nil || root == followed else { return nil }
+        guard open, here != root, root == nil || root == followed || awaiting else { return nil }
         return here
     }
 }

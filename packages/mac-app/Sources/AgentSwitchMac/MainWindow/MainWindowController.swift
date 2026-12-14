@@ -461,7 +461,10 @@ final class MainWindowController: NSObject {
     /// The bar's folder icon, ⇧⌘F: the column where the window is (`filesHere`; where it was on the other pages), or
     /// closed when it shows that already.
     private func toggleFiles() {
-        files?.toggle(at: filesHere())
+        let here = filesHere()
+        files?.toggle(at: here)
+        // A channel not read yet, or no terminal in focus yet: its place goes in once it comes (review #1083).
+        if here == nil, state.page == .rooms || state.page == .terminals { files?.awaitPlace() }
     }
 
     /// Where the window is, for the Files column (user #1015): the folder of the pane in focus on Terminals, the shared
@@ -493,7 +496,7 @@ final class MainWindowController: NSObject {
         let here = withObservationTracking { filesHere() } onChange: { [weak self] in
             Task { @MainActor in self?.watchFilesPlace(watch) }
         }
-        guard let files, let to = filesFollowing.at(here, node: state.nodeId, open: files.open, root: files.root) else { return }
+        guard let files, let to = filesFollowing.at(here, node: state.nodeId, open: files.open, root: files.root, awaiting: files.awaitsPlace) else { return }
         files.go(to: to)
     }
 

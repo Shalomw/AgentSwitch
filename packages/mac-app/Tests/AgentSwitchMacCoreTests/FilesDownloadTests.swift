@@ -204,3 +204,17 @@ final class FilesFollowingTests: XCTestCase {
         XCTAssertEqual(f.at("/home/mini/r/b", node: "mini", open: true, root: "/home/mini/r/a"), "/home/mini/r/b")
     }
 }
+
+extension FilesFollowingTests {
+    /// Review #1083: opened on a channel not read yet, the column's start comes first (root set), then the channel —
+    /// it goes there, the user not having gone anywhere; having gone somewhere, it does not.
+    func testTheStartFirstAndTheChannelAfterStillGoesToTheChannel() {
+        var f = FilesFollowing()
+        f.pages(on: nil)
+        XCTAssertNil(f.at(nil, node: nil, open: true, root: "/Users/you", awaiting: true), "not read yet")
+        XCTAssertEqual(f.at("/r/a", node: nil, open: true, root: "/Users/you", awaiting: true), "/r/a")
+        var g = FilesFollowing()
+        g.pages(on: nil)
+        XCTAssertNil(g.at("/r/a", node: nil, open: true, root: "/Users/you/Desktop", awaiting: false), "the user went elsewhere first")
+    }
+}
