@@ -1,6 +1,10 @@
 import AgentSwitchKit
 import AgentSwitchLive
 import SwiftUI
+#if DEBUG
+import os
+import UserNotifications
+#endif
 
 @main
 struct AgentSwitchApp: App {
@@ -104,6 +108,17 @@ struct AgentSwitchApp: App {
                     let after = UserDefaults.standard.double(forKey: "openLinkAfter")
                     if after > 0 { try? await Task.sleep(for: .seconds(after)) }
                     open(url)
+                }
+                // What came of a push tried in the simulator (`-pushCheckDelivered YES`): how many notifications are
+                // there, and how many the extension opened — counts only, nothing they say.
+                .task {
+                    guard UserDefaults.standard.bool(forKey: "pushCheckDelivered") else { return }
+                    let center = UNUserNotificationCenter.current()
+                    let status = await center.notificationSettings().authorizationStatus.rawValue
+                    let delivered = await center.deliveredNotifications()
+                    let opened = delivered.filter { $0.request.content.title != "AgentSwitch" && $0.request.content.userInfo["e2e"] == nil }.count
+                    Logger(subsystem: "com.agentswitch.ios", category: "push")
+                        .notice("authorization \(status, privacy: .public); \(delivered.count, privacy: .public) delivered, \(opened, privacy: .public) opened")
                 }
                 // A sample Live Activity for looking at the island and the lock screen: `-liveDemo YES`.
                 .task {

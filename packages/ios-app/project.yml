@@ -89,6 +89,8 @@ targets:
         product: SwiftTerm
       # The Live Activity's UI (assistant-v0 §4), embedded in the app.
       - target: AgentSwitchWidgets
+      # Opens what the Mac pushes through the relay (push-v2-plan.md §2.4), embedded in the app.
+      - target: AgentSwitchNotifications
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
@@ -131,6 +133,33 @@ targets:
         PRODUCT_NAME: AgentSwitchWidgets
         INFOPLIST_FILE: Widgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: $(WIDGET_ENTITLEMENTS_$(USE_APP_GROUP))
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        CODE_SIGN_IDENTITY: "-"
+        "CODE_SIGN_IDENTITY[sdk=iphoneos*]": ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+
+  AgentSwitchNotifications:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: NotificationService
+        excludes:
+          - Info.plist
+          - "*.entitlements"
+    dependencies:
+      - package: AgentSwitchKit
+        product: AgentSwitchLive
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).notifications
+        PRODUCT_NAME: AgentSwitchNotifications
+        INFOPLIST_FILE: NotificationService/Info.plist
+        CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: YES

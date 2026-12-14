@@ -67,6 +67,22 @@ final class PushSealTests: XCTestCase {
         XCTAssertThrowsError(try decoder.decode(LiveState.self, from: try JSONEncoder().encode(try PushSeal.seal(plain, key: key, purpose: .alert))))
     }
 
+    /// A notification's payload as Apple hands it to the extension: `e2e` beside `aps`.
+    func testANotificationOpensFromItsPayload() throws {
+        let alert = PushAlert(kind: .needsYou, title: "fix-login 等你处理", subtitle: "Claude Code", body: "Bash: make", terminal: "t-1", at: 1_765_402_400_250)
+        let envelope = try PushSeal.seal(try JSONEncoder().encode(alert), key: key, purpose: .alert)
+        let e2e = try XCTUnwrap(try JSONSerialization.jsonObject(with: try JSONEncoder().encode(envelope)) as? [String: Any])
+        let info: [AnyHashable: Any] = ["aps": ["alert": ["title": "AgentSwitch", "body": "有新提醒"], "mutable-content": 1], "e2e": e2e]
+        XCTAssertEqual(PushAlert.open(info, keys: [key]), alert)
+        XCTAssertNil(PushAlert.open(info, keys: [other]), "shown as it came")
+        XCTAssertNil(PushAlert.open(["aps": [:]], keys: [key]))
+        let mention = #"{"kind":"mention","title":"接口联调","body":"@你 看一下","room":"r-1","seq":9,"at":1765402400250}"#
+        let sealed = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(mention.utf8), key: key, purpose: .alert)))
+        XCTAssertEqual(PushAlert.open(["e2e": sealed], keys: [key])?.seq, 9)
+        let card = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(mention.utf8), key: key, purpose: .live)))
+        XCTAssertNil(PushAlert.open(["e2e": card], keys: [key]), "a card's seal is not a notification's")
+    }
+
     func testAKeyPutAsideStillOpensForSevenDays() {
         let start = Date(timeIntervalSince1970: 1_765_000_000)
         var keys = PushKeys(current: key)

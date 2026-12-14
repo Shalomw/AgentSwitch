@@ -33,6 +33,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
         #if DEBUG
         // The sample screens (`-uiDemo YES`) never ask: the system's question would stand over the picture.
         if UserDefaults.standard.bool(forKey: "uiDemo") { return false }
+        // Quiet notifications without the system's question, for a push tried in the simulator: `-notifyQuietly YES`.
+        if UserDefaults.standard.bool(forKey: "notifyQuietly") {
+            return (try? await center.requestAuthorization(options: [.alert, .sound, .provisional])) ?? false
+        }
         #endif
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {

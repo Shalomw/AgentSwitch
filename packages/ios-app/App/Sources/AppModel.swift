@@ -1,4 +1,5 @@
 import AgentSwitchKit
+import AgentSwitchLive
 import SwiftUI
 import UIKit
 
@@ -111,12 +112,22 @@ final class AppModel {
         live.startToken = { token in Task { @MainActor in push.received(start: token) } }
     }
 
-    /// Pushes, where the build may receive them: the device's token asked for, the start token watched.
+    /// Pushes, where the build may receive them: the phone's end-to-end key made once (push-v2-plan.md §2.1), the
+    /// device's token asked for, the start token watched.
     func startPush() {
         guard PushTokens.enabled else { return }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "uiDemo") { return }
+        // A known key for a push sealed by hand in the simulator: `-pushTestKey <64 hex digits>`.
+        if let hex = UserDefaults.standard.string(forKey: "pushTestKey"), hex.count == 64 {
+            let bytes = stride(from: 0, to: 64, by: 2).compactMap { i -> UInt8? in
+                UInt8(hex[hex.index(hex.startIndex, offsetBy: i) ..< hex.index(hex.startIndex, offsetBy: i + 2)], radix: 16)
+            }
+            if bytes.count == 32 { PushKeyStore.save(PushKeys(current: Data(bytes))) }
+        }
+        if UserDefaults.standard.bool(forKey: "notifyQuietly") { notifier.prepare() }
         #endif
+        _ = PushKeyStore.ensure()
         push.register()
         live.watchStart()
     }
