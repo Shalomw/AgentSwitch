@@ -135,10 +135,18 @@ final class LiveChatTests: XCTestCase {
         let state = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: drawn))
         XCTAssertLessThanOrEqual(LiveSummary.bytes(state, classic: true), LiveSummary.maxBytes)
         XCTAssertNotNil(state.roomList.first?.faces.first?.pic, "cut by its bytes, the names fit")
-        // Over the budget, the names go: the faces as bits.
-        let tight = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: drawn, budget: 1_000))
-        XCTAssertNil(tight.roomList.first?.faces.first?.pic)
-        XCTAssertNotNil(tight.roomList.first?.faces.first?.bits)
+        // Over the budget, the names go: the faces as bits; still over, the texts are cut shorter — never over it.
+        for budget in [3_000, 2_000, 1_500] {
+            let tight = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: drawn, budget: budget))
+            XCTAssertLessThanOrEqual(LiveSummary.bytes(tight, classic: true), budget, "\(budget)")
+            XCTAssertNil(tight.roomList.first?.faces.first?.pic)
+            XCTAssertNotNil(tight.roomList.first?.faces.first?.bits)
+        }
+        let roomy = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: [], budget: 3_000))
+        XCTAssertLessThanOrEqual(LiveSummary.bytes(roomy, classic: true), 3_000, "no pictures to begin with: the texts go shorter")
+        // Control characters are not carried (JSON writes each as six bytes); a line break is a space.
+        XCTAssertEqual(LiveSummary.clip("a\u{01}\u{02}b\nc\td", 40), "ab c d")
+        XCTAssertEqual(LiveSummary.clip("👨‍👩‍👧", 40), "👨‍👩‍👧", "a joined emoji is kept whole")
     }
 
     /// The list's three: one waiting and one at work beside the rooms, the rest to the rooms.

@@ -18,7 +18,17 @@ public enum LiveSummary {
     /// `budget` bytes with them.
     public static func state(terminals: [TerminalInfo], feed: LiveFeed? = nil, message: LiveFeed.Room? = nil, now: Date = Date(), classic: Bool = false,
                              drawn: Set<String> = [], budget: Int = maxBytes) -> LiveState? {
-        let look = Look(classic: classic, drawn: drawn)
+        // Over the budget (review #977, #1004): without the pictures' names, the faces as bits and letters; then the texts
+        // shorter and shorter.
+        var look = Look(classic: classic, drawn: drawn)
+        while true {
+            guard let state = state(terminals: terminals, feed: feed, message: message, now: now, look: look) else { return nil }
+            if bytes(state, classic: classic) <= budget || look.shorter >= 3 { return state }
+            if look.drawn.isEmpty { look.shorter += 1 } else { look.drawn = [] }
+        }
+    }
+
+    static func state(terminals: [TerminalInfo], feed: LiveFeed?, message: LiveFeed.Room?, now: Date, look: Look) -> LiveState? {
         let rows = terminals.filter { $0.waitsForYou || $0.status == .working }.map { row($0, seat: feed?.seats[$0.id], look: look) }
         let ordered = rows.sorted { ($0.needsYou ? 0 : 1, $1.startedAt) < ($1.needsYou ? 0 : 1, $0.startedAt) }
         let waiting = rows.filter(\.needsYou).count
@@ -26,12 +36,7 @@ public enum LiveSummary {
         // Under a message on show only the rooms' counts are drawn: what they said waits for the next update.
         let rooms = (feed?.islandRooms(now: now) ?? []).prefix(maxRooms).map { room($0, text: lastChars, counts: shown != nil, look: look) }
         guard !rows.isEmpty || !rooms.isEmpty || shown != nil else { return nil }
-        let state = LiveState(rows: Array(ordered.prefix(maxRows)), running: rows.count - waiting, waiting: waiting, rooms: Array(rooms), message: shown)
-        // Over the budget (review #977): without the pictures' names, the faces as bits and letters.
-        if !drawn.isEmpty, bytes(state, classic: classic) > budget {
-            return self.state(terminals: terminals, feed: feed, message: message, now: now, classic: classic, drawn: [])
-        }
-        return state
+        return LiveState(rows: Array(ordered.prefix(maxRows)), running: rows.count - waiting, waiting: waiting, rooms: Array(rooms), message: shown)
     }
 
     /// What a state may take as the app sends it (its look with it): ActivityKit takes 4096 bytes at most.
@@ -55,12 +60,16 @@ public enum LiveSummary {
     struct Look {
         var classic = false
         var drawn: Set<String> = []
+        /// Over the budget even without the pictures' names (review #1004): every text kept to half its length, a
+        /// quarter, an eighth.
+        var shorter = 0
+        func chars(_ limit: Int) -> Int { max(4, limit >> shorter) }
     }
 
     static func room(_ room: LiveFeed.Room, text: Int, counts: Bool = false, look: Look = Look()) -> LiveState.Room {
-        LiveState.Room(id: room.id, name: counts ? "" : clip(room.name, nameChars), unread: room.unread, forYou: room.forYou, questions: room.questions,
+        LiveState.Room(id: room.id, name: counts ? "" : clip(room.name, look.chars(nameChars)), unread: room.unread, forYou: room.forYou, questions: room.questions,
                        working: room.working,
-                       last: counts ? nil : room.last.map { .init(from: clip($0.from, handleChars), text: clip(MessageDisplay.readable($0.text), text), at: $0.at,
+                       last: counts ? nil : room.last.map { .init(from: clip($0.from, look.chars(handleChars)), text: clip(MessageDisplay.readable($0.text), look.chars(text)), at: $0.at,
                                                                   face: $0.from == "you" ? nil : avatar($0.from, $0.face, $0.avatar, look: look, letter: true)) },
                        faces: counts ? [] : room.faces.prefix(roomFaces).map { avatar($0.handle, $0.face, $0.avatar, look: look, letter: true) })
     }
@@ -72,7 +81,7 @@ public enum LiveSummary {
     /// island's room picture as the Mac's), named in the state when it is there; the bits and the letter are drawn where
     /// it is not.
     static func avatar(_ handle: String, _ face: RoomFace?, _ chosen: RoomAvatar? = nil, look: Look = Look(), letter: Bool = false) -> LiveState.Avatar {
-        let name = letter ? String(handle.prefix(1)) : clip(handle, handleChars)
+        let name = letter ? String(handle.prefix(1)) : clip(handle, look.chars(handleChars))
         let pic = Optional(picture(handle, face, chosen, classic: look.classic).name).flatMap { look.drawn.contains($0) ? $0 : nil }
         var face = face
         if !look.classic, case .face(_, let drawn)? = chosen?.pixel { face = drawn }
@@ -130,18 +139,18 @@ public enum LiveSummary {
     /// A terminal waiting for you: its name, what it asks to run ("Bash: npm test"), its agent, since when it asks. At
     /// work: what it is using ("运行 npm test", else 进行中), since this turn began.
     static func row(_ terminal: TerminalInfo, seat: LiveFeed.Seat? = nil, look: Look = Look()) -> LiveState.Row {
-        let seat = seat.map { LiveState.Seat(room: $0.room, roomName: clip($0.roomName, tagChars), face: avatar($0.handle, $0.face, $0.avatar, look: look)) }
+        let seat = seat.map { LiveState.Seat(room: $0.room, roomName: clip($0.roomName, look.chars(tagChars)), face: avatar($0.handle, $0.face, $0.avatar, look: look)) }
         let agent = ModelName.harness(terminal.harness)
         guard terminal.waitsForYou else {
-            return LiveState.Row(id: terminal.id, title: clip(terminal.name.isEmpty ? agent : terminal.name, titleChars),
-                                 step: clip(terminal.activity.map { MessageDisplay.readable($0.phrase) } ?? "进行中", stepChars), model: agent,
+            return LiveState.Row(id: terminal.id, title: clip(terminal.name.isEmpty ? agent : terminal.name, look.chars(titleChars)),
+                                 step: clip(terminal.activity.map { MessageDisplay.readable($0.phrase) } ?? "进行中", look.chars(stepChars)), model: agent,
                                  startedAt: Date(milliseconds: terminal.statusSince ?? terminal.lastOutputAt), needsYou: false,
                                  doing: terminal.activity.map { ToolDisplay.word($0.tool) } ?? "Think", seat: seat)
         }
         let ask = terminal.permissions.first
         let since = ask.map(\.at).flatMap { $0 > 0 ? $0 : nil } ?? terminal.statusSince ?? terminal.lastOutputAt
-        return LiveState.Row(id: terminal.id, title: clip(terminal.name.isEmpty ? agent : terminal.name, titleChars),
-                             step: clip(ask.map { MessageDisplay.readable($0.summary) } ?? "等你处理", stepChars), model: agent,
+        return LiveState.Row(id: terminal.id, title: clip(terminal.name.isEmpty ? agent : terminal.name, look.chars(titleChars)),
+                             step: clip(ask.map { MessageDisplay.readable($0.summary) } ?? "等你处理", look.chars(stepChars)), model: agent,
                              startedAt: Date(milliseconds: since), needsYou: true,
                              doing: ask?.tool == "AskUserQuestion" ? "Answer" : "Allow?", seat: seat)
     }
@@ -149,7 +158,12 @@ public enum LiveSummary {
     /// At most `limit` characters, and at most three bytes each on average (review #977: an emoji of several joined is one
     /// character of 25 bytes): the longest state is the one of three-byte characters the tests measure.
     static func clip(_ text: String, _ limit: Int) -> String {
-        let one = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        // No control characters (review #1004): JSON writes each as six bytes; a line break or a tab is a space.
+        let spaced = String(String.UnicodeScalarView(text.unicodeScalars.compactMap { c -> Unicode.Scalar? in
+            guard c.properties.generalCategory == .control else { return c }
+            return c == "\n" || c == "\t" || c == "\r" ? " " : nil
+        }))
+        let one = spaced.trimmingCharacters(in: .whitespaces)
         let cut = one.count > limit ? String(one.prefix(limit - 1)) + "…" : one
         guard cut.utf8.count > limit * 3 else { return cut }
         var kept = "", bytes = 3   // the "…"
