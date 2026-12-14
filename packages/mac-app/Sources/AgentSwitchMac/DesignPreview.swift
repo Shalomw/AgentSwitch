@@ -188,8 +188,8 @@ enum DesignPreview {
                     exit(0)
                 }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "push" {
-                    // Settings › General › Push Notifications over made-up IDs: empty, chosen, refused, imported.
-                    try await PushKeyPreview.render(model: model, into: directory)
+                    // Settings › General › Push Notifications over made-up phones: Phone Only, Relay being set, Relay in use, a refused address.
+                    try await PushPreview.render(model: model, into: directory)
                     exit(0)
                 }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "storage" {

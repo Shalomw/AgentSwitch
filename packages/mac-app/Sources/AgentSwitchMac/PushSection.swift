@@ -1,0 +1,199 @@
+import AgentSwitchMacCore
+import AppKit
+import SwiftUI
+
+/// Settings › General › Push Notifications (push v2, user #1455 #1460; push-v2-plan.md §0): how this Mac gets the
+/// iPhones' lock-screen cards and alerts to them — the phone alone, or through a relay, sealed end to end — and each
+/// paired phone's state. `GET|PUT /push/settings`, this Mac's own service.
+struct PushSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var settings: PushSettings?
+    @State private var unsupported = false
+    /// The mode picked on the page: Relay is only saved with an address.
+    @State private var picked: PushSettings.Mode = .phone
+    @State private var relay = ""
+    @State private var busy = false
+    @State private var problem: String?
+    /// Each look at the service; an answer of an older one is dropped, and none taken while a change is on its way.
+    @State private var round = 0
+    /// Made-up settings for the design preview; the service is not asked then.
+    private let staged: Bool
+
+    init() { staged = false }
+
+    /// The design preview's.
+    init(staged: PushSettings, picked: PushSettings.Mode? = nil, relay: String? = nil, problem: String? = nil) {
+        self.staged = true
+        _settings = State(initialValue: staged)
+        _picked = State(initialValue: picked ?? staged.mode ?? .phone)
+        _relay = State(initialValue: relay ?? staged.relay ?? "")
+        _problem = State(initialValue: problem)
+    }
+
+    private var saved: PushSettings.Mode? { settings?.mode }
+    private var savedRelay: String { settings?.relay ?? "" }
+    /// The address typed differs from the one in use.
+    private var relayChanged: Bool { PushWords.normalized(relay) != PushWords.normalized(savedRelay) }
+    private var canSave: Bool { picked == .relay && !busy && PushWords.relayProblem(relay) == nil && (saved != .relay || relayChanged) }
+
+    var body: some View {
+        Section {
+            if unsupported {
+                Text("内置服务版本较旧，不支持此设置。").foregroundStyle(.secondary)
+            } else if let settings {
+                Picker("Delivery", selection: Binding(get: { picked }, set: { pick($0) })) {
+                    Text("Phone Only").tag(PushSettings.Mode.phone)
+                    Text("Relay").tag(PushSettings.Mode.relay)
+                }
+                .pickerStyle(.segmented)
+                .disabled(busy || settings.mode == nil)
+                if picked == .relay {
+                    LabeledContent("Relay Server") {
+                        HStack(spacing: 8) {
+                            TextField("", text: $relay, prompt: Text("https://push.example.com"))
+                                .labelsHidden().textFieldStyle(.roundedBorder).frame(minWidth: 260)
+                                .onSubmit { if canSave { save() } }
+                            if busy { ProgressView().controlSize(.small) }
+                            Button("Save") { save() }.disabled(!canSave)
+                        }
+                    }
+                    if relayChanged, let why = PushWords.relayProblem(relay), !relay.isEmpty {
+                        Text(why).foregroundStyle(.secondary)
+                    } else if relayChanged, saved == .relay {
+                        Text("更换地址后，各手机需在打开 App 时重新登记，之前收不到推送。").foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(settings.phones) { phone in phoneRow(phone, mode: settings.mode) }
+                if settings.phones.isEmpty {
+                    LabeledContent("iPhones") { Text("None").foregroundStyle(.secondary) }
+                }
+            } else {
+                Text(model.daemonReady ? "Loading" : "Service Not Ready").foregroundStyle(.secondary)
+            }
+            if let problem {
+                Text(problem).foregroundStyle(.red).textSelection(.enabled)
+            }
+        } header: {
+            SectionLabel("Push Notifications")
+        } footer: {
+            Footer("Phone Only 不经过任何服务器：iPhone 上的 App 运行时自己刷新锁屏卡片、发提醒，被系统挂起后就停止。Relay 由这台 Mac 经中转服务器推送，App 没在运行也能收到；内容在 Mac 上加密，只有你的手机能解开，中转服务器和苹果都看不到。各手机在打开 App 时自动登记。")
+        }
+        .task(id: model.daemonReady) {
+            guard !staged, model.daemonReady else { return }
+            // The phones' rows move on their own (registered, pushed, failed): looked at again while the page is open.
+            while !Task.isCancelled {
+                await refresh()
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
+
+    private func phoneRow(_ phone: PushSettings.Phone, mode: PushSettings.Mode?) -> some View {
+        let status = PushWords.status(phone, mode: mode)
+        return LabeledContent {
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack(spacing: 6) {
+                    StatusDot(level: status.on ? .ok : .off)
+                    Text(status.word).mono(12).foregroundStyle(.secondary)
+                    if mode == .relay, let at = phone.lastPushAt {
+                        Text("· Last " + TimeText.moment(at)).mono(12).foregroundStyle(.secondary)
+                    }
+                }
+                if mode == .relay, let error = phone.lastError {
+                    Text(error).font(.caption).foregroundStyle(.red).lineLimit(2).multilineTextAlignment(.trailing).textSelection(.enabled)
+                }
+            }
+        } label: {
+            Text(phone.name.isEmpty ? "iPhone" : phone.name).lineLimit(1)
+        }
+    }
+
+    /// A refusal in the service's own words (a 400 says why the address was not taken).
+    private static func said(_ error: Error) -> String { (error as? DaemonError)?.reason ?? error.localizedDescription }
+
+    private func refresh() async {
+        guard !staged, model.daemonReady, !busy else { return }
+        round += 1
+        let mine = round
+        do {
+            let answer = try await model.client.pushSettings()
+            guard mine == round, !busy else { return }
+            take(answer)
+            unsupported = false
+        } catch DaemonError.notSupported {
+            guard mine == round else { return }
+            unsupported = true
+        } catch {
+            guard mine == round, !busy else { return }
+            problem = Self.said(error)
+        }
+    }
+
+    /// The service's settings shown; what is being typed kept, unless it was what was saved.
+    private func take(_ answer: PushSettings) {
+        let before = settings
+        settings = answer
+        problem = nil
+        // The picker follows the service, but a Relay picked and not yet saved stays picked.
+        if !(picked == .relay && before?.mode != .relay && answer.mode != .relay) { picked = answer.mode ?? picked }
+        if before == nil || PushWords.normalized(relay) == PushWords.normalized(before?.relay ?? "") { relay = answer.relay ?? relay }
+    }
+
+    private func pick(_ mode: PushSettings.Mode) {
+        guard mode != picked else { return }
+        picked = mode
+        problem = nil
+        // Relay waits for its address (Save); back to Phone Only is saved at once.
+        if mode == .phone, saved == .relay { send(PushSettingsUpdate(mode: .phone)) }
+        if mode == .relay, relay.isEmpty { relay = savedRelay }
+    }
+
+    private func save() {
+        guard canSave else { return }
+        send(PushSettingsUpdate(mode: .relay, relay: PushWords.normalized(relay)))
+    }
+
+    private func send(_ update: PushSettingsUpdate) {
+        guard !staged else { return }
+        busy = true
+        problem = nil
+        round += 1
+        let client = model.client
+        Task {
+            do {
+                try await client.savePushSettings(update)
+                busy = false
+                if update.relay != nil { relay = update.relay ?? relay }
+                await refresh()
+            } catch {
+                busy = false
+                problem = Self.said(error)
+                // What the service has, not what was asked for.
+                await refresh()
+            }
+        }
+    }
+}
+
+@MainActor enum PushPreview {
+    static func render(model: AppModel, into directory: URL) async throws {
+        let now = Date()
+        let phones = [
+            PushSettings.Phone(device: "d1", name: "My iPhone", pushing: true, lastPushAt: now.addingTimeInterval(-180)),
+            PushSettings.Phone(device: "d2", name: "iPhone 17", pushing: false),
+            PushSettings.Phone(device: "d3", name: "Test iPhone", pushing: true, lastPushAt: now.addingTimeInterval(-3_900), lastError: "中转服务器暂时不可用（503），稍后重试。"),
+        ]
+        let scenes: [(String, PushSection)] = [
+            ("push-phone", PushSection(staged: PushSettings(mode: .phone, phones: Array(phones.prefix(2))))),
+            ("push-relay-new", PushSection(staged: PushSettings(mode: .phone, phones: Array(phones.prefix(2))), picked: .relay, relay: "http://push.example.com")),
+            ("push-relay", PushSection(staged: PushSettings(mode: .relay, relay: "https://push.example.com", phones: phones))),
+            ("push-relay-refused", PushSection(staged: PushSettings(mode: .relay, relay: "https://push.example.com", phones: phones), relay: "https://push2.example.com", problem: "无法连接中转服务器：push2.example.com")),
+        ]
+        for (name, section) in scenes {
+            for (suffix, appearance) in [("", NSAppearance(named: .darkAqua)), ("-light", NSAppearance(named: .aqua))] {
+                try await DesignPreview.renderSheet(Form { section }.formStyle(.grouped).frame(width: 640), model: model, appearance: appearance,
+                                                    to: directory.appendingPathComponent("\(name)\(suffix).png"))
+            }
+        }
+    }
+}

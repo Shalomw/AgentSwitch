@@ -78,7 +78,7 @@ struct GeneralView: View {
                 Footer("关闭后 iPhone 无法连接或配对，已配对的设备保留。切换时服务将重启。")
             }
 
-            PushKeySection()
+            PushSection()
 
             WorkDirSection()
 
