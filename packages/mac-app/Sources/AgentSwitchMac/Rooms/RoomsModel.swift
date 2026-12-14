@@ -169,6 +169,8 @@ final class RoomsModel {
     /// Its conclusion is being written, to close it.
     var closingTopic = false
     private(set) var topicSending = false
+    /// Counts the replies sent (and the nodes taken up): only the latest one's answer lets `topicSending` go.
+    @ObservationIgnored private var topicSends = 0
 
     func loadTopic() async {
         guard !demo, let id = selected, let n = openTopic else { return }
@@ -196,6 +198,8 @@ final class RoomsModel {
         // The draft it was written in: this node, this room, this opening of the topic (review #1299).
         let node = nodeId, opening = topicOpenings, edits = topicEdits, round = resets
         topicSending = true
+        topicSends += 1
+        let tag = topicSends
         // The node's client as of the press, not as of whenever the task runs (review #1306).
         let api = client()
         Task {
@@ -203,14 +207,17 @@ final class RoomsModel {
             do {
                 try await api.say(text, files: sent, topic: n, alsoRoom: also, in: id)
                 // Another room's, another topic's, the same topic opened again: its draft is not this one's.
-                guard here() else { topicSending = false; return }
-                if topicEdits == edits { topicDraft = ""; topicFiles = [] }
-                problem = nil
+                if here() {
+                    if topicEdits == edits { topicDraft = ""; topicFiles = [] }
+                    problem = nil
+                }
             } catch {
-                guard here() else { topicSending = false; return }
-                problem = Self.say(error)
+                if here() { problem = Self.say(error) }
             }
-            topicSending = false
+            // Only the latest reply's own lock is let go; one from before the node was taken up again does nothing
+            // more (review #1325).
+            if topicSends == tag { topicSending = false }
+            guard here() else { return }
             await loadTopic()
             await load()
         }
@@ -504,6 +511,8 @@ final class RoomsModel {
     private(set) var files: [String] = [] { didSet { if files != oldValue { edited() } } }
     private(set) var focusRequests = 0
     private(set) var sending = false
+    /// Counts the messages sent (and the nodes taken up): only the latest one's answer lets `sending` go (review #1325).
+    @ObservationIgnored private var sends = 0
     /// The message on its way, drawn rising at the timeline's end until the room read back has it (user #543), and
     /// the last seq there was when it was sent.
     private(set) var outgoing: (row: RoomRow, after: Int, room: String, node: String?)?
@@ -580,6 +589,13 @@ final class RoomsModel {
         you.forget()
         asks.forget()
         resets += 1
+        // A message or reply on its way belongs to the node left: what is sent here is not held up by it, nor drawn.
+        sends += 1
+        topicSends += 1
+        sending = false
+        topicSending = false
+        outgoing = nil
+        risen = nil
         followed = []
         followedVersion = nil
         rooms = []
@@ -1027,6 +1043,8 @@ final class RoomsModel {
         sending = true
         let after = room?.messages.last?.seq ?? 0, shownAt = Date()
         let node = nodeId, edits = draftEdits, round = resets
+        sends += 1
+        let tag = sends
         let flying = RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last)
         outgoing = (flying, after, id, node)
         // The node's client as of the press, not as of whenever the task runs (review #1306).
@@ -1047,7 +1065,8 @@ final class RoomsModel {
             } catch {
                 if here() { self.problem = Self.say(error) }
             }
-            sending = false
+            if sends == tag { sending = false }
+            guard resets == round else { return }
             await load()
             if here(), Date().timeIntervalSince(shownAt) < 0.45, let own = room?.messages.last(where: { $0.seq > after && $0.from == Room.you && $0.text == text })?.seq {
                 risen = own
