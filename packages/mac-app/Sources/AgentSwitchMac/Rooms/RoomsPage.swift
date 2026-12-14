@@ -614,6 +614,9 @@ private struct RoomView: View {
     let home: String
     var showTerminal: (String) -> Void = { _ in }
     @Environment(\.interfaceLook) private var look
+    /// The page seen or not, handed to the table's rows by hand: hosted apart, they would think themselves always seen
+    /// and keep the typing dots moving (review #1756).
+    @Environment(\.onScreen) private var onScreen
     @Environment(AppModel.self) private var app
     /// The reader is at the timeline's end (2026-11-24, user: 应该加一个回到底部的按钮): `↓ Latest` is away; `unseen`:
     /// a message came while they were reading further up, and they were left where they were.
@@ -1127,7 +1130,7 @@ private struct RoomView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 })
         }
         // The table's rows are hosted apart: what the page knows goes down to them by hand.
-        return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look).environment(\.youWord, youWord)
+        return AnyView(view.frame(maxWidth: .infinity, alignment: .topLeading).environment(\.interfaceLook, look).environment(\.youWord, youWord).environment(\.onScreen, onScreen)
             .environment(\.roomNumbers, RoomNumbers(room, also: model.topicThread)).environment(\.openURL, numberLinks))
     }
 
