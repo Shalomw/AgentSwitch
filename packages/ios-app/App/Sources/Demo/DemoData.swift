@@ -378,6 +378,7 @@ enum DemoData {
         case "mac", "offlinemac": return [.mac]
         case "sessions": return [.sessions]
         case "profiles": return [.profiles]
+        case "storage": return [.storage]
         case "passwords", "passwordimport": return [.passwords]
         case "password", "passwordshown", "passwordedit": return [.passwords, .password(DemoPasswords.entries[0])]
         case "profile": return [.profiles, .profile(agent: "codex", id: "c0dex00002")]

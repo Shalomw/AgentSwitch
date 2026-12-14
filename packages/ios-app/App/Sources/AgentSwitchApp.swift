@@ -32,7 +32,7 @@ struct AgentSwitchApp: App {
             let model = AppModel.demo(offline: screen == "offline" || screen == "offlinemac")
             switch screen {
             case "settings", "settingstopics", "mac", "offlinemac", "sessions", "transcript", "transcriptfiles",
-                 "proxies", "clash", "clashservice", "clashrules", "clashcheck", "clashnodes", "clashtext", "clashsource", "clashsubscription", "clashallnodes", "proxybrowser", "proxyprofile", "profiles", "profile", "keyprofile",
+                 "proxies", "clash", "clashservice", "clashrules", "clashcheck", "clashnodes", "clashtext", "clashsource", "clashsubscription", "clashallnodes", "proxybrowser", "proxyprofile", "profiles", "profile", "keyprofile", "storage",
                  "passwords", "passwordimport", "password", "passwordshown", "passwordedit": model.tab = .settings
             case "terminals", "terminalsconnecting", "terminalmenu", "terminalmenuprofile", "terminaldelete", "terminalselect", "terminaldeletemany", "terminalsearch", "terminalprofiles": model.tab = .terminals
             // A long tree read again as the Mac's is (TerminalsListProbe).

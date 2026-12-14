@@ -16,6 +16,8 @@ enum SettingsRoute: Hashable {
     /// The password book (phone-passwords/brief.md): the list, an entry.
     case passwords
     case password(PasswordEntry)
+    /// What this phone keeps, and clearing it (user #1032).
+    case storage
 }
 
 /// The Settings tab (app-v0 §5, docs/ui-v0.md): the Mac and its connection on top; the look (Appearance, docs/ui-v0.md
@@ -66,6 +68,7 @@ struct SettingsView: View {
                 if connected, !proxies.isEmpty { ProxiesSection(overview: proxies).id("proxies") }
                 FeedbackSection()
                 TopicsSection().id("topics")
+                Section { NavigationLink("Storage", value: SettingsRoute.storage) }
                 if connected { MacAppSection() }
                 Section {
                     Toggle("Unlock with \(lock.biometryName)", isOn: Binding(get: { lock.enabled },
@@ -122,6 +125,7 @@ struct SettingsView: View {
         case .addons(let agent, let id): ProfileAddonsView(agent: agent, id: id)
         case .passwords: PasswordsView()
         case .password(let entry): PasswordDetailView(entry: entry)
+        case .storage: StorageView()
         }
     }
 

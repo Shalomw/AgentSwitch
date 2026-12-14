@@ -155,6 +155,12 @@ final class RoomFileStore {
         return url
     }
 
+    /// Settings › Storage cleared: the pictures held go, read again as they show (user #1032).
+    func forgetPictures() {
+        pictures.removeAllObjects()
+        large.removeAllObjects()
+    }
+
     /// Pictures whole for the viewer (user #813), the few last looked at.
     private let large: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 6; return c }()
 
