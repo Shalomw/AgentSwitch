@@ -15,8 +15,64 @@ public struct AppUpdateInfo: Decodable, Sendable, Equatable {
     /// installed and why, put back), or another version runs. Until then the phone says it is installing.
     public func settles(_ before: AppUpdateInfo?) -> Bool {
         if let last, last != before?.last { return true }
+        return runsAnother(than: before)
+    }
+
+    /// Another version runs than when `before` was read.
+    func runsAnother(than before: AppUpdateInfo?) -> Bool {
         if let running, let was = before?.running, running != was { return true }
         return false
+    }
+
+    /// The last outcome when it failed and is about the version running now (review #994): a refusal or a putting back
+    /// leaves the version it was tried from running, so a failure from another version is an older one's, told by a
+    /// Mac that has since changed. The new one's own outcome is written by the old copy a moment after the new one
+    /// answers, so the first answers after a restart still carry the one before. Kept when either side does not say.
+    public var failure: UpdateOutcome? {
+        guard let last, !last.ok else { return nil }
+        if let running, !last.from.isEmpty, last.from != running { return nil }
+        return last
+    }
+}
+
+/// An install the phone asked of one Mac, waited on above the settings page (review #994): the page goes when the link
+/// drops, the wait does not, and is taken up again when the page is back.
+public struct InstallWait: Sendable, Equatable {
+    /// What the Mac said before it was asked.
+    public let before: AppUpdateInfo?
+    /// When the phone stops asking and says the outcome is not known.
+    public let until: Date
+    /// When another version was first seen running with the outcome not told yet.
+    public private(set) var newSince: Date?
+    /// The time ran out with no outcome.
+    public private(set) var unconfirmed = false
+
+    /// How long the phone asks; and, once another version runs, how much longer it waits for the old copy to write how
+    /// the switch went.
+    public static let span: TimeInterval = 180
+    public static let grace: TimeInterval = 15
+
+    public init(before: AppUpdateInfo?, asked: Date = Date()) { self.before = before; until = asked.addingTimeInterval(Self.span) }
+
+    public enum Step: Equatable { case waiting, done, unconfirmed }
+
+    /// One answer of `GET /update` (nil: none, the Mac restarting or out of reach) at `now`.
+    public mutating func step(_ info: AppUpdateInfo?, at now: Date = Date()) -> Step {
+        if let info {
+            if let last = info.last, last != before?.last { return .done }
+            if info.runsAnother(than: before) {
+                let since = newSince ?? now
+                newSince = since
+                if now >= since.addingTimeInterval(Self.grace) { return .done }
+            }
+        }
+        if now >= until {
+            // Another version runs: it is installed, whatever the old copy did not get to write.
+            if newSince != nil { return .done }
+            unconfirmed = true
+            return .unconfirmed
+        }
+        return unconfirmed ? .unconfirmed : .waiting
     }
 }
 

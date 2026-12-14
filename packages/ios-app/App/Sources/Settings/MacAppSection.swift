@@ -7,24 +7,30 @@ struct MacAppSection: View {
     @Environment(AppModel.self) private var model
     @State private var update: AppUpdateInfo?
     @State private var confirming = false
-    /// The install asked for, and what the Mac said before it: the phone asks again until the Mac tells how it ended.
-    @State private var requested = false
-    @State private var before: AppUpdateInfo?
     @State private var error: String?
+
+    /// The Mac shown; an install asked of it is waited on in the model (review #994), so the wait outlives this section,
+    /// which goes while the link is down, and is taken up again when it is back.
+    private var mac: String? { model.profile?.fingerprint }
+    private var wait: InstallWait? { mac.flatMap { model.macInstalls[$0] } }
+    private var installing: Bool { wait.map { !$0.unconfirmed } ?? false }
 
     var body: some View {
         Section {
-            if let staged = update?.staged, !requested {
+            if let staged = update?.staged, !installing {
                 Button { confirming = true } label: {
                     LabeledContent("Install New Version") { Text(staged).mono(13) }
                 }
-            } else if requested {
+            } else if installing {
                 Text("正在安装。Mac 上的 AgentSwitch 将重启，结果将显示在对话中。")
                     .foregroundStyle(.secondary)
             } else {
                 LabeledContent("Version") { Text(update?.running ?? "—").mono(13) }
             }
-            if let last = update?.last, !last.ok {
+            if wait?.unconfirmed == true {
+                Text("安装结果未确认：3 分钟内未收到 Mac 的结果。请在 Mac 上查看 AgentSwitch 的版本。")
+                    .font(.footnote).foregroundStyle(Theme.waiting)
+            } else if !installing, let last = update?.failure {
                 Text(last.reverted ? "上次更新失败，已恢复至上一版本：\(last.reason)" : "上次更新未安装：\(last.reason)")
                     .font(.footnote).foregroundStyle(Theme.waiting)
             }
@@ -34,8 +40,8 @@ struct MacAppSection: View {
         } footer: {
             Text("安装时正在进行的任务将中断；新版本无法启动时将自动恢复至上一版本。")
         }
-        .task { await load() }
-        .task(id: requested) { if requested { await follow() } }
+        .task(id: mac) { await load() }
+        .task(id: Following(mac: mac, installing: installing)) { if installing { await follow() } }
         .confirmationDialog("安装新版本？", isPresented: $confirming, titleVisibility: .visible) {
             Button("Install and Restart") { Task { await install() } }
         } message: {
@@ -43,36 +49,46 @@ struct MacAppSection: View {
         }
     }
 
+    private struct Following: Hashable { let mac: String?; let installing: Bool }
+
     private func load() async {
-        guard let api = model.api else { return }
-        update = try? await api.appUpdate()
+        guard let api = model.api, let mac else { return }
+        let now = try? await api.appUpdate()
+        take(now, from: mac)
     }
 
     private func install() async {
-        guard let api = model.api else { return }
+        guard let api = model.api, let mac else { return }
         do {
-            before = update
+            let before = update
             try await api.installUpdate()
-            requested = true
+            model.macInstalls[mac] = InstallWait(before: before)
             error = nil
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    /// While it installs (review #965): `GET /update` every few seconds — unanswered while the Mac's AgentSwitch
-    /// restarts — until the Mac tells the outcome or another version runs; then the section shows it (a refusal's reason,
-    /// the button again). After three minutes it stops asking and shows what the Mac last said.
+    /// While it installs (reviews #965, #994): `GET /update` every few seconds — unanswered while the Mac's AgentSwitch
+    /// restarts — until the Mac tells the outcome, or another version runs and the old copy has had a moment to write
+    /// how the switch went; then the section shows it (a refusal's reason, the button again). After three minutes from
+    /// asking it stops and says the outcome is not known.
     private func follow() async {
-        let until = Date().addingTimeInterval(180)
-        while requested, Date() < until {
+        guard let mac else { return }
+        while model.macInstalls[mac].map({ !$0.unconfirmed }) == true {
             try? await Task.sleep(for: .seconds(3))
             if Task.isCancelled { return }
-            guard let api = model.api, let now = try? await api.appUpdate() else { continue }
-            update = now
-            if now.settles(before) { break }
+            let now = try? await model.api?.appUpdate()
+            if Task.isCancelled { return }
+            take(now, from: mac)
         }
-        if Task.isCancelled { return }
-        requested = false
+    }
+
+    /// One answer from `mac` (nil: none): shown, and a step of the wait on it, if any.
+    private func take(_ now: AppUpdateInfo?, from mac: String) {
+        guard model.profile?.fingerprint == mac else { return }
+        if let now { update = now }
+        guard var wait = model.macInstalls[mac] else { return }
+        model.macInstalls[mac] = wait.step(now) == .done ? nil : wait
     }
 }

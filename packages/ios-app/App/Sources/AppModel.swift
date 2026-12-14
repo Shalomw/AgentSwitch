@@ -87,6 +87,9 @@ final class AppModel {
     /// A pairing link from a tap or a scan, waiting for the user to confirm.
     var incomingPairingLink: String?
     var banner: String?
+    /// An install asked of a Mac, by its fingerprint, until the Mac tells how it ended (review #994): kept here, not on
+    /// the settings page, which goes when the link drops.
+    var macInstalls: [String: InstallWait] = [:]
 
     private let store: LocalStore?
     private let vault: any TokenVault
@@ -147,6 +150,7 @@ final class AppModel {
         resetSession()
         try? vault.delete(account: old.tokenAccount)
         ResponseCache(fingerprint: old.fingerprint)?.clear()
+        macInstalls[old.fingerprint] = nil
         save(macs.removing(old.fingerprint))
         sheet = nil
         connectCurrent()

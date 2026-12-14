@@ -18,4 +18,54 @@ final class MacUpdateTests: XCTestCase {
         XCTAssertEqual(said.last?.at, 5)
         XCTAssertNil(try JSONDecoder().decode(UpdateOutcome.self, from: Data(#"{"ok":true,"reverted":false,"from":"","to":"","reason":""}"#.utf8)).at)
     }
+
+    /// Review #994 ①: the Mac restarted on the new version still carries the refusal before it a moment, the new one's
+    /// outcome being written by the old copy after the new one answers.
+    func testAFailureFromAnotherVersionIsNotShownAndTheWaitGoesOnForThisInstallsOutcome() {
+        let refused = UpdateOutcome(ok: false, from: "2026-12-14T10:00:00Z", to: "2026-12-14T12:00:00Z", reason: "旧包在用", at: 1_000)
+        let before = AppUpdateInfo(running: "2026-12-14T10:00:00Z", staged: "2026-12-14T12:00:00Z", last: refused)
+        XCTAssertEqual(before.failure, refused, "the refusal is about the version running")
+        let first = AppUpdateInfo(running: "2026-12-14T12:00:00Z", staged: nil, last: refused)
+        XCTAssertNil(first.failure, "another version runs: the refusal is an older one's")
+        XCTAssertNil(AppUpdateInfo(running: "x", staged: nil, last: UpdateOutcome(ok: true, from: "y")).failure)
+        // Put back: the version tried from runs again, and the failure shows.
+        let back = UpdateOutcome(ok: false, reverted: true, from: "2026-12-14T10:00:00Z", reason: "未启动", at: 2_000)
+        XCTAssertEqual(AppUpdateInfo(running: "2026-12-14T10:00:00Z", staged: nil, last: back).failure, back)
+        // Not said (a Mac before `from`, or not running from a bundle): shown as before.
+        XCTAssertNotNil(AppUpdateInfo(running: "a", staged: nil, last: UpdateOutcome(ok: false, reason: "r")).failure)
+        XCTAssertNotNil(AppUpdateInfo(running: nil, staged: nil, last: refused).failure)
+
+        let asked = Date(timeIntervalSince1970: 0)
+        var wait = InstallWait(before: before, asked: asked)
+        XCTAssertEqual(wait.step(nil, at: asked.addingTimeInterval(3)), .waiting, "the Mac restarting")
+        XCTAssertEqual(wait.step(first, at: asked.addingTimeInterval(6)), .waiting, "new version, old outcome: ask again")
+        let done = UpdateOutcome(ok: true, from: "2026-12-14T10:00:00Z", to: "2026-12-14T12:00:00Z", at: 3_000)
+        XCTAssertEqual(wait.step(AppUpdateInfo(running: "2026-12-14T12:00:00Z", staged: nil, last: done), at: asked.addingTimeInterval(9)), .done)
+
+        // The old copy never writes it: the new version running ends the wait after a short while.
+        var quiet = InstallWait(before: before, asked: asked)
+        XCTAssertEqual(quiet.step(first, at: asked.addingTimeInterval(6)), .waiting)
+        XCTAssertEqual(quiet.step(nil, at: asked.addingTimeInterval(12)), .waiting)
+        XCTAssertEqual(quiet.step(first, at: asked.addingTimeInterval(6 + InstallWait.grace)), .done)
+    }
+
+    /// Review #994 ②: the wait has its own end; past it with nothing told, the outcome is not known — until the Mac
+    /// tells one, read when the page is back.
+    func testAWaitPastItsEndIsUnconfirmedUntilTheMacTellsTheOutcome() {
+        let before = AppUpdateInfo(running: "a", staged: "b", last: nil)
+        let asked = Date(timeIntervalSince1970: 0)
+        var wait = InstallWait(before: before, asked: asked)
+        XCTAssertEqual(wait.step(before, at: asked.addingTimeInterval(InstallWait.span - 1)), .waiting)
+        XCTAssertFalse(wait.unconfirmed)
+        // The link was down past the end; back, the Mac says nothing new.
+        XCTAssertEqual(wait.step(before, at: asked.addingTimeInterval(InstallWait.span + 60)), .unconfirmed)
+        XCTAssertTrue(wait.unconfirmed)
+        XCTAssertEqual(wait.step(nil, at: asked.addingTimeInterval(InstallWait.span + 90)), .unconfirmed)
+        // Later it has: done.
+        let refused = UpdateOutcome(ok: false, from: "a", to: "b", reason: "旧包在用", at: 9)
+        XCTAssertEqual(wait.step(AppUpdateInfo(running: "a", staged: "b", last: refused), at: asked.addingTimeInterval(400)), .done)
+        // Back after the end with another version running: installed.
+        var late = InstallWait(before: before, asked: asked)
+        XCTAssertEqual(late.step(AppUpdateInfo(running: "b", staged: nil, last: nil), at: asked.addingTimeInterval(InstallWait.span + 5)), .done)
+    }
 }
