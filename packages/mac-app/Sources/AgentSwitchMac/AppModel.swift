@@ -410,7 +410,11 @@ final class AppModel {
     /// Hides the menu bar item while this copy only waits on the new one.
     private(set) var updating = false
 
+    /// What the last update result said, for the alert when even the way back cannot start.
+    @ObservationIgnored private var lastUpdateReason: String?
+
     private func writeUpdateResult(ok: Bool, reverted: Bool, from: String?, to: String?, reason: String) {
+        lastUpdateReason = reason.isEmpty ? nil : reason
         try? AppUpdate.result(ok: ok, reverted: reverted, from: from, to: to, reason: reason)
             .write(to: paths.agentswitchHome.appendingPathComponent(AppUpdate.resultFile), options: .atomic)
     }
@@ -447,7 +451,17 @@ final class AppModel {
 
     /// Whatever is at `bundle` now starts afresh; this copy leaves.
     private func restart(_ bundle: URL) async {
-        _ = try? await launchCopy(of: bundle)
+        do {
+            _ = try await launchCopy(of: bundle)
+        } catch {
+            // Nothing would say what happened once this copy is gone (review #1109): said on this Mac first.
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "AgentSwitch 没能重新启动"
+            alert.informativeText = [lastUpdateReason, error.localizedDescription].compactMap { $0 }.joined(separator: "\n\n")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
         exitApp()
     }
 

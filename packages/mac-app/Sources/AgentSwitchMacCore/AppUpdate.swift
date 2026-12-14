@@ -114,8 +114,13 @@ public enum AppUpdate {
         do {
             try FileManager.default.moveItem(at: bundle, to: app)
         } catch {
+            // Said as the disk has it now, not as it should be (review #1109).
+            let fm = FileManager.default
+            let places = [bundle, other].filter { fm.fileExists(atPath: $0.path) }.map(\.path)
+            let there = fm.fileExists(atPath: app.path) ? "\(app.path) 处现在的不一定是能用的版本" : "\(app.path) 现在是空的"
+            let found = places.isEmpty ? "另外两个版本都没找到" : "能用来恢复的在：\(places.joined(separator: "、"))"
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey:
-                "\(app.path) 现在是空的：一个版本在 \(bundle.path)，另一个在 \(other.path)。请把其中一个改名为 \(app.lastPathComponent) 放回原处。"])
+                "\(there)；\(found)。请把其中一个改名为 \(app.lastPathComponent) 放回原处。"])
         }
         throw error
     }

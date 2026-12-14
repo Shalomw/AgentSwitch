@@ -118,6 +118,7 @@ final class RoomsModel {
     var openTopic: Int? {
         didSet {
             guard openTopic != oldValue else { return }
+            topicOpenings += 1
             topicThread = []
             topicDraft = ""
             topicFiles = []
@@ -126,6 +127,9 @@ final class RoomsModel {
             if openTopic != nil, !demo { Task { await loadTopic() } }
         }
     }
+    /// Counts the topics opened: a reply's draft is the one of the opening it was begun in (review #1109: A, B, then A
+    /// again is a new draft, which a file picked for the first does not join).
+    @ObservationIgnored private var topicOpenings = 0
     /// The open topic whole: the message it hangs from, then its replies.
     private(set) var topicThread: [RoomMessage] = []
     var topicDraft = ""
@@ -701,8 +705,8 @@ final class RoomsModel {
     private func upload(_ data: Data, name: String, to target: AttachTo) {
         guard let id = selected else { return }
         guard data.count <= 25 * 1024 * 1024 else { problem = "\(name) 太大（最多 25 MB）"; return }
-        // The topic whose reply it goes with: another opened meanwhile does not get it (review #1080).
-        let topic = openTopic
+        // The reply it goes with: another topic opened meanwhile, or this one opened again, does not get it (#1080, #1109).
+        let opening = topicOpenings
         uploading += 1
         Task {
             do {
@@ -712,7 +716,7 @@ final class RoomsModel {
                     pictures["\(id)|\(path)"] = image
                     asked.insert("\(id)|\(path)")
                 }
-                if selected == id, target == .room || openTopic == topic { attach(paths: [path], to: target) }
+                if selected == id, target == .room || topicOpenings == opening { attach(paths: [path], to: target) }
             } catch {
                 problem = "\(name) 没传上去：\(Self.say(error))"
             }
