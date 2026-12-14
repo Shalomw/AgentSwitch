@@ -354,8 +354,13 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const narrowed = from !== undefined || replies !== undefined || since !== undefined || till !== undefined;
       // One topic, its first message before its replies (user #568); `main`: the room's own talk, page by page.
       const topic = int("topic"), main = c.req.query("main") === "1";
-      const messages = topic !== undefined ? rooms.topicMessages(room.id, topic)
-        : main && !q && !narrowed && task === undefined ? rooms.find(room.id, { main: true, beforeSeq: before }, limit).messages
+      // A long conversation page by page (review #1614): opened from one of its messages, that one among them; the page
+      // before `before`, or after `afterSeq`; `more` says whether there is.
+      if (topic !== undefined) {
+        const page = rooms.topicPage(room.id, topic, { before, after: int("afterSeq") });
+        return c.json({ messages: page.messages, more: page.more, byTask: Object.fromEntries(rooms.countByTask(room.id, int("since") ?? 0)) });
+      }
+      const messages = main && !q && !narrowed && task === undefined ? rooms.find(room.id, { main: true, beforeSeq: before }, limit).messages
         : narrowed ? rooms.find(room.id, { words: q || undefined, from, since, until: till, task, replyTo: replies, beforeSeq: before }, limit).messages.reverse()
         : q ? rooms.search(room.id, q, limit).filter((m) => task === undefined || m.task === task)
         : task !== undefined ? rooms.messagesOfTask(room.id, task, limit)

@@ -317,7 +317,7 @@ export function handleIn(room: Room, name: string): string {
   return room.renames[name] ?? name;
 }
 
-/** The answers said in the room shown with a topic, at most. */
+/** A conversation's messages at once, at most (review #1614): more are asked for page by page. */
 const TOPIC_ANSWERS = 500;
 
 export class RoomStore {
@@ -1384,18 +1384,17 @@ export class RoomStore {
 
   /** A topic's replies, oldest first, its first message before them — with the answers to that message said in the
    *  room (user #724: 回复和话题用同一个面板), each where it falls. */
-  topicMessages(id: string, n: number): Message[] {
+  topicMessages(id: string, n: number): Message[] { return this.topicPage(id, n).messages; }
+
+  /** A conversation as `topicMessages`, a page of it: opened from one of its messages, that one among them, with those
+   *  around it (review #1614); `before`/`after`: the page before or after those numbers. Whether there is more. */
+  topicPage(id: string, n: number, page: { readonly before?: number | undefined; readonly after?: number | undefined } = {}, limit = TOPIC_ANSWERS): { readonly messages: Message[]; readonly more: { readonly before: boolean; readonly after: boolean } } {
     this.get(id);
-    // Opened from any message of a conversation, the whole of it (user #1497).
-    const topic = this.threadOf(id, n);
-    const root = this.messages(id, { after: topic - 1, limit: 1 })[0];
-    const chain = [...parsed(this.db.find(id, { replyTo: topic }, TOPIC_ANSWERS)), ...parsed(this.db.find(id, { thread: topic }, TOPIC_ANSWERS))];
-    // Topics begun before from a reply of the chain (each was its own then) are said with it.
-    const topics = this.db.topicNumbers(id);
-    const hung = [topic, ...chain.map((m) => m.seq)].filter((seq) => topics.has(seq));
-    const all = [...(root && root.seq === topic && root.topic === undefined ? [root] : []), ...chain, ...hung.flatMap((t) => parsed(this.db.topicOf(id, t)))];
-    const seen = new Set<number>();
-    return all.sort((a, b) => a.seq - b.seq).filter((m) => !seen.has(m.seq) && !!seen.add(m.seq));
+    // Opened from any message of a conversation, the whole of it (user #1497) — topics begun before from a reply of the
+    // chain (each was its own then) said with it.
+    const head = this.threadOf(id, n);
+    const got = this.db.conversation(id, head, page.before !== undefined || page.after !== undefined ? page : { around: n }, limit);
+    return { messages: parsed(got.rows), more: { before: got.before, after: got.after } };
   }
 
   /** Every topic of the room with its replies and its state. */

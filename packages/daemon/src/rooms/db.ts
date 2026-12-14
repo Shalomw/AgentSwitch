@@ -218,6 +218,37 @@ export class RoomDb {
     return new Map(rows.map((r) => { const l = lasts.get(r.last)!; return [r.n, { replies: r.c, last: { seq: l.seq, from: l.sender, at: l.at }, people: people.get(r.n) ?? [], recent: recent.get(r.n) ?? [] }]; }));
   }
 
+  /** A conversation from its first message `head` (user #1497): that message, what answers it and the rest of its chain,
+   *  what is said in its topic, and in the topics begun from a reply of the chain before chains were one — `n` of them
+   *  (review #1614: a long one cut past `n` lost the one it was opened from): the latest, those before `before` or after
+   *  `after`, or as many on either side of `around` as there are up to `n`; oldest first, the first message always
+   *  among them. Whether there are more before and after them. */
+  conversation(room: string, head: number, page: { readonly before?: number | undefined; readonly after?: number | undefined; readonly around?: number | undefined }, n: number): { readonly rows: StoredMessage[]; readonly before: boolean; readonly after: boolean } {
+    const of = `m.room = $room AND ((m.seq = $head AND m.topic IS NULL) OR json_extract(m.body, '$.replyTo') = $head OR json_extract(m.body, '$.thread') = $head OR m.topic = $head
+      OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = $room AND (json_extract(c.body, '$.thread') = $head OR json_extract(c.body, '$.replyTo') = $head)))`;
+    const pick = (where: string, order: "ASC" | "DESC", at: number, k: number): StoredMessage[] =>
+      this.db.prepare(`SELECT m.seq AS seq, m.body AS body FROM messages m WHERE ${of} AND m.seq <> $head AND ${where} ORDER BY m.seq ${order} LIMIT $n`).all({ room, head, at, n: k }) as StoredMessage[];
+    const take = Math.max(n - 1, 1);
+    let rows: StoredMessage[];
+    if (page.before !== undefined) rows = pick("m.seq < $at", "DESC", page.before, take).reverse();
+    else if (page.after !== undefined) rows = pick("m.seq > $at", "ASC", page.after, take);
+    else if (page.around !== undefined && page.around !== head) {
+      const older = pick("m.seq < $at", "DESC", page.around, take), newer = pick("m.seq >= $at", "ASC", page.around, take);
+      // Half on each side, what one side has not given to the other.
+      let b = Math.min(older.length, Math.floor(take / 2));
+      const a = Math.min(newer.length, take - b);
+      b = Math.min(older.length, take - a);
+      rows = [...older.slice(0, b).reverse(), ...newer.slice(0, a)];
+    } else rows = pick("m.seq > $at", "DESC", 0, take).reverse();
+    const first = this.db.prepare(`SELECT m.seq AS seq, m.body AS body FROM messages m WHERE m.room = $room AND m.seq = $head AND m.topic IS NULL`).get({ room, head }) as StoredMessage | undefined;
+    const more = (where: string, at: number): boolean => !!this.db.prepare(`SELECT 1 FROM messages m WHERE ${of} AND m.seq <> $head AND ${where} LIMIT 1`).get({ room, head, at });
+    return {
+      rows: [...(first ? [first] : []), ...rows],
+      before: rows.length > 0 && more("m.seq < $at", rows[0]!.seq),
+      after: more("m.seq > $at", rows.at(-1)?.seq ?? head),
+    };
+  }
+
   /** A topic's replies, oldest first. */
   topicOf(room: string, topic: number): StoredMessage[] { return this.q.topicOf!.all(room, topic) as StoredMessage[]; }
   /** The numbers of the messages topics hang from. */

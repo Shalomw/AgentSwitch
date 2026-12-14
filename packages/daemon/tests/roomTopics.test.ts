@@ -188,6 +188,28 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     expect(store.topicsOf(room.id)["1"]).toMatchObject({ replies: 1, answers: 2 });
   });
 
+  it("a long one is given a page at a time, the one it was opened from among them (review #1614)", () => {
+    const { store, room } = made();
+    store.post(room.id, { from: "you", text: "a" });                                                  // #1
+    for (let i = 2; i <= 505; i++) store.post(room.id, { from: "you", text: `r${i}`, replyTo: i - 1 });
+    const at3 = store.topicPage(room.id, 3);
+    expect(at3.messages).toHaveLength(500);
+    expect(at3.messages.slice(0, 4).map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(at3.more).toEqual({ before: false, after: true });
+    const next = store.topicPage(room.id, 3, { after: at3.messages.at(-1)!.seq });
+    expect(next.messages.map((m) => m.seq)).toEqual([1, 501, 502, 503, 504, 505]);
+    expect(next.more).toEqual({ before: true, after: false });
+    const latest = store.topicPage(room.id, 1);
+    expect([latest.messages[0]!.seq, latest.messages[1]!.seq, latest.messages.at(-1)!.seq]).toEqual([1, 7, 505]);
+    expect(latest.more).toEqual({ before: true, after: false });
+    const older = store.topicPage(room.id, 1, { before: 7 });
+    expect(older.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(older.more).toEqual({ before: false, after: true });
+    // Near the end: what the newer side has not, the older gives.
+    const mid = store.topicPage(room.id, 300).messages.map((m) => m.seq);
+    expect([mid.length, mid.includes(300), mid[1], mid.at(-1)]).toEqual([500, true, 7, 505]);
+  });
+
   it("replies of before are given their conversation when the rooms are opened again; so are a room's brought in", () => {
     const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
     let store = new RoomStore(home, () => Date.now());
