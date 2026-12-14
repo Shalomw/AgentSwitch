@@ -356,10 +356,12 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const topic = int("topic"), main = c.req.query("main") === "1";
       // A long conversation page by page (review #1614): opened from one of its messages, that one among them; the page
       // before `before`, or after `afterSeq`; `more` says whether there is. `root`: the first message it is, whose topic
-      // is closed, followed and posted in (review #1812: the screens took it from the message they opened).
+      // is closed, followed and posted in (review #1812: the screens took it from the message they opened); none where
+      // there is no such message (review #1836).
       if (topic !== undefined) {
         const page = rooms.topicPage(room.id, topic, { before, after: int("afterSeq") });
-        return c.json({ root: page.root, messages: page.messages, more: page.more, byTask: Object.fromEntries(rooms.countByTask(room.id, int("since") ?? 0)) });
+        const known = page.messages.length > 0 || page.more.before || page.more.after;
+        return c.json({ ...(known ? { root: page.root } : {}), messages: page.messages, more: page.more, byTask: Object.fromEntries(rooms.countByTask(room.id, int("since") ?? 0)) });
       }
       const messages = main && !q && !narrowed && task === undefined ? rooms.find(room.id, { main: true, beforeSeq: before }, limit).messages
         : narrowed ? rooms.find(room.id, { words: q || undefined, from, since, until: till, task, replyTo: replies, beforeSeq: before }, limit).messages.reverse()

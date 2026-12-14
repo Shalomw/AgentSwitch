@@ -1142,6 +1142,9 @@ describe("topics for the screens (user #568)", () => {
     expect(whole.messages.map((m: any) => m.thread ?? null)).toEqual([null, 1, 1]);
     const page = (await call("GET", `/rooms/${room.id}/messages?topic=3`)).body;
     expect([page.root, page.messages.map((m: any) => m.seq)]).toEqual([1, [1, 2, 3]]);
+    // None where there is no such message: nothing to close, follow or post in.
+    for (const n of [0, 99]) expect((await call("GET", `/rooms/${room.id}/messages?topic=${n}`)).body).toMatchObject({ messages: [] });
+    for (const n of [0, 99]) expect((await call("GET", `/rooms/${room.id}/messages?topic=${n}`)).body.root).toBeUndefined();
   });
 
   it("are posted in, left out of the room's own talk, given whole, closed and followed", async () => {
