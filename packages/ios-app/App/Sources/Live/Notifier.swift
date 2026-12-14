@@ -19,9 +19,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     static let roomKey = "room"
     /// A room's notification was tapped (等你处理): the room, and where in it — a task, a message, a member's card.
     var openedRoom: (@MainActor (_ room: String, _ topic: Int?, _ seq: Int?, _ card: String?) -> Void)?
-    /// A pushed notification of another paired Mac than the current one was tapped (its `mac`, lead #1662): that
-    /// Mac made the current one first; true when it was.
-    var openedOnMac: (@MainActor (String) -> Bool)?
+    /// A tapped notification's opening, with the Mac it came from (its `mac`, lead #1662; nil from a Mac before):
+    /// done there, or not at all (review #1694). None set: opened at once.
+    var onMac: (@MainActor (_ mac: String?, _ open: @escaping @MainActor () -> Void) -> Void)?
     /// The terminal and the room on screen with the app in front: nothing about them pops up.
     var onScreen: (@MainActor () -> (terminal: String?, room: String?))?
     private let center: UNUserNotificationCenter?
@@ -105,17 +105,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        if let mac = info["mac"] as? String {
-            let switched = await MainActor.run { openedOnMac?(mac) ?? false }
-            // Its connection begun and its pages let go before the terminal or the room is opened there.
-            if switched { try? await Task.sleep(for: .milliseconds(800)) }
+        let mac = info["mac"] as? String
+        let room = info[Self.roomKey] as? String, terminal = info[Self.terminalKey] as? String
+        let topic = info["topic"] as? Int, seq = info["seq"] as? Int, card = info["card"] as? String
+        guard room != nil || terminal != nil else { return }
+        await MainActor.run {
+            let open: @MainActor () -> Void = { [weak self] in
+                if let room { self?.openedRoom?(room, topic, seq, card) } else if let terminal { self?.opened?(terminal) }
+            }
+            if let onMac { onMac(mac, open) } else { open() }
         }
-        if let room = info[Self.roomKey] as? String {
-            let topic = info["topic"] as? Int, seq = info["seq"] as? Int, card = info["card"] as? String
-            await MainActor.run { openedRoom?(room, topic, seq, card) }
-            return
-        }
-        guard let id = info[Self.terminalKey] as? String else { return }
-        await MainActor.run { opened?(id) }
     }
 }

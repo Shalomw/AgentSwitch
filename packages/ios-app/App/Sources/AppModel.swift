@@ -92,6 +92,8 @@ final class AppModel {
     /// A pairing link from a tap or a scan, waiting for the user to confirm.
     var incomingPairingLink: String?
     var banner: String?
+    /// A tapped notification's opening, waiting for the Mac it came from: that Mac's fingerprint (`openPushed`).
+    @ObservationIgnored private var pushedOpen: (mac: String, open: @MainActor () -> Void)?
     /// An install asked of a Mac, by its fingerprint, until the Mac tells how it ended (review #994): kept here, not on
     /// the settings page, which goes when the link drops.
     var macInstalls: [String: InstallWait] = [:]
@@ -174,6 +176,8 @@ final class AppModel {
     /// Talk to another paired Mac: what came from the current one goes.
     func switchTo(_ fingerprint: String) {
         guard fingerprint != profile?.fingerprint, macs.server(fingerprint) != nil else { return }
+        // A notification waiting for another Mac is not opened on this one (review #1694).
+        if pushedOpen?.mac != fingerprint { pushedOpen = nil }
         stopConnection()
         resetSession()
         save(macs.activating(fingerprint))
@@ -182,18 +186,35 @@ final class AppModel {
         registerPush()
     }
 
-    /// A pushed notification's Mac (its certificate's fingerprint, lead #1662) made the current one, where it is
-    /// paired and is not already: true when it was.
-    func switchTo(pushedBy mac: String) -> Bool {
-        guard let fp = CertificatePin.normalize(mac), fp != profile?.fingerprint, macs.server(fp) != nil else { return false }
+    /// A tapped notification opened on the Mac it came from (its certificate's fingerprint, lead #1662): at once where
+    /// that is the current one, or it names none (a Mac before); where it is another paired one, once switched to it
+    /// and connected — not if another Mac is chosen, or another notification tapped, meanwhile; where it is not paired
+    /// (removed, or not a fingerprint), not at all: said so (review #1694).
+    func openPushed(from mac: String?, _ open: @escaping @MainActor () -> Void) {
+        pushedOpen = nil
+        guard let mac else { open(); return }
+        guard let fp = CertificatePin.normalize(mac), macs.server(fp) != nil else {
+            banner = "这条通知来自一台已不再配对的 Mac，没有打开"
+            return
+        }
+        if fp == profile?.fingerprint { open(); return }
         switchTo(fp)
-        return true
+        pushedOpen = (fp, open)
+        if connection.endpoint != nil { openPushedNow() }
+    }
+
+    /// The notification's opening waiting for its Mac, once that is the current one, connected.
+    private func openPushedNow() {
+        guard let (mac, open) = pushedOpen, mac == profile?.fingerprint, connection.endpoint != nil else { return }
+        pushedOpen = nil
+        open()
     }
 
     /// Removes the current Mac (its token, its details and everything fetched from it) and moves to the next one, or
     /// back to pairing when none is left.
     func forget() {
         guard let old = profile else { return }
+        pushedOpen = nil
         stopConnection()
         resetSession()
         try? vault.delete(account: old.tokenAccount)
@@ -331,6 +352,8 @@ final class AppModel {
         connectionProgress = connectionProgress.after(state)
         if state != .selecting, let manager { Task { self.routeReport = await manager.lastReport } }
         if state.endpoint != nil && !wasConnected {
+            // A tapped notification of this Mac, waiting for it (review #1694).
+            openPushedNow()
             Task {
                 await refreshAddresses()
                 shareWidgetLink()

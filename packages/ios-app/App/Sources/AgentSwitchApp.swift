@@ -94,7 +94,7 @@ struct AgentSwitchApp: App {
                     delegate.push = model.push
                     model.startPush()
                     model.notifier.opened = { model.openTerminal($0) }
-                    model.notifier.openedOnMac = { model.switchTo(pushedBy: $0) }
+                    model.notifier.onMac = { mac, open in model.openPushed(from: mac, open) }
                     model.notifier.openedRoom = { room, topic, seq, card in
                         model.openRoom(room, at: topic == nil && seq == nil && card == nil ? nil : RoomRoute.Open(seq: seq, card: card, topic: topic))
                     }
