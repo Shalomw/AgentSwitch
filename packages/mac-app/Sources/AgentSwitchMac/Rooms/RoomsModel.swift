@@ -148,6 +148,7 @@ final class RoomsModel {
             litWanted = nil
             // Its first as the room's page says, when it has the one opened (review #1716): else the topic's load's.
             topicAt = nil
+            topicSaid = nil
             topicRoot = openTopic.flatMap { n in room?.messages.first { $0.seq == n }.map { $0.topic ?? $0.thread ?? n } }
             topicThread = []
             topicDraft = ""
@@ -178,7 +179,8 @@ final class RoomsModel {
     /// Counts the replies sent (and the nodes taken up): only the latest one's answer lets `topicSending` go.
     @ObservationIgnored private var topicSends = 0
 
-    func loadTopic() async {
+    /// `page`: the page asked for by this message again (one a `#n` was shown on, `topicAt`); nil: the last.
+    func loadTopic(page: Int? = nil) async {
         guard !demo, let id = selected, let n = openTopic else { return }
         // Asked of this node, for this opening of the room and of the topic; only the last asked is taken (review
         // #1627: 7, 8, 7 again — the first 7's late answer is not the topic's now, nor is it read for it).
@@ -194,12 +196,12 @@ final class RoomsModel {
                 && self.topicOpenings == opening && self.selected == id && self.openTopic == n
         }
         do {
-            let thread = try await ask.topicMessages(n, in: id, at: wanted ?? known, head: known)
+            let thread = try await ask.topicMessages(n, in: id, at: wanted ?? page ?? known, head: known)
             guard still() else { return }
             // The page of a `#n` clicked before another: not shown over what that one did (review #1734).
             if let wanted, litWanted.map({ $0.go != numberGoes || $0.n != wanted }) ?? true { return }
             topicThread = thread
-            topicAt = wanted
+            topicAt = wanted ?? page
             // Its first, from a page that has the one opened; not from one that has not (review #1744).
             if known == nil {
                 if thread.contains(where: { $0.seq == n }) { topicRoot = RoomThread.head(thread, of: n) }
@@ -228,6 +230,8 @@ final class RoomsModel {
     /// The page shown was asked for by this message (a `#n` clicked), not the conversation's last: kept as it is when
     /// the room says more, until a reply is sent or it is opened again (review #1735).
     @ObservationIgnored private var topicAt: Int?
+    /// The last said in the open topic as the room's last answer told it: a page kept is read again only when it moves.
+    @ObservationIgnored private var topicSaid: Int?
     /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
     @ObservationIgnored private var litWanted: (n: Int, go: Int, topic: Int)?
     /// The open topic's conversation's first (`RoomThread.head`): what is written of it is written there (review #1687).
@@ -259,8 +263,10 @@ final class RoomsModel {
         let api = client()
         Task {
             let here = { self.resets == round && self.nodeId == node && self.selected == id && self.topicOpenings == opening }
+            var said = false
             do {
                 try await api.say(text, files: sent, topic: head, alsoRoom: also, in: id)
+                said = true
                 // Another room's, another topic's, the same topic opened again: its draft is not this one's.
                 if here() {
                     if topicEdits == edits { topicDraft = ""; topicFiles = [] }
@@ -273,7 +279,8 @@ final class RoomsModel {
             // more (review #1325).
             if topicSends == tag { topicSending = false }
             guard here() else { return }
-            await loadTopic()
+            // Said: the conversation's last page, the reply on it. Not said: the page shown stays (review #1760).
+            await loadTopic(page: said ? nil : topicAt)
             await load()
         }
     }
@@ -805,7 +812,12 @@ final class RoomsModel {
                     let heads: Set<Int> = [n, topicHead ?? n]
                     let topicLast = heads.compactMap { answer.value.topics[$0]?.last?.seq }.max() ?? n
                     let said = answer.value.messages.last { roots[$0.seq].map(heads.contains) == true }?.seq ?? n
-                    if topicAt == nil, max(topicLast, said) != topicThread.last?.seq { await loadTopic() }
+                    let now = max(topicLast, said), before = topicSaid
+                    topicSaid = now
+                    // A page a `#n` was shown on: read again as it is, when something was said (review #1760) — a
+                    // short one shows it; only a read moved, nothing.
+                    if let at = topicAt { if now != before { await loadTopic(page: at) } }
+                    else if now != topicThread.last?.seq { await loadTopic() }
                 }
             }
             if let room, room.room.id == id, room.room.lastSeq > room.room.readSeq {
