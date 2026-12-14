@@ -96,6 +96,7 @@ export function processChannel(child: ChildProcess, mode: BrowserProcessMode, op
   });
   return {
     pid: child.pid,
+    exited,
     send(message: Wire): void {
       if (ended || !child.connected) throw new Error("the browser's process is not there");
       // A send that fails because the process just went is the exit's to report.

@@ -5,7 +5,7 @@
  *  agent bridge, the end of the agents' connections (their bridges connect again). */
 
 import type { MeasuredBox } from "../actionBox.js";
-import type { AgentEngine, EngineConnection, EngineOptions, JsonRpcMessage } from "../agents.js";
+import { ENGINE_ASK_MS, type AgentEngine, type EngineConnection, type EngineOptions, type JsonRpcMessage } from "../agents.js";
 import type { BrowserDriver, DriverBrowser, DriverCookie, DriverPage, FocusedField, InputMethod, LaunchOptions, PageEvents, RawFrame, RequestGuard,
   ScreencastParams } from "../driver.js";
 import type { HostEvent } from "../host.js";
@@ -39,6 +39,9 @@ export type BrowserWorkerOptions = {
 
 export class BrowserWorker {
   private link: Link | null = null;
+  /** Runs whose channel has ended and whose process has not exited yet (it let go of its channel): `stop` waits for
+   *  them too, and a new one may start meanwhile (review #1405). */
+  private readonly leaving = new Set<Link>();
   private host: WorkerHost | null = null;
   private unwatch: (() => void) | null = null;
   private stopped = false;
@@ -66,22 +69,29 @@ export class BrowserWorker {
   /** The agents' engine, there. */
   readonly engine: AgentEngine = (opts) => this.connect().engine(opts);
 
-  /** Closes what runs there (for `ms` at most), then ends the process and waits for it to exit; nothing starts it
-   *  again. Every call under way there is given up (a browser still starting among them). */
+  /** Closes what runs there (for `ms` at most), then ends the process and waits for it to exit, an earlier one that
+   *  let go of its channel with it; nothing starts it again. Every call under way there is given up (a browser still
+   *  starting among them). */
   async stop(ms: number = this.opts.stopMs ?? STOP_MS): Promise<void> {
     this.stopped = true;
     this.unwatch?.();
     this.unwatch = null;
     const link = this.link;
     this.link = null;
-    await link?.stop(ms);
+    // A run that has let go of its channel is ended now (SIGTERM, then SIGKILL) and waited for until it has exited.
+    await Promise.all([link?.stop(ms), ...[...this.leaving].map((gone) => gone.peer.close())]);
   }
 
   private connect(): Link {
     if (this.stopped) throw new Error("the browser's process has been stopped");
     if (this.link) return this.link;
-    const link = new Link(this.opts.start(), this.log, () => this.host, this.opts.portsEveryMs ?? PORTS_EVERY_MS);
-    link.peer.onClose(() => { if (this.link === link) this.link = null; });
+    const channel = this.opts.start();
+    const link = new Link(channel, this.log, () => this.host, this.opts.portsEveryMs ?? PORTS_EVERY_MS);
+    link.peer.onClose(() => {
+      if (this.link === link) this.link = null;
+      this.leaving.add(link);
+      void (channel.exited ?? Promise.resolve()).then(() => this.leaving.delete(link));
+    });
     this.link = link;
     return link;
   }
@@ -330,11 +340,13 @@ class RemoteConnection implements EngineConnection {
   constructor(private readonly link: Link, private readonly id: number, private readonly opts: EngineOptions) {}
 
   receive(message: JsonRpcMessage): void { this.link.peer.emit("engine.receive", this.id, message); }
-  currentTab(): Promise<string | null> { return this.link.peer.call("engine.currentTab", this.id); }
-  tabAt(index: number): Promise<string | null> { return this.link.peer.call("engine.tabAt", this.id, index); }
-  box(target: string): Promise<MeasuredBox | null> { return this.link.peer.call("engine.box", this.id, target); }
-  settle(): Promise<readonly string[]> { return this.link.peer.call("engine.settle", this.id); }
-  bodiless(tab: string): Promise<string | null> { return this.link.peer.call("engine.bodiless", this.id, tab); }
+  // The bridge's questions: given up there too when the bridge gives up on them (agents.ts `asked`), so that none
+  // stays waiting for an answer that may never come (review #1409).
+  currentTab(): Promise<string | null> { return this.link.peer.callWithin(ENGINE_ASK_MS, "engine.currentTab", this.id); }
+  tabAt(index: number): Promise<string | null> { return this.link.peer.callWithin(ENGINE_ASK_MS, "engine.tabAt", this.id, index); }
+  box(target: string): Promise<MeasuredBox | null> { return this.link.peer.callWithin(ENGINE_ASK_MS, "engine.box", this.id, target); }
+  settle(): Promise<readonly string[]> { return this.link.peer.callWithin(ENGINE_ASK_MS, "engine.settle", this.id); }
+  bodiless(tab: string): Promise<string | null> { return this.link.peer.callWithin(ENGINE_ASK_MS, "engine.bodiless", this.id, tab); }
 
   async close(): Promise<void> {
     this.over = true;

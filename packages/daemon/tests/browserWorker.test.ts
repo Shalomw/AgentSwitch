@@ -147,6 +147,23 @@ describe("the peer", () => {
   });
 });
 
+describe("the peer's questions with a deadline", () => {
+  it("are given up then, forgotten here, and their late answers dropped (review #1409)", async () => {
+    const [a, b] = channelPair();
+    const one = new Peer(a, () => undefined), two = new Peer(b, () => undefined);
+    const late: (() => void)[] = [];
+    two.handle("slow", () => new Promise<string>((r) => { late.push(() => r("late")); }));
+    two.handle("quick", () => "quick");
+    for (let i = 0; i < 3; i++) await expect(one.callWithin(20, "slow")).rejects.toThrow("did not answer slow within 0.02 s");
+    expect(await one.callWithin(1_000, "quick")).toBe("quick");
+    expect(one.waiting).toBe(0);
+    for (const answer of late) answer();
+    await settle();
+    expect(one.waiting).toBe(0);
+    expect(await one.call("quick")).toBe("quick");
+  });
+});
+
 describe("the browser there, driven from here", () => {
   it("starts the browser there with the profile and the ports, and a tab's page is driven by number", async () => {
     const w = world();
@@ -389,6 +406,35 @@ describe("shutting it down", () => {
     expect(browser.host.list()).toEqual([]);
     expect(browser.host.running).toBe(false);
     await expect(browser.host.open(YOU, "https://b.example/")).rejects.toBeInstanceOf(BrowserError);
+    expect(worker.running).toBe(false);
+  });
+
+  it("waits for a process that let go of its channel and stays, beside the one started after it (review #1405)", async () => {
+    const script = join(home, "let-go-stay.mjs");
+    writeFileSync(script, 'process.on("SIGTERM", () => undefined); process.on("message", () => { process.disconnect(); setTimeout(() => undefined, 30_000); });\n');
+    const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    let pid = 0;
+    let starts = 0;
+    const worker = new BrowserWorker({ log: () => undefined, start: () => {
+      if (starts++ === 0) {
+        const child = fork(script, [], { serialization: "advanced", stdio: ["ignore", "inherit", "inherit", "ipc"], execArgv: [] });
+        pid = child.pid!;
+        cleanups.push(() => { if (alive(pid)) process.kill(pid, "SIGKILL"); });
+        // Not ended by itself within the test: only the shutdown ends it (it does not heed SIGTERM).
+        return processChannel(child, "browser", { log: () => undefined, letGoMs: 60_000, killAfterMs: 300 });
+      }
+      const [service, side] = channelPair();
+      serveBrowser(new Peer(side, () => undefined), { driver: () => new FakeDriver(), engine: (tabs) => fakeEngine(tabs, [], { count: 0, on: null, atCall: [] }), log: () => undefined });
+      return service;
+    } });
+    const browser = sharedBrowser({ home: mkdtempSync(join(home, "shut-")), userHome: home, protected: rules.protected, ownPorts: () => [], worker,
+      own: { name: "codex.x4", forwarder: { start: async () => ({ server: "http://127.0.0.1:1", username: "a", password: "b" }) } } });
+    expect(await browser.host.open(YOU, "https://a.example/").then(() => null, (err: unknown) => err)).toBeInstanceOf(BrowserError);
+    await browser.host.open(YOU, "https://b.example/");
+    expect(starts).toBe(2);
+    expect(alive(pid)).toBe(true);
+    await browser.shutdown();
+    expect(alive(pid)).toBe(false);
     expect(worker.running).toBe(false);
   });
 

@@ -469,7 +469,7 @@ export class BrowserAgents {
     const owner = conn.session.owner;
     // The call stays queued until it is handed over, so the agent may cancel it during any of the waits on the way;
     // after each, a call cancelled or a connection closed goes no further.
-    const gone = () => conn.closed || conn.cancelled.has(id);
+    const gone = () => this.gone(conn, id);
     let acting = false;
     try {
       if (gone()) return;
@@ -497,6 +497,8 @@ export class BrowserAgents {
       let staged = null as { readonly args: Args; readonly shown: readonly string[] } | null;
       let unsealed = null as { readonly page: string; readonly args: Args | null } | null;
       for (;;) {
+        // Made ready again: the agent's tabs go back to their scale while it waits.
+        if (acting) { acting = false; this.quietly(() => this.opts.host.agentDone(owner)); }
         const reach = await this.asked(this.reachOf(engine, owner, tool, args));
         if (gone()) return;
         if (!(await this.free(conn, id, reach))) { if (!gone()) this.send(conn, failure(id, USER_HOLDS_TAB)); return; }
@@ -505,8 +507,12 @@ export class BrowserAgents {
         try {
           target = await this.asked(this.targetOf(engine, tool, args));
           before = tool === "browser_tabs" ? await this.asked(engine.currentTab()) : target;
+          if (gone()) return;
+          // Finding the element's box scrolls it into view: not on a tab a screen took meanwhile (review #1408).
+          if (!this.unmoved(moves, owner, tool, args, target)) continue;
           box = target && element ? await this.boxOf(engine, element) : null;
-          const exposed = (engine.settle ? await this.asked(engine.settle()).catch(() => null) : null) ?? [];
+          // Whether the hold's records could be kept out of the tab's logs: no answer is no call (review #1407).
+          const exposed = engine.settle ? await this.asked(engine.settle()) : [];
           if (gone()) return;
           if (LOG_TOOLS.has(tool) && target && exposed.includes(target)) { this.send(conn, failure(id, HELD_LOGS_REFUSED)); return; }
           // An upload's files, checked again now (the wait above may have been long) and handed over as copies.
@@ -532,11 +538,10 @@ export class BrowserAgents {
             await this.opts.host.agentActing(owner).catch((err: unknown) => this.log(`browser: agent's tabs not redrawn: ${(err as Error)?.message}`));
             if (gone()) return;
           }
-          if (!moves.moved() && !this.reachFrom(owner, tool, args, target).some((tab) => this.heldNow(tab))) break;
+          if (this.unmoved(moves, owner, tool, args, target)) break;
         } finally {
           moves.stop();
         }
-        if (acting) { acting = false; this.quietly(() => this.opts.host.agentDone(owner)); }
       }
       const handedArgs = unsealed?.args ?? staged?.args;
       const handed = handedArgs ? { ...request, params: { ...params, arguments: handedArgs } } : request;
@@ -684,17 +689,29 @@ export class BrowserAgents {
   /** `browser_close`: the agent's own tabs, each once nobody holds it (a screen may take one while others close). */
   private async closeAll(conn: Connection, id: JsonRpcId, owner: TabOwner): Promise<void> {
     let closed = 0;
+    // A cancel between two tabs closes no more of them, and is not answered (review #1406).
     for (const tab of this.opts.host.tabsOf(owner)) {
+      if (this.gone(conn, id)) return;
       if (!(await this.free(conn, id, [tab.id]))) {
-        if (!conn.cancelled.delete(id)) this.send(conn, failure(id, closed ? `Closed ${closed} tab(s); ${USER_HOLDS_TAB}` : USER_HOLDS_TAB));
+        if (!this.gone(conn, id)) this.send(conn, failure(id, closed ? `Closed ${closed} tab(s); ${USER_HOLDS_TAB}` : USER_HOLDS_TAB));
         return;
       }
-      if (conn.closed) return;
+      if (this.gone(conn, id)) return;
       if (!this.opts.host.get(tab.id)) continue;
       await this.opts.host.close(tab.id).catch(() => undefined);
       closed += 1;
     }
-    this.send(conn, success(id, `Closed ${closed} tab(s) of this agent in AgentSwitch's shared browser.`));
+    if (!this.gone(conn, id)) this.send(conn, success(id, `Closed ${closed} tab(s) of this agent in AgentSwitch's shared browser.`));
+  }
+
+  /** The call was cancelled, or its connection closed: it goes no further, and is not answered. */
+  private gone(conn: Connection, id: JsonRpcId): boolean {
+    return conn.closed || conn.cancelled.has(id);
+  }
+
+  /** Nobody took or closed a tab of the agent's since `moves` began, and nobody holds what the call reaches. */
+  private unmoved(moves: { readonly moved: () => boolean }, owner: TabOwner, tool: string, args: Args, target: string | null): boolean {
+    return !moves.moved() && !this.reachFrom(owner, tool, args, target).some((tab) => this.heldNow(tab));
   }
 
   /** The tab the call acts on (for its status and overlay): Playwright MCP's current tab, or the one `browser_tabs`
@@ -749,7 +766,7 @@ export class BrowserAgents {
   /** True once nobody holds any of `tabs` (at once when nobody does, or they are gone); false after the wait, or when
    *  the call was cancelled or the connection closed meanwhile. */
   private free(conn: Connection, id: JsonRpcId, tabs: readonly string[]): Promise<boolean> {
-    if (conn.closed) return Promise.resolve(false);
+    if (this.gone(conn, id)) return Promise.resolve(false);
     if (!tabs.some((tab) => this.heldNow(tab))) return Promise.resolve(true);
     return new Promise((resolve) => {
       const done = (free: boolean) => { clearTimeout(timer); stop(); conn.waits.delete(id); resolve(free); };

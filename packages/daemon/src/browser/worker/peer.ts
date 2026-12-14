@@ -17,6 +17,8 @@ export interface Channel {
   onClose(listener: () => void): void;
   /** Ends the channel from this side: the browser's process is stopped, and this resolves once it has exited. */
   close(): Promise<void>;
+  /** Resolves once the process has exited (it may outlive its channel); none: when the channel ends. */
+  readonly exited?: Promise<void>;
 }
 
 /** What a call that was under way, or made after, gets once the other side is gone. */
@@ -48,14 +50,30 @@ export class Peer {
   get alive(): boolean { return !this.gone; }
 
   /** Asks the other side; rejects with its error, or `PeerGone`. */
-  call<T>(method: string, ...args: unknown[]): Promise<T> {
+  call<T>(method: string, ...args: unknown[]): Promise<T> { return this.request<T>(null, method, args); }
+
+  /** `call`, given up after `ms`: it is forgotten here then, and its answer, should it come later, is dropped. */
+  callWithin<T>(ms: number, method: string, ...args: unknown[]): Promise<T> { return this.request<T>(ms, method, args); }
+
+  private request<T>(ms: number | null, method: string, args: readonly unknown[]): Promise<T> {
     if (this.gone) return Promise.reject(new PeerGone());
     const id = this.next++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      try { this.channel.send({ t: "call", id, method, args }); } catch (err) { this.pending.delete(id); reject(err as Error); }
+      let timer: NodeJS.Timeout | undefined;
+      if (ms !== null) {
+        timer = setTimeout(() => { if (this.pending.delete(id)) reject(new Error(`the browser's process did not answer ${method} within ${ms / 1000} s`)); }, ms);
+        timer.unref?.();
+      }
+      this.pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value as T); },
+        reject: (err) => { clearTimeout(timer); reject(err); },
+      });
+      try { this.channel.send({ t: "call", id, method, args }); } catch (err) { clearTimeout(timer); this.pending.delete(id); reject(err as Error); }
     });
   }
+
+  /** Calls waiting for their answer (tests). */
+  get waiting(): number { return this.pending.size; }
 
   /** Tells the other side; nothing comes back. Dropped once it is gone. */
   emit(name: string, ...args: unknown[]): void {

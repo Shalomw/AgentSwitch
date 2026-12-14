@@ -84,14 +84,19 @@ class FakeConnection implements EngineConnection {
   }
   /** While set, finding an element's box waits for it (a screen may take the tab meanwhile). */
   boxGate: Promise<void> | null = null;
+  /** How often the bridge found an element's box (which scrolls the element into view). */
+  boxes = 0;
   async box(target: string) {
+    this.boxes += 1;
     if (this.boxGate) await this.boxGate;
     return target === "e12" ? { x: 10, y: 20, width: 100, height: 30, scroll: { x: 0, y: 300 } } : null;
   }
   /** What `settle` answers: the tabs whose logs could not be kept clear of a hold. */
   exposed: string[] = [];
   settles = 0;
-  async settle(): Promise<readonly string[]> { this.settles += 1; return this.exposed; }
+  /** While set, `settle` waits for it (a stuck process). */
+  settleGate: Promise<void> | null = null;
+  async settle(): Promise<readonly string[]> { this.settles += 1; if (this.settleGate) await this.settleGate; return this.exposed; }
   /** The content type of the current tab's document when it has no body of its own (an SVG file). */
   plain: string | null = null;
   async bodiless(): Promise<string | null> { return this.plain; }
@@ -728,6 +733,68 @@ describe("a take while the call is made ready, the engine in another process (re
     const listed = await Promise.race([b.call("browser_tabs", { action: "list" }), new Promise<null>((r) => setTimeout(() => r(null), 1_000))]);
     expect(listed && text(listed)).toContain("did browser_tabs");
     expect(engines[0]!.calls()).toEqual(["browser_navigate"]);
+  });
+
+  it("a take or a cancel while the target is asked for finds no box: the element is not scrolled on a page a person holds (review #1408)", async () => {
+    for (const what of ["take", "cancel"] as const) {
+      const { agents, host, engines } = setup();
+      const c = await connect(agents, agents.mint(CODEX));
+      await c.call("browser_navigate", { url: "https://github.com/" });
+      const engine = engines[0]!;
+      const tab = engine.current!;
+      engine.asks = 0;
+      engine.onAsk = (n) => {
+        if (n !== 2) return;
+        if (what === "take") host.take(tab, "phone-1");
+        else c.conn.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
+      };
+      const click = c.call("browser_click", { target: "e12", element: "Merge" });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(engine.boxes, what).toBe(0);
+      expect(engine.calls()).toEqual(["browser_navigate"]);
+      if (what === "cancel") { expect(c.out.filter((m) => m.id === 2)).toEqual([]); continue; }
+      host.release(tab, "phone-1");
+      expect(isError(await click)).toBe(false);
+      expect(engine.boxes).toBe(1);
+    }
+  });
+
+  it("a cancel while browser_close closes one tab closes no more, and is not answered; one the user holds then keeps nobody waiting (review #1406)", async () => {
+    const { agents, host, engines } = setup();
+    const c = await connect(agents, agents.mint(CODEX));
+    await c.call("browser_navigate", { url: "https://a.example/" });
+    const first = engines[0]!.current!;
+    const second = (await host.open(CODEX, "https://b.example/")).id;
+    const closing = host.close.bind(host);
+    let closed!: () => void;
+    vi.spyOn(host, "close").mockImplementationOnce(async (id) => { await new Promise<void>((r) => { closed = r; }); await closing(id); });
+    void c.call("browser_close");
+    await waitUntil(() => typeof closed === "function");
+    host.take(second, "phone-1");
+    c.conn.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
+    closed();
+    await waitUntil(() => host.get(first) === null);
+    const listed = await Promise.race([c.call("browser_tabs", { action: "list" }), new Promise<null>((r) => setTimeout(() => r(null), 1_000))]);
+    expect(listed && text(listed)).toContain("did browser_tabs");
+    expect(host.get(second)).not.toBeNull();
+    expect(c.out.filter((m) => m.id === 2)).toEqual([]);
+  });
+
+  it("an engine that does not say whether a hold's records were kept out of the logs fails the call, unforwarded; the next call runs (review #1407)", async () => {
+    const { agents, engines } = setup(5_000, 2_000, undefined, undefined, 50);
+    const c = await connect(agents, agents.mint(CODEX));
+    await c.call("browser_navigate", { url: "https://github.com/" });
+    const engine = engines[0]!;
+    engine.settleGate = new Promise(() => undefined);
+    const stuck = await c.call("browser_network_requests");
+    expect(isError(stuck)).toBe(true);
+    expect(text(stuck)).toContain("could not run this call");
+    engine.settleGate = null;
+    engine.settle = async () => { throw new Error("the browser's process has ended"); };
+    expect(text(await c.call("browser_console_messages"))).toContain("could not run this call");
+    expect(engine.calls()).toEqual(["browser_navigate"]);
+    engine.settle = async () => [];
+    expect(text(await c.call("browser_network_requests"))).toContain("did browser_network_requests");
   });
 
   it("an engine that does not say which tab is current fails the call, in time; the session's next call runs", async () => {
