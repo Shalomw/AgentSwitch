@@ -491,7 +491,7 @@ final class RoomsModel {
 
     // what floats
     /// The file shown in a preview (Quick Look) now.
-    var previewing: URL?
+    var previewing: URL? { didSet { _ = listed } }
     var card: String?
     var sheet: Sheet?
     /// Which models admins may use under which profile, read when its sheet opens.
@@ -823,7 +823,7 @@ final class RoomsModel {
             let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser
             target = Self.free(downloads.appendingPathComponent(name))
         case .preview:
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agentswitch-room-files/\(id)", isDirectory: true)
+            let dir = MacFetchedCopies.roomFolder(id)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             target = dir.appendingPathComponent(name)
         }
@@ -860,6 +860,11 @@ final class RoomsModel {
             }
         }
         return (count, bytes)
+    }
+
+    /// The files the rooms pages show now (fetched copies among them): Settings › Storage leaves their folders be.
+    static var shownFiles: Set<String> {
+        Set(live.allObjects.compactMap { $0.previewing?.path })
     }
 
     /// Lets them go: fetched again when next shown.

@@ -51,13 +51,15 @@ public struct StorageCleared: Decodable, Equatable, Sendable {
         public let bytes: Int64
         public let items: Int
         public let error: String?
+        /// Why some of it stayed (attachments whose pictures could not be kept, folders the Trash would not take).
+        public let left: String?
     }
 
     public let results: [Result]
     public let report: StorageReport
 
     public var freed: Int64 { results.reduce(0) { $0 + $1.bytes } }
-    public var errors: [String] { results.compactMap(\.error) }
+    public var errors: [String] { results.flatMap { [$0.error, $0.left].compactMap { $0 } } }
 }
 
 /// `POST /rooms/:id/files/remove`: each path's outcome, and what it freed.
@@ -130,37 +132,107 @@ public enum StorageWords {
     }
 }
 
-/// What this Mac's app keeps of its own on disk (brief §3): the copies fetched from other nodes to preview and open —
-/// the Files column's (`agentswitch-files-<n>`) and a room's (`agentswitch-room-files`) — in the temporary folder.
-/// Never the Downloads folder, nor the terminals' attachments (`agentswitch-attach`, the service's). Links are counted
-/// and removed as themselves.
+/// What this Mac's app keeps of its own on disk (brief §3): the copies fetched from other nodes to preview and open, in
+/// the temporary folder. Made in the app's own folder (`agentswitch-mac-copies/files-<8>` for a Files column's,
+/// `agentswitch-mac-copies/room-files/<room>` for a room's); before that they were `agentswitch-files-<8 hex>` and
+/// `agentswitch-room-files`, which are matched by exactly that form (review #1130). Each folder must be a folder itself —
+/// none that is a link, nothing of another name, never the Downloads folder nor the terminals' attachments
+/// (`agentswitch-attach`, the service's). Folders in use (`keeping`: a Files column open, a room's file shown) are neither
+/// counted nor removed. Links inside are counted and removed as themselves.
 public enum MacFetchedCopies {
-    public static func folders(in temporary: URL = FileManager.default.temporaryDirectory) -> [URL] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
-        return names.filter { $0 == "agentswitch-room-files" || $0.hasPrefix("agentswitch-files-") && $0 != "agentswitch-files-preview" }
-            .sorted().map { temporary.appendingPathComponent($0, isDirectory: true) }
+    public static let rootName = "agentswitch-mac-copies"
+
+    public static func root(in temporary: URL = FileManager.default.temporaryDirectory) -> URL {
+        temporary.appendingPathComponent(rootName, isDirectory: true)
     }
 
-    /// Bytes and files under the folders, nothing followed through a link.
-    public static func measure(in temporary: URL = FileManager.default.temporaryDirectory) -> (bytes: Int64, files: Int) {
-        var bytes: Int64 = 0, files = 0
-        for folder in folders(in: temporary) {
-            guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey], options: []) else { continue }
-            for case let url as URL in walk {
-                let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-                if v?.isSymbolicLink == true { files += 1; continue }
-                if v?.isRegularFile == true { files += 1; bytes += Int64(v?.fileSize ?? 0) }
+    /// Where a new Files column fetches to.
+    public static func newFilesFolder(in temporary: URL = FileManager.default.temporaryDirectory) -> URL {
+        root(in: temporary).appendingPathComponent("files-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    }
+
+    /// Where a room's file is fetched to be shown.
+    public static func roomFolder(_ room: String, in temporary: URL = FileManager.default.temporaryDirectory) -> URL {
+        root(in: temporary).appendingPathComponent("room-files", isDirectory: true).appendingPathComponent(room, isDirectory: true)
+    }
+
+    /// A folder itself, not a link nor anything else (lstat).
+    static func isFolder(_ url: URL) -> Bool {
+        var st = stat()
+        return lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
+    }
+
+    /// What an earlier version named a Files column's folder: `agentswitch-files-` and eight of UUID's hex digits.
+    static func isOldFilesFolder(_ name: String) -> Bool {
+        let prefix = "agentswitch-files-"
+        guard name.hasPrefix(prefix) else { return false }
+        let rest = name.dropFirst(prefix.count)
+        return rest.count == 8 && rest.allSatisfy { "0123456789ABCDEF".contains($0) }
+    }
+
+    /// The folders to count and clear; a path in `keeping` (or under one) is left out, as is anything above one.
+    public static func folders(in temporary: URL = FileManager.default.temporaryDirectory, keeping: Set<String> = []) -> [URL] {
+        let fm = FileManager.default
+        let kept = keeping.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        func free(_ url: URL) -> Bool {
+            let p = url.standardizedFileURL.path
+            return !kept.contains { $0 == p || $0.hasPrefix(p + "/") || p.hasPrefix($0 + "/") }
+        }
+        var found: [URL] = []
+        // The app's own folder: each column's folder, each room's.
+        let root = root(in: temporary)
+        if isFolder(root) {
+            for name in ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).sorted() {
+                let url = root.appendingPathComponent(name, isDirectory: true)
+                guard isFolder(url) else { continue }
+                if name == "room-files" {
+                    for room in ((try? fm.contentsOfDirectory(atPath: url.path)) ?? []).sorted() {
+                        let r = url.appendingPathComponent(room, isDirectory: true)
+                        if isFolder(r), free(r) { found.append(r) }
+                    }
+                } else if name.hasPrefix("files-"), free(url) {
+                    found.append(url)
+                }
             }
+        }
+        // An earlier version's.
+        for name in ((try? fm.contentsOfDirectory(atPath: temporary.path)) ?? []).sorted() where name == "agentswitch-room-files" || isOldFilesFolder(name) {
+            let url = temporary.appendingPathComponent(name, isDirectory: true)
+            if isFolder(url), free(url) { found.append(url) }
+        }
+        return found
+    }
+
+    /// Bytes and files under one folder, nothing followed through a link.
+    static func measure(_ folder: URL) -> (bytes: Int64, files: Int) {
+        var bytes: Int64 = 0, files = 0
+        guard let walk = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey], options: []) else { return (0, 0) }
+        for case let url as URL in walk {
+            let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            if v?.isSymbolicLink == true { files += 1; continue }
+            if v?.isRegularFile == true { files += 1; bytes += Int64(v?.fileSize ?? 0) }
         }
         return (bytes, files)
     }
 
-    /// Removes the folders (a link in them goes as a link). What it freed.
+    /// Bytes and files under the folders. Off the main thread: it walks the disk.
+    public static func measure(in temporary: URL = FileManager.default.temporaryDirectory, keeping: Set<String> = []) -> (bytes: Int64, files: Int) {
+        folders(in: temporary, keeping: keeping).map(measure).reduce((0, 0)) { ($0.0 + $1.bytes, $0.1 + $1.files) }
+    }
+
+    /// Removes the folders (a link in them goes as a link): what it freed, counted folder by folder — the same folders
+    /// it measured. Off the main thread.
     @discardableResult
-    public static func clear(in temporary: URL = FileManager.default.temporaryDirectory) -> (bytes: Int64, files: Int) {
-        let had = measure(in: temporary)
-        for folder in folders(in: temporary) { try? FileManager.default.removeItem(at: folder) }
-        let left = measure(in: temporary)
-        return (had.bytes - left.bytes, had.files - left.files)
+    public static func clear(in temporary: URL = FileManager.default.temporaryDirectory, keeping: Set<String> = []) -> (bytes: Int64, files: Int) {
+        var bytes: Int64 = 0, files = 0
+        for folder in folders(in: temporary, keeping: keeping) {
+            let had = measure(folder)
+            guard isFolder(folder) else { continue }
+            try? FileManager.default.removeItem(at: folder)
+            let left = isFolder(folder) ? measure(folder) : (0, 0)
+            bytes += had.bytes - left.0
+            files += had.files - left.1
+        }
+        return (bytes, files)
     }
 }

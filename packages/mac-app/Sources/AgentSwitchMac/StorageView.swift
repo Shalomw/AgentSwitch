@@ -54,21 +54,30 @@ enum MacKept: String, CaseIterable, Identifiable {
         }
     }
 
-    @MainActor func measure() -> (bytes: Int64, items: Int) {
+    /// The copies' folders in use now: an open Files column's, a room's file being shown.
+    @MainActor static var inUse: Set<String> { FilesColumn.openCopies.union(RoomsModel.shownFiles) }
+
+    /// The copies are walked off the main thread.
+    @MainActor func measure() async -> (bytes: Int64, items: Int) {
         switch self {
         case .pictures: let p = RoomsModel.fetchedPictures; return (p.bytes, p.count)
-        case .copies: let c = MacFetchedCopies.measure(); return (c.bytes, c.files)
+        case .copies:
+            let keeping = Self.inUse
+            let c = await Task.detached(priority: .userInitiated) { MacFetchedCopies.measure(keeping: keeping) }.value
+            return (c.bytes, c.files)
         }
     }
 
     /// What it freed.
-    @MainActor func clear() -> Int64 {
+    @MainActor func clear() async -> Int64 {
         switch self {
         case .pictures:
             let had = RoomsModel.fetchedPictures.bytes
             RoomsModel.forgetFetchedPictures()
             return had
-        case .copies: return MacFetchedCopies.clear().bytes
+        case .copies:
+            let keeping = Self.inUse
+            return await Task.detached(priority: .userInitiated) { MacFetchedCopies.clear(keeping: keeping) }.value.bytes
         }
     }
 }
@@ -220,9 +229,9 @@ struct StorageView: View {
         }
     }
 
-    private func measureMac() {
+    private func measureMac() async {
         var now: [MacKept: (bytes: Int64, items: Int)] = [:]
-        for k in MacKept.allCases { now[k] = k.measure() }
+        for k in MacKept.allCases { now[k] = await k.measure() }
         kept = now
     }
 
@@ -245,7 +254,7 @@ struct StorageView: View {
     }
 
     private func load() async {
-        measureMac()
+        await measureMac()
         loading = true
         defer { loading = false }
         do {
@@ -268,15 +277,18 @@ struct StorageView: View {
                 let done = try await client.clearStorage(places.map(\.key))
                 report = done.report
                 let labels = Dictionary(uniqueKeysWithValues: places.map { ($0.key, $0.label) })
-                said = [StorageWords.freed(done.freed)] + done.results.compactMap { r in r.error.map { "“\(labels[r.key] ?? r.key)”：\($0)" } }
+                said = [StorageWords.freed(done.freed)] + done.results.flatMap { r in
+                    [r.error, r.left].compactMap { $0 }.map { "“\(labels[r.key] ?? r.key)”：\($0)" }
+                }
             } catch DaemonError.http(_, let message) {
                 said = [message]
             } catch {
                 said = ["没清理：\(error.localizedDescription)"]
             }
         case .mac(let kinds):
-            let freed = kinds.reduce(Int64(0)) { $0 + $1.clear() }
-            measureMac()
+            var freed: Int64 = 0
+            for k in kinds { freed += await k.clear() }
+            await measureMac()
             said = [StorageWords.freed(freed)]
         }
     }

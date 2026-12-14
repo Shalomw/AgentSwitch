@@ -62,24 +62,83 @@ final class StorageTests: XCTestCase {
         let tmp = fm.temporaryDirectory.appendingPathComponent("storage-\(UUID().uuidString.prefix(8))")
         let outside = fm.temporaryDirectory.appendingPathComponent("storage-outside-\(UUID().uuidString.prefix(8))")
         defer { try? fm.removeItem(at: tmp); try? fm.removeItem(at: outside) }
-        try fm.createDirectory(at: tmp.appendingPathComponent("agentswitch-files-ab12/x"), withIntermediateDirectories: true)
-        try fm.createDirectory(at: tmp.appendingPathComponent("agentswitch-room-files/r1"), withIntermediateDirectories: true)
+        let column = MacFetchedCopies.newFilesFolder(in: tmp)
+        let room = MacFetchedCopies.roomFolder("r1", in: tmp)
+        try fm.createDirectory(at: column.appendingPathComponent("x"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: room, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tmp.appendingPathComponent("agentswitch-files-AB12CD34/x"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: tmp.appendingPathComponent("agentswitch-room-files/r2"), withIntermediateDirectories: true)
         try fm.createDirectory(at: tmp.appendingPathComponent("agentswitch-attach/t1"), withIntermediateDirectories: true)
         try fm.createDirectory(at: outside, withIntermediateDirectories: true)
-        try Data(count: 1000).write(to: tmp.appendingPathComponent("agentswitch-files-ab12/x/a.bin"))
-        try Data(count: 500).write(to: tmp.appendingPathComponent("agentswitch-room-files/r1/p.png"))
+        try Data(count: 1000).write(to: column.appendingPathComponent("x/a.bin"))
+        try Data(count: 500).write(to: room.appendingPathComponent("p.png"))
+        try Data(count: 30).write(to: tmp.appendingPathComponent("agentswitch-files-AB12CD34/x/old.bin"))
+        try Data(count: 20).write(to: tmp.appendingPathComponent("agentswitch-room-files/r2/old.png"))
         try Data(count: 9).write(to: tmp.appendingPathComponent("agentswitch-attach/t1/keep.png"))
         try Data(count: 77).write(to: outside.appendingPathComponent("theirs.txt"))
-        try fm.createSymbolicLink(at: tmp.appendingPathComponent("agentswitch-room-files/r1/link"), withDestinationURL: outside)
+        try fm.createSymbolicLink(at: room.appendingPathComponent("link"), withDestinationURL: outside)
 
-        XCTAssertEqual(MacFetchedCopies.folders(in: tmp).map(\.lastPathComponent), ["agentswitch-files-ab12", "agentswitch-room-files"])
+        XCTAssertEqual(MacFetchedCopies.folders(in: tmp).map(\.lastPathComponent).sorted(),
+                       [column.lastPathComponent, "agentswitch-files-AB12CD34", "agentswitch-room-files", "r1"].sorted())
         let had = MacFetchedCopies.measure(in: tmp)
-        XCTAssertEqual(had.bytes, 1500, "the link is not followed")
-        XCTAssertEqual(had.files, 3)
+        XCTAssertEqual(had.bytes, 1550, "the link is not followed")
+        XCTAssertEqual(had.files, 5)
         let freed = MacFetchedCopies.clear(in: tmp)
-        XCTAssertEqual(freed.bytes, 1500)
+        XCTAssertEqual(freed.bytes, had.bytes, "what is freed is what was counted")
+        XCTAssertEqual(freed.files, had.files)
         XCTAssertTrue(fm.fileExists(atPath: outside.appendingPathComponent("theirs.txt").path), "what the link points at stays")
         XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent("agentswitch-attach/t1/keep.png").path), "the service's attachments stay")
         XCTAssertEqual(MacFetchedCopies.folders(in: tmp), [])
+    }
+
+    /// Review #1130: the same prefix in another form, a file of the name, a link of the name, a folder in use — all stay.
+    func testOnlyTheExactFormIsTakenAndWhatIsInUseStays() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("storage-\(UUID().uuidString.prefix(8))")
+        let outside = fm.temporaryDirectory.appendingPathComponent("storage-outside-\(UUID().uuidString.prefix(8))")
+        defer { try? fm.removeItem(at: tmp); try? fm.removeItem(at: outside) }
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data(count: 77).write(to: outside.appendingPathComponent("theirs.txt"))
+        let others = ["agentswitch-files-preview", "agentswitch-files-ab12cd34", "agentswitch-files-AB12", "agentswitch-files-AB12CD34X", "agentswitch-files-AB12CD3G"]
+        for name in others {
+            try fm.createDirectory(at: tmp.appendingPathComponent(name), withIntermediateDirectories: true)
+            try Data(count: 5).write(to: tmp.appendingPathComponent("\(name)/f"))
+        }
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        try Data(count: 5).write(to: tmp.appendingPathComponent("agentswitch-files-0000AAAA"))
+        try fm.createSymbolicLink(at: tmp.appendingPathComponent("agentswitch-room-files"), withDestinationURL: outside)
+        let inUse = MacFetchedCopies.newFilesFolder(in: tmp)
+        let shown = MacFetchedCopies.roomFolder("r1", in: tmp)
+        let idle = MacFetchedCopies.roomFolder("r2", in: tmp)
+        for f in [inUse, shown, idle] {
+            try fm.createDirectory(at: f, withIntermediateDirectories: true)
+            try Data(count: 10).write(to: f.appendingPathComponent("c.bin"))
+        }
+        let keeping: Set<String> = [inUse.path, shown.appendingPathComponent("c.bin").path]
+
+        XCTAssertEqual(MacFetchedCopies.folders(in: tmp, keeping: keeping), [idle])
+        XCTAssertEqual(MacFetchedCopies.measure(in: tmp, keeping: keeping).bytes, 10)
+        XCTAssertEqual(MacFetchedCopies.clear(in: tmp, keeping: keeping).bytes, 10)
+        for name in others { XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent("\(name)/f").path), name) }
+        XCTAssertTrue(fm.fileExists(atPath: tmp.appendingPathComponent("agentswitch-files-0000AAAA").path), "a file of the name stays")
+        XCTAssertTrue(fm.fileExists(atPath: outside.appendingPathComponent("theirs.txt").path), "a link of the name is not gone into")
+        XCTAssertTrue(fm.fileExists(atPath: inUse.appendingPathComponent("c.bin").path), "an open column's folder stays")
+        XCTAssertTrue(fm.fileExists(atPath: shown.appendingPathComponent("c.bin").path), "a shown file's folder stays")
+        XCTAssertFalse(fm.fileExists(atPath: idle.path))
+
+        // The app's own folder as a link: nothing in it is taken.
+        let linkedTmp = fm.temporaryDirectory.appendingPathComponent("storage-linked-\(UUID().uuidString.prefix(8))")
+        defer { try? fm.removeItem(at: linkedTmp) }
+        try fm.createDirectory(at: linkedTmp, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside.appendingPathComponent("files-AAAA0000"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: MacFetchedCopies.root(in: linkedTmp), withDestinationURL: outside)
+        XCTAssertEqual(MacFetchedCopies.folders(in: linkedTmp), [])
+    }
+
+    func testWhyAClearingLeftSomethingIsRead() throws {
+        let json = #"{"results":[{"key":"attachments","bytes":10,"items":1,"left":"1 个终端的附件里有图片没能留副本，先没删。"},{"key":"uploads","bytes":0,"items":0,"error":"busy"}],"report":{"rooms":[],"places":[]}}"#
+        let done = try JSONDecoder().decode(StorageCleared.self, from: Data(json.utf8))
+        XCTAssertEqual(done.results[0].left, "1 个终端的附件里有图片没能留副本，先没删。")
+        XCTAssertEqual(done.errors, ["1 个终端的附件里有图片没能留副本，先没删。", "busy"])
     }
 }

@@ -156,7 +156,13 @@ final class FilesColumn {
     @ObservationIgnored private var detailing: Task<Void, Never>?
     @ObservationIgnored private var active = false
     /// Where another node's files are fetched to for Quick Look and Open (removed when the column goes).
-    @ObservationIgnored private lazy var downloads: URL = FileManager.default.temporaryDirectory.appendingPathComponent("agentswitch-files-\(UUID().uuidString.prefix(8))")
+    @ObservationIgnored private lazy var downloads: URL = {
+        let folder = MacFetchedCopies.newFilesFolder()
+        Self.openCopies.insert(folder.path)
+        return folder
+    }()
+    /// The open columns' folders: Settings › Storage leaves them be (review #1130).
+    static var openCopies: Set<String> = []
 
     init(node: String?, nodeName: String, client: @escaping () -> DaemonClient, defaults: UserDefaults?) {
         self.node = node
@@ -875,6 +881,7 @@ final class FilesColumn {
         detailing?.cancel()
         endQuickLook()
         try? FileManager.default.removeItem(at: downloads)
+        Self.openCopies.remove(downloads.path)
     }
 
     #if DEBUG
