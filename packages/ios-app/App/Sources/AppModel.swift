@@ -36,6 +36,8 @@ final class AppModel {
     let speaker = Speaker()
     let feedback = Feedback()
     let live = LiveActivities()
+    /// What Apple's push service knows the phone by, for the Mac to push to it (Live/PushTokens.swift).
+    let push = PushTokens()
     /// Syncs one after another: two at once could each start an activity.
     @ObservationIgnored private var liveSync: Task<Void, Never>?
     private var terminalCues = TerminalCueTracker()
@@ -104,6 +106,19 @@ final class AppModel {
         self.vault = vault
         loadSaved()
         rooms.newAttention = { [weak self] items in self?.tellAttention(items) }
+        let push = push
+        live.tokens = { id, token in Task { @MainActor in push.received(activity: id, token: token) } }
+        live.startToken = { token in Task { @MainActor in push.received(start: token) } }
+    }
+
+    /// Pushes, where the build may receive them: the device's token asked for, the start token watched.
+    func startPush() {
+        guard PushTokens.enabled else { return }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "uiDemo") { return }
+        #endif
+        push.register()
+        live.watchStart()
     }
 
     static func live() -> AppModel {

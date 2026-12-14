@@ -6,6 +6,8 @@
 	<string>$(AppIdentifierPrefix)com.agentswitch.shared</string>
 	<key>AgentSwitchAppGroup</key>
 	<string>$(APP_GROUP_IN_USE)</string>
+	<key>AgentSwitchPushEnvironment</key>
+	<string>$(PUSH_ENVIRONMENT_IN_USE)</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

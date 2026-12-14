@@ -5,6 +5,8 @@ import SwiftUI
 @main
 struct AgentSwitchApp: App {
     @State private var model = AgentSwitchApp.makeModel()
+    /// The device's push token comes to it (Live/PushTokens.swift).
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {
         #if DEBUG
@@ -85,6 +87,8 @@ struct AgentSwitchApp: App {
                 .environment(lock)
                 .onOpenURL { open($0) }
                 .task {
+                    delegate.push = model.push
+                    model.startPush()
                     model.notifier.opened = { model.openTerminal($0) }
                     model.notifier.openedRoom = { room, topic, seq, card in
                         model.openRoom(room, at: topic == nil && seq == nil && card == nil ? nil : RoomRoute.Open(seq: seq, card: card, topic: topic))

@@ -40,9 +40,21 @@ settings:
     APP_ENTITLEMENTS_NO: App/AgentSwitch.entitlements
     WIDGET_ENTITLEMENTS_YES: Widgets/AgentSwitchWidgetsGroup.entitlements
     WIDGET_ENTITLEMENTS_NO: Widgets/AgentSwitchWidgets.entitlements
+    # Apple's push service (apns-push-plan.md): with the paid team (USE_APP_GROUP=YES, as the simulator) the app may
+    # receive pushes — Apple's development service in a Debug build, its production one in a Release build (TestFlight).
+    # Info.plist says which (AgentSwitchPushEnvironment), for the phone to tell the Mac; empty: no pushes.
+    APS_ENVIRONMENT: development
+    PUSH_ENVIRONMENT: sandbox
+    PUSH_ENVIRONMENT_YES: $(PUSH_ENVIRONMENT)
+    PUSH_ENVIRONMENT_NO: ""
+    PUSH_ENVIRONMENT_IN_USE: $(PUSH_ENVIRONMENT_$(USE_APP_GROUP))
     # Both always share a keychain group (`$(AppIdentifierPrefix)com.agentswitch.shared`, WidgetLink): a development
     # profile allows every group under the team's prefix, so a free team signs it. The app's own group is listed
     # first in its file, so what it keeps without naming a group stays where it was.
+  configs:
+    Release:
+      APS_ENVIRONMENT: production
+      PUSH_ENVIRONMENT: production
 
 targets:
   AgentSwitch:

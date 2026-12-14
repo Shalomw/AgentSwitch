@@ -5,8 +5,10 @@ import Foundation
 import os
 
 /// The one summary Live Activity (assistant-v0 §4) — lock screen and Dynamic Island — kept by the app while it runs:
-/// started when a terminal is at work or waits for you, updated when the summary changes, and gone once none is. No push (a free developer team cannot): once iOS suspends the app the activity
-/// keeps its last state, its clocks keep counting, and after `staleAfter` it says to open the app.
+/// started when a terminal is at work or waits for you, updated when the summary changes, and gone once none is. Once
+/// iOS suspends the app the activity keeps its last state, its clocks keep counting, and after `staleAfter` it says to
+/// open the app — unless the Mac pushes to it: in a build that may receive pushes (`PushTokens.enabled`) it is started
+/// with a push token, and its token and the start token are handed on (`tokens`, `startToken`) for the Mac.
 ///
 /// Not on the main actor: ActivityKit's `Activity` values are not Sendable, so they are fetched and used in the same
 /// nonisolated call and never handed across an isolation boundary. The one piece of state is behind a lock.
@@ -21,6 +23,21 @@ final class LiveActivities: @unchecked Sendable {
     private var shown: LiveState? {
         get { lock.lock(); defer { lock.unlock() }; return shownState }
         set { lock.lock(); shownState = newValue; lock.unlock() }
+    }
+    /// The activities whose token is being watched.
+    private var watching: Set<String> = []
+    private var tokenSink: (@Sendable (_ activity: String, _ token: Data?) -> Void)?
+    private var startSink: (@Sendable (Data) -> Void)?
+
+    /// An activity's push token as it comes and changes; nil once it has ended.
+    var tokens: (@Sendable (_ activity: String, _ token: Data?) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return tokenSink }
+        set { lock.lock(); tokenSink = newValue; lock.unlock() }
+    }
+    /// The start token (iOS 17.2 on), as it comes and changes.
+    var startToken: (@Sendable (Data) -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return startSink }
+        set { lock.lock(); startSink = newValue; lock.unlock() }
     }
 
     /// Settings › 提示与朗读 › 实时活动. Off ends what is showing.
@@ -50,8 +67,9 @@ final class LiveActivities: @unchecked Sendable {
         guard allowed else { Self.log.notice("Live Activities are off for this app in iOS settings"); return }
         let live = { Activity<AgentActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
         // One summary: a second one (left from an earlier launch) goes.
-        for extra in live().dropFirst() { await extra.end(nil, dismissalPolicy: .immediate) }
+        for extra in live().dropFirst() { await extra.end(nil, dismissalPolicy: .immediate); ended(extra.id) }
         let exists = !live().isEmpty
+        if let current = live().first { watch(current.id) }
         guard let state else {
             if exists { await endAll() }
             shown = nil
@@ -70,8 +88,16 @@ final class LiveActivities: @unchecked Sendable {
         } else {
             // Only allowed while the app is in the foreground; otherwise the next sync in the foreground starts it.
             do {
-                let started = try Activity.request(attributes: AgentActivityAttributes(macName: macName), content: content, pushType: nil)
+                let started: Activity<AgentActivityAttributes>
+                do {
+                    started = try Activity.request(attributes: AgentActivityAttributes(macName: macName), content: content, pushType: PushTokens.enabled ? .token : nil)
+                } catch where PushTokens.enabled {
+                    // Not with a token (pushes not allowed after all): as before, the app updating it alone.
+                    Self.log.error("Live Activity not started for pushes: \(error.localizedDescription, privacy: .public)")
+                    started = try Activity.request(attributes: AgentActivityAttributes(macName: macName), content: content, pushType: nil)
+                }
                 Self.log.notice("Live Activity started: \(started.id, privacy: .public)")
+                watch(started.id)
             } catch {
                 shown = nil   // try again on the next sync
                 Self.log.error("Live Activity not started: \(error.localizedDescription, privacy: .public)")
@@ -79,7 +105,40 @@ final class LiveActivities: @unchecked Sendable {
         }
     }
 
+    /// The start token, watched from launch (iOS 17.2 on): the Mac starts a card with it while the app is not running.
+    func watchStart() {
+        guard PushTokens.enabled else { return }
+        if #available(iOS 17.2, *) {
+            Task { [weak self] in
+                for await data in Activity<AgentActivityAttributes>.pushToStartTokenUpdates { self?.startToken?(data) }
+            }
+        }
+    }
+
+    /// Hands on activity `id`'s push token as it comes and changes, and nil once it has ended: watched once. The
+    /// activity is looked up again in the task (its value is not Sendable).
+    private func watch(_ id: String) {
+        guard PushTokens.enabled else { return }
+        lock.lock()
+        let new = watching.insert(id).inserted
+        lock.unlock()
+        guard new else { return }
+        Task { [weak self] in
+            if let activity = Activity<AgentActivityAttributes>.activities.first(where: { $0.id == id }) {
+                for await data in activity.pushTokenUpdates { self?.tokens?(id, data) }
+            }
+            self?.ended(id)
+        }
+    }
+
+    private func ended(_ id: String) {
+        lock.lock()
+        watching.remove(id)
+        lock.unlock()
+        tokens?(id, nil)
+    }
+
     private func endAll() async {
-        for activity in Activity<AgentActivityAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate) }
+        for activity in Activity<AgentActivityAttributes>.activities { await activity.end(nil, dismissalPolicy: .immediate); ended(activity.id) }
     }
 }
