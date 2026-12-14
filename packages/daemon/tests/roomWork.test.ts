@@ -145,7 +145,8 @@ describe("a part of a file of the shared folder", () => {
     });
     const app = new Hono();
     mountRooms(app, { rooms, terminals: { host: { get: () => null } } } as unknown as ApiDeps);
-    const ask = (range: string) => app.request(`/rooms/${room.id}/files/content?path=notes.md`, { headers: { range } });
+    // Each asked of the whole eight, cut short after it was looked at.
+    const ask = (range: string) => { writeFileSync(join(store.folder(room.id), "notes.md"), "12345678"); return app.request(`/rooms/${room.id}/files/content?path=notes.md`, { headers: { range } }); };
     const past = await ask("bytes=4-7");
     expect([past.status, past.headers.get("content-range")]).toEqual([416, "bytes */2"]);
     const start = await ask("bytes=0-7");
