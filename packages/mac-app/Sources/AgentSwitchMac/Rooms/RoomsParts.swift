@@ -1,6 +1,7 @@
 import AgentSwitchMacCore
 import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 // The Chat Room page's parts (docs/chatroom-v0.md §10; concept `docs/design/concepts/chatroom.html`): a seat's face, a
 // state's mark and word, a message's row, a member's row and card. Each is drawn in the look in force: pixels, keys and
@@ -494,7 +495,7 @@ struct RoomMessageRow: View {
                                 Image(nsImage: RoomPictures.icon(path)).resizable().frame(width: 30, height: 30)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text((path as NSString).lastPathComponent).font(.system(size: 12.5)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.middle)
-                                    Text(actions.open == nil ? RoomPictures.note(path) : "在另一台节点上 · 点开下载").mono(11).foregroundStyle(Look.faint).lineLimit(1)
+                                    Text(actions.open == nil ? RoomPictures.note(path) : RoomPictures.kind(path)).mono(11).foregroundStyle(Look.faint).lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
                             }
@@ -1101,6 +1102,13 @@ enum RoomPictures {
     static func icon(_ path: String) -> NSImage { NSWorkspace.shared.icon(forFile: path) }
 
     /// `12 KB · Markdown`, a folder's word, or that the file is not there any more.
+    /// What a file on another node is, by its name alone (user #1024: no "在另一台节点上 · 点开下载" under it).
+    static func kind(_ path: String) -> String {
+        let ext = (path as NSString).pathExtension
+        if ext.isEmpty { return "File" }
+        return UTType(filenameExtension: ext)?.localizedDescription ?? ext.uppercased()
+    }
+
     static func note(_ path: String) -> String {
         let url = URL(fileURLWithPath: path)
         guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey, .localizedTypeDescriptionKey]) else { return "Not Found" }
