@@ -168,7 +168,9 @@ export type TopicSummary = TopicState & Omit<TopicRow, "recent"> & { readonly re
   readonly title: string };
 /** A chain of replies said in the room, listed with the topics (user #1508): its replies, the last, who said them, the
  *  last two, its first message in a line. Opened as a topic is, by the first message's number. */
-export type ThreadSummary = Omit<TopicRow, "recent" | "answers"> & { readonly kind: "thread"; readonly recent: readonly TopicReply[]; readonly title: string };
+export type ThreadSummary = Omit<TopicRow, "recent" | "answers"> & { readonly kind: "thread"; readonly recent: readonly TopicReply[]; readonly title: string;
+  /** The user began it or answered in it (helper #1520: 我关注的). */
+  readonly following: boolean };
 /** How many chains of replies a room's list has, the latest. */
 export const THREADS_LISTED = 200;
 /** The task a topic is the talk of, as a list shows it. */
@@ -1410,7 +1412,8 @@ export class RoomStore {
     this.get(id);
     const rows = this.db.chains(id, limit);
     const roots = this.roots(id, [...rows.keys()]);
-    return Object.fromEntries([...rows].map(([n, row]) => [String(n), { kind: "thread" as const, ...row, recent: parsed(row.recent).map(topicReply), title: titleOf(roots.get(n), n) }]));
+    return Object.fromEntries([...rows].map(([n, row]) => [String(n), { kind: "thread" as const, ...row, recent: parsed(row.recent).map(topicReply), title: titleOf(roots.get(n), n),
+      following: roots.get(n)?.from === YOU || row.people.includes(YOU) }]));
   }
 
   /** The messages topics hang from, by number. */

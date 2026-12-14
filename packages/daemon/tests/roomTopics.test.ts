@@ -139,7 +139,7 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     store.post(room.id, { from: "web", text: "话题里的话", topic: 4 });                      // #5
     store.post(room.id, { from: "you", text: "没人回的" });                                 // #6
     expect(store.threadsOf(room.id)).toEqual({ "1": { kind: "thread", replies: 2, last: { seq: 3, from: "you", at: expect.any(Number) }, people: ["web", "you"],
-      recent: [expect.objectContaining({ seq: 2, from: "web", text: "我说b" }), expect.objectContaining({ seq: 3, text: "我说c" })], title: "我说a" } });
+      recent: [expect.objectContaining({ seq: 2, from: "web", text: "我说b" }), expect.objectContaining({ seq: 3, text: "我说c" })], title: "我说a", following: true } });
     expect(Object.keys(store.topicsOf(room.id))).toEqual(["4"]);
 
     // A session in neither finds both, the latest first, and reads either whole from any of its messages.
@@ -164,6 +164,12 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     store.post(room.id, { from: "web", text: "再回一句", replyTo: 8 });
     store.post(room.id, { from: "web", text: "回6的另一句", replyTo: 6 });
     expect(Object.keys(store.threadsOf(room.id, 1))).toEqual(["6"]);
+    // Followed when the user began it or answered in it (helper #1520), not when only members talk.
+    store.post(room.id, { from: "web", text: "web 说的" });                                  // #11
+    store.post(room.id, { from: "lead", text: "lead 回的", replyTo: 11 });                   // #12
+    expect([store.threadsOf(room.id)["6"]!.following, store.threadsOf(room.id)["11"]!.following]).toEqual([true, false]);
+    store.post(room.id, { from: "you", text: "我也说一句", replyTo: 12 });
+    expect(store.threadsOf(room.id)["11"]!.following).toBe(true);
   });
 
   it("b answers a, c answers b: both a's; a topic opened from any of them is the whole of it", () => {
