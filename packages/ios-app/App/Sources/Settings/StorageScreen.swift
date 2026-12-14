@@ -3,7 +3,8 @@ import SwiftUI
 
 // 设置 › Storage (user #1032, #1035; docs/files-v0.md §17, room-files storage-cleanup-1031-brief.md): what the Mac keeps —
 // each room's shared folder (its files picked and deleted on a page of their own), its caches and what nobody owns any
-// more, with the service's own words, each cleared or all of a group — and what this phone keeps of the Mac's: files
+// more, named by the app by each one's key (user #1752: in the app's language, no note under it), each cleared or all of
+// a group — and what this phone keeps of the Mac's: files
 // opened, the pages' last copies, temporary files, the island's pictures, how big each is, cleared at once. A Mac
 // without `/storage` gets a line to update it. No footer explains a row (docs/design-rules.md §5.2).
 
@@ -80,7 +81,7 @@ struct StorageView: View {
                         LabeledContent(room.name) { Text(StorageWords.room(room)).mono(13).foregroundStyle(.secondary) }
                     }
                 }
-                if report.rooms.isEmpty { Text("没有群。").foregroundStyle(.secondary) }
+                if report.rooms.isEmpty { Text("No channels.").foregroundStyle(.secondary) }
             } header: {
                 SectionLabel("Channels")
             }
@@ -91,7 +92,7 @@ struct StorageView: View {
         } else if let problem {
             Section { Text(problem).font(.footnote).foregroundStyle(Theme.failed) }
         } else {
-            Section { HStack(spacing: 8) { BrailleSpinner(color: .secondary); Text("正在统计…").foregroundStyle(.secondary) } }
+            Section { HStack(spacing: 8) { BrailleSpinner(color: .secondary); Text("Measuring…").foregroundStyle(.secondary) } }
         }
     }
 
@@ -102,9 +103,8 @@ struct StorageView: View {
                 ForEach(places) { place in
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(place.label)
-                            Text(place.note).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                            if let busy = place.busy { Text(busy).font(.footnote).foregroundStyle(Theme.waiting) }
+                            Text(place.name)
+                            if let busy = place.busyWords { Text(busy).font(.footnote).foregroundStyle(Theme.waiting) }
                         }
                         Spacer(minLength: 8)
                         VStack(alignment: .trailing, spacing: 4) {
@@ -152,7 +152,7 @@ struct StorageView: View {
     private var question: (title: String, message: String) {
         switch asking {
         case .places(let p)?: StorageWords.clearQuestion(p)
-        case .phone?: ("清除这台 iPhone 上的缓存？", "将释放约 \(FileSize.short(phoneTotal))。打开过的文件和页面副本会删掉，用到时再从 Mac 读取。")
+        case .phone?: ("Clear Caches on This iPhone?", "About \(FileSize.short(phoneTotal)) will be freed. Copies of opened files and pages are deleted and read from the Mac again when needed.")
         case nil: ("", "")
         }
     }
@@ -188,7 +188,7 @@ struct StorageView: View {
             older = true
         } catch {
             guard model.rooms.turn.isNow(ticket) else { return }
-            problem = "读不到存储统计：\(error.localizedDescription)"
+            problem = "Could not read the Mac's storage: \(error.localizedDescription)"
         }
     }
 
@@ -227,11 +227,12 @@ struct StorageView: View {
                 let done = try await from.api.clearStorage(places.map(\.key))
                 guard model.rooms.turn.isNow(from.ticket) else { return }
                 report = done.report
-                said = [StorageWords.freed(done.freed)] + done.problems(labels: Dictionary(uniqueKeysWithValues: places.map { ($0.key, $0.label) }))
-            } catch APIError.http(_, let message) {
-                if model.rooms.turn.isNow(from.ticket) { said = [message] }
+                said = [StorageWords.freed(done.freed)] + done.problems(names: Dictionary(uniqueKeysWithValues: places.map { ($0.key, $0.name) }))
+            } catch APIError.http(let status, let message) {
+                // One clearing at a time (409): said in the app's words; another refusal as the service says it.
+                if model.rooms.turn.isNow(from.ticket) { said = [status == 409 ? StorageWords.refused("clearing") ?? message : message] }
             } catch {
-                if model.rooms.turn.isNow(from.ticket) { said = ["没清理：\(error.localizedDescription)"] }
+                if model.rooms.turn.isNow(from.ticket) { said = ["Not cleared: \(error.localizedDescription)"] }
             }
         case .phone:
             let before = phoneTotal
@@ -283,20 +284,20 @@ struct RoomStorageView: View {
                 Section {
                     Text(StorageWords.freed(results.freed)).font(.footnote)
                     ForEach(results.results.filter { $0.error != nil }) { r in
-                        Text("“\(r.path)”：\(r.error ?? "")").font(.footnote).foregroundStyle(Theme.failed)
+                        Text("\(r.path): \(r.error ?? "")").font(.footnote).foregroundStyle(Theme.failed)
                     }
                 }
             }
             Section {
                 if let files {
                     ForEach(files.files) { file in row(file) }
-                    if files.files.isEmpty { Text("共享文件夹是空的。").foregroundStyle(.secondary) }
-                    if files.more { Text("仅列出部分文件，快捷选择只作用于当前列表。").font(.footnote).foregroundStyle(.secondary) }
+                    if files.files.isEmpty { Text("The shared folder is empty.").foregroundStyle(.secondary) }
+                    if files.more { Text("Only some files are listed; quick picks apply to this list.").font(.footnote).foregroundStyle(.secondary) }
                 } else if problem == nil {
                     BrailleSpinner(color: .secondary)
                 }
             } header: {
-                SectionLabel(picked.isEmpty ? "Files" : "已选 \(picked.count) 个 · \(FileSize.short(pickedBytes))")
+                SectionLabel(picked.isEmpty ? "Files" : "\(picked.count) Selected · \(FileSize.short(pickedBytes))")
             }
         }
         .navigationTitle(room.name)
@@ -351,7 +352,7 @@ struct RoomStorageView: View {
             problem = nil
         } catch {
             guard model.rooms.turn.isNow(ticket) else { return }
-            problem = "读不到共享文件夹：\(error.localizedDescription)"
+            problem = "Could not read the shared folder: \(error.localizedDescription)"
         }
         picked = picked.filter { p in files?.files.contains { $0.path == p } ?? false }
     }
@@ -373,10 +374,10 @@ struct RoomStorageView: View {
         } catch APIError.http(let status, _) where status == 404 {
             // Said only while the Mac asked is still the one (review #1169).
             guard model.rooms.turn.isNow(ticket) else { return }
-            refused = "Mac 需要更新到新版本，才能在这里删除群文件。"
+            refused = "Update the Mac to delete a channel's files here."
         } catch {
             guard model.rooms.turn.isNow(ticket) else { return }
-            refused = "没删除：\(error.localizedDescription)"
+            refused = "Not deleted: \(error.localizedDescription)"
         }
         await load()
     }

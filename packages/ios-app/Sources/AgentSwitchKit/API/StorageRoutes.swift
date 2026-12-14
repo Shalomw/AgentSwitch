@@ -2,7 +2,8 @@ import Foundation
 
 // Settings › Storage (docs/files-v0.md §17, user #1031, #1034; as the Mac's AgentSwitchMacCore/Storage — the packages
 // share no code): what the Mac's service measures and clears — each room's shared folder, its caches and what nobody
-// owns any more. Its `label`, `note`, `busy` and `left` are shown as they are.
+// owns any more. Said in the app's own words, by each place's `key` and each outcome's `code` (user #1752, lead #1758):
+// the service's Chinese `label`, `busy`, `error` and `left` only for a key or a code the app does not know.
 
 /// `GET /storage`.
 public struct StorageReport: Decodable, Equatable, Sendable {
@@ -28,6 +29,11 @@ public struct StorageReport: Decodable, Equatable, Sendable {
 
         public var id: String { key }
 
+        /// Its name as the app says it (user #1752): by its key; the service's label for one the app does not know.
+        public var name: String { StorageWords.name(key) ?? label }
+        /// Why it cannot be cleared now, as the app says it: by its key; the service's words for another.
+        public var busyWords: String? { busy.map { key == "release-update" ? "Downloading or waiting to install" : $0 } }
+
         public init(key: String, group: String, label: String, note: String, bytes: Int64, items: Int, busy: String? = nil) {
             self.key = key; self.group = group; self.label = label; self.note = note; self.bytes = bytes; self.items = items; self.busy = busy
         }
@@ -51,8 +57,17 @@ public struct StorageCleared: Decodable, Equatable, Sendable {
         public let bytes: Int64
         public let items: Int
         public let error: String?
+        /// Why it was not cleared, by code (lead #1758): `absent`, `starting`, `updating`, `failed`; nil from a Mac before.
+        public let code: String?
         /// Why some of it stayed (attachments whose pictures could not be kept, folders the Trash would not take).
         public let left: String?
+        /// The same by code and count (`pictures`, `no-copies`, `unsure`, `trash`); nil from a Mac before.
+        public let held: [Held]?
+
+        public struct Held: Decodable, Equatable, Sendable {
+            public let code: String
+            public let count: Int
+        }
     }
 
     public let results: [Result]
@@ -60,9 +75,16 @@ public struct StorageCleared: Decodable, Equatable, Sendable {
 
     public var freed: Int64 { results.reduce(0) { $0 + $1.bytes } }
 
-    /// What to say of each place that did not all go: `“label”：why`, the service's words.
-    public func problems(labels: [String: String]) -> [String] {
-        results.flatMap { r in [r.error, r.left].compactMap { $0 }.map { "“\(labels[r.key] ?? r.key)”：\($0)" } }
+    /// What to say of each place that did not all go: `Name: why` — by code, the service's words where there is none
+    /// the app knows.
+    public func problems(names: [String: String]) -> [String] {
+        results.flatMap { r -> [String] in
+            let name = names[r.key] ?? StorageWords.name(r.key) ?? r.key
+            let error = r.error.map { said in r.code.flatMap(StorageWords.refused) ?? said }
+            let known = r.held?.compactMap { StorageWords.held($0.code, $0.count) } ?? []
+            let left = r.held != nil && known.count == r.held?.count && !known.isEmpty ? known.joined(separator: " ") : r.left
+            return [error, left].compactMap { $0 }.map { "\(name): \($0)" }
+        }
     }
 }
 
@@ -99,25 +121,64 @@ public extension AgentSwitchAPI {
     }
 }
 
-/// The page's sentences (the Mac's) and the quick picks of a room's files.
+/// The page's sentences, in the app's words (user #1752), and the quick picks of a room's files.
 public enum StorageWords {
-    /// `1.2 GB · 34 个文件`.
-    public static func room(_ room: StorageReport.Room) -> String { "\(FileSize.short(room.bytes)) · \(room.files) 个文件" }
+    /// `1.2 GB · 34 files`.
+    public static func room(_ room: StorageReport.Room) -> String { "\(FileSize.short(room.bytes)) · \(count(room.files, "file"))" }
 
-    public static func freed(_ bytes: Int64) -> String { "已释放 \(FileSize.short(bytes))。" }
+    public static func freed(_ bytes: Int64) -> String { "Freed \(FileSize.short(bytes))." }
 
     /// A Mac whose service has no `/storage`.
-    public static let older = "Mac 需要更新到新版本，才能在这里查看和清理它的存储。"
+    public static let older = "Update the Mac to see and clear its storage here."
+
+    /// A place's name by its key (user #1752); nil for one the app does not know.
+    public static func name(_ key: String) -> String? {
+        switch key {
+        case "release-update": "Downloaded Updates"
+        case "kept-pictures": "Session Picture Copies"
+        case "attachments": "Closed Terminals' Attachments"
+        case "uploads": "Unsent Uploads"
+        case "terminal-files": "Closed Terminals' Settings"
+        case "room-folders": "Deleted Channels' Shared Folders"
+        default: nil
+        }
+    }
+
+    /// Why a place was not cleared, by its code (lead #1758); nil for one the app does not know.
+    public static func refused(_ code: String) -> String? {
+        switch code {
+        case "clearing": "Already clearing. Try again in a moment."
+        case "absent": "Not on this Mac."
+        case "starting": "The Mac is still reconnecting its terminals. Try again in a moment."
+        case "updating": "An update is downloading or waiting to install. Try again once it is installed."
+        case "failed": "Could not be cleared."
+        default: nil
+        }
+    }
+
+    /// Why some of a place stayed, by its code and how many (lead #1758); nil for a code the app does not know.
+    public static func held(_ code: String, _ n: Int) -> String? {
+        switch code {
+        case "pictures": "Kept \(count(n, "terminal"))' attachments: they hold pictures no copy could be made of."
+        case "no-copies": "Kept \(count(n, "terminal"))' attachments: they hold pictures this Mac keeps no copies of, and old sessions would lose them."
+        case "unsure": "Kept the files of \(count(n, "terminal")) that may still be in use."
+        case "trash": "\(count(n, "folder")) could not be moved to the Trash and stayed."
+        default: nil
+        }
+    }
+
+    /// `1 file`, `3 files`.
+    static func count(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
 
     /// The question before a place is cleared: the shared folders of deleted rooms go to the Trash, the rest is gone.
     public static func clearQuestion(_ places: [StorageReport.Place]) -> (title: String, message: String) {
         let bytes = places.reduce(0) { $0 + $1.bytes }
-        let title = places.count == 1 ? "清理“\(places[0].label)”？" : "清理这 \(places.count) 项？"
+        let title = places.count == 1 ? "Clear \(places[0].name)?" : "Clear These \(places.count) Items?"
         let trash = places.contains { $0.key == "room-folders" }
         let gone = places.contains { $0.key != "room-folders" }
-        var message = "将释放约 \(FileSize.short(bytes))。"
-        if trash { message += gone ? "已删除群留下的共享文件夹会移到废纸篓，其余删除后无法恢复。" : "这些文件夹会移到废纸篓，需要时还能从那里找回。" }
-        else { message += "删除后无法恢复。" }
+        var message = "About \(FileSize.short(bytes)) will be freed. "
+        if trash { message += gone ? "Deleted channels' shared folders go to the Trash; the rest cannot be recovered." : "The folders go to the Trash, where they can be restored." }
+        else { message += "This cannot be undone." }
         return (title, message)
     }
 
@@ -127,7 +188,7 @@ public enum StorageWords {
     }
 
     public static func removeQuestion(count: Int, bytes: Int64) -> (title: String, message: String) {
-        ("删除 \(count) 个文件（\(FileSize.short(bytes))）？", "删除后无法恢复。")
+        ("Delete \(Self.count(count, "file")) (\(FileSize.short(bytes)))?", "This cannot be undone.")
     }
 
     /// `All Pictures`: the pictures among the files.
