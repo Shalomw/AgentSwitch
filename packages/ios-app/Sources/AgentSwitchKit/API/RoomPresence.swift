@@ -73,10 +73,12 @@ public enum RoomTurn {
     }
 
     /// Retry still meets what it was pressed on (review #1204): the seat, read again, still in that terminal and still
-    /// failed of the same failure; the terminal, read again, the same, at rest, in the same session.
+    /// failed of the same failure; the terminal, read again, the same, at rest, in the same session. A failure without
+    /// its time, or a terminal without its session, is not known well enough to be the same (review #1216).
     public static func mayRetry(_ failure: Failure, seat: RoomSeat?, terminal: TerminalInfo) -> Bool {
-        guard let seat, seat.here, seat.terminal == failure.terminal, seat.failedLine != nil, seat.failedAt == failure.at else { return false }
-        return terminal.id == failure.terminal && terminal.status == .idle && terminal.agentSessionId == failure.session
+        guard let at = failure.at, let session = failure.session else { return false }
+        guard let seat, seat.here, seat.terminal == failure.terminal, seat.failedLine != nil, seat.failedAt == at else { return false }
+        return terminal.id == failure.terminal && terminal.status == .idle && terminal.agentSessionId == session
     }
 }
 

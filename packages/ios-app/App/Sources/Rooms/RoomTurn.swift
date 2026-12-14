@@ -52,7 +52,7 @@ struct SeatTurnSection: View {
     var body: some View {
         Section {
             if let line = seat.failedLine, seat.state != .exited {
-                FailedTurnRow(line: line, said: said, busy: retrying || info == nil || !reachable) { retry() }
+                FailedTurnRow(line: line, said: said, busy: retrying || info == nil || seat.failedAt == nil || !reachable) { retry() }
             }
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 if let problem {
@@ -85,20 +85,25 @@ struct SeatTurnSection: View {
     /// pressed on: the same terminal and session, at rest, the room still saying that failure; and the Mac still the
     /// one (review #1204). Otherwise nothing goes and the card shows what is there now.
     private func retry() {
-        // Pressed on what the card has read: its terminal as it was, the failure the room said.
+        // Pressed on what the card has read: its terminal as it was, the failure the room said — both known.
         guard let api, let ticket, let terminal = seat.terminal, let seen = info, seen.id == terminal, !retrying else { return }
         let failure = RoomTurn.Failure(terminal: terminal, session: seen.agentSessionId, at: seat.failedAt)
         let handle = seat.handle
+        let room = model.id
         retrying = true
         said = nil
         Task {
             defer { retrying = false }
+            guard live(ticket) else { return }
             do {
-                await model.refresh(api)
+                // The room and the terminal as the Mac says them now — this reading's own, not the page's copy, which
+                // another reading may have left behind (review #1216). Either not read: nothing goes.
+                guard let fresh = try await api.room(room, etag: nil)?.room else { throw RetryNotRead() }
+                guard live(ticket) else { return }
                 let now = try await api.terminal(terminal)
                 guard live(ticket) else { return }
                 info = now
-                guard RoomTurn.mayRetry(failure, seat: model.detail?.seat(handle), terminal: now) else {
+                guard RoomTurn.mayRetry(failure, seat: fresh.seat(handle), terminal: now) else {
                     said = "它已经不在这次出错的状态了，没有发送。"
                     return
                 }
@@ -107,10 +112,12 @@ struct SeatTurnSection: View {
                 await model.refresh(api)
             } catch {
                 guard live(ticket) else { return }
-                said = "没重试：\(error.localizedDescription)"
+                said = "没重试：读不到它现在的状态（\(error.localizedDescription)）。"
             }
         }
     }
+
+    private struct RetryNotRead: LocalizedError { var errorDescription: String? { "群没有读到" } }
 
     private var source: RecordPictureSource? { shown.map { RecordPictureSource(harness: $0.harness, session: $0.session) } }
 

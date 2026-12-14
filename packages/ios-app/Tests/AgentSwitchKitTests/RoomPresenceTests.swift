@@ -88,6 +88,10 @@ final class RoomPresenceTests: XCTestCase {
         XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: try seat(""), terminal: terminal(.idle)), "no longer failed")
         XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: try seat(#","left":5,"failed":{"at":7,"line":"529"}"#), terminal: terminal(.idle)), "gone from the room")
         XCTAssertFalse(RoomTurn.mayRetry(pressed, seat: nil, terminal: terminal(.idle)))
+        // Not known well enough to be the same (review #1216): no time on the failure, no session in the terminal.
+        let noTime = try seat(#","failed":{"line":"529"}"#)
+        XCTAssertFalse(RoomTurn.mayRetry(RoomTurn.Failure(terminal: "t1", session: "s1", at: nil), seat: noTime, terminal: terminal(.idle)))
+        XCTAssertFalse(RoomTurn.mayRetry(RoomTurn.Failure(terminal: "t1", session: nil, at: 7), seat: failed, terminal: terminal(.idle, session: nil)))
     }
 
     /// One question, then 45 steps (review #1205): the pages before are read until the question is there; a turn
