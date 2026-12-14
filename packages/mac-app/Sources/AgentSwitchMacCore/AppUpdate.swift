@@ -185,6 +185,19 @@ private final class OnceAnswer: @unchecked Sendable {
 }
 
 /// Set once when the app stops waiting for a step; the step reads it before going on.
+/// Work on a thread of its own still going: on from when it is started until the thread itself is done, which may be
+/// long after a wait for it gave up (a removal macOS holds for a permission).
+public final class StillGoing: @unchecked Sendable {
+    private let lock = NSLock()
+    private var going = false
+
+    public init() {}
+
+    public func start() { lock.lock(); going = true; lock.unlock() }
+    public func done() { lock.lock(); going = false; lock.unlock() }
+    public var isOn: Bool { lock.lock(); defer { lock.unlock() }; return going }
+}
+
 public final class GiveUp: @unchecked Sendable {
     private let lock = NSLock()
     private var given = false

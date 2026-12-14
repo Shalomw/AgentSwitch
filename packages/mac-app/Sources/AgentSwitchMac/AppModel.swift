@@ -310,9 +310,18 @@ final class AppModel {
         // Only the bundle looked at here goes: an install started meanwhile sets aside another one under the same name
         // (review #945), and waits for this removal before it does.
         let identity = AppUpdate.identity(previous)
-        previousRemoval = Task { _ = await AppUpdate.offMain(wait: AppUpdate.accessWait) { try AppUpdate.removePrevious(nextTo: app, running: running, identity: identity) } }
+        let going = removing
+        going.start()
+        previousRemoval = Task {
+            _ = await AppUpdate.offMain(wait: AppUpdate.accessWait) {
+                defer { going.done() }
+                try AppUpdate.removePrevious(nextTo: app, running: running, identity: identity)
+            }
+        }
     }
     @ObservationIgnored private var previousRemoval: Task<Void, Never>?
+    /// On until the removal's thread is done, also past the wait for it (review #953): no install starts meanwhile.
+    @ObservationIgnored private let removing = StillGoing()
 
     /// Asks, then installs the build waiting in `build/next` (the menu bar and Settings › General, user #638).
     func askToInstallUpdate(_ built: String) {
@@ -333,6 +342,12 @@ final class AppModel {
         installing = true
         defer { installing = false }
         await previousRemoval?.value
+        if removing.isOn {
+            let said = "AgentSwitch 正在删除上一次更新留下的旧版本（macOS 可能在等待授权），请稍后再安装。"
+            errorMessage = said
+            writeUpdateResult(ok: false, reverted: false, from: AppUpdate.built(app), to: staged, reason: said)
+            return
+        }
         let from = AppUpdate.built(app)
         if let problem = await AppUpdate.folderAccessProblem(app: app) {
             errorMessage = problem
