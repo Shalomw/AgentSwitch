@@ -50,11 +50,13 @@ const inChain = (t: string, head: number): string =>
   `${t}.topic IS NULL AND (json_extract(${t}.body, '$.thread') = ${head} OR (json_extract(${t}.body, '$.thread') IS NULL AND json_extract(${t}.body, '$.replyTo') = ${head}))`;
 /** Messages `m` of the conversation from `head`, but for `head` itself: the chain of replies said in the room, what is
  *  said in its topic, and in the topics hung on a reply of the chain but those of their own (`apart`). Where a message
- *  is said first, by what it answers last (review #1829: one said in #2's topic answering #1 was read in both). */
-const ofConversation = (head: number, apart: readonly number[] | undefined): string => {
+ *  is said first, by what it answers last (review #1829: one said in #2's topic answering #1 was read in both). `room`:
+ *  the room as a parameter of the statement — not `m.room`, which made the topics of the chain looked for again for
+ *  every message (review #1845: a second and a half for 1600). */
+const ofConversation = (room: string, head: number, apart: readonly number[] | undefined): string => {
   const h = Number.isSafeInteger(head) ? head : -1;
   return `((${inChain("m", h)}) OR m.topic = ${h}
-    OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = m.room AND ${inChain("c", h)}${notIn("c.seq", apart)}))`;
+    OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = ${room} AND ${inChain("c", h)}${notIn("c.seq", apart)}))`;
 };
 /** A topic as its replies make it: how many, the last, who spoke in it first to last; the answers to its first message
  *  said in the room, which its page shows with its replies (user #724); its last two replies, shown under the message it
@@ -220,7 +222,7 @@ export class RoomDb {
     if (f.topic !== undefined) { where.push("m.topic = ?"); args.push(f.topic); }
     // The same as a conversation's page has (review #1614: room_read left out the topics begun from a reply of the
     // chain, which the screens show with it).
-    if (f.conversation !== undefined) where.push(ofConversation(f.conversation, f.apart));
+    if (f.conversation !== undefined) { where.push(ofConversation("?", f.conversation, f.apart)); args.push(room); }
     if (f.main) where.push("(m.topic IS NULL OR json_extract(m.body, '$.alsoRoom') = 1)");
     return [where.join(" AND "), args];
   }
@@ -265,7 +267,7 @@ export class RoomDb {
    *  `after`, or as many on either side of `around` as there are up to `n`; oldest first, the first message always
    *  among them. Whether there are more before and after them. */
   conversation(room: string, head: number, page: { readonly before?: number | undefined; readonly after?: number | undefined; readonly around?: number | undefined }, n: number, apart: readonly number[] = []): { readonly rows: StoredMessage[]; readonly before: boolean; readonly after: boolean } {
-    const of = `m.room = $room AND ((m.seq = $head AND m.topic IS NULL) OR ${ofConversation(head, apart)})`;
+    const of = `m.room = $room AND ((m.seq = $head AND m.topic IS NULL) OR ${ofConversation("$room", head, apart)})`;
     const pick = (where: string, order: "ASC" | "DESC", at: number, k: number): StoredMessage[] =>
       this.db.prepare(`SELECT m.seq AS seq, m.body AS body FROM messages m WHERE ${of} AND m.seq <> $head AND ${where} ORDER BY m.seq ${order} LIMIT $n`).all({ room, head, at, n: k }) as StoredMessage[];
     const take = Math.max(n - 1, 1);
