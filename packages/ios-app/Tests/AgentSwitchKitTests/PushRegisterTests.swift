@@ -23,6 +23,17 @@ final class PushRegisterTests: XCTestCase {
         let other = try text(PushRegister.first(key: key, look: look, alerts: .init(needsYou: true, mentions: false), current: false))
         XCTAssertTrue(other.contains(#""activity":null"#) && other.contains(#""start":null"#))
         XCTAssertTrue(other.contains(#""mentions":false"#))
+        // The card turned off on the phone: cleared on the current Mac too, in the first step (review #1619) — and the
+        // second gives the alert's handle alone.
+        let off = try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true, card: false))
+        XCTAssertTrue(off.contains(#""activity":null"#) && off.contains(#""start":null"#))
+        let permit = PushPermit(phone: "p1", secret: Data(repeating: 9, count: 32))
+        let second = try PushRegister.second(relay: "https://relay.example", permit: permit,
+                                             tokens: .init(device: "aa", start: "bb", activity: (id: "act", token: "cc")), env: "production",
+                                             current: true, card: false, now: Date(timeIntervalSince1970: 1_000_000))
+        XCTAssertEqual(second.start, .clear)
+        XCTAssertEqual(second.activity, .clear)
+        guard case .set = second.alert else { return XCTFail("no alert handle") }
     }
 
     func testTheSecondStepGivesHandlesForTheRelay() throws {

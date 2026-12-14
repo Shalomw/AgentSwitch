@@ -94,18 +94,20 @@ public enum PushRegister {
         }
     }
 
-    /// The first step: the key, the look and the alerts; on a Mac not the current one, the card's handles cleared.
-    public static func first(key: Data, look: Look, alerts: Alerts, current: Bool) -> Body {
+    /// The first step: the key, the look and the alerts; on a Mac not the current one, or where the card may not show
+    /// (`card` false: turned off on the phone), the card's handles cleared — here already, since a Mac that does not
+    /// push through a relay, or a permit not had, leaves no second step to clear them in (review #1619).
+    public static func first(key: Data, look: Look, alerts: Alerts, current: Bool, card: Bool = true) -> Body {
         var body = Body()
         body.key = .set(Key(key))
         body.look = .set(look)
         body.alerts = .set(alerts)
-        if !current { body.start = .clear; body.activity = .clear }
+        if !current || !card { body.start = .clear; body.activity = .clear }
         return body
     }
 
     /// The second step: the handles for `relay`, made with its permit, good for 30 days from `now`.
-    public static func second(relay: String, permit: PushPermit, tokens: Tokens, env: String, current: Bool, now: Date = Date()) throws -> Body {
+    public static func second(relay: String, permit: PushPermit, tokens: Tokens, env: String, current: Bool, card: Bool = true, now: Date = Date()) throws -> Body {
         let until = Int(now.timeIntervalSince1970) + 30 * 86_400
         func handle(_ kind: PushHandle.Kind, _ token: String) throws -> String {
             try PushHandle.make(PushHandle.Grant(kind: kind, token: token, env: env, until: until), phone: permit.phone, secret: permit.secret)
@@ -113,7 +115,7 @@ public enum PushRegister {
         var body = Body()
         body.relay = .set(relay)
         body.alert = try tokens.device.map { .set(try handle(.alert, $0)) } ?? .clear
-        if current {
+        if current && card {
             body.start = try tokens.start.map { .set(try handle(.start, $0)) } ?? .clear
             body.activity = try tokens.activity.map { .set(Activity(id: $0.id, handle: try handle(.activity, $0.token))) } ?? .clear
         } else {
@@ -126,14 +128,14 @@ public enum PushRegister {
     /// One Mac told, in its two steps: the key, the look and the alerts; then, where it pushes through a relay, the
     /// handles made with the phone's permit from that relay (`permit`: the one kept, or a new one). A Mac whose relay
     /// changed in between (409) is told again with its new one, once. Nil: a Mac from before pushes.
-    public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, env: String,
+    public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, card: Bool = true, env: String,
                             now: Date = Date(), permit: (String) async throws -> PushPermit) async throws -> Answer? {
-        guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current)) else {
+        guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current, card: card)) else {
             return nil
         }
         guard var relay = first.throughRelay else { return first }
         for _ in 0 ..< 2 {
-            let body = try second(relay: relay, permit: try await permit(relay), tokens: tokens, env: env, current: current, now: now)
+            let body = try second(relay: relay, permit: try await permit(relay), tokens: tokens, env: env, current: current, card: card, now: now)
             switch try await api.pushRegister(body) {
             case .answered(let answer): return answer
             case .unsupported: return first

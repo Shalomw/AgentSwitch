@@ -16,6 +16,8 @@ final class PushRegistrar {
         let alerts: PushRegister.Alerts
         let tokens: PushRegister.Tokens
         let current: Bool
+        /// The card may show (current Mac only): its handles are given, else cleared.
+        let card: Bool
     }
 
     private var told: [String: (what: Told, at: Date)] = [:]
@@ -105,7 +107,7 @@ final class PushRegistrar {
     }
 
     nonisolated static func tell(_ api: AgentSwitchAPI, key: Data, what: Told, env: String) async throws -> PushRegister.Answer? {
-        try await PushRegister.tell(api, key: key, look: what.look, alerts: what.alerts, tokens: what.tokens, current: what.current, env: env,
+        try await PushRegister.tell(api, key: key, look: what.look, alerts: what.alerts, tokens: what.tokens, current: what.current, card: what.card, env: env,
                                     permit: permit)
     }
 
@@ -148,7 +150,7 @@ extension AppModel {
             let card = current && cards
             let tokens = PushRegister.Tokens(device: push.device, start: card ? push.start : nil,
                                              activity: card ? push.activity.map { (id: $0.id, token: $0.token) } : nil)
-            let what = PushRegistrar.Told(kid: keys.kid, look: pushRegistrar.look, alerts: PushRegister.Alerts(), tokens: tokens, current: current)
+            let what = PushRegistrar.Told(kid: keys.kid, look: pushRegistrar.look, alerts: PushRegister.Alerts(), tokens: tokens, current: current, card: card)
             guard pushRegistrar.needs(mac.fingerprint, what, now: now) else { continue }
             let key = keys.current
             do {
