@@ -46,54 +46,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollViewReader { reader in
-            LookForm {
-                if let current = model.profile {
-                    Section {
-                        NavigationLink(value: SettingsRoute.mac) { MacHeader() }
-                        ForEach(model.macs.servers.filter { $0.fingerprint != current.fingerprint }, id: \.fingerprint) { mac in
-                            Button { model.switchTo(mac.fingerprint) } label: {
-                                LabeledContent(mac.name) { Text("Switch").mono(13).foregroundStyle(.secondary) }
-                            }
-                            .foregroundStyle(.primary)
-                        }
-                        Button("Add Mac") { addingMac = true }
-                    }
-                }
-                AppearanceSection()
-                if connected {
-                    Section {
-                        NavigationLink("Profiles", value: SettingsRoute.profiles)
-                        NavigationLink("Passwords", value: SettingsRoute.passwords)
-                    }
-                }
-                if connected, !proxies.isEmpty { ProxiesSection(overview: proxies).id("proxies") }
-                FeedbackSection()
-                TopicsSection().id("topics")
-                Section { NavigationLink("Storage", value: SettingsRoute.storage) }
-                if connected { MacAppSection() }
-                Section {
-                    Toggle("Unlock with \(lock.biometryName)", isOn: Binding(get: { lock.enabled },
-                                                                        set: { on in Task { await lock.setEnabled(on) } }))
-                    if let error = lock.lastError { Text(error).font(.footnote).foregroundStyle(Theme.failed) }
-                } header: {
-                    SectionLabel("Security")
-                }
-                Section {
-                    Button("Remove This Mac", role: .destructive) { confirmForget = true }
-                }
-            }
-            #if DEBUG
-            .onAppear {
-                if UserDefaults.standard.string(forKey: "uiDemoScreen") == "settingstopics" {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { reader.scrollTo("topics", anchor: .center) }
-                }
-            }
-            .onChange(of: proxies) {
-                if UserDefaults.standard.string(forKey: "uiDemoScreen") == "proxies" { reader.scrollTo("proxies", anchor: .center) }
-            }
-            #endif
-            }
+            ScrollViewReader { reader in form(reader) }
             .tint(.accentColor)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -111,6 +64,62 @@ struct SettingsView: View {
             .onChange(of: model.profile?.fingerprint) { path = [] }
             .onChange(of: path) { old, new in
                 if new.isEmpty, !old.isEmpty { Task { await loadProxies() } }
+            }
+        }
+    }
+
+    /// The settings' list; `reader` brings a sample screen's section into view. Apart from the page's modifiers, which the
+    /// compiler checked too slowly as one expression (lead #1604).
+    private func form(_ reader: ScrollViewProxy) -> some View {
+        LookForm {
+            macs
+            AppearanceSection()
+            if connected {
+                Section {
+                    NavigationLink("Profiles", value: SettingsRoute.profiles)
+                    NavigationLink("Passwords", value: SettingsRoute.passwords)
+                }
+            }
+            if connected, !proxies.isEmpty { ProxiesSection(overview: proxies).id("proxies") }
+            FeedbackSection()
+            TopicsSection().id("topics")
+            Section { NavigationLink("Storage", value: SettingsRoute.storage) }
+            if connected { MacAppSection() }
+            Section {
+                Toggle("Unlock with \(lock.biometryName)", isOn: Binding(get: { lock.enabled },
+                                                                    set: { on in Task { await lock.setEnabled(on) } }))
+                if let error = lock.lastError { Text(error).font(.footnote).foregroundStyle(Theme.failed) }
+            } header: {
+                SectionLabel("Security")
+            }
+            Section {
+                Button("Remove This Mac", role: .destructive) { confirmForget = true }
+            }
+        }
+        #if DEBUG
+        .onAppear {
+            if UserDefaults.standard.string(forKey: "uiDemoScreen") == "settingstopics" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { reader.scrollTo("topics", anchor: .center) }
+            }
+        }
+        .onChange(of: proxies) {
+            if UserDefaults.standard.string(forKey: "uiDemoScreen") == "proxies" { reader.scrollTo("proxies", anchor: .center) }
+        }
+        #endif
+    }
+
+    /// This Mac, the others paired to switch to, and adding one.
+    @ViewBuilder private var macs: some View {
+        if let current = model.profile {
+            Section {
+                NavigationLink(value: SettingsRoute.mac) { MacHeader() }
+                ForEach(model.macs.servers.filter { $0.fingerprint != current.fingerprint }, id: \.fingerprint) { mac in
+                    Button { model.switchTo(mac.fingerprint) } label: {
+                        LabeledContent(mac.name) { Text("Switch").mono(13).foregroundStyle(.secondary) }
+                    }
+                    .foregroundStyle(.primary)
+                }
+                Button("Add Mac") { addingMac = true }
             }
         }
     }
