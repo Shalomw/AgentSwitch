@@ -307,8 +307,12 @@ final class AppModel {
         guard FileManager.default.fileExists(atPath: previous.path) else { previousGone = true; return }
         if running.contains(where: { $0.standardizedFileURL.path == previous.standardizedFileURL.path }) { return }
         previousGone = true
-        Task { _ = await AppUpdate.offMain(wait: AppUpdate.accessWait) { try AppUpdate.removePrevious(nextTo: app, running: running) } }
+        // Only the bundle looked at here goes: an install started meanwhile sets aside another one under the same name
+        // (review #945), and waits for this removal before it does.
+        let identity = AppUpdate.identity(previous)
+        previousRemoval = Task { _ = await AppUpdate.offMain(wait: AppUpdate.accessWait) { try AppUpdate.removePrevious(nextTo: app, running: running, identity: identity) } }
     }
+    @ObservationIgnored private var previousRemoval: Task<Void, Never>?
 
     /// Asks, then installs the build waiting in `build/next` (the menu bar and Settings › General, user #638).
     func askToInstallUpdate(_ built: String) {
@@ -328,6 +332,7 @@ final class AppModel {
         guard let app = paths.runtime.appBundle, let staged = stagedUpdate, !installing else { return }
         installing = true
         defer { installing = false }
+        await previousRemoval?.value
         let from = AppUpdate.built(app)
         if let problem = await AppUpdate.folderAccessProblem(app: app) {
             errorMessage = problem

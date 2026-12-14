@@ -117,14 +117,24 @@ public enum AppUpdate {
     /// The previous bundle once nothing runs from it: it is only there for the switch to go back to, and left in place
     /// it showed in Spotlight and Launchpad as a second app, "prev-AgentSwitch" (user #926). `running` are the bundles
     /// apps run from now (the old copy quits once the new one's daemon answers). True when it was removed.
+    /// `identity`: the bundle decided on (`identity(_:)`); another one under the name since stays.
     @discardableResult
-    public static func removePrevious(nextTo app: URL, running: [URL]) throws -> Bool {
+    public static func removePrevious(nextTo app: URL, running: [URL], identity: String? = nil) throws -> Bool {
         let previous = app.deletingLastPathComponent().appendingPathComponent(previousName)
         guard FileManager.default.fileExists(atPath: previous.path) else { return false }
+        if let identity, self.identity(previous) != identity { return false }
         let path = previous.standardizedFileURL.resolvingSymlinksInPath().path
         if running.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == path }) { return false }
         try FileManager.default.removeItem(at: previous)
         return true
+    }
+
+    /// Which file a path is now (its device and inode), nil when there is none: a bundle moved in under a name is told
+    /// from the one there before.
+    public static func identity(_ url: URL) -> String? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let inode = attributes[.systemFileNumber] as? NSNumber, let device = attributes[.systemNumber] as? NSNumber else { return nil }
+        return "\(device)/\(inode)"
     }
 
     /// The previous bundle back in place; the one that did not start is kept as failed-AgentSwitch.app for a look.

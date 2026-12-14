@@ -63,6 +63,19 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app]))
     }
 
+    func testASetAsideBundleReplacedSinceItWasDecidedOnStays() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        let previous = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
+        let decided = AppUpdate.identity(previous)
+        XCTAssertNotNil(decided)
+        // An install meanwhile: the running bundle set aside under the same name.
+        try FileManager.default.removeItem(at: previous)
+        _ = try bundle(AppUpdate.previousName, built: "2026-09-25T03:00:00Z", mark: "the running one")
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: decided))
+        XCTAssertEqual(mark(AppUpdate.previousName), "the running one")
+        XCTAssertTrue(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: AppUpdate.identity(previous)))
+    }
+
     func testASwapThatCannotFinishLeavesTheRunningBundleWhereItWas() throws {
         let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
         XCTAssertThrowsError(try AppUpdate.swapIn(app: app), "nothing staged")
