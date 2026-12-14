@@ -69,6 +69,9 @@ type Alert = {
   readonly collapse: string;
 };
 
+/** A notification waiting to be told a phone, and how often the relay has put it off. */
+type Queued = { readonly alert: Alert; tries: number };
+
 /** What was last pushed to a phone's card, and when. */
 type Card = { readonly json: string | null; readonly at: number; readonly needs: ReadonlySet<string>; readonly startedAt: number };
 
@@ -82,7 +85,7 @@ export class Pusher {
   private needsSeen: Set<string> | null = null;
   private readonly lastSeq = new Map<string, number>();
   private readonly cards = new Map<string, Card>();
-  private readonly queued = new Map<string, Alert[]>();
+  private readonly queued = new Map<string, Queued[]>();
   private readonly busy = new Set<string>();
   private readonly retry = new Map<string, { readonly at: number; readonly tries: number }>();
 
@@ -154,7 +157,7 @@ export class Pusher {
     const wanted = t.alert ? fresh.filter((a) => wants(t, a)) : [];
     if (!wanted.length) return;
     const q = this.queued.get(t.deviceId) ?? [];
-    q.push(...wanted);
+    q.push(...wanted.map((alert) => ({ alert, tries: 0 })));
     q.splice(0, Math.max(0, q.length - QUEUED));
     this.queued.set(t.deviceId, q);
   }
@@ -168,12 +171,18 @@ export class Pusher {
         if (!now) return;
         const q = this.queued.get(t.deviceId) ?? [];
         // What the phone no longer wants told, or anything without its handle for notifications: let go.
-        while (q.length && !(now.alert && wants(now, q[0]!))) q.shift();
+        while (q.length && !(now.alert && wants(now, q[0]!.alert))) q.shift();
         if (!q.length) { this.queued.delete(t.deviceId); break; }
-        const a = q[0]!;
+        const item = q[0]!, a = item.alert;
         const r = await this.deliver(now, relay, "alert", now.alert!, alertPush(now.key!.secret, a, a.kind === "needsYou" ? 10 : 5));
-        if (r === "again" || r === "changed") return;
-        q.shift();
+        if (r === "changed") return;
+        // Put off: tried again after 2, 10 and 60 s, then given up, so that one the relay keeps refusing holds back
+        // neither those after it nor the card (review #1610, docs/push-v0.md §2.6).
+        if (r === "again" && ++item.tries <= BACKOFF_MS.length) return;
+        // Taken out by what it is: while it was out, more may have come and the oldest gone (review #1615).
+        const at = q.indexOf(item);
+        if (at >= 0) q.splice(at, 1);
+        if (r === "again") { this.log(`push: a notification given up after ${item.tries} tries`); return; }
         if (r === "gone") { q.length = 0; this.queued.delete(t.deviceId); break; }
       }
       const now = this.current(t, relay);

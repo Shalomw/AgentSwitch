@@ -359,6 +359,30 @@ describe("what is pushed when", () => {
     expect(w.targets.get("p1")!.lastError).toBe("这台手机已收回推送许可。");
   });
 
+  it("a notification the relay keeps putting off is tried after 2, 10 and 60 s, then given up for the next (review #1610)", async () => {
+    const w = world({ handles: { alert: true }, answer: () => ({ status: 502, body: { sent: false, reason: "InternalServerError" } }) });
+    await w.pusher.look();
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    for (const wait of [0, 2_000, 10_000, 60_000, 60_000]) {
+      w.later(wait);
+      await w.pusher.look();
+    }
+    expect(w.sent.map((r) => opened(r).terminal)).toEqual(["t1", "t1", "t1", "t1", "t2"]);
+  });
+
+  it("one more coming while the oldest of a full queue is out: the one sent is the one taken out (review #1615)", async () => {
+    const rows = Array.from({ length: 20 }, (_, i) => waiting(`t${i + 1}`, `p${i + 1}`));
+    let first = true;
+    const w = world({ handles: { alert: true }, answer: () => {
+      if (first) { first = false; w.set([...rows, waiting("t21", "p21")]); void w.pusher.look(); }
+      return { status: 200, body: { sent: true } };
+    } });
+    await w.pusher.look();
+    w.set(rows);
+    await w.pusher.look();
+    expect(w.sent.map((r) => opened(r).terminal)).toEqual(["t1", "t2", "t3", "t4", "t5"]);
+  });
+
   it("what changes while a push is out holds for the rest: unpaired, the relay off or another, a kind not wanted (review #1609)", async () => {
     for (const change of ["unpaired", "off", "relay", "unwanted"] as const) {
       let first = true;
