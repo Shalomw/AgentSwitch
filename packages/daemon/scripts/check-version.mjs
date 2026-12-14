@@ -12,9 +12,11 @@ assert.equal(lock.packages[''].version, version, 'lockfile root version');
 assert.equal(read('packages/daemon/src/daemon.ts').match(/export const VERSION = "([^"]+)"/)?.[1], version, 'daemon reported version');
 assert.equal(read('packages/mac-app/project.yml').match(/CFBundleShortVersionString: "([^"]+)"/)?.[1], version, 'Mac version');
 assert.equal(read('packages/ios-app/project.yml').match(/MARKETING_VERSION: "([^"]+)"/)?.[1], version, 'iOS version');
-const android = read('packages/android-app/app/build.gradle.kts');
-assert.equal(android.match(/^\s*versionName = "([^"]+)"\s*$/m)?.[1], version, 'Android version');
-assert.match(android.match(/^\s*versionCode = (\S+)\s*$/m)?.[1] ?? '', /^[1-9]\d*$/, 'Android version code');
+// The Android app's, set once in its build script, comments aside (CI also reads the version the release APK was built with).
+const android = read('packages/android-app/app/build.gradle.kts').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+const androidValues = (name) => [...android.matchAll(new RegExp(`^\\s*${name}\\s*=\\s*(.+?)\\s*$`, 'gm'))].map((m) => m[1]);
+assert.deepEqual(androidValues('versionName'), [JSON.stringify(version)], 'Android version');
+assert.match(androidValues('versionCode').join(' '), /^[1-9]\d*$/, 'Android version code');
 const tag = process.env.GITHUB_REF_TYPE === 'tag' ? process.env.GITHUB_REF_NAME : undefined;
 if (tag) assert.ok(tag === `v${version}` || tag.startsWith(`v${version}-`), 'release tag must match VERSION');
 console.log(`AgentSwitch ${version}: versions match${tag ? ` (${tag})` : ''}`);

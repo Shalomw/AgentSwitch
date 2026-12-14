@@ -197,6 +197,12 @@ jobs:
       # As README "Build and test" gives them. The release build runs :app:checkOpenSourceLicenses (Settings › About ›
       # 开源许可 against the libraries it carries) and, without a release key, is signed with the runner's debug key.
       - run: ./gradlew --no-daemon :kit:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      # The version the release APK was built with, whatever the build script's text says (check-version.mjs reads that).
+      - name: The release's version is VERSION
+        run: |
+          built=$(jq -r '.elements[] | "\(.versionName) \(.versionCode)"' app/build/outputs/apk/release/output-metadata.json)
+          echo "release APK: $built"
+          [[ "$built" =~ ^"$(cat ../../VERSION)"\ [1-9][0-9]*$ ]]
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

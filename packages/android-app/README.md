@@ -76,9 +76,10 @@ cd packages/android-app
 ./gradlew :app:assembleRelease         # app/build/outputs/apk/release/app-release.apk — the one for a phone
 ```
 
-CI (`.github/workflows/ci.yml`, job `android-app`) runs these four on every push; a tag's release waits for it.
-`versionName` in `app/build.gradle.kts` is the repository's `VERSION`, as `packages/daemon/scripts/check-version.mjs`
-checks with the other apps' versions.
+CI (`.github/workflows/ci.yml`, job `android-app`) runs these four on every push and pull request but one that changes
+only docs (`docs/`, `*.md`); a tag's release waits for it. `versionName` in `app/build.gradle.kts` is the repository's
+`VERSION`: `packages/daemon/scripts/check-version.mjs` checks the script with the other apps' versions, and the job
+checks the release APK's own (`output-metadata.json`).
 
 ## Run
 
