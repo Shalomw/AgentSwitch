@@ -36,7 +36,31 @@ final class PushRegistrar {
     func record(_ mac: String, _ what: Told, answer: PushRegister.Answer?, at: Date) {
         told[mac] = (what, at)
         answers[mac] = answer
+        withDevice[mac] = what.tokens.device != nil
+        // Its relay kept past this launch: a Mac removed while it can not be reached still has its permit revoked.
+        var relays = Self.relays
+        relays[mac] = answer?.throughRelay
+        Self.relays = relays
     }
+
+    /// The Mac pushes this phone's notifications: it said so, and it was told where to send them (a device token) —
+    /// a card's tokens alone are not notifications (review #1613).
+    func pushes(_ mac: String) -> Bool {
+        answers[mac]?.pushing == true && withDevice[mac] == true
+    }
+
+    /// Whether each Mac's answer came to a registration with a device token (kept while it is asked again).
+    private var withDevice: [String: Bool] = [:]
+
+    /// The relay each paired Mac pushes through, by its fingerprint, as it last said: not secret (an address).
+    private static let relaysKey = "pushRelays"
+    static var relays: [String: String] {
+        get { UserDefaults.standard.dictionary(forKey: relaysKey) as? [String: String] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: relaysKey) }
+    }
+
+    /// Mac `mac`'s relay: as it answered this launch, or as it last did.
+    func relay(of mac: String) -> String? { answers[mac]?.throughRelay ?? Self.relays[mac] }
 
     /// Told all again at the next pass (a new connection to it, a new key).
     func again(_ mac: String? = nil) {
@@ -46,6 +70,24 @@ final class PushRegistrar {
     func forget(_ mac: String) {
         told[mac] = nil
         answers[mac] = nil
+        withDevice[mac] = nil
+        var relays = Self.relays
+        relays[mac] = nil
+        Self.relays = relays
+    }
+
+    /// The permits put aside tried with their relays again: gone once revoked (or never to be).
+    nonisolated static func revokePending(now: Date = Date()) async {
+        for pending in PushRevokeStore.all() {
+            var failure: Error?
+            do { try await PushRelay.revoke(pending.relay, permit: pending.permit) } catch { failure = error }
+            if PushRevokeStore.done(after: failure, since: pending.since, now: now) {
+                PushRevokeStore.remove(pending.permit.phone)
+                log.notice("relay permit revoked\(failure == nil ? "" : " (given up)", privacy: .public)")
+            } else {
+                log.error("revoking a relay permit failed; tried again later")
+            }
+        }
     }
 
     /// A pass may start: none is running. Asked while one runs, another follows it.
@@ -95,12 +137,17 @@ extension AppModel {
 
     private func pushPass(env: String) async {
         guard let keys = PushKeyStore.ensure() else { PushRegistrar.log.error("no push key"); return }
+        await PushRegistrar.revokePending()
         let now = Date()
+        // The card's tokens only while the card may show: turned off here or in iOS settings, the Mac starts none
+        // (review #1613).
+        let cards = live.enabled && live.allowed
         for mac in macs.servers {
             let current = mac.fingerprint == profile?.fingerprint
             // The card follows the current Mac alone: the others are told to drop its handles.
-            let tokens = PushRegister.Tokens(device: push.device, start: current ? push.start : nil,
-                                             activity: current ? push.activity.map { (id: $0.id, token: $0.token) } : nil)
+            let card = current && cards
+            let tokens = PushRegister.Tokens(device: push.device, start: card ? push.start : nil,
+                                             activity: card ? push.activity.map { (id: $0.id, token: $0.token) } : nil)
             let what = PushRegistrar.Told(kid: keys.kid, look: pushRegistrar.look, alerts: PushRegister.Alerts(), tokens: tokens, current: current)
             guard pushRegistrar.needs(mac.fingerprint, what, now: now) else { continue }
             let key = keys.current
@@ -125,19 +172,22 @@ extension AppModel {
     /// its relay revoked — the handles it holds stop working — and the Macs left told the new key and new handles.
     func pushForgot(_ mac: String) {
         guard PushTokens.enabled else { return }
-        let relay = pushRegistrar.answers[mac]?.throughRelay
+        // As it answered, or as it last did (kept past launches): offline now, the Mac's relay is still known.
+        let relay = pushRegistrar.relay(of: mac)
         pushRegistrar.forget(mac)
         if var keys = PushKeyStore.ensure() {
             keys.rotate()
             PushKeyStore.save(keys)
         }
-        Task {
-            if let relay, let permit = PushPermitStore.load(relay) {
+        // Put aside before it is let go, revoked when the relay can be reached — now, or with a later registration.
+        if let relay, let permit = PushPermitStore.load(relay) {
+            if PushRevokeStore.add(.init(relay: relay, permit: permit, since: Date())) {
                 PushPermitStore.remove(relay)
-                do { try await PushRelay.revoke(relay, permit: permit) } catch { PushRegistrar.log.error("revoking the relay permit failed") }
+            } else {
+                PushRegistrar.log.error("a relay permit could not be put aside to revoke")
             }
-            pushRegistrar.again()
-            registerPush()
         }
+        pushRegistrar.again()
+        registerPush()
     }
 }

@@ -256,6 +256,8 @@ private struct FeedbackSection: View {
                 liveOn = on
                 model.live.enabled = on
                 if on { model.syncLive() }
+                // The current Mac told whether it may start the card (review #1613).
+                model.registerPush()
             }))
             if liveOn && !model.live.allowed {
                 Text("已在系统设置中关闭：设置 › AgentSwitch › 实时活动").font(.footnote).foregroundStyle(Theme.waiting)

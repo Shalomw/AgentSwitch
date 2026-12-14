@@ -327,7 +327,8 @@ final class AppModel {
                 await refreshAddresses()
                 shareWidgetLink()
                 // Told how to push to the phone: what changed, or all again where it did not know pushes before.
-                if let mac = profile?.fingerprint { registerPush(again: pushRegistrar.answers[mac] == nil ? mac : nil) }
+                // Asked again each time (review #1613): whether it pushes may have changed while away.
+                if let mac = profile?.fingerprint { registerPush(again: mac) }
                 if let who = await fetch({ try await $0.me() }, quiet: true) { me = who }
             }
         }
@@ -345,7 +346,8 @@ final class AppModel {
     func resume() {
         guard let manager, connection != .unauthorized else { return }
         let before = connection.endpoint
-        registerPush()
+        // The current Mac asked again: whether it pushes may have changed while the phone slept (review #1613).
+        registerPush(again: profile?.fingerprint)
         Task {
             let state = await manager.verify()
             if let endpoint = state.endpoint, endpoint == before { await refreshAddresses() }
@@ -438,7 +440,7 @@ final class AppModel {
     }
 
     /// The current Mac pushes this phone's notifications through its relay (its answer to `POST /push/register`).
-    private var macPushes: Bool { profile.map { pushRegistrar.answers[$0.fingerprint]?.pushing == true } ?? false }
+    private var macPushes: Bool { profile.map { pushRegistrar.pushes($0.fingerprint) } ?? false }
 
     /// From a notification: the Rooms tab opens the room, at the task, the message or the member's card.
     func openRoom(_ id: String, at: RoomRoute.Open? = nil) {

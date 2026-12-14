@@ -114,4 +114,19 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertNil(old)
         XCTAssertEqual(transport.requests.count, 5)
     }
+
+    /// A permit put aside for a removed Mac (review #1613): let go once the relay has it, or when it never will (a proof
+    /// it does not know, an address that is not one); kept for later otherwise, but not past thirty days.
+    func testARevocationPutAsideIsTriedUntilItHolds() {
+        let since = Date(timeIntervalSince1970: 1_000_000)
+        let soon = since.addingTimeInterval(3_600), late = since.addingTimeInterval(PushRevokeStore.keep)
+        XCTAssertTrue(PushRevokeStore.done(after: nil, since: since, now: soon))
+        XCTAssertTrue(PushRevokeStore.done(after: PushRelay.Failure.refused(400), since: since, now: soon))
+        XCTAssertTrue(PushRevokeStore.done(after: PushRelay.Failure.address, since: since, now: soon))
+        XCTAssertFalse(PushRevokeStore.done(after: PushRelay.Failure.refused(503), since: since, now: soon))
+        XCTAssertFalse(PushRevokeStore.done(after: URLError(.notConnectedToInternet), since: since, now: soon))
+        XCTAssertTrue(PushRevokeStore.done(after: URLError(.notConnectedToInternet), since: since, now: late))
+        let pending = PushRevokeStore.Pending(relay: "https://relay.example", permit: PushPermit(phone: "p1", secret: Data(repeating: 7, count: 32)), since: since)
+        XCTAssertEqual(try JSONDecoder().decode(PushRevokeStore.Pending.self, from: JSONEncoder().encode(pending)), pending)
+    }
 }

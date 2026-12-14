@@ -256,3 +256,64 @@ public enum PushPermitStore {
         return items.compactMap { $0[kSecAttrAccount as String] as? String }
     }
 }
+
+/// Permits put aside to be revoked (a Mac removed, review #1613): kept in the keychain until the relay has the
+/// revocation, then gone — a phone offline when the Mac went, or a relay that did not answer, tries again with the next
+/// registration. One per permit; this device only, readable after the first unlock.
+public enum PushRevokeStore {
+    static let service = "com.agentswitch.push-revoke"
+
+    public struct Pending: Codable, Equatable, Sendable {
+        public let relay: String
+        public let permit: PushPermit
+        /// When it was put aside: one never taken is let go after `keep`.
+        public let since: Date
+
+        public init(relay: String, permit: PushPermit, since: Date) {
+            self.relay = relay
+            self.permit = permit
+            self.since = since
+        }
+    }
+
+    /// How long one is tried for.
+    public static let keep: TimeInterval = 30 * 86_400
+
+    private static func query(_ phone: String?) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let phone { q[kSecAttrAccount as String] = phone }
+        return q
+    }
+
+    @discardableResult
+    public static func add(_ pending: Pending) -> Bool {
+        guard let data = try? JSONEncoder().encode(pending) else { return false }
+        let update: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemUpdate(query(pending.permit.phone) as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var add = query(pending.permit.phone)
+        add.merge(update) { _, new in new }
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    public static func all() -> [Pending] {
+        var q = query(nil)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitAll
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [Data] else { return [] }
+        return items.compactMap { try? JSONDecoder().decode(Pending.self, from: $0) }
+    }
+
+    public static func remove(_ phone: String) { SecItemDelete(query(phone) as CFDictionary) }
+
+    /// What became of one tried: done (the relay has it, or will never take it: a proof it does not know), or tried
+    /// again later — but not past `keep`.
+    public static func done(after error: Error?, since: Date, now: Date) -> Bool {
+        guard let error else { return true }
+        if case PushRelay.Failure.refused(400) = error { return true }
+        if case PushRelay.Failure.address = error { return true }
+        return now.timeIntervalSince(since) >= keep
+    }
+}
