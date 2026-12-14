@@ -1052,7 +1052,11 @@ public struct Room: Decodable, Equatable, Sendable {
         var at = seq
         var been: Set<Int> = []
         while been.insert(at).inserted, let m = message(at) {
-            if let n = m.topic ?? m.thread { return n }
+            if let n = m.topic { return n }
+            // A reply in a chain with a task of its own (left by an older version) is a topic of its own, as the
+            // service has it (`topicKey`; review #1812, lead #1832).
+            if m.thread != nil, tasks.contains(where: { $0.topic == at }) { return at }
+            if let n = m.thread { return n }
             guard topics[at] == nil, let up = m.replyTo, up != at else { break }
             at = up
         }
@@ -1600,9 +1604,8 @@ public extension DaemonClient {
     /// the room (user #724: 回复和话题用同一个面板), each where it falls.
     /// `at`: the page of a long one that has this message (lead #1681: it gives 500 at most, around the one asked
     /// by, its first always first; asked by its first, its last 500). `head`: its first, known from a page before.
-    func topicMessages(_ topic: Int, in room: String, at: Int? = nil, head: Int? = nil) async throws -> [RoomMessage] {
-        // A service before 1.5.8 knows no `topic` and answers with the room's last page (user #675): its own only.
-        RoomThread.keep(try decode(Found.self, try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(at ?? topic)", timeout: 10)).messages, of: topic, head: head)
+    func topicMessages(_ topic: Int, in room: String, at: Int? = nil, head: Int? = nil) async throws -> RoomTopicPage {
+        try RoomTopicPage.read(try await call("GET", "/rooms/\(DaemonClient.segment(room))/messages?topic=\(at ?? topic)", timeout: 10), of: topic, head: head)
     }
 
     /// One message of a room by its number (lead #1582: `#n` clicked, n older than the page the room has), wherever it
@@ -1801,6 +1804,35 @@ public extension DaemonClient {
 /// A topic's messages as the panel shows them (user #1493): the one it hangs from, those said in it, and every answer
 /// whose chain leads up to it (c answers b, b answers a: both a's), with what is said in a topic hanging from one of
 /// them (the service gives those too, lead #1504) — not the rest of a page an older service gives.
+/// A page of a topic (`GET /rooms/:id/messages?topic=n`).
+public struct RoomTopicPage: Sendable, Equatable {
+    public var messages: [RoomMessage]
+    /// The conversation's first as the service says (lead #1832): the one it is closed, followed and posted in by.
+    /// Nil from a service before it said so.
+    public var root: Int?
+    /// More was said after this page.
+    public var later: Bool
+    public init(messages: [RoomMessage], root: Int?, later: Bool = false) { self.messages = messages; self.root = root; self.later = later }
+
+    /// The service's answer for topic `topic` (`head`: its first, known from before). One that names its first
+    /// (lead #1832): as it is. One that does not: a service before 1.5.8 knows no `topic` and answers with the room's
+    /// last page (user #675), so its own only.
+    public static func read(_ data: Data, of topic: Int, head: Int?) throws -> RoomTopicPage {
+        let page: Found
+        do { page = try JSONDecoder().decode(Found.self, from: data) } catch { throw DaemonError.decoding(String(describing: error)) }
+        guard let root = page.root else {
+            return RoomTopicPage(messages: RoomThread.keep(page.messages, of: topic, head: head), root: nil, later: page.more?.after ?? false)
+        }
+        return RoomTopicPage(messages: page.messages, root: root, later: page.more?.after ?? false)
+    }
+    private struct Found: Decodable {
+        struct More: Decodable { let after: Bool? }
+        let root: Int?
+        let messages: [RoomMessage]
+        let more: More?
+    }
+}
+
 public enum RoomThread {
     public static func keep(_ messages: [RoomMessage], of topic: Int, head known: Int? = nil) -> [RoomMessage] {
         let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })

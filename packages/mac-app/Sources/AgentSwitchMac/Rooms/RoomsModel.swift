@@ -146,10 +146,13 @@ final class RoomsModel {
             topicOpenings += 1
             topicLit = nil
             litWanted = nil
-            // Its first as the room's page says, when it has the one opened (review #1716): else the topic's load's.
             topicAt = nil
             topicSaid = nil
-            topicRoot = openTopic.flatMap { n in room?.messages.first { $0.seq == n }.map { $0.topic ?? $0.thread ?? n } }
+            // Its first is the one the service names on loading it (lead #1832: a reply with a status of its own is
+            // its own, which the message cannot tell). From a service that names none: as the room's page has the
+            // one opened (review #1716), else as the load's.
+            topicRoot = nil
+            topicGuess = openTopic.flatMap { n in room?.messages.first { $0.seq == n }.map { $0.topic ?? $0.thread ?? n } }
             topicThread = []
             topicDraft = ""
             topicFiles = []
@@ -196,16 +199,24 @@ final class RoomsModel {
                 && self.topicOpenings == opening && self.selected == id && self.openTopic == n
         }
         do {
-            let thread = try await ask.topicMessages(n, in: id, at: wanted ?? page ?? known, head: known)
+            let got = try await ask.topicMessages(n, in: id, at: wanted ?? page ?? known, head: known ?? topicGuess)
+            let thread = got.messages
             guard still() else { return }
             // The page of a `#n` clicked before another: not shown over what that one did (review #1734).
             if let wanted, litWanted.map({ $0.go != numberGoes || $0.n != wanted }) ?? true { return }
             topicThread = thread
             topicAt = wanted ?? page
-            // Its first, from a page that has the one opened; not from one that has not (review #1744).
+            // Its first: as the service names it; from one that names none, from a page that has the one opened, not
+            // from one that has not (review #1744).
             if known == nil {
-                if thread.contains(where: { $0.seq == n }) { topicRoot = RoomThread.head(thread, of: n) }
+                if let root = got.root { topicRoot = root }
+                else if thread.contains(where: { $0.seq == n }) { topicRoot = topicGuess ?? RoomThread.head(thread, of: n) }
                 else { problem = "没有读到这个话题，请稍后再试。" }
+                // Asked by the one opened, a reply far up a long one: its last page is asked by its first (lead #1681).
+                if wanted == nil, page == nil, got.later, let root = topicRoot, root != n {
+                    await loadTopic()
+                    return
+                }
             }
             // A message to light there (`#n`): lit if the load has it, not deleted (review #1639) — and only for the
             // last `#n` clicked, in this topic (review #1647); a click since has its own way.
@@ -234,11 +245,13 @@ final class RoomsModel {
     @ObservationIgnored private var topicSaid: Int?
     /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
     @ObservationIgnored private var litWanted: (n: Int, go: Int, topic: Int)?
-    /// The open topic's conversation's first (`RoomThread.head`): what is written of it is written there (review #1687).
+    /// The open topic's conversation's first, as the service names it (lead #1832): what is written of it is written there.
     /// nil until known: nothing is written of it before (review #1716: opened from #2, not #2's then #1's).
     var topicHead: Int? { openTopic == nil ? nil : topicRoot }
     /// Found at the topic's first load (`RoomThread.head`); a later page of a long one may not hold the one opened.
     private(set) var topicRoot: Int?
+    /// The open topic's first as the room's page has the one opened: for a service that does not name it.
+    @ObservationIgnored private var topicGuess: Int?
     /// Counts the topic's loads asked for (`loadTopic`).
     @ObservationIgnored private var topicLoads = 0
     /// Counts the rooms opened (`selected`): A, B, then A again is another opening (review #1627).

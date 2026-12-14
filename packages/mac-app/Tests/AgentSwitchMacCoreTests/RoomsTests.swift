@@ -97,6 +97,22 @@ final class RoomsTests: XCTestCase {
         XCTAssertNotNil(now.topics[2])
         XCTAssertEqual([1, 2, 3, 4].map(now.threadRoot(of:)), [1, 1, 1, 2], "#4 is #2's topic's; #2's topic is #1's conversation")
         XCTAssertEqual(RoomThread.keep(now.messages, of: 1).map(\.seq), [1, 2, 3, 4])
+        // review #1812, lead #1832: #2 with a task of its own (an older version's) is a topic of its own, as the
+        // service's `topicKey` has it; #3 is still in #1's chain.
+        let own = try JSONDecoder().decode(Room.self, from: Data("""
+            {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":4,"readSeq":4},"seats":[],"topics":{"2":{"replies":1}},
+             "tasks":[{"n":1,"title":"t","state":"doing","by":"web","updatedAt":1,"after":[],"topic":2}],
+             "messages":[{"seq":1,"from":"you","to":[],"text":"a","at":1},{"seq":2,"from":"web","to":[],"text":"b","at":2,"replyTo":1,"thread":1},
+              {"seq":3,"from":"web","to":[],"text":"c","at":3,"replyTo":2,"thread":1},{"seq":4,"from":"web","to":[],"text":"d","at":4,"topic":2}]}
+            """.utf8))
+        XCTAssertEqual(own.tasks.map(\.topic), [2])
+        XCTAssertEqual([1, 2, 3, 4].map(own.threadRoot(of:)), [1, 2, 1, 2])
+        // The page says its first: as it is; one that does not (an older service), its own as before.
+        let said = try RoomTopicPage.read(Data(#"{"root":2,"messages":[{"seq":2,"from":"web","to":[],"text":"b","at":2,"replyTo":1,"thread":1},{"seq":4,"from":"web","to":[],"text":"d","at":4,"topic":2}],"more":{"before":false,"after":true}}"#.utf8), of: 4, head: nil)
+        XCTAssertEqual([said.root, said.messages.map(\.seq).count, said.later ? 1 : 0], [2, 2, 1])
+        let old = try RoomTopicPage.read(Data(#"{"messages":[{"seq":1,"from":"you","to":[],"text":"a","at":1},{"seq":9,"from":"web","to":[],"text":"z","at":9}]}"#.utf8), of: 1, head: nil)
+        XCTAssertEqual([old.root, old.later ? 1 : 0], [nil, 0])
+        XCTAssertEqual(old.messages.map(\.seq), [1])
         // An older service, no `thread`: a topic hanging from #2 is #2's, as before.
         let before = try room(thread: false)
         XCTAssertEqual([1, 2, 3].map(before.threadRoot(of:)), [1, 2, 2])
