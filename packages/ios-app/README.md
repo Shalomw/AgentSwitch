@@ -74,7 +74,8 @@ runs a build-tool plugin of its own), whose Metal shaders need Xcode's Metal Too
 (`xcodebuild -downloadComponent MetalToolchain`, once). Every package the app uses is in this repository —
 AgentSwitchKit here and the Mac's vendored SwiftTerm (`project.yml`, `packages:`) — so there is nothing to pin and
 neither `swift test` nor the Xcode build writes a `Package.resolved`. A package from outside brought in later comes
-with its `Package.resolved`, committed; CI fails when a build writes or changes one that is not.
+with its `Package.resolved`, committed; CI fails when the generated project names a package from outside, or a
+build writes or changes pins — the package's or the project's — that are not.
 
 ```bash
 cd packages/ios-app

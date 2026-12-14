@@ -171,10 +171,21 @@ jobs:
       - name: build-sim.sh
         run: scripts/build-sim.sh
       # Every package the app uses is in this repository (project.yml: AgentSwitchKit, the Mac's vendored SwiftTerm),
-      # so nothing is pinned and no Package.resolved is written. One written or changed by the steps above: a package
-      # from outside came in — its pins are reviewed and committed with it (README).
-      - name: Package.resolved as committed
-        run: git status --porcelain --untracked-files=all -- Package.resolved | { ! grep . ; }
+      # so nothing is pinned and no Package.resolved is written — the package's, or the generated project's (git-ignored
+      # with it). A package from outside in the project, or pins written or changed by the steps above: it came in
+      # unreviewed. One brought in on purpose comes with its pins committed and this step changed with it (README).
+      - name: Only the repository's packages
+        run: |
+          if git status --porcelain --untracked-files=all -- Package.resolved | grep .; then
+            echo "Package.resolved written or changed by the build" >&2; exit 1
+          fi
+          if grep -n XCRemoteSwiftPackageReference AgentSwitch.xcodeproj/project.pbxproj; then
+            echo "the generated project uses a package from outside the repository" >&2; exit 1
+          fi
+          if [ -e AgentSwitch.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved ]; then
+            cat AgentSwitch.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            echo "the generated project pinned packages" >&2; exit 1
+          fi
 
   android-app:
     name: Android · kit tests, app tests, debug and release builds
