@@ -145,6 +145,7 @@ final class RoomsModel {
             guard openTopic != oldValue else { return }
             topicOpenings += 1
             topicLit = nil
+            litWanted = nil
             topicThread = []
             topicDraft = ""
             topicFiles = []
@@ -189,18 +190,24 @@ final class RoomsModel {
             let thread = try await ask.topicMessages(n, in: id)
             guard still() else { return }
             topicThread = thread
-            // A message to light there (`#n`) the load no longer has, or has deleted: not lit (review #1639).
-            if let lit = topicLit, !thread.contains(where: { $0.seq == lit && !$0.deleted }) {
-                topicLit = nil
-                problem = "#\(lit) 不在这个群里，或已经删除。"
+            // A message to light there (`#n`): lit if the load has it, not deleted (review #1639) — and only for the
+            // last `#n` clicked, in this topic (review #1647); a click since has its own way.
+            if let wanted = litWanted {
+                litWanted = nil
+                if wanted.go == numberGoes, wanted.topic == n {
+                    if thread.contains(where: { $0.seq == wanted.n && !$0.deleted }) { topicLit = wanted.n }
+                    else { problem = "#\(wanted.n) 不在这个群里，或已经删除。" }
+                }
             }
             // Read: as far as it goes now.
             if let last = thread.last, last.seq > (room?.topics[n]?.seen ?? 0) { try? await ask.markTopic(n, seen: last.seq, in: id) }
         } catch {
-            // Not loaded: no message is lit there either.
-            if still() { topicLit = nil; problem = Self.say(error) }
+            // Not loaded: no message is lit there either; one lit since by another click stays.
+            if still() { litWanted = nil; problem = Self.say(error) }
         }
     }
+    /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
+    @ObservationIgnored private var litWanted: (n: Int, go: Int, topic: Int)?
     /// Counts the topic's loads asked for (`loadTopic`).
     @ObservationIgnored private var topicLoads = 0
     /// Counts the rooms opened (`selected`): A, B, then A again is another opening (review #1627).
@@ -446,11 +453,11 @@ final class RoomsModel {
                 if let at = m.topic {
                     // Lit once the topic's load has it, not deleted, and is still the one open (`loadTopic`).
                     if openTopic == at {
-                        topicLit = n
+                        litWanted = (n, go, at)
                         await loadTopic()
                     } else {
                         openTopic = at
-                        topicLit = n
+                        litWanted = (n, go, at)
                     }
                 } else {
                     searching = true
