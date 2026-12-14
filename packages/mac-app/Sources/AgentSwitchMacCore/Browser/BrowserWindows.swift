@@ -94,9 +94,45 @@ public enum BrowserWindowText {
 
 /// Where the browser engine's files are on this Mac (the daemon's `src/browser/engine/store.ts`).
 public enum BrowserEngineLocation {
-    /// Camoufox's app as installed: the running one is brought before other apps by this path.
-    public static func camoufoxApp(agentswitchHome: URL) -> URL {
-        agentswitchHome.appendingPathComponent("browser/engine/camoufox/current/Camoufox.app")
+    /// Camoufox's app as installed now: the running one is known, and brought before other apps, by this path. The
+    /// engine's `active.json` names the version's folder (`{"camoufox":{"folder":"<version>-<random>",…},…}`, the
+    /// daemon's store.ts, e2217da7), read afresh each time — an update starts the browser again from the new folder.
+    /// No such file: the older layout's `camoufox/current`. One there that cannot be read, or a folder name the
+    /// daemon would not have made: nil — better not to know the browser than to take another app for it (#1270).
+    public static func camoufoxApp(agentswitchHome: URL) -> URL? {
+        let engine = agentswitchHome.appendingPathComponent("browser/engine", isDirectory: true)
+        let active = engine.appendingPathComponent("active.json")
+        var st = stat()
+        if lstat(active.path, &st) != 0 {
+            return errno == ENOENT ? engine.appendingPathComponent("camoufox/current/Camoufox.app") : nil
+        }
+        // Read as the daemon reads it: only its two parts' keys; no Camoufox entry — its `current` as before the list.
+        guard let data = try? Data(contentsOf: active),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              root.keys.allSatisfy({ $0 == "camoufox" || $0 == "playwright" }) else { return nil }
+        guard let entry = root["camoufox"] else { return engine.appendingPathComponent("camoufox/current/Camoufox.app") }
+        guard let camoufox = entry as? [String: Any], let folder = camoufox["folder"] as? String, isEngineFolder(folder) else { return nil }
+        return engine.appendingPathComponent("camoufox", isDirectory: true).appendingPathComponent(folder, isDirectory: true)
+            .appendingPathComponent("Camoufox.app")
+    }
+
+    /// A version's folder name as the daemon makes them (store.ts FOLDER): `^[A-Za-z0-9._-]{1,120}$`, not `.` nor `..`.
+    public static func isEngineFolder(_ name: String) -> Bool {
+        guard (1...120).contains(name.count), name != ".", name != ".." else { return false }
+        return name.unicodeScalars.allSatisfy { ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "." || $0 == "_" || $0 == "-" }
+    }
+
+    /// Whether `pid` was started by `ancestor` (the service), however many programs between — `parent` gives each one's
+    /// parent. A browser the person opened themselves has launchd for its parent, never the service (audit #1069).
+    public static func isStarted(_ pid: Int32, by ancestor: Int32, parent: (Int32) -> Int32?) -> Bool {
+        guard ancestor > 1 else { return false }
+        var at = pid
+        for _ in 0..<16 {
+            guard let up = parent(at), up > 1 else { return false }
+            if up == ancestor { return true }
+            at = up
+        }
+        return false
     }
 
     /// The folder a browser's Camoufox keeps its cookies in, as it stands in the program's arguments: `main` for the
@@ -182,6 +218,9 @@ public struct BrowserFrontTracker: Sendable {
     }
 
     public mutating func ended(_ pid: Int32) { started[pid] = nil }
+
+    /// Let go of `pid`: the person had a hand in it.
+    public mutating func release(_ pid: Int32) { started[pid] = nil }
 
     /// The browser `pid` came forward: whether the front goes back to the app before it. The person's own doing lets
     /// the process go for good; so does its start being long past.

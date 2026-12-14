@@ -137,8 +137,54 @@ final class BrowserWindowTests: XCTestCase {
         XCTAssertEqual(BrowserWindowText.tag(tab(codex, held: "phone-1a2b3c4d")), "On iPhone")
     }
 
-    func testWhereTheBrowsersOwnAppIs() {
-        let home = URL(fileURLWithPath: "/Users/me/Library/Application Support/AgentSwitch")
-        XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home).path, "/Users/me/Library/Application Support/AgentSwitch/browser/engine/camoufox/current/Camoufox.app")
+    /// #1270: the version's folder `active.json` names, read afresh; the older `current` only when there is no such file;
+    /// nil when it cannot be read or names a folder the daemon would not make.
+    func testWhereTheBrowsersOwnAppIs() throws {
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("engine-\(UUID().uuidString.prefix(8))")
+        defer { try? fm.removeItem(at: home) }
+        let engine = home.appendingPathComponent("browser/engine")
+        try fm.createDirectory(at: engine, withIntermediateDirectories: true)
+        XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.path, engine.appendingPathComponent("camoufox/current/Camoufox.app").path, "no active.json: the older layout")
+        let active = engine.appendingPathComponent("active.json")
+        func write(_ text: String) throws { try Data(text.utf8).write(to: active) }
+        try write(#"{"camoufox":{"folder":"135.0.1-beta.24-a1b2c3d4","installed":{"version":"135.0.1"}},"playwright":{"folder":"1.52.0-x"}}"#)
+        XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.path, engine.appendingPathComponent("camoufox/135.0.1-beta.24-a1b2c3d4/Camoufox.app").path)
+        // An update: the next look finds the new folder.
+        try write(#"{"camoufox":{"folder":"136.0-e5f6a7b8"}}"#)
+        XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.lastPathComponent, "Camoufox.app")
+        XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.deletingLastPathComponent().lastPathComponent, "136.0-e5f6a7b8")
+        for bad in [#"{"camoufox":{"folder":".."}}"#, #"{"camoufox":{"folder":"."}}"#, #"{"camoufox":{"folder":"a/b"}}"#, #"{"camoufox":{"folder":""}}"#,
+                    #"{"camoufox":{}}"#, #"{"camoufox":"x"}"#, #"{"camoufox":{"folder":"x"},"camoufx":{}}"#, "[]", "not json", ""] {
+            try write(bad)
+            XCTAssertNil(BrowserEngineLocation.camoufoxApp(agentswitchHome: home), bad)
+        }
+        // A list without Camoufox (only Playwright switched): its `current`, as the daemon has it.
+        try write(#"{"playwright":{"folder":"1.52.0-x"}}"#)
+        XCTAssertEqual(BrowserEngineLocation.camoufoxApp(agentswitchHome: home)?.path, engine.appendingPathComponent("camoufox/current/Camoufox.app").path)
+        try write("{\"camoufox\":{\"folder\":\"\(String(repeating: "a", count: 121))\"}}")
+        XCTAssertNil(BrowserEngineLocation.camoufoxApp(agentswitchHome: home), "longer than the daemon allows")
+        // Unreadable (a folder where the file should be): not the older layout either.
+        try fm.removeItem(at: active)
+        try fm.createDirectory(at: active, withIntermediateDirectories: true)
+        XCTAssertNil(BrowserEngineLocation.camoufoxApp(agentswitchHome: home))
+        XCTAssertTrue(BrowserEngineLocation.isEngineFolder("1.2.3_beta-A"))
+        XCTAssertFalse(BrowserEngineLocation.isEngineFolder("版本"))
+    }
+
+    /// Review #1269: a browser is the service's only when the service is among its parents; one the person opened has
+    /// launchd for its parent.
+    func testABrowserIsTheServicesOnlyWhenTheServiceStartedIt() {
+        let parents: [Int32: Int32] = [500: 400, 400: 300, 300: 1, 600: 1, 700: 650]
+        let parent: (Int32) -> Int32? = { parents[$0] }
+        XCTAssertTrue(BrowserEngineLocation.isStarted(500, by: 300, parent: parent), "through Playwright's driver")
+        XCTAssertTrue(BrowserEngineLocation.isStarted(500, by: 400, parent: parent))
+        XCTAssertFalse(BrowserEngineLocation.isStarted(600, by: 300, parent: parent), "opened by the person: launchd's")
+        XCTAssertFalse(BrowserEngineLocation.isStarted(700, by: 300, parent: parent), "a parent that cannot be read")
+        XCTAssertFalse(BrowserEngineLocation.isStarted(500, by: 1, parent: parent))
+        var tracker = BrowserFrontTracker()
+        tracker.launched(500, at: Date())
+        tracker.release(500)
+        XCTAssertNil(tracker.started[500], "the person did something while it was being sent back: theirs")
     }
 }

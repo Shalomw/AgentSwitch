@@ -134,7 +134,7 @@ final class AppModel {
         let name = (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? Host.current().localizedName ?? "Mac"
         let base = ChildEnvironment.base(from: env, userHome: home)
         self.paths = paths
-        browserFront = BrowserFrontKeeper(agentswitchHome: paths.agentswitchHome)
+        browserFront = BrowserFrontKeeper(agentswitchHome: paths.agentswitchHome, daemonPidFile: paths.daemonPidFile)
         self.options = options
         self.ports = ports
         self.remoteEnabled = remoteEnabled

@@ -34,7 +34,7 @@ enum BrowserFront {
 
     /// The browser itself: not one of the helper programs it starts, which macOS lists among the running apps too.
     static func isBrowser(_ app: NSRunningApplication, agentswitchHome: URL) -> Bool {
-        let engine = BrowserEngineLocation.camoufoxApp(agentswitchHome: agentswitchHome).resolvingSymlinksInPath().standardizedFileURL
+        guard let engine = BrowserEngineLocation.camoufoxApp(agentswitchHome: agentswitchHome)?.resolvingSymlinksInPath().standardizedFileURL else { return false }
         return BrowserEngineLocation.isBrowserItself(bundle: app.bundleURL?.resolvingSymlinksInPath().standardizedFileURL,
                                                      executable: app.executableURL?.resolvingSymlinksInPath().standardizedFileURL, engine: engine)
     }
@@ -67,6 +67,8 @@ enum BrowserFront {
 @MainActor
 final class BrowserFrontKeeper {
     private let home: URL
+    /// The service's pid file: a browser is looked after only when the service started it.
+    private let daemonPidFile: URL
     private var previous: NSRunningApplication?
     private var tracker = BrowserFrontTracker()
     private var askedAt: Date?
@@ -76,8 +78,24 @@ final class BrowserFrontKeeper {
     /// What was done, in words (the probe's log).
     var onNote: (String) -> Void = { _ in }
 
-    init(agentswitchHome: URL) {
+    init(agentswitchHome: URL, daemonPidFile: URL) {
         home = agentswitchHome
+        self.daemonPidFile = daemonPidFile
+    }
+
+    /// The service running now, as this app started it (its pid with the start time it had): nil when it is not, or
+    /// the pid is another program's by now.
+    private func service() -> Int32? {
+        guard let record = Leftovers.readRecord(daemonPidFile), Leftovers.isSameProcess(record) else { return nil }
+        return record.pid
+    }
+
+    /// A program's parent (`proc_pidinfo`), nil when it cannot be read.
+    nonisolated static func parent(of pid: Int32) -> Int32? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard pid > 0, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+        return Int32(bitPattern: info.pbi_ppid)
     }
 
     func start() {
@@ -92,10 +110,14 @@ final class BrowserFrontKeeper {
             })
         }
         observe(NSWorkspace.didLaunchApplicationNotification) { keeper, pid in
-            if let app = NSRunningApplication(processIdentifier: pid), BrowserFront.isBrowser(app, agentswitchHome: keeper.home) {
-                keeper.tracker.launched(pid, at: Date())
-                keeper.note("a browser was started (pid \(pid)): looked after until the person has a hand in it")
+            guard let app = NSRunningApplication(processIdentifier: pid), BrowserFront.isBrowser(app, agentswitchHome: keeper.home) else { return }
+            // Only one the service started (review #1269): the person opening the same app has launchd for its parent.
+            guard let service = keeper.service(), BrowserEngineLocation.isStarted(pid, by: service, parent: BrowserFrontKeeper.parent(of:)) else {
+                keeper.note("a browser was started (pid \(pid)), not by the service: left alone")
+                return
             }
+            keeper.tracker.launched(pid, at: Date())
+            keeper.note("the service started a browser (pid \(pid)): looked after until the person has a hand in it")
         }
         observe(NSWorkspace.didTerminateApplicationNotification) { keeper, pid in keeper.tracker.ended(pid) }
         observe(NSWorkspace.didActivateApplicationNotification) { keeper, pid in
@@ -143,7 +165,9 @@ final class BrowserFrontKeeper {
                 return
             }
             guard BrowserFrontPolicy.goesOn(sinceInput: Self.sinceInput(), sinceBegun: Date().timeIntervalSince(begun)) else {
-                note("the person did something meanwhile: the browser stays in front")
+                // Theirs from now on (review #1269).
+                tracker.release(browser.processIdentifier)
+                note("the person did something meanwhile: the browser stays in front, and is theirs")
                 return
             }
             browser.hide()
