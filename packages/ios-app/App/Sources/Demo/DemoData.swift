@@ -379,6 +379,7 @@ enum DemoData {
         case "sessions": return [.sessions]
         case "profiles": return [.profiles]
         case "storage": return [.storage]
+        case "storageroom": return [.storage, .storageRoom(DemoStorage.report.rooms[0])]
         case "passwords", "passwordimport": return [.passwords]
         case "password", "passwordshown", "passwordedit": return [.passwords, .password(DemoPasswords.entries[0])]
         case "profile": return [.profiles, .profile(agent: "codex", id: "c0dex00002")]

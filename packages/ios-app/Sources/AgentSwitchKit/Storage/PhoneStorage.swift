@@ -1,3 +1,4 @@
+import AgentSwitchLive
 import Foundation
 
 /// What the app keeps on this phone that can go (user #1032: 手机 设置 里也加「存储」：已缓存的图片和文件大小 + 清除): copies
@@ -11,11 +12,14 @@ public enum PhoneStorage {
         case pages
         /// Pictures of a session's record opened whole, a room's export (tmp).
         case temporary
+        /// The members' pictures the island draws from (the app group's `live-avatars`): drawn again at its next update.
+        case island
     }
 
     /// The folders of `part`, under the app's `caches` and `temp`.
-    public static func folders(_ part: Part, caches: URL, temp: URL) -> [URL] {
+    public static func folders(_ part: Part, caches: URL, temp: URL, island: URL? = LivePictures.folder) -> [URL] {
         switch part {
+        case .island: return island.map { [$0] } ?? []
         case .files: return [caches.appendingPathComponent("agentswitch-files", isDirectory: true)]
         case .pages: return [caches.appendingPathComponent("responses", isDirectory: true)]
         case .temporary:

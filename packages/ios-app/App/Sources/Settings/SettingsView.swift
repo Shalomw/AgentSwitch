@@ -18,6 +18,7 @@ enum SettingsRoute: Hashable {
     case password(PasswordEntry)
     /// What this phone keeps, and clearing it (user #1032).
     case storage
+    case storageRoom(StorageReport.Room)
 }
 
 /// The Settings tab (app-v0 §5, docs/ui-v0.md): the Mac and its connection on top; the look (Appearance, docs/ui-v0.md
@@ -126,6 +127,7 @@ struct SettingsView: View {
         case .passwords: PasswordsView()
         case .password(let entry): PasswordDetailView(entry: entry)
         case .storage: StorageView()
+        case .storageRoom(let room): RoomStorageView(room: room)
         }
     }
 

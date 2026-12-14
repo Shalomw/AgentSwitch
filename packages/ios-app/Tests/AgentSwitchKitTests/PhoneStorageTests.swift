@@ -28,6 +28,10 @@ final class PhoneStorageTests: XCTestCase {
         try put("tmp/uploads/u1/photo.jpg", 9_000)
         try put("Caches/com.apple.thing/x", 9_000)
 
+        try put("Group/live-avatars/0123456789ab.png", 4_000)
+        let island = PhoneStorage.folders(.island, caches: caches, temp: temp, island: root.appendingPathComponent("Group/live-avatars"))
+        XCTAssertGreaterThanOrEqual(PhoneStorage.bytes(island), 4_000)
+        XCTAssertEqual(PhoneStorage.folders(.island, caches: caches, temp: temp, island: nil), [], "a build without the app group")
         let files = PhoneStorage.folders(.files, caches: caches, temp: temp)
         let pages = PhoneStorage.folders(.pages, caches: caches, temp: temp)
         let temporary = PhoneStorage.folders(.temporary, caches: caches, temp: temp)
