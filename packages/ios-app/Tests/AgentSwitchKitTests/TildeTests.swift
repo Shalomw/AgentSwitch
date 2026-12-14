@@ -47,16 +47,50 @@ final class TildeTests: XCTestCase {
         }
     }
 
-    /// The stand-in is one the text has in no form: encoded or as an entity, it stays as written (review #1817).
+    /// An address found in the words ends before a `~` at its end, as it does with no other `~` about; one written
+    /// out keeps it, in the same paragraph too (review #1826).
+    func testATildeEndingAnAddressInTheWordsIsNotItsOwn() {
+        for render in renders {
+            let bare = render("https://example.org/x~ 和 ~/b")
+            XCTAssertEqual(String(bare.characters), "https://example.org/x~ 和 ~/b")
+            XCTAssertEqual(links(bare), ["https://example.org/x → https://example.org/x"])
+            let both = render("https://example.org/x~ 和 [https://example.org/x~](https://example.org/x~) ~/b")
+            XCTAssertEqual(links(both), ["https://example.org/x → https://example.org/x",
+                                         "https://example.org/x~ → https://example.org/x~"])
+            XCTAssertEqual(links(render("<https://example.org/x~> 和 ~/b")), ["https://example.org/x~ → https://example.org/x~"])
+            XCTAssertEqual(links(render("见 https://example.org/~u。和 ~/b")), ["https://example.org/~u → https://example.org/~u"])
+        }
+    }
+
+    /// A `<…>` address is the parser's whole, a `~` in it as written: an email's is not cut at it (review #1826).
+    func testAnAngledAddressIsWhole() {
+        let mail = Markdown.inline("<test~u@example.com> 和 ~/b")
+        XCTAssertEqual(String(mail.characters), "test~u@example.com 和 ~/b")
+        XCTAssertEqual(links(mail), [])   // only the web's links stay in a record
+        let room = RoomMarkdown.attributed("<test~u@example.com> 和 ~/b", lineStart: true)
+        XCTAssertEqual(String(room.characters), "test~u@example.com 和 ~/b")
+        XCTAssertFalse(links(room).contains { $0.contains("mailto:u@") })
+        XCTAssertEqual(Markdown.singleTildes("<a ~ b> <https://e.org/~u> ~", marks: .init(inLink: "\u{E000}", word: "\u{E001}")),
+                       "<a \u{E001} b> <https://e.org/~u> \u{E001}")
+    }
+
+    /// The stand-ins are ones the text has in no form: encoded or as an entity, leading zeros and all, it stays as
+    /// written (review #1817, #1826).
     func testTheStandInIsNotTheTexts() {
-        XCTAssertNil(Markdown.tildeMark(for: "没有波浪线"))
-        let mark = Markdown.tildeMark(for: "~/a \u{E000} %EE%80%81 &#xe002; &#57347;")
-        XCTAssertNotNil(mark)
-        XCTAssertFalse(["\u{E000}", "\u{E001}", "\u{E002}", "\u{E003}"].map(Character.init).contains(mark!))
+        XCTAssertNil(Markdown.tildeMarks(for: "没有波浪线"))
+        let marks = Markdown.tildeMarks(for: "~/a \u{E000} %EE%80%81 &#xe002; &#57347; &#x0E004; &#057349;")
+        XCTAssertNotNil(marks)
+        let taken = (0xE000...0xE005).map { Character(Unicode.Scalar($0)!) }
+        XCTAssertFalse(taken.contains(marks!.inLink) || taken.contains(marks!.word))
+        XCTAssertNotEqual(marks!.inLink, marks!.word)
+        for render in renders {
+            XCTAssertEqual(String(render("~/a &#x0E000; &#057344;").characters), "~/a \u{E000} \u{E000}")
+        }
         for render in renders {
             XCTAssertEqual(String(render("~/a 和 [x](https://example.org/%EE%80%80)").characters), "~/a 和 x")
             XCTAssertEqual(links(render("~/a 和 [x](https://example.org/%EE%80%80)")), ["x → https://example.org/%EE%80%80"])
         }
-        XCTAssertEqual(Markdown.singleTildes("`~/a` ~/b ``x ~ y`` \\~ ~~z~~", mark: "\u{E000}"), "`~/a` \u{E000}/b ``x ~ y`` \\~ ~~z~~")
+        XCTAssertEqual(Markdown.singleTildes("`~/a` ~/b ``x ~ y`` \\~ ~~z~~ [~](a~b)", marks: .init(inLink: "\u{E000}", word: "\u{E001}")),
+                       "`~/a` \u{E001}/b ``x ~ y`` \\~ ~~z~~ [\u{E001}](a\u{E000}b)")
     }
 }

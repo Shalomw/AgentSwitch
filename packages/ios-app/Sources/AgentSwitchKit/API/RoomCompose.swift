@@ -102,11 +102,11 @@ public enum RoomMarkdown {
                 }
             }
             // A lone `~` is a character (lead #1778), in a bare address too (review #1820).
-            let mark = Markdown.tildeMark(for: String(line))
-            var run = (try? AttributedString(markdown: mark.map { Markdown.singleTildes(String(line), mark: $0) } ?? String(line),
+            let marks = Markdown.tildeMarks(for: String(line))
+            var run = (try? AttributedString(markdown: marks.map { Markdown.singleTildes(String(line), marks: $0) } ?? String(line),
                                              options: .init(allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                             failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(line)
-            if let mark { run = Markdown.tildesBack(run, mark: mark) }
+            if let marks { run = Markdown.tildesBack(run, marks: marks) }
             if heading {
                 for r in run.runs { run[r.range].inlinePresentationIntent = (r.inlinePresentationIntent ?? []).union(.stronglyEmphasized) }
             }

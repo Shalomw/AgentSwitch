@@ -32,10 +32,10 @@ public enum Markdown {
     public static func inline(_ text: String, keeping: ((URL) -> Bool)? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        let mark = tildeMark(for: text)
-        let source = cjkEmphasis(mark.map { singleTildes(text, mark: $0) } ?? text)
+        let marks = tildeMarks(for: text)
+        let source = cjkEmphasis(marks.map { singleTildes(text, marks: $0) } ?? text)
         var out = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
-        if let mark { out = tildesBack(out, mark: mark) }
+        if let marks { out = tildesBack(out, marks: marks) }
         for run in out.runs {
             if let link = run.link, !isWebLink(link), !(keeping?(link) ?? false) { out[run.range].link = nil }
         }
@@ -46,15 +46,24 @@ public enum Markdown {
         return out
     }
 
+    /// The stand-ins for a lone `~` while a text is parsed (`singleTildes`): `inLink` in a link's address written out
+    /// (`[x](…)`), `word` everywhere else — so an address found in the words, which a `word` one can only be part of, is
+    /// told from one written out, and loses a `~` at its end as an address in the words does (review #1826).
+    public struct TildeMarks: Sendable {
+        public let inLink: Character, word: Character
+    }
+
     /// A lone `~` as it is (lead #1778): `~/a 和 ~/b` is two paths, not struck through between them — only `~~x~~` is.
-    /// Each `~` alone, outside code spans (shown as written anyway), stands in as `mark` while the text is parsed — not
-    /// escaped: a backslash stays in a bare address (review #1820) — and is a `~` again after (`tildesBack`), in the
-    /// words and in the links. `mark`: a character of the private-use area the text has in no form (`tildeMark`).
-    static func singleTildes(_ text: String, mark: Character) -> String {
+    /// Each `~` alone, outside code spans and `<…>` addresses (shown as written anyway), stands in as one of `marks`
+    /// while the text is parsed — not escaped: a backslash stays in a bare address (review #1820) — and is a `~` again
+    /// after (`tildesBack`), in the words and in the links.
+    static func singleTildes(_ text: String, marks: TildeMarks) -> String {
         guard text.contains("~") else { return text }
         let chars = Array(text)
         var out = ""
         var i = 0
+        /// Inside a link's address written out (`](…)`): how many brackets are open in it.
+        var inLink: Int?
         func run(_ c: Character, from j: Int) -> Int { var k = j; while k < chars.count, chars[k] == c { k += 1 }; return k - j }
         while i < chars.count {
             let c = chars[i]
@@ -69,46 +78,102 @@ public enum Markdown {
                 }
                 let stop = end ?? i + n
                 out.append(contentsOf: chars[i..<stop]); i = stop
+            } else if c == "<", inLink == nil, let end = autolinkEnd(chars, from: i) {
+                // `<https://…/~u>`, `<a~b@example.com>`: taken whole by the parser, a `~` in it never a strike's.
+                out.append(contentsOf: chars[i...end]); i = end + 1
             } else if c == "~" {
                 let n = run("~", from: i)
-                if n == 1 { out.append(mark) } else { out += String(repeating: "~", count: n) }
+                if n == 1 { out.append(inLink == nil ? marks.word : marks.inLink) } else { out += String(repeating: "~", count: n) }
                 i += n
             } else {
+                if let open = inLink {
+                    if c == "(" { inLink = open + 1 } else if c == ")" { inLink = open == 0 ? nil : open - 1 } else if c.isWhitespace && open == 0 { inLink = nil }
+                } else if c == "]", i + 1 < chars.count, chars[i + 1] == "(" {
+                    out.append("]("); i += 2; inLink = 0; continue
+                }
                 out.append(c); i += 1
             }
         }
         return out
     }
 
-    /// A private-use character `text` has in no form — as itself, percent-encoded, or as an HTML entity — to stand in
-    /// for a lone `~` (review #1817: one the text has would come out a `~` too); nil where every one of them is there.
-    static func tildeMark(for text: String) -> Character? {
+    /// Where a `<…>` address that starts at `start` ends (its `>`): a scheme's (`<https://…>`) or an email's, as
+    /// CommonMark takes them; nil where it is not one.
+    static func autolinkEnd(_ chars: [Character], from start: Int) -> Int? {
+        var j = start + 1
+        while j < chars.count, chars[j] != ">" {
+            if chars[j] == "<" || chars[j].isWhitespace || chars[j].asciiValue.map({ $0 < 0x20 }) ?? false { return nil }
+            j += 1
+        }
+        guard j < chars.count else { return nil }
+        let inside = String(chars[(start + 1)..<j])
+        let range = NSRange(inside.startIndex..., in: inside)
+        return autolinkScheme.firstMatch(in: inside, range: range) != nil || autolinkEmail.firstMatch(in: inside, range: range) != nil ? j : nil
+    }
+
+    private static let autolinkScheme = try! NSRegularExpression(pattern: #"^[A-Za-z][A-Za-z0-9+.\-]{1,31}:[^<>\x00-\x20]*$"#)
+    private static let autolinkEmail = try! NSRegularExpression(
+        pattern: #"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~\-]+@[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?)*$"#)
+
+    /// Two private-use characters `text` has in no form — as themselves, percent-encoded, or as an HTML entity, leading
+    /// zeros and all (review #1817, #1826: one the text has would come out a `~` too); nil where too few are free.
+    static func tildeMarks(for text: String) -> TildeMarks? {
         guard text.contains("~") else { return nil }
         let lower = text.lowercased()
-        for value in 0xE000...0xE0FF {
+        var named = Set<Int>()
+        for m in entity.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            if let r = Range(m.range(at: 1), in: text), let v = Int(text[r], radix: 16) { named.insert(v) }
+            if let r = Range(m.range(at: 2), in: text), let v = Int(text[r]) { named.insert(v) }
+        }
+        var free: [Character] = []
+        for value in 0xE000...0xE0FF where free.count < 2 {
             guard let scalar = Unicode.Scalar(value) else { continue }
             let c = Character(scalar)
             let encoded = String(c).addingPercentEncoding(withAllowedCharacters: .alphanumerics)?.lowercased() ?? ""
-            if text.contains(c) || lower.contains(encoded) || lower.contains("&#x\(String(value, radix: 16))") || lower.contains("&#\(value)") { continue }
-            return c
+            if text.contains(c) || lower.contains(encoded) || named.contains(value) { continue }
+            free.append(c)
         }
-        return nil
+        return free.count == 2 ? TildeMarks(inLink: free[0], word: free[1]) : nil
     }
 
+    /// `&#x0E000;`, `&#057344;`: a character named by its number.
+    private static let entity = try! NSRegularExpression(pattern: #"&#(?:[xX]0*([0-9A-Fa-f]{1,8})|0*([0-9]{1,10}));"#)
+
     /// The stand-ins for a lone `~` (`singleTildes`) made `~` again: in the words, keeping their look, and in the
-    /// links' addresses.
-    static func tildesBack(_ input: AttributedString, mark: Character) -> AttributedString {
+    /// links' addresses. An address found in the words loses a `~` at its end, and what prose puts after one, as
+    /// `LinkText.trimmed` takes them off (review #1826); one written out (`[…](…x~)`, `<…x~>`) keeps it.
+    static func tildesBack(_ input: AttributedString, marks: TildeMarks) -> AttributedString {
         var out = input
-        let encoded = String(mark).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        for run in out.runs {
+        let encoded = [marks.inLink, marks.word].map { String($0).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }
+        let trailing: Set<Character> = [".", ",", ";", ":", "!", "?", "'", "*", "_", "~", marks.word]
+        for run in out.runs.reversed() {
             guard let link = run.link else { continue }
             var address = link.absoluteString
-            for form in [encoded, encoded.lowercased(), String(mark)] { address = address.replacingOccurrences(of: form, with: "~") }
-            if address != link.absoluteString { out[run.range].link = URL(string: address) }
+            var range = run.range
+            // A `~` of the words at the end of an address found in them: neither the address's nor linked.
+            let text = Array(out[range].characters)
+            var keep = text.count
+            while keep > 0, trailing.contains(text[keep - 1]) { keep -= 1 }
+            if keep > 0, keep < text.count, text[keep...].contains(marks.word) {
+                var tail = ""
+                for c in text[keep...] { tail += c == marks.word ? encoded[1] : String(c) }
+                if let cut = address.range(of: tail, options: [.anchored, .backwards, .caseInsensitive]) {
+                    address.removeSubrange(cut)
+                    let at = out.characters.index(range.lowerBound, offsetBy: keep)
+                    out[at..<range.upperBound].link = nil
+                    range = range.lowerBound..<at
+                }
+            }
+            for form in encoded + encoded.map({ $0.lowercased() }) + [String(marks.inLink), String(marks.word)] {
+                address = address.replacingOccurrences(of: form, with: "~")
+            }
+            if address != link.absoluteString { out[range].link = URL(string: address) }
         }
-        while let at = out.characters.firstIndex(of: mark) {
-            let range = at..<out.characters.index(after: at)
-            out.replaceSubrange(range, with: AttributedString("~", attributes: out[range].runs.first?.attributes ?? AttributeContainer()))
+        for mark in [marks.inLink, marks.word] {
+            while let at = out.characters.firstIndex(of: mark) {
+                let range = at..<out.characters.index(after: at)
+                out.replaceSubrange(range, with: AttributedString("~", attributes: out[range].runs.first?.attributes ?? AttributeContainer()))
+            }
         }
         return out
     }
