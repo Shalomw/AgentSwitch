@@ -194,6 +194,8 @@ struct RoomMessageFiles: View {
     /// The room's shared folder on the Mac.
     let folder: String
     let paths: [String]
+    /// The message they came with: where the viewer opens out of (`RoomPictureSet.zoomID`).
+    var seq = 0
     /// A file by where it is on the Mac: the folder it is in, on the Files page.
     let showInFiles: (String) -> Void
     @Environment(AppModel.self) private var app
@@ -208,7 +210,7 @@ struct RoomMessageFiles: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(paths, id: \.self) { path in
                 let ref = RoomFileRef(room: room, path: path, folder: folder)
-                RoomFileTile(ref: ref, opening: opening == path, open: { drawn in open(ref, drawn: drawn) })
+                RoomFileTile(ref: ref, zoomID: RoomPictureSet.zoomID(seq: seq, path: path), opening: opening == path, open: { drawn in open(ref, drawn: drawn) })
                     .contextMenu {
                         Button("Show in Files", systemImage: "folder") { showInFiles(path) }
                         Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
@@ -243,6 +245,8 @@ struct RoomMessageFiles: View {
 /// One file of a message: the picture it is, or its card.
 private struct RoomFileTile: View {
     let ref: RoomFileRef
+    /// Where the viewer opens out of, as a picture.
+    let zoomID: String
     /// Being fetched whole for the viewer.
     let opening: Bool
     /// Tapped; true when it is drawn as a picture.
@@ -293,7 +297,7 @@ private struct RoomFileTile: View {
             .overlay { if opening { ZStack { Color.black.opacity(0.35); BrailleSpinner(color: .white) }.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) } }
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
             .contentShape(Rectangle())
-            .roomPictureSource(ref.path, in: zoom, radius: radius)
+            .roomPictureSource(zoomID, in: zoom, radius: radius)
     }
 
     /// The picture's own shape within the room it is given; a small one is not blown up, a sliver is still a thing

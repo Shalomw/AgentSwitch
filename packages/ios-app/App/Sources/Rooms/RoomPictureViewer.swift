@@ -58,7 +58,7 @@ struct RoomPictureViewer: View {
         .statusBarHidden(bare)
         .preferredColorScheme(.dark)
         // Closed, it goes back into the picture now on show, where the page has it; elsewhere it fades.
-        .roomPictureZoom(set.items.indices.contains(at) ? set.items[at].path : nil, in: zoom)
+        .roomPictureZoom(set.items.indices.contains(at) ? set.items[at].zoomID : nil, in: zoom)
         #if DEBUG
         .onAppear { probe() }
         #endif
@@ -135,19 +135,20 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// A picture of the timeline the viewer opens out of, by its path (iOS 18: before, the viewer comes at once).
-    @ViewBuilder func roomPictureSource(_ path: String, in zoom: Namespace.ID?, radius: CGFloat) -> some View {
+    /// A picture of the timeline the viewer opens out of, by its message and path (`RoomPictureSet.zoomID`; iOS 18:
+    /// before, the viewer comes at once).
+    @ViewBuilder func roomPictureSource(_ id: String, in zoom: Namespace.ID?, radius: CGFloat) -> some View {
         if #available(iOS 18.0, *), let zoom {
-            matchedTransitionSource(id: path, in: zoom) { $0.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }
+            matchedTransitionSource(id: id, in: zoom) { $0.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }
         } else {
             self
         }
     }
 
-    /// The viewer, opening out of the picture `path` and closing into it.
-    @ViewBuilder func roomPictureZoom(_ path: String?, in zoom: Namespace.ID?) -> some View {
-        if #available(iOS 18.0, *), let zoom, let path {
-            navigationTransition(.zoom(sourceID: path, in: zoom))
+    /// The viewer, opening out of the picture `id` and closing into it.
+    @ViewBuilder func roomPictureZoom(_ id: String?, in zoom: Namespace.ID?) -> some View {
+        if #available(iOS 18.0, *), let zoom, let id {
+            navigationTransition(.zoom(sourceID: id, in: zoom))
         } else {
             self
         }

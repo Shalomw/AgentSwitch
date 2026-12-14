@@ -436,7 +436,7 @@ struct RoomTopicPage: View {
                        threadRoot: model.n,
                        // An answer said in the room, or a reply sent there as well (user #725).
                        inRoom: row.message.seq != model.n && (row.message.topic == nil || row.message.alsoRoom),
-                       viewPicture: { openRoomPictures(RoomPictureSet.of(room.roomMessages, tapped: $0), into: $viewing) })
+                       viewPicture: { openRoomPictures(RoomPictureSet.of(room.roomMessages, tapped: $1, in: $0), into: $viewing) })
     }
 
     /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.

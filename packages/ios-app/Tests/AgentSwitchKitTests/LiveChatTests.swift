@@ -142,6 +142,14 @@ final class LiveChatTests: XCTestCase {
             XCTAssertNil(tight.roomList.first?.faces.first?.pic)
             XCTAssertNotNil(tight.roomList.first?.faces.first?.bits)
         }
+        // Over even at an eighth (review #1064): the least there is — names and counts, no faces, steps nor words said.
+        let least = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: drawn, budget: 700))
+        XCTAssertLessThanOrEqual(LiveSummary.bytes(least, classic: true), 700)
+        XCTAssertEqual(least.rows.map(\.id), ["t0", "t1", "t2"])
+        XCTAssertEqual(least.waiting, 3)
+        XCTAssertNil(least.message)
+        XCTAssertEqual(least.roomList.map(\.unread), [120, 120, 120])
+        XCTAssertTrue(least.roomList.allSatisfy { $0.faces.isEmpty && $0.last == nil })
         let roomy = try XCTUnwrap(LiveSummary.state(terminals: terminals, feed: feed, message: rooms[0], now: now, classic: true, drawn: [], budget: 3_000))
         XCTAssertLessThanOrEqual(LiveSummary.bytes(roomy, classic: true), 3_000, "no pictures to begin with: the texts go shorter")
         // Control characters are not carried (JSON writes each as six bytes); a line break is a space.

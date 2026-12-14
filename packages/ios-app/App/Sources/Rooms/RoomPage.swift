@@ -250,12 +250,14 @@ struct RoomPage: View {
                 case "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen": topicList = true
                 // The pictures large, paged through (user #813): on the first; on the second; zoomed.
                 case "roompicture", "roompicturepage", "roompicturezoom":
-                    if let first = model.roomMessages.flatMap(\.files).first(where: RoomMessage.isPicture) { viewing = RoomPictureSet.of(model.roomMessages, tapped: first) }
+                    if let m = model.roomMessages.first(where: { $0.files.contains(where: RoomMessage.isPicture) }), let first = m.files.first(where: RoomMessage.isPicture) {
+                        viewing = RoomPictureSet.of(model.roomMessages, tapped: first, in: m.seq)
+                    }
                 // Opened out of the last picture as a tap would (user #978), then closed into it, or paged back first.
                 case "roompictureopen", "roompictureback":
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                        if let last = model.roomMessages.flatMap(\.files).last(where: RoomMessage.isPicture) {
-                            openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: last), into: $viewing)
+                        if let m = model.roomMessages.last(where: { $0.files.contains(where: RoomMessage.isPicture) }), let last = m.files.last(where: RoomMessage.isPicture) {
+                            openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: last, in: m.seq), into: $viewing)
                         }
                     }
                 // The talk where topics are: a closed one's line, a foot, a reply sent to the room as well.
@@ -551,7 +553,7 @@ struct RoomPage: View {
                                        fromTopic: m.alsoRoom ? m.topic.map { n in RoomTopicWords.title(model.message(n), n: n, detail: detail) } : nil,
                                        openTopic: { openTopic = $0 },
                                        topicOf: { topicRoot(of: $0, detail: detail) },
-                                       viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $0), into: $viewing) },
+                                       viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $1, in: $0), into: $viewing) },
                                        seen: { withAnimation(.easeOut(duration: 0.8)) { _ = seenForMe.insert(m.seq) } })
                             .opacity(flight?.row.id == row.id ? 0 : 1)
                             .background {
@@ -571,6 +573,7 @@ struct RoomPage: View {
                 }
             }
             .coordinateSpace(name: "roomTimeline")
+            .environment(\.roomTimelineHeight, visibleHeight)
             .background(GeometryReader { g in Color.clear.onAppear { visibleHeight = g.size.height }.onChange(of: g.size.height) { _, h in visibleHeight = h } })
             .onPreferenceChange(ListEndY.self) { endY in
                 let now = visibleHeight == 0 || endY <= visibleHeight + 40
@@ -762,18 +765,22 @@ struct RoomMessageRow: View {
     /// The topic 在话题里回复 opens for it: its own, or up its quotes to the first (user #782).
     var topicOf: ((RoomMessage) -> Int)? = nil
     /// A picture tapped, by its path: the room's viewer (user #813).
-    var viewPicture: ((String) -> Void)? = nil
+    var viewPicture: ((_ seq: Int, _ path: String) -> Void)? = nil
     /// Marked `forMe` and on the screen two seconds: seen, its amber fades (user #991).
     var seen: (() -> Void)? = nil
     @Environment(\.interfaceLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
-    /// Dragged to the left to answer it, as Telegram's (user #991): how far, and whether the drag is a sideways one.
-    @State private var swipe: CGFloat = 0
-    @State private var sideways: Bool?
-    /// The drag that answers when let go.
-    private static let swipeAnswers: CGFloat = 60
+    /// Dragged to the left to answer it, as Telegram's (user #991) — back to nothing when the drag ends however it does
+    /// (review #1071: cut short by the system too).
+    @GestureState private var pull = ReplySwipe()
+    /// The drag as last seen, for where it ends: its `@GestureState` is back to the start by then.
+    @State private var pullSeen = PullSeen()
+    /// `-uiDemoScreen roomswipe`: held pulled.
+    @State private var held: CGFloat = 0
+    private var swipe: CGFloat { pull.offset + held }
+    private static let swipeAnswers = ReplySwipe.answers
 
     private static let faceSide: CGFloat = 30
     /// Folded to this many lines when longer.
@@ -810,12 +817,14 @@ struct RoomMessageRow: View {
             .padding(.top, row.continues ? (look.isClassic ? 3 : 2) : 12)
             .padding(.bottom, 2)
             .overlay(alignment: .trailing) { if swipe < 0 { swipeArrow } }
+            // Following the finger as it is; let go, it springs back.
+            .animation(pull.sideways == true ? nil : reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.75), value: swipe)
             .simultaneousGesture(swipeToAnswer, including: canSwipe ? .all : .subviews)
             .sensoryFeedback(.impact(weight: .light), trigger: swipe <= -Self.swipeAnswers) { _, now in now }
             #if DEBUG
             // `-uiDemoScreen roomswipe`: the last message pulled past where it answers, held there.
             .onAppear {
-                if DemoRooms.isDemo, UserDefaults.standard.string(forKey: "uiDemoScreen") == "roomswipe", m.seq == 38 { swipe = -Self.swipeAnswers - 6 }
+                if DemoRooms.isDemo, UserDefaults.standard.string(forKey: "uiDemoScreen") == "roomswipe", m.seq == 38 { held = -Self.swipeAnswers - 6 }
             }
             #endif
             .background(flashing ? Theme.signal.opacity(0.14) : forMe && look.isClassic ? Theme.waiting.opacity(0.09) : Color.clear)
@@ -841,22 +850,17 @@ struct RoomMessageRow: View {
     /// Answered by a drag: not a deleted message, nor where there is no Reply.
     private var canSwipe: Bool { reply != nil && !row.message.deleted }
 
-    /// To the left only (a drag to the right is the system's way back), and only when more sideways than up or down
-    /// (the timeline's scroll keeps those): it follows the finger, past `swipeAnswers` it gives way less; let go there,
-    /// the message is answered; short of it, it springs back.
+    /// `ReplySwipe`: to the left only, when sideways at first; let go past the mark — where the finger is then, and
+    /// the message still one to answer — it is answered; short of it, it springs back.
     private var swipeToAnswer: some Gesture {
         DragGesture(minimumDistance: 12)
-            .onChanged { drag in
-                let t = drag.translation
-                if sideways == nil { sideways = abs(t.width) > abs(t.height) * 1.5 && t.width < 0 }
-                guard sideways == true else { return }
-                let pulled = min(0, t.width)
-                swipe = pulled > -Self.swipeAnswers ? pulled : -Self.swipeAnswers + (pulled + Self.swipeAnswers) * 0.3
+            .updating($pull) { drag, pull, _ in
+                pull.follow(drag.translation)
+                pullSeen.pull = pull
             }
-            .onEnded { _ in
-                let answers = sideways == true && swipe <= -Self.swipeAnswers
-                sideways = nil
-                withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.75)) { swipe = 0 }
+            .onEnded { drag in
+                let answers = canSwipe && pullSeen.pull.answers(at: drag.translation)
+                pullSeen.pull = ReplySwipe()
                 if answers { reply?() }
             }
     }
@@ -905,7 +909,7 @@ struct RoomMessageRow: View {
                     // With the files it came with, those its words name (a picture by its path, a Markdown link's file),
                     // read from where its writer works (§9.3, user #934).
                     let files = m.deleted ? [] : m.files + RoomTextFiles.paths(in: m.text, cwd: detail.seats.first { $0.handle == m.from }?.card?.cwd).filter { !m.files.contains($0) }
-                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, showInFiles: openFile, viewPicture: viewPicture) }
+                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, seq: m.seq, showInFiles: openFile, viewPicture: viewPicture.map { view in { view(m.seq, $0) } }) }
         }
         .padding(.horizontal, classic ? 11 : 10).padding(.vertical, classic ? 7 : 6)
         .background {
@@ -1224,27 +1228,42 @@ private struct TitleCapsule: ViewModifier {
     }
 }
 
-/// Calls `seen` once the view has been on the screen `seconds` (user #991): half of it in sight, in iOS 18; laid out
-/// in the timeline, before.
+extension EnvironmentValues {
+    /// The room's timeline's height on the screen, for a row to tell how much of it is in sight.
+    @Entry var roomTimelineHeight: CGFloat = 0
+}
+
+/// A drag's state where its end can read it, drawing nothing when it changes.
+private final class PullSeen {
+    var pull = ReplySwipe()
+}
+
+/// Calls `seen` once the view has been on the screen `seconds` running, the app in front (user #991, review #1064):
+/// half of it in sight in the timeline — half of what fits, for one taller than the screen. Scrolled away or the app
+/// put aside, the count starts again.
 private struct SeenAfter: ViewModifier {
     let on: Bool
     let seconds: Double
     let seen: () -> Void
+    @Environment(\.scenePhase) private var phase
+    /// The timeline's height on the screen.
+    @Environment(\.roomTimelineHeight) private var screen
     @State private var inSight = false
 
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollVisibilityChange(threshold: 0.5) { inSight = $0 }
-                .task(id: on && inSight) { await wait(on && inSight) }
-        } else {
-            content.task(id: on) { await wait(on) }
-        }
-    }
-
-    private func wait(_ going: Bool) async {
-        guard going else { return }
-        try? await Task.sleep(for: .seconds(seconds))
-        if !Task.isCancelled { seen() }
+        let going = on && inSight && phase == .active
+        content
+            .onGeometryChange(for: Bool.self) { g in
+                guard on, screen > 0 else { return false }
+                let f = g.frame(in: .named("roomTimeline"))
+                let shown = min(f.maxY, screen) - max(f.minY, 0)
+                let half = min(f.height, screen) / 2
+                return half > 0 && shown >= half
+            } action: { inSight = $0 }
+            .task(id: going) {
+                guard going else { return }
+                try? await Task.sleep(for: .seconds(seconds))
+                if !Task.isCancelled { seen() }
+            }
     }
 }

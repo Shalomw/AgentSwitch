@@ -23,9 +23,18 @@ public enum LiveSummary {
         var look = Look(classic: classic, drawn: drawn)
         while true {
             guard let state = state(terminals: terminals, feed: feed, message: message, now: now, look: look) else { return nil }
-            if bytes(state, classic: classic) <= budget || look.shorter >= 3 { return state }
+            if bytes(state, classic: classic) <= budget { return state }
+            // Still over at an eighth (review #1064): what is there, without the faces, the steps and the words said.
+            if look.shorter >= 3 { return bare(state) }
             if look.drawn.isEmpty { look.shorter += 1 } else { look.drawn = [] }
         }
+    }
+
+    /// The least a state says: each terminal's name and whether it waits, each room's counts.
+    static func bare(_ state: LiveState) -> LiveState {
+        LiveState(rows: state.rows.map { LiveState.Row(id: $0.id, title: $0.title, step: "", model: nil, startedAt: $0.startedAt, needsYou: $0.needsYou) },
+                  running: state.running, waiting: state.waiting,
+                  rooms: state.roomList.map { LiveState.Room(id: $0.id, name: $0.name, unread: $0.unread, forYou: $0.forYou, questions: $0.questions, working: $0.working) })
     }
 
     static func state(terminals: [TerminalInfo], feed: LiveFeed?, message: LiveFeed.Room?, now: Date, look: Look) -> LiveState? {

@@ -1070,6 +1070,18 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(named.items.map(\.path), ["/f/a.png", "/f/c.JPG", "/f/d.heic", "/w/shot.png"])
         XCTAssertEqual(named.items.last?.seq, 0)
         XCTAssertEqual(named.start, 3)
+        // Review #1064: the same picture sent again is one page, the one tapped — who sent it, when, where it opens from.
+        let again = RoomPictureSet.of(messages, tapped: "/f/a.png", in: 3)
+        XCTAssertEqual(again.items.map(\.path), ["/f/a.png", "/f/c.JPG", "/f/d.heic"])
+        XCTAssertEqual(again.start, 0)
+        XCTAssertEqual(again.items[0].from, "you")
+        XCTAssertEqual(again.items[0].zoomID, "3|/f/a.png")
+        XCTAssertEqual(RoomPictureSet.of(messages, tapped: "/f/a.png", in: 1).items[0].zoomID, "1|/f/a.png")
+        XCTAssertNotEqual(again.id, RoomPictureSet.of(messages, tapped: "/f/a.png", in: 1).id)
+        // One not among the room's opens out of the message it was tapped in.
+        let reply = RoomPictureSet.of(messages, tapped: "/w/shot.png", in: 9)
+        XCTAssertEqual(reply.items.last?.seq, 0)
+        XCTAssertEqual(reply.items.last?.zoomID, "9|/w/shot.png")
     }
 
     /// Topics v3 (user #833): the new fields read or not there, the Topics page's tabs, a room's list in its parts.
