@@ -81,6 +81,27 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(RoomThread.keep(room.messages, of: 3).map(\.seq), [3, 7, 8])
     }
 
+    func testAChainIsOpenedWholeEvenFromOneATopicHangsFrom() throws {
+        // lead #1504: the service opens the conversation a message is in (`threadOf`: topic ?? thread ?? itself) and gives
+        // what is said in topics hanging from its messages. #2 answers #1 and has a topic of its own (#4 said in it).
+        func room(thread: Bool) throws -> Room {
+            let t = thread ? ",\"thread\":1" : ""
+            return try JSONDecoder().decode(Room.self, from: Data("""
+            {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":4,"readSeq":4},"seats":[],
+             "topics":{"2":{"replies":1}},
+             "messages":[{"seq":1,"from":"you","to":[],"text":"a","at":1},{"seq":2,"from":"web","to":[],"text":"b","at":2,"replyTo":1\(t)},
+              {"seq":3,"from":"web","to":[],"text":"c","at":3,"replyTo":2\(t)},{"seq":4,"from":"web","to":[],"text":"d","at":4,"topic":2}]}
+            """.utf8))
+        }
+        let now = try room(thread: true)
+        XCTAssertNotNil(now.topics[2])
+        XCTAssertEqual([1, 2, 3, 4].map(now.threadRoot(of:)), [1, 1, 1, 2], "#4 is #2's topic's; #2's topic is #1's conversation")
+        XCTAssertEqual(RoomThread.keep(now.messages, of: 1).map(\.seq), [1, 2, 3, 4])
+        // An older service, no `thread`: a topic hanging from #2 is #2's, as before.
+        let before = try room(thread: false)
+        XCTAssertEqual([1, 2, 3].map(before.threadRoot(of:)), [1, 2, 2])
+    }
+
     func testAChainLeadingUpIsKeptInThePanel() throws {
         let m = { (seq: Int, reply: Int?, topic: Int?) in try JSONDecoder().decode(RoomMessage.self, from: Data("{\"seq\":\(seq),\"from\":\"web\",\"to\":[],\"text\":\"t\",\"at\":\(seq)\(reply.map { ",\"replyTo\":\($0)" } ?? "")\(topic.map { ",\"topic\":\($0)" } ?? "")}".utf8)) }
         // An older service's whole page: #1 the topic, #2 answers it, #3 answers #2, #4 is said in it, #5 answers #4;

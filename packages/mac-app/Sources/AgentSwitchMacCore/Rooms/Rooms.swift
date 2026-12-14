@@ -1026,9 +1026,10 @@ public struct Room: Decodable, Equatable, Sendable {
         return copy
     }
 
-    /// The message whose topic a message's talk is in (user #773: 回复 A 和 B 各开一个话题不对): its own when a topic
-    /// hangs from it, the topic it was said in, else up the answers to the first message — as far as these messages
-    /// go (the one answered last found is taken when it is not among them).
+    /// The message whose topic a message's talk is in (user #773: 回复 A 和 B 各开一个话题不对): the topic it was said in,
+    /// the chain it is in as the service says (`thread`, lead #1504: as the service's `threadOf`, before a topic hanging
+    /// from it), its own when a topic hangs from it, else up the answers to the first message — as far as these
+    /// messages go (the one answered last found is taken when it is not among them).
     public func threadRoot(of seq: Int) -> Int {
         threadRoot(of: seq) { at in messages.first { $0.seq == at } }
     }
@@ -1036,9 +1037,9 @@ public struct Room: Decodable, Equatable, Sendable {
     private func threadRoot(of seq: Int, _ message: (Int) -> RoomMessage?) -> Int {
         var at = seq
         var been: Set<Int> = []
-        while topics[at] == nil, been.insert(at).inserted, let m = message(at) {
+        while been.insert(at).inserted, let m = message(at) {
             if let n = m.topic ?? m.thread { return n }
-            guard let up = m.replyTo, up != at else { break }
+            guard topics[at] == nil, let up = m.replyTo, up != at else { break }
             at = up
         }
         return at
@@ -1742,7 +1743,8 @@ public extension DaemonClient {
 }
 
 /// A topic's messages as the panel shows them (user #1493): the one it hangs from, those said in it, and every answer
-/// whose chain leads up to it (c answers b, b answers a: both a's) — not the rest of a page an older service gives.
+/// whose chain leads up to it (c answers b, b answers a: both a's), with what is said in a topic hanging from one of
+/// them (the service gives those too, lead #1504) — not the rest of a page an older service gives.
 public enum RoomThread {
     public static func keep(_ messages: [RoomMessage], of topic: Int) -> [RoomMessage] {
         let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1751,7 +1753,7 @@ public enum RoomThread {
             var been: Set<Int> = []
             while let x = at, been.insert(x.seq).inserted {
                 if x.seq == topic || x.topic == topic || x.thread == topic { return true }
-                guard let up = x.replyTo else { return false }
+                guard let up = x.topic ?? x.thread ?? x.replyTo else { return false }
                 if up == topic { return true }
                 at = bySeq[up]
             }
