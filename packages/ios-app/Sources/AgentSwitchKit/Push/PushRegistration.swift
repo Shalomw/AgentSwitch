@@ -72,13 +72,12 @@ public enum PushRegister {
         /// had before the handles are made again (docs/push-v0.md §2.7, lead #1648). Said until they are; never by a
         /// Mac before it.
         public let newPermit: Bool
-        /// The relay's certificate, where it is its own (self-signed, lead #1720): its SHA-256, as a Mac's at pairing —
-        /// the relay is talked to only where it shows that one. None: the system's trust (a relay with a domain's
-        /// certificate, a Mac before).
-        public let relayPin: String?
+        /// How the relay is trusted (lead #1720): its own certificate's pin, the system's trust, or not said.
+        public let relayTrust: RelayTrust
+        public var relayPin: String? { relayTrust.pin }
 
-        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayPin: String? = nil) {
-            self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit; self.relayPin = relayPin
+        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayTrust: RelayTrust = .unsaid) {
+            self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit; self.relayTrust = relayTrust
         }
 
         private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit, relayPin }
@@ -89,16 +88,33 @@ public enum PushRegister {
             relay = try c.decodeIfPresent(String.self, forKey: .relay)
             pushing = try c.decode(Bool.self, forKey: .pushing)
             newPermit = (try? c.decodeIfPresent(Bool.self, forKey: .newPermit)) ?? false
-            relayPin = PushRelay.pin((try? c.decodeIfPresent(String.self, forKey: .relayPin)) ?? nil)
+            relayTrust = RelayTrust(c, .relayPin)
         }
 
         public var throughRelay: String? { mode == "relay" ? relay : nil }
     }
 
+    /// How a relay is to be trusted, as a Mac says it (lead #1720, review #1736): by its own certificate (self-signed:
+    /// its SHA-256, as a Mac's at pairing); by the system's trust (`relayPin` null — a domain's certificate, or a pin
+    /// that is not one); or not said (no `relayPin`: a Mac before) — the one kept with the permit then stays.
+    public enum RelayTrust: Equatable, Sendable {
+        case unsaid, system, pinned(String)
+
+        public var pin: String? { if case .pinned(let pin) = self { return pin } else { return nil } }
+
+        init<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) {
+            guard c.contains(key) else { self = .unsaid; return }
+            self = PushRelay.pin((try? c.decodeIfPresent(String.self, forKey: key)) ?? nil).map(RelayTrust.pinned) ?? .system
+        }
+
+        /// The pin to talk to the relay with, `kept` the one had with the permit before.
+        public func pin(kept: String?) -> String? { self == .unsaid ? kept : pin }
+    }
+
     public enum Outcome: Equatable, Sendable {
         case answered(Answer)
         /// The handles were for another relay than the Mac's now (409): this one, and its certificate's pin where given.
-        case otherRelay(String?, pin: String? = nil)
+        case otherRelay(String?, trust: RelayTrust = .unsaid)
         /// A Mac before pushes (404): asked again next time.
         case unsupported
     }
@@ -178,7 +194,7 @@ public enum PushRegister {
     /// the answer is lost. With no token to make a handle for, no permit is asked for: the handles are cleared.
     public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, card: Bool = true, env: String,
                             now: Date = Date(), still: () async -> Bool = { true }, giving: (String) async -> Void = { _ in },
-                            permit: (_ relay: String, _ pin: String?, _ renew: Bool) async throws -> PushPermit) async throws -> Reply {
+                            permit: (_ relay: String, _ trust: RelayTrust, _ renew: Bool) async throws -> PushPermit) async throws -> Reply {
         func check() async throws { if !(await still()) { throw Stopped() } }
         try await check()
         guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current, card: card)) else {
@@ -186,12 +202,12 @@ public enum PushRegister {
         }
         try await check()
         guard var relay = first.throughRelay else { return Reply(answer: first, confirmed: true) }
-        var pin = first.relayPin
+        var trust = first.relayTrust
         // Nothing to make: the handles cleared, no permit asked for — a new one waits for a token (review #1668).
         let makes = makes(tokens, current: current, card: card)
         var renew = makes && first.newPermit, renewed = false, moved = false
         while true {
-            let given = makes ? try await permit(relay, pin, renew) : nil
+            let given = makes ? try await permit(relay, trust, renew) : nil
             if makes { try await check() }
             let body = try second(relay: relay, permit: given, tokens: tokens, env: env, current: current, card: card, now: now)
             renewed = renewed || renew
@@ -207,11 +223,11 @@ public enum PushRegister {
                 guard !renewed else { return Reply(answer: answer, confirmed: false) }
                 renew = true
             case .unsupported: return Reply(answer: first, confirmed: false)
-            case .otherRelay(let now, let nowPin):
+            case .otherRelay(let now, let nowTrust):
                 guard !moved, let now, now != relay else { return Reply(answer: first, confirmed: false) }
                 moved = true
                 relay = now
-                pin = nowPin
+                trust = nowTrust
             }
         }
     }
@@ -226,9 +242,18 @@ extension AgentSwitchAPI {
         switch response.statusCode {
         case 404: return .unsupported
         case 409:
-            struct Current: Decodable { let relay: String?; let relayPin: String? }
+            struct Current: Decodable {
+                let relay: String?
+                let trust: PushRegister.RelayTrust
+                enum Keys: String, CodingKey { case relay, relayPin }
+                init(from decoder: Decoder) throws {
+                    let c = try decoder.container(keyedBy: Keys.self)
+                    relay = try c.decodeIfPresent(String.self, forKey: .relay)
+                    trust = PushRegister.RelayTrust(c, .relayPin)
+                }
+            }
             let current = try? JSONDecoder().decode(Current.self, from: reply)
-            return .otherRelay(current?.relay, pin: PushRelay.pin(current?.relayPin))
+            return .otherRelay(current?.relay, trust: current?.trust ?? .unsaid)
         default:
             return .answered(try Self.decode(reply, response))
         }

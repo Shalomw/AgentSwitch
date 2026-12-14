@@ -157,15 +157,20 @@ final class PushRegisterTests: XCTestCase {
         let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
         var asked: [String] = []
         let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
-                                                tokens: .init(device: "aa01"), current: true, env: "sandbox") { relay, pin, _ in
-            asked.append("\(relay) \(pin ?? "-")")
+                                                tokens: .init(device: "aa01"), current: true, env: "sandbox") { relay, trust, _ in
+            asked.append("\(relay) \(trust.pin ?? "-")")
             return self.permit
         }
         XCTAssertTrue(reply.confirmed)
         XCTAssertEqual(asked, ["https://one.example \(a)", "https://two.example \(b.lowercased())"])
-        let decode = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).relayPin }
-        XCTAssertNil(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true}"#))
-        XCTAssertNil(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true,"relayPin":"xyz"}"#))
+        let decode = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).relayTrust }
+        XCTAssertEqual(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true}"#), .unsaid)
+        XCTAssertEqual(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true,"relayPin":null}"#), .system)
+        XCTAssertEqual(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true,"relayPin":"xyz"}"#), .system)
+        // Not said: the one kept stays; said: that one, or none.
+        XCTAssertEqual(PushRegister.RelayTrust.unsaid.pin(kept: a), a)
+        XCTAssertNil(PushRegister.RelayTrust.system.pin(kept: a))
+        XCTAssertEqual(PushRegister.RelayTrust.pinned(b.lowercased()).pin(kept: a), b.lowercased())
         let kept = try JSONDecoder().decode(PushPermit.self, from: Data(#"{"phone":"p1","secret":"AAAA"}"#.utf8))
         XCTAssertNil(kept.pin)   // kept before pins: the system's trust
     }

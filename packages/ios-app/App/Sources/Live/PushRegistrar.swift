@@ -210,8 +210,8 @@ final class PushRegistrar {
                                  giving: @escaping @Sendable (String) async -> Bool) async throws -> (reply: PushRegister.Reply, renewed: String?) {
         let renewal = Renewal()
         let reply = try await PushRegister.tell(api, key: key, look: what.look, alerts: what.alerts, tokens: what.tokens, current: what.current,
-                                                card: what.card, env: env, still: still, giving: { _ = await giving($0) }) { relay, pin, renew in
-            let (given, anew) = try await permit(relay, pin: pin, renew: renew)
+                                                card: what.card, env: env, still: still, giving: { _ = await giving($0) }) { relay, trust, renew in
+            let (given, anew) = try await permit(relay, trust: trust, renew: renew)
             if anew { renewal.relay = relay }
             return given
         }
@@ -225,23 +225,28 @@ final class PushRegistrar {
     /// the last minute: the refusal a Mac still says was of the one before, and its handles made with this one end it
     /// (review #1668: one new permit shared by the Macs of a relay, not one each, asking each other again). Whether it
     /// was made anew for `renew`.
-    /// `pin`: the relay's certificate as the Mac said it (lead #1720) — a new permit had only from a relay showing it;
-    /// the kept one's taken as its own, to be revoked with.
-    nonisolated static func permit(_ relay: String, pin: String?, renew: Bool = false, now: Date = Date()) async throws -> (PushPermit, anew: Bool) {
+    /// `trust`: the relay's certificate as the Mac said it (lead #1720) — a new permit had only from a relay showing
+    /// it; the kept one's taken as its own, to be revoked with: not where the Mac did not say (a Mac before), and only
+    /// once written — not kept, the telling fails and is tried again (review #1736).
+    nonisolated static func permit(_ relay: String, trust: PushRegister.RelayTrust, renew: Bool = false, now: Date = Date()) async throws -> (PushPermit, anew: Bool) {
         // Still to be put aside for a removed Mac: neither used again nor written over (review #1664).
         if forgetting.values.contains(where: { $0.contains(relay) }) { throw PushRegister.Stopped() }
         switch PushPermitStore.find(relay) {
         case .kept(var kept) where !renew || made.recently(relay, now: now):
+            let pin = trust.pin(kept: kept.pin)
             if kept.pin != pin {
                 kept.pin = pin
-                PushPermitStore.save(kept, for: relay)
+                guard PushPermitStore.save(kept, for: relay) else {
+                    log.error("a relay permit's pin could not be kept; tried again")
+                    throw PushRelay.Failure.answer
+                }
             }
             return (kept, false)
         // Not read now (the keychain locked): not written over with another, tried again later (review #1679).
         case .unreadable: throw PushRelay.Failure.answer
         default: break
         }
-        let permit = try await PushRelay.permit(relay, pin: pin)
+        let permit = try await PushRelay.permit(relay, pin: trust.pin)
         // Not kept: no handles made with it — the next would be made with another — and put aside to be revoked.
         guard PushPermitStore.save(permit, for: relay) else {
             PushRevokeStore.add(.init(relay: relay, permit: permit, since: now))
