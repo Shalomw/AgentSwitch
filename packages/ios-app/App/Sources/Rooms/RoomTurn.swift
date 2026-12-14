@@ -4,9 +4,11 @@ import SwiftUI
 // A member's turn on its card (#1045, as the Mac's thinking sheet, user #350: 这里有没有办法显示一个快捷的入口看思考过程，
 // 然后网络失败的时候点一下重试): what it was last asked and all it did after — what it thought, the steps it took, what
 // it said — and what it is at now, read again every two seconds while the card is up. A turn that failed says so, with
-// Retry.
+// Retry. On the card it is a few lines; tapped, its terminal's own page opens over the card, in the room (user #1522:
+// every step in one row of the card's form could be neither tapped into nor scrolled to its end; #1525: a permission
+// it waits for is answered there).
 
-/// The card's This Turn: its session's record from the last thing it was asked, then what it is doing now.
+/// The card's This Turn: what it was last asked, the last thing it did, what it is doing now, and what waits for you.
 struct SeatTurnSection: View {
     let model: RoomPageModel
     let seat: RoomSeat
@@ -65,30 +67,32 @@ struct SeatTurnSection: View {
         return api != nil
     }
 
+    /// Its terminal as last read (or as the list has it), while the Mac is the one the card came up on: its own page
+    /// opens from here (user #1522, #1525).
+    private var terminal: TerminalInfo? {
+        guard reachable, let id = seat.terminal else { return nil }
+        if let info, info.id == id { return info }
+        return app.terminals.terminals.first { $0.id == id }
+    }
+
+    /// What waits for the user in its terminal (a permission, a question), as last read.
+    private var asks: [TerminalPermission] {
+        guard let info, info.id == seat.terminal else { return [] }
+        return info.permissions
+    }
+
     var body: some View {
         Section {
             if let line = seat.failedLine, seat.state != .exited {
                 FailedTurnRow(line: line, said: pressedSays, busy: failureKey == nil || pressed != nil || !reachable) { retry() }
             }
-            VStack(alignment: .leading, spacing: Theme.Space.m) {
-                if let problem {
-                    Text(problem).font(.footnote).foregroundStyle(Theme.failed)
-                } else if shown == nil {
-                    BrailleSpinner().frame(maxWidth: .infinity, alignment: .center)
-                } else if turn.isEmpty {
-                    Text("它还没有做过什么。").font(.footnote).foregroundStyle(.secondary)
-                }
-                if let stale { Text(stale).font(.footnote).foregroundStyle(Theme.waiting).fixedSize(horizontal: false, vertical: true) }
-                if shown?.cut == true {
-                    Text("这一轮很长，只显示最近 \(turn.count) 项。").font(.footnote).foregroundStyle(.secondary)
-                }
-                let running = working ? turn.last(where: { $0.kind == .work })?.id : nil
-                ForEach(turn) { item in
-                    RecordItemRow(item: item, verbose: true, running: item.id == running, pictures: source)
-                }
-                now
+            // Waiting for the user: said first, answered at the end of its terminal's page (user #1525: 群里不能批准权限).
+            if let first = asks.first {
+                opening { AsksRow(permission: first, more: asks.count - 1) }
             }
-            .padding(.vertical, Theme.Space.xs)
+            // The turn in a few lines; the whole of it is its terminal's page, pushed here (user #1522: one row of a
+            // form holding every step could be neither tapped into nor scrolled to its end).
+            opening { preview }
         } header: {
             SectionLabel("This Turn")
         }
@@ -143,7 +147,49 @@ struct SeatTurnSection: View {
 
     private struct RetryNotRead: LocalizedError { var errorDescription: String? { "群没有读到" } }
 
-    private var source: RecordPictureSource? { shown.map { RecordPictureSource(harness: $0.harness, session: $0.session) } }
+    /// A row that opens its terminal's page — the simple view the Terminals tab opens, with its permissions, questions
+    /// and reply box — over the card; as it is when there is no terminal here to open.
+    @ViewBuilder private func opening<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+        if let terminal {
+            NavigationLink { TerminalPage(terminal: terminal) } label: { label() }
+        } else {
+            label()
+        }
+    }
+
+    /// The turn in a few lines: what it was asked, the last thing it did or said, what it is at now.
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            if let problem {
+                Text(problem).font(.footnote).foregroundStyle(Theme.failed)
+            } else if shown == nil {
+                BrailleSpinner().frame(maxWidth: .infinity, alignment: .center)
+            } else if turn.isEmpty {
+                Text("它还没有做过什么。").font(.footnote).foregroundStyle(.secondary)
+            }
+            if let stale { Text(stale).font(.footnote).foregroundStyle(Theme.waiting).fixedSize(horizontal: false, vertical: true) }
+            if let asked = turn.first(where: { $0.kind == .user }), !asked.text.isEmpty {
+                Text(Self.flat(asked.text)).font(.subheadline).foregroundStyle(Theme.ink).lineLimit(2)
+            }
+            if let last = turn.last(where: { $0.kind == .answer || $0.kind == .work }) {
+                if last.kind == .work {
+                    Text(RecordDisplay.summary(last, running: working && last.id == turn.last?.id)).mono(12).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(Self.flat(last.text)).font(.footnote).foregroundStyle(Theme.secondaryInk).lineLimit(3)
+                }
+            }
+            now
+            if terminal != nil, shown != nil {
+                Text(turn.count > 2 ? "这一轮共 \(turn.count) 项 · 点开看全部" : "点开看它的终端").mono(11).foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.vertical, Theme.Space.xs)
+    }
+
+    /// Text on one line: a few lines of a preview are not the place for its breaks.
+    private static func flat(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
+    }
 
     /// What it is at now: trying its service again, compacting, or the tool in hand — nothing once it has stopped.
     @ViewBuilder private var now: some View {
@@ -233,5 +279,27 @@ private struct FailedTurnRow: View {
                 .disabled(busy)
                 .accessibilityHint("让它接着做：在它的终端里发一句 continue。")
         }
+    }
+}
+
+/// Its terminal waits for the user (user #1525): what it asks, on its terminal's page to be answered — allowed or denied,
+/// or the question's picks.
+private struct AsksRow: View {
+    let permission: TerminalPermission
+    /// How many more wait after it.
+    let more: Int
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(permission.isQuestion ? "等你回答" : "等你确认权限")
+                .font(.system(size: 14, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.waiting)
+            if !permission.summary.isEmpty {
+                Text(permission.summary).font(.footnote).foregroundStyle(Theme.ink).lineLimit(3)
+            }
+            Text(more > 0 ? "还有 \(more) 个 · 点开处理" : "点开处理").mono(11).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, Theme.Space.xs)
+        .accessibilityElement(children: .combine)
     }
 }
