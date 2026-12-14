@@ -178,14 +178,20 @@ final class RoomsModel {
         guard let id = selected, let n = openTopic, canSendInTopic else { return }
         let text = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let also = topicAlso, sent = topicFiles
+        // The draft it was written in: this node, this room, this opening of the topic (review #1299).
+        let node = nodeId, opening = topicOpenings
         topicSending = true
         Task {
+            let here = { self.nodeId == node && self.selected == id && self.topicOpenings == opening }
             do {
                 try await client().say(text, files: sent, topic: n, alsoRoom: also, in: id)
+                // Another room's, another topic's, the same topic opened again: its draft is not this one's.
+                guard here() else { topicSending = false; return }
                 if topicDraft.trimmingCharacters(in: .whitespacesAndNewlines) == text { topicDraft = "" }
                 if topicFiles == sent { topicFiles = [] }
                 problem = nil
             } catch {
+                guard here() else { topicSending = false; return }
                 problem = Self.say(error)
             }
             topicSending = false
@@ -1003,15 +1009,26 @@ final class RoomsModel {
         sending = true
         let after = room?.messages.last?.seq ?? 0, shownAt = Date()
         outgoing = (RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last), after)
+        let node = nodeId
         Task {
+            // The room it was sent in is still the one shown (review #1299): another's draft is not touched — one
+            // left meanwhile has its own kept draft let go instead, when it is still what was sent.
+            let here = { self.nodeId == node && self.selected == id }
             do {
                 try await client().say(text, replyTo: reply, files: sent, task: task, in: id)
-                if draft == text { draft = "" }
-                if files == sent { files = []; attachTokens.clear() }
-                replyTo = nil
-                problem = nil
+                if here() {
+                    if draft == text { draft = "" }
+                    if files == sent { files = []; attachTokens.clear() }
+                    if replyTo == reply { replyTo = nil }
+                    problem = nil
+                } else if nodeId == node, var kept = drafts[id] {
+                    if kept.text == text { kept.text = "" }
+                    if kept.files == sent { kept.files = []; kept.tokens = RoomAttachTokens() }
+                    if kept.replyTo == reply { kept.replyTo = nil }
+                    drafts[id] = kept
+                }
             } catch {
-                self.problem = Self.say(error)
+                if here() { self.problem = Self.say(error) }
             }
             sending = false
             await load()
