@@ -118,6 +118,9 @@ export type Message = {
   /** The seats it is for, by handle; empty: written into the room, waking nobody. */
   readonly to: readonly string[];
   readonly replyTo?: number;
+  /** A reply said in the room: the first message of its chain — what it answers, or what that answers, up to one that
+   *  answers nothing (user #1493: b answers a, c answers b — one conversation, a's). A topic's page shows them all. */
+  readonly thread?: number;
   readonly text: string;
   readonly at: number;
   /** Files it comes with, by where they are on this node (§3 附件). */
@@ -579,10 +582,20 @@ export class RoomStore {
   /** The last `limit` about one task, oldest first. */
   messagesOfTask(id: string, task: number, limit: number): Message[] { this.get(id); return parsed(this.db.taskTail(id, task, limit)); }
 
-  /** The messages meeting a filter (db.ts `find`), oldest first, and how many meet it in all. */
+  /** The messages meeting a filter (db.ts `find`), oldest first, and how many meet it in all. `replyTo` n: the
+   *  replies of the conversation n is in, from its first message (user #1493). */
   find(id: string, f: MessageFilter, limit: number): { readonly messages: Message[]; readonly total: number } {
     this.get(id);
-    return { messages: parsed(this.db.find(id, f, limit)), total: this.db.howMany(id, f) };
+    let g = f;
+    if (f.replyTo !== undefined) { const { replyTo, ...rest } = f; g = { ...rest, thread: this.threadOf(id, replyTo) }; }
+    return { messages: parsed(this.db.find(id, g, limit)), total: this.db.howMany(id, g) };
+  }
+
+  /** The first message of the conversation #n is in: the one its chain of replies begins with, the topic it is said
+   *  in, or itself. */
+  threadOf(id: string, n: number): number {
+    const m = this.messages(id, { after: n - 1, limit: 1 })[0];
+    return m && m.seq === n ? m.topic ?? m.thread ?? n : n;
   }
 
   /** How many messages answer each of these numbers (user #554: 看某个消息被谁引用回复过). */
@@ -943,6 +956,7 @@ export class RoomStore {
     if (this.all().size >= MAX_ROOMS) throw new RoomError(409, `房间最多 ${MAX_ROOMS} 个，先删掉不用的`);
     if (!ID.test(room.id) || this.all().has(room.id)) throw new RoomError(409, "这个房间已经有了");
     this.db.tx(() => { for (const m of messages) this.db.add(room.id, m, JSON.stringify(m)); this.db.putRoom(room.id, JSON.stringify(room)); });
+    this.db.threads(room.id);
     return this.save(room);
   }
 
@@ -1297,9 +1311,12 @@ export class RoomStore {
     if (o.topic !== undefined) {
       const at = Number.isInteger(o.topic) && o.topic >= 1 && o.topic <= room.lastSeq ? this.messages(id, { after: o.topic - 1, limit: 1 })[0] : undefined;
       if (!at || at.seq !== o.topic) throw new RoomError(400, `There is no #${o.topic} to make a topic of.`);
-      topic = at.topic ?? at.seq;
+      // A reply's topic is its conversation's, from the first message of its chain (user #1493).
+      topic = at.topic ?? at.thread ?? at.seq;
     } else if (answered && answered.seq === o.replyTo && answered.topic !== undefined) topic = answered.topic;
     const root = topic === undefined ? undefined : topic === answered?.seq ? answered : this.messages(id, { after: topic - 1, limit: 1 })[0];
+    // Said in the room as a reply: one conversation with what it answers, from the first of the chain.
+    const thread = topic === undefined && answered && answered.seq === o.replyTo ? answered.thread ?? answered.seq : undefined;
     if (topic !== undefined && (!root || root.deleted)) throw new RoomError(400, `#${topic} was deleted: no topic can hang from it.`);
     const task = o.task ?? (answered && answered.seq === o.replyTo ? answered.task : undefined) ?? root?.task;
     // Only when it names nobody else (user #260: a session answered the user's message while asking another
@@ -1331,7 +1348,7 @@ export class RoomStore {
     // Said by the user in a topic they had stopped following: they follow it again (user #782).
     const refollow = topic !== undefined && from.kind === "user" && room.topics[topic]?.unfollowed?.includes(YOU);
     // The file of messages is written first: after a crash between the two it may be one ahead of the room's count.
-    const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}), ...(topic === undefined ? {} : { topic, ...(o.alsoRoom ? { alsoRoom: true as const } : {}) }), ...(o.relayed ? { relayed: true as const } : {}) };
+    const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), ...(thread === undefined ? {} : { thread }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}), ...(topic === undefined ? {} : { topic, ...(o.alsoRoom ? { alsoRoom: true as const } : {}) }), ...(o.relayed ? { relayed: true as const } : {}) };
     const waiting = to.filter((h) => h !== YOU);
     // The task list's own lines are not what a member said.
     if (!o.quiet) this.count(id, from.handle, { posts: 1 }, message.task);
@@ -1360,11 +1377,16 @@ export class RoomStore {
 
   /** A topic's replies, oldest first, its first message before them — with the answers to that message said in the
    *  room (user #724: 回复和话题用同一个面板), each where it falls. */
-  topicMessages(id: string, topic: number): Message[] {
+  topicMessages(id: string, n: number): Message[] {
     this.get(id);
+    // Opened from any message of a conversation, the whole of it (user #1497).
+    const topic = this.threadOf(id, n);
     const root = this.messages(id, { after: topic - 1, limit: 1 })[0];
-    const all = [...(root && root.seq === topic && root.topic === undefined ? [root] : []), ...parsed(this.db.topicOf(id, topic)),
-      ...parsed(this.db.find(id, { replyTo: topic }, TOPIC_ANSWERS))];
+    const chain = [...parsed(this.db.find(id, { replyTo: topic }, TOPIC_ANSWERS)), ...parsed(this.db.find(id, { thread: topic }, TOPIC_ANSWERS))];
+    // Topics begun before from a reply of the chain (each was its own then) are said with it.
+    const topics = this.db.topicNumbers(id);
+    const hung = [topic, ...chain.map((m) => m.seq)].filter((seq) => topics.has(seq));
+    const all = [...(root && root.seq === topic && root.topic === undefined ? [root] : []), ...chain, ...hung.flatMap((t) => parsed(this.db.topicOf(id, t)))];
     const seen = new Set<number>();
     return all.sort((a, b) => a.seq - b.seq).filter((m) => !seen.has(m.seq) && !!seen.add(m.seq));
   }
@@ -1446,7 +1468,7 @@ export class RoomStore {
     const of = room.receipts[seq] ?? {};
     const withdrawn = Object.entries(of).filter(([, r]) => r === "sent" || r === "queued").map(([h]) => h);
     const reached = message.to.filter((h) => h !== YOU && !withdrawn.includes(h));
-    const gone: Message = { seq, from: message.from, to: message.to, ...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }), text: "", at: message.at, ...(message.task === undefined ? {} : { task: message.task }), ...(message.topic === undefined ? {} : { topic: message.topic, ...(message.alsoRoom ? { alsoRoom: true as const } : {}) }), deleted: { at: this.now(), by } };
+    const gone: Message = { seq, from: message.from, to: message.to, ...(message.replyTo === undefined ? {} : { replyTo: message.replyTo }), ...(message.thread === undefined ? {} : { thread: message.thread }), text: "", at: message.at, ...(message.task === undefined ? {} : { task: message.task }), ...(message.topic === undefined ? {} : { topic: message.topic, ...(message.alsoRoom ? { alsoRoom: true as const } : {}) }), deleted: { at: this.now(), by } };
     this.db.add(id, gone, JSON.stringify(gone));
     const { [seq]: _was, ...receipts } = room.receipts;
     this.rewriteLog(this.save({ ...room, receipts }));
@@ -1785,5 +1807,5 @@ export function messageFrom(v: unknown): Message | null {
   const o = v as Record<string, unknown>;
   // A message of files alone has no words: it is kept all the same.
   if (!num(o.seq) || !str(o.from) || typeof o.text !== "string" || !num(o.at)) return null;
-  return { seq: o.seq, from: o.from, to: Array.isArray(o.to) ? o.to.filter(str) : [], ...(num(o.replyTo) ? { replyTo: o.replyTo } : {}), text: o.text, at: o.at, ...(Array.isArray(o.files) && o.files.some(str) ? { files: o.files.filter(str) } : {}), ...(o.expects === "none" || o.expects === "answer" ? { expects: o.expects } : {}), ...(num(o.task) ? { task: o.task } : {}), ...(o.deleted && typeof o.deleted === "object" && num((o.deleted as Record<string, unknown>).at) ? { deleted: { at: (o.deleted as { at: number }).at, by: str((o.deleted as Record<string, unknown>).by) ? (o.deleted as { by: string }).by : YOU } } : {}), ...(o.rewound && typeof o.rewound === "object" && num((o.rewound as Record<string, unknown>).at) ? { rewound: { at: (o.rewound as { at: number }).at } } : {}), ...(o.aside === true ? { aside: true as const } : {}), ...(num(o.topic) ? { topic: o.topic, ...(o.alsoRoom === true ? { alsoRoom: true as const } : {}) } : {}), ...(o.relayed === true ? { relayed: true as const } : {}) };
+  return { seq: o.seq, from: o.from, to: Array.isArray(o.to) ? o.to.filter(str) : [], ...(num(o.replyTo) ? { replyTo: o.replyTo } : {}), ...(num(o.thread) ? { thread: o.thread } : {}), text: o.text, at: o.at, ...(Array.isArray(o.files) && o.files.some(str) ? { files: o.files.filter(str) } : {}), ...(o.expects === "none" || o.expects === "answer" ? { expects: o.expects } : {}), ...(num(o.task) ? { task: o.task } : {}), ...(o.deleted && typeof o.deleted === "object" && num((o.deleted as Record<string, unknown>).at) ? { deleted: { at: (o.deleted as { at: number }).at, by: str((o.deleted as Record<string, unknown>).by) ? (o.deleted as { by: string }).by : YOU } } : {}), ...(o.rewound && typeof o.rewound === "object" && num((o.rewound as Record<string, unknown>).at) ? { rewound: { at: (o.rewound as { at: number }).at } } : {}), ...(o.aside === true ? { aside: true as const } : {}), ...(num(o.topic) ? { topic: o.topic, ...(o.alsoRoom === true ? { alsoRoom: true as const } : {}) } : {}), ...(o.relayed === true ? { relayed: true as const } : {}) };
 }

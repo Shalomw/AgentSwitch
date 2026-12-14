@@ -49,13 +49,14 @@ describe("reading a room's history narrowed (user #554)", () => {
     const t = (h: number, m = 0) => new Date(2026, 11, 13, h, m).getTime();
     expect(store.find(room.id, { from: "web" }, 10).messages.map((m) => m.seq)).toEqual([2, 4, 5]);
     expect(store.find(room.id, { from: "web", since: t(9, 15), until: t(11) }, 10).messages.map((m) => m.seq)).toEqual([2, 4]);
-    expect(store.find(room.id, { replyTo: 2 }, 10).messages.map((m) => m.seq)).toEqual([3, 4]);
+    // #2, #3 and #4 are one conversation that begins at #1 (user #1497): asked for any of it, it is all of it.
+    expect(store.find(room.id, { replyTo: 2 }, 10).messages.map((m) => m.seq)).toEqual([2, 3, 4]);
     expect(store.find(room.id, { words: "回调地址", from: "lead" }, 10).messages.map((m) => m.seq)).toEqual([3]);
     expect(store.find(room.id, { words: "复测" }, 10).messages.map((m) => m.seq)).toEqual([4]);
     const page = store.find(room.id, {}, 2);
     expect(page.messages.map((m) => m.seq)).toEqual([4, 5]);
     expect(page.total).toBe(5);
-    expect(Object.fromEntries(store.replyCounts(room.id, [1, 2, 3]))).toEqual({ 1: 1, 2: 2 });
+    expect(Object.fromEntries(store.replyCounts(room.id, [1, 2, 3]))).toEqual({ 1: 3 });
   });
 
   it("room_read takes since, until and replies, and every line says what it answers and how many answer it", async () => {
@@ -66,16 +67,19 @@ describe("reading a room's history narrowed (user #554)", () => {
     at(11, 0); store.post(room.id, { from: "web", text: "复测通过", replyTo: 2 });
 
     const replies = (await kit.call("t3", "room_read", { replies: 2 })).text;
-    expect(replies).toContain("2 of 2 messages answering #2");
-    expect(replies).toContain("Answered: #2 12-13 09:30 @web → @you (re #1): 查到了，是回调地址");
+    expect(replies).toContain("3 of 3 messages in #1's conversation");
+    expect(replies).toContain("Answered: #1 12-13 09:00 @you");
+    expect(replies).toContain("#2 12-13 09:30 @web → @you (re #1): 查到了，是回调地址");
     expect(replies).toContain("#3 12-13 10:00 @lead → @web (re #2): 回调地址我来改");
+    expect((await kit.call("t3", "room_read", { replies: 1 })).text).toContain("3 of 3 messages answering #1");
 
     const span = (await kit.call("t3", "room_read", { since: "2026-12-13 09:15", until: "2026-12-13T10:30" })).text;
     expect(span).toContain("2 of 2 messages from 12-13 09:15 until 12-13 10:30");
-    expect(span).toContain("[2 replies: room_read { replies: 2 }]");
+    expect(span).not.toContain("replies: 2");
 
     const one = (await kit.call("t3", "room_read", { seq: 2 })).text;
-    expect(one).toContain("(2 replies to it: room_read { replies: 2 })");
+    expect(one).toContain("(said in #1's conversation: room_read { replies: 1 })");
+    expect((await kit.call("t3", "room_read", { seq: 1 })).text).toContain("(3 replies to it: room_read { replies: 1 })");
     expect((await kit.call("t3", "room_read", { since: "yesterday-ish" }))).toMatchObject({ isError: true });
   });
 

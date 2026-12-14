@@ -76,7 +76,7 @@ const TOOLS: readonly KitTool[] = [
         from: { type: "string", description: "A member's messages." },
         since: { type: "string", description: "HH:MM, MM-DD HH:MM, ISO, or 2h." },
         until: { type: "string" },
-        replies: { type: "integer", description: "Messages answering #n." },
+        replies: { type: "integer", description: "Replies in #n's conversation (a chain counts for its first)." },
         topic: { type: "integer" },
         before: { type: "integer", description: "The page before #n." },
         room: ROOM_ARG,
@@ -903,13 +903,15 @@ export class RoomKit {
     const topics = store.topicsOf(room.id);
     const root = topic === undefined ? undefined : store.find(room.id, { afterSeq: topic - 1 }, 1).messages.find((m) => m.seq === topic && m.topic === undefined);
     if (topic !== undefined && !root) throw new RoomError(404, `#${topic} is not where a topic hangs from.`);
+    // A chain of replies is one conversation (user #1497): asked for any message of it, it is read from its first.
+    const opener = replies === undefined ? undefined : store.threadOf(room.id, replies);
     const span = since !== undefined || until !== undefined ? `${since === undefined ? "" : `from ${hm(since)}`}${since !== undefined && until !== undefined ? " " : ""}${until === undefined ? "" : `until ${hm(until)}`}` : "";
-    const what = [topic === undefined ? "" : `in topic #${topic}`, search ? `containing "${search}"` : "", task === undefined ? "" : `about ${aboutWord(room, task)}`, from ? `from @${from}` : "", span, replies === undefined ? "" : `answering #${replies}`, before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
+    const what = [topic === undefined ? "" : `in topic #${topic}`, search ? `containing "${search}"` : "", task === undefined ? "" : `about ${aboutWord(room, task)}`, from ? `from @${from}` : "", span, opener === undefined ? "" : opener === replies ? `answering #${replies}` : `in #${opener}'s conversation`, before === undefined ? "" : `before #${before}`, after === undefined ? "" : `after #${after}`].filter(Boolean).join(", ");
     if (!total && !root) return `No messages in "${room.name}"${what ? ` ${what}` : ""}.`;
     const more = total > shown.length ? ` (${total - shown.length} more${after !== undefined ? ` after #${shown.at(-1)!.seq}: after: ${shown.at(-1)!.seq}` : `: before: ${shown[0]!.seq}`})` : "";
     const reads = store.get(room.id).reads;
     const answered = store.replyCounts(room.id, shown.map((m) => m.seq));
-    const quoted = replies === undefined ? [] : store.find(room.id, { afterSeq: replies - 1 }, 1).messages.filter((m) => m.seq === replies);
+    const quoted = opener === undefined ? [] : store.find(room.id, { afterSeq: opener - 1 }, 1).messages.filter((m) => m.seq === opener);
     const head = `"${room.name}": ${shown.length} of ${total} message${total === 1 ? "" : "s"}${what ? ` ${what}` : ""}${more}. Whole: room_read { seq }.`;
     // Past a few pages, reading it all here fills the context (user #554): narrow it, or let a small model summarize.
     const big = total > 3 * limit ? `\n${total} is a lot to read here: narrow it (from, since/until, search, task), or have a small, cheap subagent read them with these filters and summarize.` : "";
@@ -977,7 +979,8 @@ export class RoomKit {
     const waits = room.receipts[String(m.seq)]?.[seat.handle];
     if (waits === "sent" || waits === "queued") this.o.store.setReceipt(room.id, m.seq, seat.handle, null);
     const answers = p === parts ? this.o.store.replyCounts(room.id, [m.seq]).get(m.seq) ?? 0 : 0;
-    return `#${m.seq} ${hm(m.at)}${aboutTag(m, room.tasks)} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}${answers ? `\n(${answers} repl${answers === 1 ? "y" : "ies"} to it: room_read { replies: ${m.seq} })` : ""}`;
+    const opener = p === parts && m.topic === undefined && m.thread !== undefined ? m.thread : undefined;
+    return `#${m.seq} ${hm(m.at)}${aboutTag(m, room.tasks)} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}${answers ? `\n(${answers} repl${answers === 1 ? "y" : "ies"} to it: room_read { replies: ${m.seq} })` : ""}${opener === undefined ? "" : `\n(said in #${opener}'s conversation: room_read { replies: ${opener} })`}`;
   }
 
   private members(room: Room, me: Seat): string {

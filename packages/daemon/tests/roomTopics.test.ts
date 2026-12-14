@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { RoomDelivery } from "../src/rooms/delivery.js";
 import { RoomKit } from "../src/rooms/kit.js";
@@ -125,5 +126,48 @@ describe("tasks as topics (user #568: 任务即话题)", () => {
     store.setTask(room.id, "web", 1, { state: "blocked", note: "等密钥" });
     expect(store.last(room.id)).toMatchObject({ from: "web", topic: root.seq, text: "〔状态〕@lead @you 「接口」卡住了：等密钥" });
     expect(store.last(room.id)!.to.slice().sort()).toEqual(["lead", "you"]);
+  });
+});
+
+describe("a chain of replies is one conversation (user #1493, #1497)", () => {
+  it("b answers a, c answers b: both a's; a topic opened from any of them is the whole of it", () => {
+    const { store, room } = made();
+    store.post(room.id, { from: "you", text: "我说a" });                                   // #1
+    const b = store.post(room.id, { from: "you", text: "我说b", replyTo: 1 });              // #2
+    const c = store.post(room.id, { from: "you", text: "我说c", replyTo: 2 });              // #3
+    store.post(room.id, { from: "you", text: "另一件事" });                                 // #4
+    expect([b.thread, c.thread, b.topic, c.topic]).toEqual([1, 1, undefined, undefined]);
+    for (const n of [1, 2, 3]) expect(store.topicMessages(room.id, n).map((m) => m.seq)).toEqual([1, 2, 3]);
+    expect([...store.replyCounts(room.id, [1, 2, 3])]).toEqual([[1, 2]]);
+    expect(store.find(room.id, { replyTo: 2 }, 10).messages.map((m) => m.seq)).toEqual([2, 3]);
+    // Said in the topic opened from c: a's topic, on its page with the chain.
+    expect(store.post(room.id, { from: "you", text: "在话题里说", topic: 3 }).topic).toBe(1);   // #5
+    expect(store.topicMessages(room.id, 2).map((m) => m.seq)).toEqual([1, 2, 3, 5]);
+    expect(store.topicsOf(room.id)["1"]).toMatchObject({ replies: 1, answers: 2 });
+  });
+
+  it("replies of before are given their conversation when the rooms are opened again; so are a room's brought in", () => {
+    const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
+    let store = new RoomStore(home, () => Date.now());
+    const room = store.create({ name: "r" });
+    store.post(room.id, { from: "you", text: "a" });
+    store.post(room.id, { from: "you", text: "b", replyTo: 1 });
+    store.post(room.id, { from: "you", text: "c", replyTo: 2 });
+    // As written before conversations: no `thread`.
+    const old = store.messages(room.id).map(({ thread: _, ...m }) => m);
+    const raw = new DatabaseSync(join(home, "rooms.db"));
+    for (const m of old) raw.prepare("UPDATE messages SET body = ? WHERE room = ? AND seq = ?").run(JSON.stringify(m), room.id, m.seq);
+    // Opened again as it was, the file is taken to be of now: nothing is looked at again.
+    raw.close();
+    store = new RoomStore(home, () => Date.now());
+    expect(store.messages(room.id).map((m) => m.thread)).toEqual([undefined, undefined, undefined]);
+    // A file of before had no index of them.
+    const before = new DatabaseSync(join(home, "rooms.db"));
+    before.exec("DROP INDEX messages_thread");
+    before.close();
+    store = new RoomStore(home, () => Date.now());
+    expect(store.messages(room.id).map((m) => m.thread)).toEqual([undefined, 1, 1]);
+    const copy = store.adopt({ ...store.get(room.id), id: store.freshId() }, old);
+    expect(store.messages(copy.id).map((m) => m.thread)).toEqual([undefined, 1, 1]);
   });
 });

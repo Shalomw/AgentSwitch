@@ -27,7 +27,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_words USING fts5(words, room UNINDEX
 /** One message as the store has it; `body` is its JSON. */
 export type StoredMessage = { readonly seq: number; readonly body: string };
 /** What a search of a room's messages may narrow by; each given one must hold. `since`/`until`: ms since 1970. */
-export type MessageFilter = { readonly words?: string | undefined; readonly from?: string | undefined; readonly since?: number | undefined; readonly until?: number | undefined; readonly task?: number | undefined; readonly replyTo?: number | undefined; readonly beforeSeq?: number | undefined; readonly afterSeq?: number | undefined;
+export type MessageFilter = { readonly words?: string | undefined; readonly from?: string | undefined; readonly since?: number | undefined; readonly until?: number | undefined; readonly task?: number | undefined; readonly replyTo?: number | undefined;
+  /** The replies said in the room in a chain from this first message (user #1493). */
+  readonly thread?: number | undefined; readonly beforeSeq?: number | undefined; readonly afterSeq?: number | undefined;
   /** One topic's replies (by its first message's number); `main`: the room's own talk — what is not said in a topic, or
    *  was sent to the room as well (user #568). */
   readonly topic?: number | undefined; readonly main?: boolean | undefined };
@@ -51,6 +53,12 @@ export class RoomDb {
       this.db.exec("UPDATE messages SET topic = json_extract(body, '$.topic') WHERE json_extract(body, '$.topic') IS NOT NULL");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_topic ON messages (room, topic, seq)");
+    // A chain of replies is one conversation (user #1493): each reply names the first message of its chain, `thread`.
+    // A file of before has no index of it yet: its replies are given theirs once, as the index is made.
+    if (!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'messages_thread'").get()) {
+      this.db.exec("CREATE INDEX messages_thread ON messages (room, json_extract(body, '$.thread'))");
+      this.threads();
+    }
     const p = (sql: string): StatementSync => this.db.prepare(sql);
     this.q = {
       rooms: p("SELECT state FROM rooms"),
@@ -160,6 +168,7 @@ export class RoomDb {
     if (f.until !== undefined) { where.push("m.at <= ?"); args.push(f.until); }
     if (f.task !== undefined) { where.push("m.task = ?"); args.push(f.task); }
     if (f.replyTo !== undefined) { where.push("json_extract(m.body, '$.replyTo') = ?"); args.push(f.replyTo); }
+    if (f.thread !== undefined) { where.push("json_extract(m.body, '$.thread') = ?"); args.push(f.thread); }
     if (f.beforeSeq !== undefined) { where.push("m.seq < ?"); args.push(f.beforeSeq); }
     if (f.afterSeq !== undefined) { where.push("m.seq > ?"); args.push(f.afterSeq); }
     if (f.topic !== undefined) { where.push("m.topic = ?"); args.push(f.topic); }
@@ -176,14 +185,41 @@ export class RoomDb {
     for (const r of this.q.topicPeople!.all(room) as { topic: number; sender: string }[]) people.set(r.topic, [...(people.get(r.topic) ?? []), r.sender]);
     const recent = new Map<number, StoredMessage[]>();
     for (const r of this.q.topicRecent!.all(room) as { topic: number; seq: number; body: string }[]) recent.set(r.topic, [...(recent.get(r.topic) ?? []), { seq: r.seq, body: r.body }]);
-    // Said in the room to its first message, not in the topic itself.
-    const answers = new Map((this.db.prepare(`SELECT json_extract(body, '$.replyTo') AS n, COUNT(*) AS c FROM messages WHERE room = ? AND json_extract(body, '$.replyTo') IN (${rows.map(() => "?").join(",")}) AND (topic IS NULL OR topic != json_extract(body, '$.replyTo')) GROUP BY n`)
-      .all(room, ...rows.map((r) => r.topic)) as { n: number; c: number }[]).map((r) => [r.n, r.c]));
+    // Said in the room in a chain of replies from its first message, not in the topic itself.
+    const answers = this.replies(room, rows.map((r) => r.topic));
     return new Map(rows.map((r) => { const l = lasts.get(r.last)!; return [r.topic, { replies: r.n, last: { seq: l.seq, from: l.sender, at: l.at }, people: people.get(r.topic) ?? [], answers: answers.get(r.topic) ?? 0, recent: recent.get(r.topic) ?? [] }]; }));
   }
 
   /** A topic's replies, oldest first. */
   topicOf(room: string, topic: number): StoredMessage[] { return this.q.topicOf!.all(room, topic) as StoredMessage[]; }
+  /** The numbers of the messages topics hang from. */
+  topicNumbers(room: string): Set<number> {
+    return new Set((this.db.prepare("SELECT DISTINCT topic FROM messages WHERE room = ? AND topic IS NOT NULL").all(room) as { topic: number }[]).map((r) => r.topic));
+  }
+
+  /** Each reply said in the room (not in a topic) that does not yet name the first message of its chain is given it
+   *  (`thread`): what it answers, or what that answers, up to one that answers nothing; a reply to a message said in a
+   *  topic, that topic. Those of before this (user #1493), and those of a room brought in; `room`: that room's only. */
+  threads(room?: string): void {
+    const rows = this.db.prepare(`SELECT room, seq, json_extract(body, '$.replyTo') AS r, json_extract(body, '$.thread') AS t, topic FROM messages
+      WHERE ${room === undefined ? "" : "room = ? AND "}(json_extract(body, '$.replyTo') IS NOT NULL OR topic IS NOT NULL) ORDER BY room, seq`)
+      .all(...(room === undefined ? [] : [room])) as { room: string; seq: number; r: number | null; t: number | null; topic: number | null }[];
+    const set = this.db.prepare("UPDATE messages SET body = json_set(body, '$.thread', ?) WHERE room = ? AND seq = ?");
+    const known = new Map<string, { r: number | null; t: number | null; topic: number | null }>();
+    const rootOf = (r: string, seq: number): number => {
+      // Oldest first: what a reply answers came before it, its root already known.
+      const m = known.get(`${r}\u0000${seq}`);
+      if (!m) return seq;
+      return m.topic ?? m.t ?? seq;
+    };
+    this.tx(() => {
+      for (const m of rows) {
+        let t = m.t;
+        if (m.topic === null && m.r !== null && t === null) { t = rootOf(m.room, m.r); set.run(t, m.room, m.seq); }
+        known.set(`${m.room}\u0000${m.seq}`, { r: m.r, t, topic: m.topic });
+      }
+    });
+  }
   /** The topics another than the user said something in after `seq`. */
   unreadTopics(room: string, after: number): number[] { return (this.q.unreadTopics!.all(room, after) as { topic: number }[]).map((r) => r.topic); }
   /** These messages, by number (those there are). */
@@ -197,10 +233,11 @@ export class RoomDb {
     return new Map((this.db.prepare(`SELECT seq, sender FROM messages WHERE room = ? AND seq IN (${seqs.map(() => "?").join(",")})`).all(room, ...seqs) as { seq: number; sender: string }[]).map((r) => [r.seq, r.sender]));
   }
 
-  /** How many messages answer each of these. */
+  /** How many replies said in the room each of these begins a chain of (an answer to an answer counts for the first,
+   *  user #1493). */
   replies(room: string, seqs: readonly number[]): Map<number, number> {
     if (!seqs.length) return new Map();
-    const rows = this.db.prepare(`SELECT json_extract(body, '$.replyTo') AS n, COUNT(*) AS c FROM messages WHERE room = ? AND json_extract(body, '$.replyTo') IN (${seqs.map(() => "?").join(",")}) GROUP BY n`).all(room, ...seqs) as { n: number; c: number }[];
+    const rows = this.db.prepare(`SELECT json_extract(body, '$.thread') AS n, COUNT(*) AS c FROM messages WHERE room = ? AND json_extract(body, '$.thread') IN (${seqs.map(() => "?").join(",")}) GROUP BY n`).all(room, ...seqs) as { n: number; c: number }[];
     return new Map(rows.map((r) => [r.n, r.c]));
   }
 
