@@ -6,6 +6,7 @@
 #   tls/        cert.pem and key.pem: ./make-cert.sh
 #   .env        RELAY_UID and RELAY_GID: yours (`id -u`, `id -g`), so the relay reads the files above
 # then: docker compose -f docker-compose.direct.yml up -d --build
+name: agentswitch-relay
 services:
   relay:
     build: ..

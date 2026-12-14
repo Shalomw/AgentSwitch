@@ -4,6 +4,7 @@
 #   Caddyfile   with the relay's domain name
 #   .env        RELAY_UID and RELAY_GID: yours (`id -u`, `id -g`), so the relay reads the files above
 # then: docker compose up -d --build
+name: agentswitch-relay
 services:
   relay:
     build: ..
