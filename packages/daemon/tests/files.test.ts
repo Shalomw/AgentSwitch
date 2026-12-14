@@ -48,6 +48,13 @@ describe("uploads", () => {
     const other = u.moveToDir([u.stage("pasted-1.png", Buffer.from("else"), "image/png").id, u.stage("same.txt", Buffer.from("same"), "text/plain").id], dir);
     expect(other.map((x) => x.name)).toEqual(["pasted-1-2.png", "same.txt"]);
     expect(readdirSync(dir).sort()).toEqual(["pasted-1-2.png", "pasted-1.png", "same.txt"]);
+    // Pictures only: two notes of the same bytes are two files the user named (review #1731).
+    expect(u.moveToDir([u.stage("a.md", Buffer.from(""), "text/markdown").id, u.stage("b.md", Buffer.from(""), "text/markdown").id], dir).map((x) => x.name)).toEqual(["a.md", "b.md"]);
+    // A name with a space there (put by something else) is not typed into a terminal: a one-word copy beside it.
+    writeFileSync(join(dir, "my img.png"), "shot");
+    expect(u.moveToDir([u.stage("pasted.png", Buffer.from("shot"), "image/png").id], dir).map((x) => x.name)).toEqual(["pasted.png"]);
+    // Where names keep their spaces, it is the one there.
+    expect(u.moveToDir([u.stage("again.png", Buffer.from("shot"), "image/png").id], dir, false).map((x) => x.name)).toEqual(["my img.png"]);
   });
 
   it("sweeps stale staging dirs", () => {

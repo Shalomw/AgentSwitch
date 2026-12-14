@@ -29,6 +29,9 @@ describe("a room's shared folder through the service", () => {
     const one = store.putFile(room.id, "pasted.png", Buffer.from("same"));
     expect(store.putFile(room.id, "pasted-20261214-231150.png", Buffer.from("same"))).toEqual(one);
     expect(store.putFile(room.id, "pasted.png", Buffer.from("else")).name).toBe("pasted-2.png");
+    // Pictures only (review #1731).
+    expect(store.putFile(room.id, "alpha.md", Buffer.from("同一段")).name).toBe("alpha.md");
+    expect(store.putFile(room.id, "beta.md", Buffer.from("同一段")).name).toBe("beta.md");
   });
 });
 

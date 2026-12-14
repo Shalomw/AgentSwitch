@@ -54,8 +54,9 @@ export class Uploads {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return found.map(({ id, name, size }) => {
       const wanted = dashes ? name.replace(/\s+/g, "-") : name;
-      // The same file sent again (a picture pasted twice): the one already there.
-      const same = sameIn(dir, readFileSync(join(this.dir, id, name)), extname(wanted));
+      // The same picture sent again (pasted twice): the one already there — of a name this would give, one word when
+      // the names are (review #1731).
+      const same = sameIn(dir, readFileSync(join(this.dir, id, name)), extname(wanted), dashes ? (n) => !/\s/.test(n) : undefined);
       if (same !== null) {
         rmSync(join(this.dir, id), { recursive: true, force: true });
         return { name: same, path: join(dir, same), size, type: contentType(same) };
