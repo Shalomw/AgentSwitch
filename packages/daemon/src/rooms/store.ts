@@ -1220,8 +1220,9 @@ export class RoomStore {
     const task = this.taskOf(room, n);
     if (seat.kind !== "user" && task.by !== seat.handle) throw new RoomError(403, `Only the user or @${task.by}, who gave it, takes the status of ${task.topic === undefined ? `T${n}` : `#${task.topic}`} away. Mark it done instead.`);
     this.save({ ...room, tasks: room.tasks.filter((t) => t !== task) });
-    // A reply that was a topic of its own only by its status is its chain's again, all of it (review #1812).
-    const moved = this.db.hoist(id);
+    // A reply that was a topic of its own only by its status is its chain's again, all of it (review #1812) — that one
+    // only: another reply with a status of its own stays its own, the first's status gone or not (review #1828).
+    const moved = task.topic === undefined ? [] : this.db.hoist(id, task.topic);
     if (moved.length) this.save(moved.reduce((r, m) => JSON.parse(moveTopicState(JSON.stringify(r), m.from, m.to)) as Room, this.get(id)));
   }
 

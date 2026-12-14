@@ -44,6 +44,18 @@ const notIn = (column: string, ns: readonly number[] | undefined): string => {
   const whole = (ns ?? []).filter((n) => Number.isSafeInteger(n));
   return whole.length ? ` AND ${column} NOT IN (${whole.join(",")})` : "";
 };
+/** Message `t` said in the room in the chain of replies from `head`: by the first it was given (`thread`), or, given
+ *  none, by what it answers. */
+const inChain = (t: string, head: number): string =>
+  `${t}.topic IS NULL AND (json_extract(${t}.body, '$.thread') = ${head} OR (json_extract(${t}.body, '$.thread') IS NULL AND json_extract(${t}.body, '$.replyTo') = ${head}))`;
+/** Messages `m` of the conversation from `head`, but for `head` itself: the chain of replies said in the room, what is
+ *  said in its topic, and in the topics hung on a reply of the chain but those of their own (`apart`). Where a message
+ *  is said first, by what it answers last (review #1829: one said in #2's topic answering #1 was read in both). */
+const ofConversation = (head: number, apart: readonly number[] | undefined): string => {
+  const h = Number.isSafeInteger(head) ? head : -1;
+  return `((${inChain("m", h)}) OR m.topic = ${h}
+    OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = m.room AND ${inChain("c", h)}${notIn("c.seq", apart)}))`;
+};
 /** A topic as its replies make it: how many, the last, who spoke in it first to last; the answers to its first message
  *  said in the room, which its page shows with its replies (user #724); its last two replies, shown under the message it
  *  hangs from (user #782, as Feishu does). */
@@ -208,12 +220,7 @@ export class RoomDb {
     if (f.topic !== undefined) { where.push("m.topic = ?"); args.push(f.topic); }
     // The same as a conversation's page has (review #1614: room_read left out the topics begun from a reply of the
     // chain, which the screens show with it).
-    if (f.conversation !== undefined) {
-      where.push(`(m.topic = ? OR json_extract(m.body, '$.thread') = ? OR json_extract(m.body, '$.replyTo') = ?
-        OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = ? AND (json_extract(c.body, '$.thread') = ? OR json_extract(c.body, '$.replyTo') = ?)${notIn("c.seq", f.apart)}))`);
-      const c = f.conversation;
-      args.push(c, c, c, room, c, c);
-    }
+    if (f.conversation !== undefined) where.push(ofConversation(f.conversation, f.apart));
     if (f.main) where.push("(m.topic IS NULL OR json_extract(m.body, '$.alsoRoom') = 1)");
     return [where.join(" AND "), args];
   }
@@ -258,8 +265,7 @@ export class RoomDb {
    *  `after`, or as many on either side of `around` as there are up to `n`; oldest first, the first message always
    *  among them. Whether there are more before and after them. */
   conversation(room: string, head: number, page: { readonly before?: number | undefined; readonly after?: number | undefined; readonly around?: number | undefined }, n: number, apart: readonly number[] = []): { readonly rows: StoredMessage[]; readonly before: boolean; readonly after: boolean } {
-    const of = `m.room = $room AND ((m.seq = $head AND m.topic IS NULL) OR json_extract(m.body, '$.replyTo') = $head OR json_extract(m.body, '$.thread') = $head OR m.topic = $head
-      OR m.topic IN (SELECT c.seq FROM messages c WHERE c.room = $room AND (json_extract(c.body, '$.thread') = $head OR json_extract(c.body, '$.replyTo') = $head)${notIn("c.seq", apart)}))`;
+    const of = `m.room = $room AND ((m.seq = $head AND m.topic IS NULL) OR ${ofConversation(head, apart)})`;
     const pick = (where: string, order: "ASC" | "DESC", at: number, k: number): StoredMessage[] =>
       this.db.prepare(`SELECT m.seq AS seq, m.body AS body FROM messages m WHERE ${of} AND m.seq <> $head AND ${where} ORDER BY m.seq ${order} LIMIT $n`).all({ room, head, at, n: k }) as StoredMessage[];
     const take = Math.max(n - 1, 1);
@@ -316,8 +322,9 @@ export class RoomDb {
   /** Topics begun from a reply of a chain before chains were one conversation (user #1493) go to the chain's first
    *  message, where one is begun now (review #1614: the conversation was listed twice — the chain by its first, the
    *  topic by the reply — and read not the same from one and the other): their messages, the replies that named them
-   *  as their first, and the rooms' states kept here (`moveTopic`). `room`: that room's only. The moves made. */
-  hoist(room?: string): { readonly room: string; readonly from: number; readonly to: number }[] {
+   *  as their first, and the rooms' states kept here (`moveTopic`). `room`: that room's only; `only`: that topic's only.
+   *  The moves made. */
+  hoist(room?: string, only?: number): { readonly room: string; readonly from: number; readonly to: number }[] {
     const find = this.db.prepare(`SELECT DISTINCT m.room AS room, m.topic AS src, json_extract(r.body, '$.thread') AS dst FROM messages m
       JOIN messages r ON r.room = m.room AND r.seq = m.topic
       WHERE ${room === undefined ? "" : "m.room = ? AND "}m.topic IS NOT NULL AND r.topic IS NULL AND json_extract(r.body, '$.thread') IS NOT NULL
@@ -331,6 +338,7 @@ export class RoomDb {
       for (let i = 0; i < 8; i++) {
         // Not a reply with a status beside its first's own: that stays a topic of its own (review #1782).
         const moves = (find.all(...(room === undefined ? [] : [room])) as { room: string; src: number; dst: number }[])
+          .filter((m) => only === undefined || m.src === only)
           .filter((m) => !bothTracked((state.get(m.room) as { state: string } | undefined)?.state ?? "{}", m.src, m.dst));
         if (!moves.length) break;
         for (const m of moves) {
@@ -356,6 +364,7 @@ export class RoomDb {
         const keys = new Set([...Object.keys(kept.topics ?? {}).map(Number), ...(kept.tasks ?? []).map((t) => t.topic)].filter((n): n is number => Number.isInteger(n) && (n as number) > 0));
         let next = row.state;
         for (const k of [...keys].sort((x, y) => x - y)) {
+          if (only !== undefined && k !== only) continue;
           const m = head.get(id, k) as { topic: number | null; thread: number | null } | undefined;
           if (!m || m.topic !== null || m.thread === null || m.thread === k) continue;
           const moved = this.moveTopic(next, k, m.thread);
