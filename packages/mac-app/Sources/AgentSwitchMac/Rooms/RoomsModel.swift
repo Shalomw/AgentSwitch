@@ -683,6 +683,8 @@ final class RoomsModel {
     private func upload(_ data: Data, name: String, to target: AttachTo) {
         guard let id = selected else { return }
         guard data.count <= 25 * 1024 * 1024 else { problem = "\(name) 太大（最多 25 MB）"; return }
+        // The topic whose reply it goes with: another opened meanwhile does not get it (review #1080).
+        let topic = openTopic
         uploading += 1
         Task {
             do {
@@ -692,7 +694,7 @@ final class RoomsModel {
                     pictures["\(id)|\(path)"] = image
                     asked.insert("\(id)|\(path)")
                 }
-                if selected == id { attach(paths: [path], to: target) }
+                if selected == id, target == .room || openTopic == topic { attach(paths: [path], to: target) }
             } catch {
                 problem = "\(name) 没传上去：\(Self.say(error))"
             }

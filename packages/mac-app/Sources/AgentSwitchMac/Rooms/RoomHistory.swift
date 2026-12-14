@@ -188,7 +188,7 @@ struct RoomPictureViewer: View {
                 .shadow(color: .black.opacity(0.4), radius: 18, y: 6)
                 .onTapGesture {}   // a click on the picture keeps it open
         } else {
-            Text(FileManager.default.fileExists(atPath: path) || !model.onThisMac ? "正在取这张图…" : "图片不在了：\((path as NSString).lastPathComponent)")
+            Text(!model.onThisMac || FileManager.default.fileExists(atPath: path) ? "正在取这张图…" : "图片不在了：\((path as NSString).lastPathComponent)")
                 .font(.system(size: 13)).foregroundStyle(.white.opacity(0.8))
         }
     }
