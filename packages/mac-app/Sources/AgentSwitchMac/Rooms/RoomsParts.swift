@@ -494,7 +494,7 @@ struct RoomMessageRow: View {
                                 .lifted()
                         } else {
                             HStack(spacing: 9) {
-                                Image(nsImage: RoomPictures.icon(path)).resizable().frame(width: 30, height: 30)
+                                Image(nsImage: actions.open == nil ? RoomPictures.icon(path) : RoomPictures.icon(named: path)).resizable().frame(width: 30, height: 30)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text((path as NSString).lastPathComponent).font(.system(size: 12.5)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.middle)
                                     Text(actions.open == nil ? RoomPictures.note(path) : RoomPictures.kind(path)).mono(11).foregroundStyle(Look.faint).lineLimit(1)
@@ -1102,6 +1102,12 @@ enum RoomPictures {
 
     /// The file's own icon, as Finder shows it.
     static func icon(_ path: String) -> NSImage { NSWorkspace.shared.icon(forFile: path) }
+
+    /// A file on another node's icon, by its name alone: a file of this Mac at the same path is another one (review #1063).
+    static func icon(named path: String) -> NSImage {
+        let ext = (path as NSString).pathExtension
+        return NSWorkspace.shared.icon(for: ext.isEmpty ? .data : UTType(filenameExtension: ext) ?? .data)
+    }
 
     /// `12 KB · Markdown`, a folder's word, or that the file is not there any more.
     /// What a file on another node is, by its name alone (user #1024: no "在另一台节点上 · 点开下载" under it).

@@ -687,6 +687,11 @@ final class RoomsModel {
         Task {
             do {
                 let path = try await client().putRoomFile(data, name: name, in: id)
+                // Its picture from what was sent, not fetched back, nor a file of this Mac at the same path (review #1063).
+                if RoomPictures.isPicture(path), let image = RoomPictures.thumb(data: data) {
+                    pictures["\(id)|\(path)"] = image
+                    asked.insert("\(id)|\(path)")
+                }
                 if selected == id { attach(paths: [path], to: target) }
             } catch {
                 problem = "\(name) 没传上去：\(Self.say(error))"
@@ -833,6 +838,17 @@ final class RoomsModel {
             pictures[key] = image
         }
         return nil
+    }
+
+    /// A file waiting in the box, small: this Mac's own; in a room on another node, the picture put there (its path
+    /// is the other node's).
+    func attachedThumb(_ path: String) -> NSImage? {
+        onThisMac ? RoomPictures.thumb(path) : picture(path)
+    }
+
+    /// A file waiting in the box, clicked: Quick Look on this Mac's own; on another node's, fetched from there first.
+    func previewAttached(_ path: String) {
+        if onThisMac { preview(file: path) } else { fetch(file: path, as: .preview) }
     }
 
     /// The pictures opened large from a room on another node, whole (user #686: 在群里打开图片会很糊 — the viewer

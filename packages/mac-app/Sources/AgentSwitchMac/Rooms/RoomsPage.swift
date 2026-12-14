@@ -1318,9 +1318,9 @@ private struct RoomWriter: View {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(model.files, id: \.self) { path in
                         HStack(spacing: 6) {
-                            if let image = RoomPictures.thumb(path) {
+                            if let image = model.attachedThumb(path) {
                                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 28, height: 28).clipped()
-                                    .framed(Look.line, radius: 0).onTapGesture { model.preview(file: path) }
+                                    .framed(Look.line, radius: 0).onTapGesture { model.previewAttached(path) }
                             } else {
                                 LookGlyph(glyph: "⎘", symbol: "paperclip", size: 12)
                             }
