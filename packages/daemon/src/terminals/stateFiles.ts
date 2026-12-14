@@ -3,8 +3,9 @@
  *  ended, and what earlier daemons left (terminals that ended with a daemon, or before this was done: 241 folders on
  *  one Mac in five weeks) is swept once at start. A held terminal waiting to be taken up (`meta.json`) is never touched. */
 
-import { lstatSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { pictureType } from "../sessions/record.js";
 
 export const TERMINAL_ID = /^[0-9a-f]{8}$/;
 
@@ -41,29 +42,27 @@ export function heldTerminal(terminals: string, id: string): boolean {
   return terminalHold(terminals, id) !== "free";
 }
 
-/** Left in an attachments folder whose pictures could not be kept. Once no copies are made (the service reads no
- *  sessions), such a folder goes only when the person clears it (Settings › Storage), never by itself (review #1165). */
-export const PICTURES_NOT_KEPT = ".agentswitch-pictures-not-kept";
+/** Whether a folder holds a picture by its name (what `keepPicturesIn` would copy), or may: one that cannot be read
+ *  is taken to. Gone: none. */
+export function holdsPictures(folder: string): boolean {
+  let names: string[];
+  try { names = readdirSync(folder); } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return !(code === "ENOENT" || code === "ENOTDIR");
+  }
+  return names.some((name) => pictureType(join(folder, name)) !== null);
+}
 
 /** Whether a terminal's attachments folder may go now. Codex's record names a picture sent to it by its place there,
  *  so `keep` (session monitor's `keepPicturesIn`) copies them first; false from it, or a throw, keeps the folder for
- *  another time and marks it (`PICTURES_NOT_KEPT`). No `keep` (the service reads no sessions: there are no copies to
- *  make): it may go — unless marked, and the person has not asked for it (`asked`). The one rule for a terminal
- *  deleted, the sweep at start and Settings › Storage (review #1129). */
-export function attachmentsMayGo(folder: string, keep: ((folder: string) => boolean) | undefined, asked = false): boolean {
+ *  another time. No `keep` (the service reads no sessions: no copies are made): a folder with pictures stays — no
+ *  copy of them can be told to be there, whatever was tried before (review #1188) — and one without goes. The one
+ *  rule for a terminal deleted, the sweep at start and Settings › Storage (review #1129). */
+export function attachmentsMayGo(folder: string, keep: ((folder: string) => boolean) | undefined): boolean {
   if (keep) {
-    let ok: boolean;
-    try { ok = keep(folder); } catch { ok = false; }
-    if (!ok) {
-      try { if (lstatSync(folder).isDirectory()) writeFileSync(join(folder, PICTURES_NOT_KEPT), "", { flag: "a", mode: 0o600 }); } catch { /* kept all the same */ }
-    }
-    return ok;
+    try { return keep(folder); } catch { return false; }
   }
-  if (asked) return true;
-  try { lstatSync(join(folder, PICTURES_NOT_KEPT)); return false; } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return code === "ENOENT" || code === "ENOTDIR";
-  }
+  return !holdsPictures(folder);
 }
 
 /** What was sent to terminals that are no more (`$TMPDIR/agentswitch-attach/<id>`: pictures and files of a reply). The

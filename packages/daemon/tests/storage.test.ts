@@ -28,7 +28,7 @@ function file(path: string, bytes: number): void {
   writeFileSync(path, "x".repeat(bytes));
 }
 
-function setUp(o: Partial<StorageDeps> = {}) {
+function setUp(o: Partial<StorageDeps> & { readonly noKeeper?: boolean } = {}) {
   const dir = base();
   const home = join(dir, "home"), attachRoot = join(dir, "attach"), outside = join(dir, "outside");
   file(join(outside, "keep.bin"), 500);
@@ -62,7 +62,8 @@ function setUp(o: Partial<StorageDeps> = {}) {
     keepPicturesIn: (folder) => { kept.push(folder); return true; },
     ...o,
   };
-  const places = storagePlaces(deps);
+  const { keepPicturesIn: _keeper, ...noKeeper } = deps;
+  const places = storagePlaces(o.noKeeper ? noKeeper : deps);
   const place = (key: StorageKey) => places.find((p) => p.key === key)!;
   return { dir, home, attachRoot, outside, kept, places, place };
 }
@@ -113,6 +114,17 @@ describe("what may go", () => {
       chmodSync(join(home, "terminals", "bbbbbbbb"), 0o755);
     }
     expect(existsSync(join(home, "terminals", "bbbbbbbb", "meta.json"))).toBe(true);
+  });
+
+  it("with no copies made here, leaves a folder with pictures and says why; one without goes (review #1188)", () => {
+    const { attachRoot, outside, place } = setUp({ noKeeper: true });
+    file(join(attachRoot, "dddddddd", "notes.txt"), 5);
+    const cleared = place("attachments").clear();
+    expect(cleared.items).toBe(2);   // dddddddd, and the link (not what it points at)
+    expect(existsSync(join(outside, "keep.bin"))).toBe(true);
+    expect(cleared.left).toContain("不保存会话图片");
+    expect(existsSync(join(attachRoot, "bbbbbbbb", "b.png"))).toBe(true);
+    expect(existsSync(join(attachRoot, "dddddddd"))).toBe(false);
   });
 
   it("leaves a folder whose pictures could not be kept, and says so", () => {

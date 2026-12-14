@@ -185,12 +185,14 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
         const found = attachments();
         const going: string[] = [];
         let unkept = 0;
-        // Asked for by the person: a folder marked as not kept goes too when no copies are made here any more.
         for (const folder of found.going) {
-          if (attachmentsMayGo(folder, d.keepPicturesIn, true)) going.push(folder); else unkept += 1;
+          if (attachmentsMayGo(folder, d.keepPicturesIn)) going.push(folder); else unkept += 1;
         }
         const done = removeAll(going);
-        const left = [...(unkept ? [`${unkept} 个终端的附件里有图片没能留副本，先没删。`] : []), ...(found.unsure ? [unsureLeft(found.unsure)] : [])];
+        const why = d.keepPicturesIn
+          ? `${unkept} 个终端的附件里有图片没能留副本，先没删。`
+          : `${unkept} 个终端的附件里有图片；这台节点不保存会话图片的副本，删了旧会话里就看不到这些图片，先没删。`;
+        const left = [...(unkept ? [why] : []), ...(found.unsure ? [unsureLeft(found.unsure)] : [])];
         return left.length ? { ...done, left: left.join("") } : done;
       },
     },
