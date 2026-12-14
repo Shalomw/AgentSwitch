@@ -496,7 +496,25 @@ final class RoomsModel {
     private(set) var shared: RoomFiles?
     /// The sessions running on the node, for a sheet's list.
     private(set) var terminals: [TerminalInfo] = []
-    var deleting = false
+    var deleting = false { didSet { if deleting != oldValue { deleting ? measureDissolving() : (dissolvingFolder = nil) } } }
+    /// While the dissolve question is up: what the shared folder holds, said in it when it is not empty (storage-cleanup
+    /// brief §4).
+    private(set) var dissolvingFolder: String?
+
+    private func measureDissolving() {
+        dissolvingFolder = nil
+        guard let id = selected else { return }
+        Task {
+            var said: String?
+            if let report = try? await client().storage(), let room = report.rooms.first(where: { $0.id == id }) {
+                said = StorageWords.dissolveFolder(bytes: room.bytes, files: room.files)
+            } else if let files = try? await client().roomFiles(id) {
+                said = StorageWords.dissolveFolder(bytes: files.files.reduce(0) { $0 + $1.size }, files: files.files.count)
+            }
+            guard deleting, selected == id else { return }
+            dissolvingFolder = said
+        }
+    }
     /// A room being carried to another node, or brought here (user #328), and what came of it: said in a band over
     /// the timeline until the user closes it. `busy`: still on its way.
     private(set) var carrying: (text: String, busy: Bool)?
@@ -821,9 +839,38 @@ final class RoomsModel {
         }
     }
 
+    /// Every rooms page's model (the Chat Room page's, the Dispatch page's): Settings › Storage counts and lets go of
+    /// the pictures they fetched from other nodes (storage-cleanup brief §3).
+    @ObservationIgnored private static let live = NSHashTable<RoomsModel>.weakObjects()
+    @ObservationIgnored private lazy var listed: Void = { Self.live.add(self) }()
+
+    /// The pictures fetched from other nodes' rooms, kept in memory by every rooms page: how many, and about how much
+    /// memory they take (four bytes a pixel).
+    static var fetchedPictures: (count: Int, bytes: Int64) {
+        var count = 0, bytes: Int64 = 0
+        for model in live.allObjects {
+            for image in Array(model.pictures.values) + Array(model.largePictures.values) {
+                count += 1
+                let rep = image.representations.first
+                bytes += Int64(max(rep?.pixelsWide ?? 0, 0)) * Int64(max(rep?.pixelsHigh ?? 0, 0)) * 4
+            }
+        }
+        return (count, bytes)
+    }
+
+    /// Lets them go: fetched again when next shown.
+    static func forgetFetchedPictures() {
+        for model in live.allObjects {
+            model.pictures = [:]
+            model.asked = []
+            model.largePictures = [:]
+            model.askedLarge = []
+        }
+    }
+
     /// Pictures in a room on another node, made small once fetched (user #264: 其他节点发送的图片应该也可以看到),
     /// by room and path; a path being fetched or that could not be is in `asked`.
-    private(set) var pictures: [String: NSImage] = [:]
+    private(set) var pictures: [String: NSImage] = [:] { didSet { _ = listed } }
     @ObservationIgnored private var asked: Set<String> = []
 
     /// A picture a message in a room on another node comes with: nil while it is fetched (asked for once).
@@ -855,7 +902,7 @@ final class RoomsModel {
 
     /// The pictures opened large from a room on another node, whole (user #686: 在群里打开图片会很糊 — the viewer
     /// showed the 720-pixel thumbnail); by room and path, the last few kept.
-    private(set) var largePictures: [String: NSImage] = [:]
+    private(set) var largePictures: [String: NSImage] = [:] { didSet { _ = listed } }
     @ObservationIgnored private var askedLarge: Set<String> = []
 
     /// A picture as the viewer shows it from another node's room: whole once fetched; till then, its thumbnail.

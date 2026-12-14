@@ -187,6 +187,11 @@ enum DesignPreview {
                     }
                     exit(0)
                 }
+                if UserDefaults.standard.string(forKey: "designPreviewOnly") == "storage" {
+                    // 设置 › Storage (docs/files-v0.md §17) over made-up figures: the page, and a room's files with a pick.
+                    try await StoragePreview.render(model: model, into: directory)
+                    exit(0)
+                }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "profiles" {
                     // A profile's own proxy (docs/profiles-v0.md §4): the sheet once it was applied and checked, and
                     // one whose proxy let nothing out.

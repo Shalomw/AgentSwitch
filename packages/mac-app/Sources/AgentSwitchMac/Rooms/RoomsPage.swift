@@ -296,7 +296,7 @@ private struct RoomsColumns: View {
         .confirmationDialog("解散“\(model.room?.room.name ?? "")”？", isPresented: $model.deleting) {
             Button("Dissolve", role: .destructive) { model.delete() }
         } message: {
-            Text("房间、里面的消息和共享文件夹一并删除（文件夹进废纸篓）。为这个房间新开的会话一起结束，对话记录留着可以恢复；原本就在跑的会话不受影响。")
+            Text("房间、里面的消息和共享文件夹一并删除（文件夹进废纸篓）。为这个房间新开的会话一起结束，对话记录留着可以恢复；原本就在跑的会话不受影响。" + (model.dissolvingFolder.map { "\n\n" + $0 } ?? ""))
         }
     }
 

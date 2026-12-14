@@ -12,6 +12,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case pairing, nodes, redaction, agents, profiles, addons, environment, general
     /// How this Mac shows the rooms (user #595: 加个群组设置).
     case channels
+    /// What the node keeps (docs/files-v0.md §17, user #1031): each room's shared folder, caches, what nobody owns.
+    case storage
     /// The dispatch (2026-11-24): a session at the 调度台 room (DispatchDeskView).
     case desk
 
@@ -29,6 +31,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return "General"
         case .desk: return "Dispatch"
         case .channels: return "Channels"
+        case .storage: return "Storage"
         }
     }
 
@@ -44,6 +47,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .general: return "gearshape"
         case .desk: return "person.crop.circle.badge.checkmark"
         case .channels: return "bubble.left.and.bubble.right"
+        case .storage: return "internaldrive"
         }
     }
 }
@@ -269,6 +273,7 @@ struct SettingsView: View {
         case .environment: EnvironmentView()
         case .desk: DispatchDeskView()
         case .channels: RoomSettingsView()
+        case .storage: StorageSettingsView()
         case .general: GeneralView()
         }
     }
