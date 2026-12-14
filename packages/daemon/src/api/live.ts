@@ -260,7 +260,9 @@ export function subagentDoing(activity: { readonly tool: string; readonly target
 }
 
 export function waitsForYou(t: TerminalInfo): boolean {
-  return t.status !== "exited" && (t.status === "waiting" || t.permissions.length > 0);
+  // A list it put up on its own screen (trust this folder, a choice of its own) waits for the user as a permission does,
+  // once it is not at work — as the terminal host and a room's 等你处理 say it; the Mac pushes it as such (push v2).
+  return t.status !== "exited" && (t.status === "waiting" || t.permissions.length > 0 || (!!t.choices && t.status !== "working"));
 }
 
 function terminalRow(t: TerminalInfo): LiveRow {
@@ -276,7 +278,7 @@ function terminalRow(t: TerminalInfo): LiveRow {
   const asked = ask?.questions?.[0];
   return {
     id: t.id, kind: "terminal", title: clip(t.name || agent, TITLE_CHARS),
-    step: ask ? clip(readable(ask.summary), STEP_CHARS) : "等你处理", doing: ask?.tool === "AskUserQuestion" ? "Answer" : "Allow?", model: agent, agent: t.harness,
+    step: ask ? clip(readable(ask.summary), STEP_CHARS) : t.choices?.title ? clip(readable(t.choices.title), STEP_CHARS) : "等你处理", doing: ask?.tool === "AskUserQuestion" ? "Answer" : "Allow?", model: agent, agent: t.harness,
     startedAt: ask && ask.at > 0 ? ask.at : t.statusSince || t.lastOutputAt, needsYou: true,
     ask: !ask ? null
       : asked ? { kind: "question", id: ask.id, questionId: "", text: clip(readable(asked.question), STEP_CHARS * 2), options: asked.options.map((o) => o.label), answerable: false }

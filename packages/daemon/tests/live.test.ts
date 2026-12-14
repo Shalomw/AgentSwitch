@@ -54,6 +54,13 @@ describe("live snapshot", () => {
     expect(snap.rows).toMatchObject([{ kind: "terminal", step: "等你处理", startedAt: 42, ask: null, needsYou: true }]);
   });
 
+  it("a list on its screen waits for the user even while its status says idle — the Mac pushes it as such (push v2)", () => {
+    const choices = { title: "Do you trust the files in this folder?", options: [{ label: "Yes, proceed" }, { label: "No, exit" }], selected: 0 };
+    const snap = liveSnapshot(host([terminal({ id: "c1", status: "idle", choices, lastOutputAt: 42 }), terminal({ id: "c2", status: "working", choices })]), 100);
+    expect(snap.rows).toMatchObject([{ id: "c1", step: "Do you trust the files in this folder?", ask: null, needsYou: true }, { id: "c2", needsYou: false }]);
+    expect(snap.waiting).toBe(1);
+  });
+
   it("a terminal's question (AskUserQuestion) is said as the question, and opens the terminal: no allow / deny (2026-10-01)", () => {
     const questions = [{ question: "日期格式化用哪个库？", header: "Library", multiSelect: false, options: [{ label: "date-fns", description: "" }, { label: "Luxon", description: "" }] }];
     const ask = { id: "p1", tool: "AskUserQuestion", summary: "日期格式化用哪个库？", input: { questions }, at: 7, questions };
