@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -38,6 +38,18 @@ describe("uploads", () => {
     expect(existsSync(join(u.dir, a.id))).toBe(false);
     expect(() => u.moveToDir(["nope"], dir)).toThrow(/unknown upload/);
   });
+  it("the same file sent again is the one already there, not a copy beside it (user #1708)", () => {
+    const u = new Uploads(join(tmp(), "uploads"));
+    const dir = join(tmp(), "attach");
+    const first = u.moveToDir([u.stage("pasted-1.png", Buffer.from("same"), "image/png").id], dir);
+    const again = u.moveToDir([u.stage("pasted-2.png", Buffer.from("same"), "image/png").id, u.stage("pasted-1.png", Buffer.from("same"), "image/png").id], dir);
+    expect(again.map((x) => x.path)).toEqual([first[0]!.path, first[0]!.path]);
+    // Other bytes, or the same bytes as another kind of file: a file of its own.
+    const other = u.moveToDir([u.stage("pasted-1.png", Buffer.from("else"), "image/png").id, u.stage("same.txt", Buffer.from("same"), "text/plain").id], dir);
+    expect(other.map((x) => x.name)).toEqual(["pasted-1-2.png", "same.txt"]);
+    expect(readdirSync(dir).sort()).toEqual(["pasted-1-2.png", "pasted-1.png", "same.txt"]);
+  });
+
   it("sweeps stale staging dirs", () => {
     const u = new Uploads(join(tmp(), "uploads"));
     const a = u.stage("x.txt", Buffer.from("x"), "text/plain");

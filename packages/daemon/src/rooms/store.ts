@@ -11,6 +11,7 @@ import { importFiles, RoomDb, type MessageFilter, type StoredMessage, type Topic
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, sep } from "node:path";
+import { sameIn } from "../files/uploads.js";
 import { faceOf, type Face } from "./face.js";
 import { avatarKeys, type Avatar, type ClassicAvatar, type PixelAvatar } from "./avatars.js";
 import { ALL, freeHandle, handleFrom, mentions, YOU } from "./names.js";
@@ -471,6 +472,9 @@ export class RoomStore {
     const last = name.normalize("NFC").split(/[\\/]/).pop() ?? "";
     const clean = last.replace(/[\0\n\r:]/g, " ").replace(/^[.\s]+/, "").trim().slice(0, 120) || "file";
     const ext = extname(clean), stem = clean.slice(0, clean.length - ext.length);
+    // The same picture put again (pasted twice): the one there is, not another copy beside it (user #1708).
+    const same = sameIn(folder, bytes, ext);
+    if (same !== null) return { path: join(folder, same), name: same, size: bytes.length };
     let as = clean;
     for (let n = 2; existsSync(join(folder, as)); n++) as = `${stem}-${n}${ext}`;
     writeFileSync(join(folder, as), bytes, { mode: 0o600, flag: "wx" });

@@ -23,6 +23,15 @@ function made() {
   return { store, room, kit, delivery };
 }
 
+describe("a room's shared folder through the service", () => {
+  it("the same picture put again is the one there is, not another copy (user #1708)", () => {
+    const { store, room } = made();
+    const one = store.putFile(room.id, "pasted.png", Buffer.from("same"));
+    expect(store.putFile(room.id, "pasted-20261214-231150.png", Buffer.from("same"))).toEqual(one);
+    expect(store.putFile(room.id, "pasted.png", Buffer.from("else")).name).toBe("pasted-2.png");
+  });
+});
+
 describe("topics (user #568: 类似飞书的 topic 机制)", () => {
   it("go to their people: the user's to all of them, a session's naming nobody to nobody, a name brings one in", () => {
     const { store, room } = made();
