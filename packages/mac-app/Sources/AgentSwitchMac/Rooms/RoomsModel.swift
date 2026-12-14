@@ -49,6 +49,7 @@ final class RoomsModel {
             // A channel taken from the list, the one shown again too: the Topics page gives way to it.
             topicsPage = false
             guard selected != oldValue else { return }
+            roomOpenings += 1
             // A preview still on its way belongs to the room left, even if it is come back to (review #1181).
             previewRound += 1
             // What was being written stays with its channel (user #345: 聊天框的缓存是全channel共享的？).
@@ -175,16 +176,29 @@ final class RoomsModel {
 
     func loadTopic() async {
         guard !demo, let id = selected, let n = openTopic else { return }
+        // Asked of this node, for this opening of the room and of the topic; only the last asked is taken (review
+        // #1627: 7, 8, 7 again — the first 7's late answer is not the topic's now, nor is it read for it).
+        topicLoads += 1
+        let mine = topicLoads, node = nodeId, round = resets, entered = roomOpenings, opening = topicOpenings
+        let ask = self.client()
+        let still = {
+            self.topicLoads == mine && self.nodeId == node && self.resets == round && self.roomOpenings == entered
+                && self.topicOpenings == opening && self.selected == id && self.openTopic == n
+        }
         do {
-            let thread = try await client().topicMessages(n, in: id)
-            guard openTopic == n, selected == id else { return }
+            let thread = try await ask.topicMessages(n, in: id)
+            guard still() else { return }
             topicThread = thread
             // Read: as far as it goes now.
-            if let last = thread.last, last.seq > (room?.topics[n]?.seen ?? 0) { try? await client().markTopic(n, seen: last.seq, in: id) }
+            if let last = thread.last, last.seq > (room?.topics[n]?.seen ?? 0) { try? await ask.markTopic(n, seen: last.seq, in: id) }
         } catch {
-            problem = Self.say(error)
+            if still() { problem = Self.say(error) }
         }
     }
+    /// Counts the topic's loads asked for (`loadTopic`).
+    @ObservationIgnored private var topicLoads = 0
+    /// Counts the rooms opened (`selected`): A, B, then A again is another opening (review #1627).
+    @ObservationIgnored private var roomOpenings = 0
 
     #if DEBUG
     /// The design preview: a topic open at the side with these in it.
@@ -411,15 +425,16 @@ final class RoomsModel {
         // clicked, another node, room or topic, the reply's draft or files touched, a search begun — is let go, found
         // or not, and the page stays as the user has it.
         let go = numberGoes, node = nodeId, round = resets, topic = openTopic, opening = topicOpenings
-        let edits = topicEdits, wasSearching = searching, words = query, wasOpened = opened
+        let edits = topicEdits, wasSearching = searching, words = query, wasOpened = opened, entered = roomOpenings
+        let ask = self.client()
         func still() -> Bool {
-            go == numberGoes && selected == id && nodeId == node && resets == round && openTopic == topic
+            go == numberGoes && selected == id && roomOpenings == entered && nodeId == node && resets == round && openTopic == topic
                 && topicOpenings == opening && topicEdits == edits && searching == wasSearching && query == words
                 && opened == wasOpened
         }
         Task {
             do {
-                let found = try await client().roomMessage(n, in: id)
+                let found = try await ask.roomMessage(n, in: id)
                 guard still() else { return }
                 guard let m = found, !m.deleted else { problem = gone; return }
                 if let at = m.topic {

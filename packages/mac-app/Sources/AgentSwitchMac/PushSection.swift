@@ -12,6 +12,10 @@ struct PushSection: View {
     /// The mode picked on the page: Relay is only saved with an address.
     @State private var picked: PushSettings.Mode = .phone
     @State private var relay = ""
+    /// Counts the user's changes to the address (review #1625): the field follows the service only while it holds
+    /// nothing typed since it last showed the service's (`synced`).
+    @State private var relayEdits = 0
+    @State private var synced = 0
     @State private var busy = false
     /// The service not answered (its settings looked at): a later answer clears it.
     @State private var problem: String?
@@ -53,7 +57,7 @@ struct PushSection: View {
                 if picked == .relay {
                     LabeledContent("Relay Server") {
                         HStack(spacing: 8) {
-                            TextField("", text: $relay, prompt: Text("https://push.example.com"))
+                            TextField("", text: Binding(get: { relay }, set: { if $0 != relay { relay = $0; relayEdits += 1 } }), prompt: Text("https://push.example.com"))
                                 .labelsHidden().textFieldStyle(.roundedBorder).frame(minWidth: 260)
                                 .onSubmit { if canSave { save() } }
                             if busy { ProgressView().controlSize(.small) }
@@ -114,32 +118,38 @@ struct PushSection: View {
     /// A refusal in the service's own words (a 400 says why the address was not taken).
     private static func said(_ error: Error) -> String { (error as? DaemonError)?.reason ?? error.localizedDescription }
 
-    private func refresh() async {
-        guard !staged, model.daemonReady, !busy else { return }
+    /// The service's settings looked at; the answer taken, nil when none was (failed, or come after a newer look).
+    @discardableResult
+    private func refresh() async -> PushSettings? {
+        guard !staged, model.daemonReady, !busy else { return nil }
         round += 1
         let mine = round
         do {
             let answer = try await model.client.pushSettings()
-            guard mine == round, !busy else { return }
+            guard mine == round, !busy else { return nil }
             take(answer)
             unsupported = false
+            return answer
         } catch DaemonError.notSupported {
-            guard mine == round else { return }
+            guard mine == round else { return nil }
             unsupported = true
         } catch {
-            guard mine == round, !busy else { return }
+            guard mine == round, !busy else { return nil }
             problem = Self.said(error)
         }
+        return nil
     }
 
-    /// The service's settings shown; what is being typed kept, unless it was what was saved.
+    /// The service's settings shown; the address typed kept, unless nothing was typed since the service's was shown.
     private func take(_ answer: PushSettings) {
         let before = settings
         settings = answer
         problem = nil
         // The picker follows the service, but a Relay picked and not yet saved stays picked.
         if !(picked == .relay && before?.mode != .relay && answer.mode != .relay) { picked = answer.mode ?? picked }
-        if before == nil || PushWords.normalized(relay) == PushWords.normalized(before?.relay ?? "") { relay = answer.relay ?? relay }
+        if before == nil || relayEdits == synced { relay = answer.relay ?? relay; synced = relayEdits }
+        // What is typed is the service's own: the field follows it again.
+        else if PushWords.normalized(relay) == PushWords.normalized(answer.relay ?? "") { synced = relayEdits }
     }
 
     private func pick(_ mode: PushSettings.Mode) {
@@ -148,7 +158,7 @@ struct PushSection: View {
         saveProblem = nil
         // Relay waits for its address (Save); back to Phone Only is saved at once.
         if mode == .phone, saved == .relay { send(PushSettingsUpdate(mode: .phone)) }
-        if mode == .relay, relay.isEmpty { relay = savedRelay }
+        if mode == .relay, relay.isEmpty { relay = savedRelay; synced = relayEdits }
     }
 
     private func save() {
@@ -162,15 +172,19 @@ struct PushSection: View {
         saveProblem = nil
         round += 1
         let client = model.client
-        // The address as it stood when saved: one typed again meanwhile is the user's, not put back (review #1611).
-        let typed = relay
+        // The address as it stood when saved: one typed meanwhile, even back to the old, is the user's (review #1625).
+        let edits = relayEdits
         Task {
             do {
                 try await client.savePushSettings(update)
                 busy = false
-                await refresh()
-                // The address as the service keeps it (its host in lower case, no default port): not shown as changed.
-                if update.relay != nil, relay == typed, let kept = settings?.relay { relay = kept }
+                let answer = await refresh()
+                // Saved: the field holds the service's address, unless typed in since. As the service keeps it (its host
+                // in lower case, no default port) when the look after told it; not a look's older settings.
+                if update.relay != nil, relayEdits == edits {
+                    synced = relayEdits
+                    if let kept = answer?.relay { relay = kept }
+                }
             } catch {
                 busy = false
                 saveProblem = Self.said(error)
