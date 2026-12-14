@@ -266,16 +266,17 @@ final class RoomTopicModel {
             #endif
             return
         }
-        // Read for what was asked now: let go of where another `#n` is asked meanwhile (review #1726).
+        // Read for what was asked now: let go of where another `#n` is asked, or another page read, meanwhile (review
+        // #1726, #1741).
         let ask = asked, at = around
         do {
             var got = try await api.conversation(at ?? n, in: room)
-            guard ask == asked else { return }
+            guard ask == asked, at == around else { return }
             var missing: Int?
             if let at, !got.messages.contains(where: { $0.seq == at }) {
                 // Not in this talk after all: its latest read, and said so.
                 got = try await api.conversation(n, in: room)
-                guard ask == asked else { return }
+                guard ask == asked, at == around else { return }
                 around = nil
                 missing = at
             }
@@ -285,7 +286,7 @@ final class RoomTopicModel {
             loaded = true
             if let last = got.messages.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(n, in: room, seen: last) }
         } catch {
-            guard ask == asked else { return }
+            guard ask == asked, at == around else { return }
             self.error = error.localizedDescription
         }
     }
