@@ -154,7 +154,7 @@ public enum AppUpdate {
         guard let data = try? Data(contentsOf: plist),
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let id = info["CFBundleIdentifier"] as? String else { return false }
-        return id.hasPrefix("com.agentswitch.")
+        return id == "com.agentswitch.mac"
     }
 
     /// Which file a path is now (its device and inode), nil when there is none: a bundle moved in under a name is told
