@@ -178,6 +178,23 @@ final class RoomTests: XCTestCase {
         XCTAssertTrue(transport.requests[8].url?.query?.contains("main=1") == true)
     }
 
+    /// A talk's first message is the service's `root` where it says one (lead #1832): a reply with a status of its own
+    /// is its own talk's, though it answers another and a message in it says otherwise; from a Mac before, reckoned.
+    func testATalksFirstMessageIsTheServicesRoot() async throws {
+        func api(_ page: String) -> AgentSwitchAPI {
+            AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: FakeTransport { req, _ in (Data(page.utf8), httpResponse(req.url)) }, token: "tok")
+        }
+        let got = try await api(#"{"messages":[{"seq":2,"from":"ios-app","text":"答","at":2,"replyTo":1,"thread":1},{"seq":7,"from":"daemon","text":"再答","at":3,"replyTo":2,"thread":1}],"root":2}"#).conversation(7, in: "r1")
+        XCTAssertEqual(got.head, 2)
+        XCTAssertEqual(got.messages.map(\.seq), [2, 7])
+        let before = try await api(#"{"messages":[{"seq":1,"from":"web","text":"根","at":1},{"seq":7,"from":"daemon","text":"再答","at":3,"replyTo":1,"thread":1}]}"#).conversation(7, in: "r1")
+        XCTAssertEqual(before.head, 1)
+        XCTAssertEqual(before.messages.map(\.seq), [1, 7])
+        // None such: no messages, the root only the one asked back.
+        let none = try await api(#"{"messages":[],"root":99999}"#).conversation(99999, in: "r1")
+        XCTAssertTrue(none.messages.isEmpty)
+    }
+
     /// A message's replies and its topic, one foot (user #724): answers said in the room count with the topic's
     /// replies, all of them (user #765); with no topic, not when all stand straight under it; a closed topic is its
     /// own line.

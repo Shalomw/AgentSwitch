@@ -288,11 +288,14 @@ extension AgentSwitchAPI {
     }
 
     /// The conversation message `at` is in, the page of it around `at` (the service's reckoning, review #1614, #1695):
-    /// its first message — the topic `at` was said in, the chain it is in, else its own — and what the page shows of it.
+    /// its first message — the service's `root`, its messages as given (lead #1832); from a Mac before, the topic `at` was said in, the chain
+    /// it is in, else its own — and what the page shows of it. No messages: none such (a `root` then is only `at` back).
     public func conversation(_ at: Int, in room: String) async throws -> (head: Int, messages: [RoomMessage]) {
-        let got = (try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(at))]) as RoomMessagePage).messages
-        let head = RoomChains.head(of: at, in: got)
-        return (head, RoomChains.keep(got, of: head))
+        let page: RoomMessagePage = try await get(["rooms", room, "messages"], query: [URLQueryItem(name: "topic", value: String(at))])
+        // A service that says the root gives that talk's messages only; one before, maybe the room's last page.
+        if let root = page.root { return (root, page.messages) }
+        let head = RoomChains.head(of: at, in: page.messages)
+        return (head, RoomChains.keep(page.messages, of: head))
     }
 
     /// The topics the user follows in every room (user #782), the unread first; nil: unchanged since `etag`. A service

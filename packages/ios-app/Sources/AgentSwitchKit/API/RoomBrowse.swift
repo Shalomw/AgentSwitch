@@ -149,17 +149,21 @@ public struct RoomAttention: Decodable, Sendable, Hashable {
 public struct RoomMessagePage: Decodable, Sendable, Hashable {
     public let messages: [RoomMessage]
     public let byTask: [Int: Int]
+    /// A topic's page (`?topic=`): its talk's first message as the service reckons it (lead #1832); nil from a Mac before.
+    public let root: Int?
 
-    private enum CodingKeys: String, CodingKey { case messages, byTask }
+    private enum CodingKeys: String, CodingKey { case messages, byTask, root }
 
-    public init(messages: [RoomMessage], byTask: [Int: Int] = [:]) {
+    public init(messages: [RoomMessage], byTask: [Int: Int] = [:], root: Int? = nil) {
         self.messages = messages
         self.byTask = byTask
+        self.root = root
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         messages = (try? c.decode([RoomMessage].self, forKey: .messages)) ?? []
+        root = try? c.decode(Int.self, forKey: .root)
         byTask = ((try? c.decode([String: Int].self, forKey: .byTask)) ?? [:]).reduce(into: [:]) { out, e in if let n = Int(e.key) { out[n] = e.value } }
     }
 

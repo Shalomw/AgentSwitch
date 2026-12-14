@@ -255,7 +255,14 @@ final class RoomTopicModel {
         self.around = around
     }
 
-    var canSend: Bool { !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// The talk's first message: the service's word once read (`root`, lead #1832), what was opened till then — what
+    /// is closed, followed and answered.
+    var topic: Int { head ?? n }
+    /// A talk read with something in it: an empty page (a topic none such) is nothing to write to, though the service
+    /// says a root for it too (review #1836).
+    var writable: Bool { loaded && !thread.isEmpty }
+
+    var canSend: Bool { writable && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// Read again; what the user has now seen of it marked so.
     func load(_ api: AgentSwitchAPI?, seen: Int?) async {
@@ -284,7 +291,7 @@ final class RoomTopicModel {
             head = got.head
             thread = got.messages
             loaded = true
-            if let last = got.messages.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(n, in: room, seen: last) }
+            if let last = got.messages.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(got.head, in: room, seen: last) }
         } catch {
             guard ask == asked, at == around else { return }
             self.error = error.localizedDescription
@@ -318,13 +325,13 @@ final class RoomTopicModel {
         defer { sending = false }
         guard let api else {
             #if DEBUG
-            thread.append(RoomMessage(seq: (thread.last?.seq ?? n) + 1, from: RoomSeat.you, text: text, at: Int64(Date().timeIntervalSince1970 * 1000), topic: n, alsoRoom: alsoRoom))
+            thread.append(RoomMessage(seq: (thread.last?.seq ?? n) + 1, from: RoomSeat.you, text: text, at: Int64(Date().timeIntervalSince1970 * 1000), topic: topic, alsoRoom: alsoRoom))
             draft = ""
             #endif
             return
         }
         do {
-            _ = try await api.say(text, in: room, topic: n, alsoRoom: alsoRoom)
+            _ = try await api.say(text, in: room, topic: topic, alsoRoom: alsoRoom)
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
             error = nil
             // What was said is at the talk's end: its latest read again — what was asked before let go of.
@@ -338,9 +345,9 @@ final class RoomTopicModel {
 
     /// Closed with what it came to (`""`: opened again), followed or not.
     func mark(_ api: AgentSwitchAPI?, closed: String? = nil, follow: Bool? = nil) async -> Bool {
-        guard let api else { return false }
+        guard let api, writable else { return false }
         do {
-            try await api.markTopic(n, in: room, closed: closed, follow: follow)
+            try await api.markTopic(topic, in: room, closed: closed, follow: follow)
             error = nil
             return true
         } catch {
@@ -379,17 +386,19 @@ struct RoomTopicPage: View {
     }
 
     private var detail: RoomDetail? { room.detail }
-    private var info: RoomTopicInfo? { detail?.topics[model.n] }
+    private var info: RoomTopicInfo? { detail?.topics[model.topic] }
     /// A chain of answers, no topic yet (lead #1548): nothing to follow nor close — its following is the service's
     /// reckoning — but a status may be set, which makes it a topic.
-    private var chain: Bool { detail.map { $0.threads[model.n] != nil && $0.topics[model.n] == nil } ?? false }
-    private var root: RoomMessage? { model.thread.first { $0.seq == model.n } ?? room.message(model.n) }
+    private var chain: Bool { detail.map { $0.threads[model.topic] != nil && $0.topics[model.topic] == nil } ?? false }
+    private var root: RoomMessage? { model.thread.first { $0.seq == model.topic } ?? room.message(model.topic) }
 
     var body: some View {
         VStack(spacing: 0) {
             HairRule()
             if let detail {
-                RoomTopicStatusBar(room: room, n: model.n, detail: detail, closed: info?.closed != nil)
+                // Its status set on the talk the service says, once read (lead #1832, review #1836).
+                RoomTopicStatusBar(room: room, n: model.topic, detail: detail, closed: info?.closed != nil)
+                    .disabled(!model.writable)
                 thread(detail)
             } else { Spacer(minLength: 0) }
         }
@@ -423,8 +432,8 @@ struct RoomTopicPage: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
-                    Text(RoomTopicWords.title(root, n: model.n, detail: detail)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text("话题 · " + RoomTopicWords.replies(model.loaded ? max(model.thread.count - 1, 0) : info?.replies ?? detail?.threads[model.n]?.replies ?? 0)).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
+                    Text(RoomTopicWords.title(root, n: model.topic, detail: detail)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text("话题 · " + RoomTopicWords.replies(model.loaded ? max(model.thread.count - 1, 0) : info?.replies ?? detail?.threads[model.topic]?.replies ?? 0)).font(.system(size: 11)).foregroundStyle(Theme.inkDim)
                 }
             }
             if !chain { ToolbarItem(placement: .primaryAction) {
@@ -433,6 +442,7 @@ struct RoomTopicPage: View {
                     Image(systemName: following ? "bell.fill" : "bell")
                 }
                 .tint(look.isClassic ? Theme.signal : Theme.ink)
+                .disabled(!model.writable)
                 .accessibilityLabel(following ? "取消关注" : "关注")
             } }
             if !chain { ToolbarItem(placement: .primaryAction) {
@@ -448,6 +458,7 @@ struct RoomTopicPage: View {
                     }
                 } label: { LookGlyph.more }
                 .tint(look.isClassic ? Theme.signal : Theme.ink)
+                .disabled(!model.writable)
                 .accessibilityLabel("More")
             } }
         }
@@ -527,9 +538,9 @@ struct RoomTopicPage: View {
                        jump: { _ in },
                        poke: { handles in Task { await room.poke(handles, api: app.api) } },
                        delete: nil,
-                       threadRoot: model.n,
+                       threadRoot: model.topic,
                        // An answer said in the room, or a reply sent there as well (user #725).
-                       inRoom: row.message.seq != model.n && (row.message.topic == nil || row.message.alsoRoom),
+                       inRoom: row.message.seq != model.topic && (row.message.topic == nil || row.message.alsoRoom),
                        viewPicture: { openRoomPictures(RoomPictureSet.of(room.roomMessages, tapped: $1, in: $0), into: $viewing) })
     }
 
@@ -541,7 +552,7 @@ struct RoomTopicPage: View {
                     LookGlyph(glyph: "✓", symbol: "checkmark.circle.fill", size: 12, weight: .semibold).foregroundStyle(Theme.done)
                     Text("已结：" + closed.text).font(.system(size: 13)).foregroundStyle(Theme.secondaryInk).lineLimit(2)
                     Spacer(minLength: 4)
-                    Button("重新打开") { reopen() }.font(.system(size: 13)).tint(Theme.signal)
+                    Button("重新打开") { reopen() }.font(.system(size: 13)).tint(Theme.signal).disabled(!model.writable)
                 }
             }
             HStack(alignment: .bottom, spacing: 8) {
