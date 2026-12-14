@@ -1475,7 +1475,8 @@ describe("terminals over HTTP", () => {
     for (const m of Object.values(listed0.json.models).flat() as { id: string; name: string }[]) expect(m.name.length).toBeGreaterThan(0);
     // A model id goes to the agent as `--model <id>`: nothing that reads as a flag.
     expect((await call("POST", "/terminals", { harness: "claude-code", cwd, model: "--dangerously-skip-permissions" })).status).toBe(400);
-    expect((await call("GET", "/terminals/style")).json).toHaveProperty("theme.background");
+    // Black, whatever another program on this Mac is set to (user #1753).
+    expect((await call("GET", "/terminals/style")).json).toMatchObject({ source: "default", theme: { background: "#000000" } });
     const created = await call("POST", "/terminals", { harness: "claude-code", cwd, cols: 90, rows: 24 });
     expect(created.status).toBe(201);
     const id = created.json.terminal.id as string;

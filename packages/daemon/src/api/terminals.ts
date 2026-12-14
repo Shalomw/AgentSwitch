@@ -47,7 +47,7 @@ export type Terminals = {
   readonly audit: TerminalAudit;
   /** The agents this Mac can start (the others show as not installed). */
   readonly agents: readonly TerminalHarness[];
-  /** How the screens draw a terminal (the user's iTerm2 profile, else a default). */
+  /** How the screens draw a terminal: AgentSwitch's own colors on black (terminals/style.ts). */
   readonly style: () => TerminalStyle;
   /** Whether a session is open in another program (it is continued in place, so only one may write it). */
   readonly elsewhere: ElsewhereCheck;

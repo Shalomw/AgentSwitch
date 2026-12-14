@@ -15,7 +15,7 @@ export type TerminalTheme = {
 export type TerminalStyle = {
   /** Always `default` now (`iterm` was the iTerm2 profile's). */
   readonly source: "default";
-  /** CSS font-family list: the profile's font first, then fallbacks (CJK falls back to PingFang, as in iTerm). */
+  /** CSS font-family list (CJK falls back to PingFang). */
   readonly fontFamily: string;
   readonly fontSize: number;
   readonly lineHeight: number;
