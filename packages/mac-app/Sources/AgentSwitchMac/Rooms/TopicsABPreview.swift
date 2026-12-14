@@ -62,7 +62,7 @@ enum TopicsABPreview {
             VStack(spacing: 0) {
                 Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 10)
-                    .background(way == .a ? Color(red: 0.15, green: 0.39, blue: 0.92) : Color(red: 0.55, green: 0.24, blue: 0.78))
+                    .background(way == .a ? Color.busy : Color.signal)
                 HStack(spacing: 8) {
                     Text("# 重构登录模块").font(.system(size: 14, weight: .semibold)).foregroundStyle(Look.ink)
                     Text("接口先定，三端跟着改").font(.system(size: 12.5)).foregroundStyle(Look.faint)
@@ -147,8 +147,8 @@ enum TopicsABPreview {
         private func composer(_ placeholder: String) -> some View {
             Text(placeholder).font(.system(size: 13)).foregroundStyle(Look.faint)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).frame(height: 38)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look.raised))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Look.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Look.cardRadius, style: .continuous).fill(Look.raised))
+                .overlay(RoundedRectangle(cornerRadius: Look.cardRadius, style: .continuous).strokeBorder(Look.line, lineWidth: 1))
         }
     }
 
