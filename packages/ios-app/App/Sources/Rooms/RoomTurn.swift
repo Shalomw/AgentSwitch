@@ -95,6 +95,8 @@ struct SeatTurnSection: View {
         Task {
             defer { retrying = false }
             guard live(ticket) else { return }
+            // Past this, `continue` may have reached it even if no answer came back.
+            var sending = false
             do {
                 // The room and the terminal as the Mac says them now — this reading's own, not the page's copy, which
                 // another reading may have left behind (review #1216). Either not read: nothing goes.
@@ -107,12 +109,16 @@ struct SeatTurnSection: View {
                     said = "它已经不在这次出错的状态了，没有发送。"
                     return
                 }
+                sending = true
                 _ = try await api.sendTerminalInput(terminal, text: RoomTurn.retry, sealed: false)
                 guard live(ticket) else { return }
                 await model.refresh(api)
             } catch {
                 guard live(ticket) else { return }
-                said = "没重试：读不到它现在的状态（\(error.localizedDescription)）。"
+                // A send with no answer may still have gone: not said to have failed, and the next press reads again
+                // first — a turn it started is no longer the failure, so nothing goes twice.
+                said = sending ? "不确定 continue 有没有发到（\(error.localizedDescription)），稍后看它的状态。"
+                               : "没重试：读不到它现在的状态（\(error.localizedDescription)）。"
             }
         }
     }
