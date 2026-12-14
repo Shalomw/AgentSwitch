@@ -81,6 +81,10 @@ back() {
     rm -f "$RUNTIMES/.unit.before"
     exit 1
   fi
+  if [ -n "$previous" ] && [ ! -d "$RUNTIMES/$previous" ]; then
+    echo "the runtime before ($previous) is not there any more: current stays on $now"
+    previous=""
+  fi
   if [ -n "$previous" ]; then
     log "back to $previous"
     if ! switch "$previous"; then
@@ -116,8 +120,15 @@ finish() {
     log "current is $(readlink "$RUNTIMES/current" 2>/dev/null) now, from a later install: this one's restart is not needed"
     exit 0
   fi
-  # The unit as it is, to put back with the runtime before.
-  if [ -f "$UNIT_FILE" ]; then cp -p "$UNIT_FILE" "$RUNTIMES/.unit.before" && had_unit=1; fi
+  # The unit as it is, to put back with the runtime before. Without that copy nothing of the service is touched.
+  if [ -f "$UNIT_FILE" ]; then
+    if ! cp -p "$UNIT_FILE" "$RUNTIMES/.unit.before"; then
+      rm -f "$RUNTIMES/.unit.before"
+      [ -n "$previous" ] && [ -d "$RUNTIMES/$previous" ] && switch "$previous" && echo "current is $previous again"
+      die "the unit could not be copied before it is written again ($UNIT_FILE): the service was not touched"
+    fi
+    had_unit=1
+  fi
   if systemctl --user cat agentswitch.service >/dev/null 2>&1; then
     # The unit is written again first: a newer runtime may write it differently (OOMPolicy, 2026-10-14).
     "$BIN/agentswitch" service install >/dev/null || back "$previous" "$had_unit" "writing the service's unit failed" "$mine"

@@ -40,6 +40,8 @@ case "$1 ${2:-}" in
     if [ "$FAIL" = install ] && [ "$gen" = "$FAIL_GEN" ]; then exit 21; fi
     # The unit written and then left so that it cannot be written over: what goes back cannot be put back.
     if [ "$FAIL" = install-lock ] && [ "$gen" = "$FAIL_GEN" ]; then chmod 444 "$UNIT_FILE"; exit 21; fi
+    # The runtime before taken away meanwhile (generation 1's folder).
+    if [ "$FAIL" = install-gone ] && [ "$gen" = "$FAIL_GEN" ]; then rm -rf "$RUNTIMES/20260101-000001-local"; exit 21; fi
     # enable --now: started on what `current` is.
     echo "$gen" > "$STATE/running"; exit 0 ;;
   "gate ") exit 0 ;;
@@ -233,7 +235,30 @@ expect "says there is nothing to go back to" "$(said 'no runtime before this one
 expect "the unit it wrote is gone" "$([ -f "$W/home/.config/systemd/user/agentswitch.service" ] && echo unit || echo none)" none
 show
 
+echo "an update that fails after the runtime before was taken away"
+update_failing install-gone
+expect "fails" "$status" 1
+expect "current stays on the new runtime" "$(current)" 2
+expect "says why" "$(said 'is not there any more')" 1
+expect "the unit is the one before" "$(unit)" "unit written by generation 1"
+show
+
 if [ "$(id -u)" != 0 ]; then
+  echo "an update whose unit cannot be copied first"
+  mark=$failures
+  world nocopy
+  run none 0
+  chmod 000 "$W/home/.config/systemd/user/agentswitch.service"
+  : > "$W/state/calls"
+  run none 0
+  chmod 644 "$W/home/.config/systemd/user/agentswitch.service"
+  expect "fails" "$status" 1
+  expect "current is the runtime before" "$(current)" 1
+  expect "the unit is untouched" "$(unit)" "unit written by generation 1"
+  expect "the service is not touched" "$(grep -c 'restart' "$W/state/calls" || true)" 0
+  expect "says why" "$(said 'could not be copied')" 1
+  show
+
   echo "an update whose unit cannot be put back"
   update_failing install-lock
   expect "fails" "$status" 1
