@@ -36,8 +36,8 @@ public enum DispatchMarkdown {
     public static func inline(_ text: String, base: URL? = nil) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        let source = cjkEmphasis(singleTildes(text))
-        var out = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
+        let source = cjkEmphasis(text)
+        var out = markdown(source, options: options) ?? AttributedString(text)
         for run in out.runs {
             guard let link = run.link, !isWebLink(link) else { continue }
             out[run.range].link = base.flatMap { markdownFile(link, from: $0) }
@@ -48,9 +48,39 @@ public enum DispatchMarkdown {
         return out
     }
 
-    /// A lone `~` as written (lead #1778: `~/Downloads 和 ~/agentswitch-relay` came out struck through): only `~~a~~`
-    /// strikes. Each `~` that is not next to another is escaped, outside code spans, `<…>` and written-out addresses
-    /// (where an escape is not undone); escaped already, it is left.
+    /// Inline Markdown where only `~~a~~` strikes through (lead #1778: `~/Downloads … host:~/agentswitch-relay` came
+    /// out struck between the two). Parsed as written; struck nowhere, that is all (addresses and links untouched,
+    /// review #1791). Struck with no `~~` in it at all: each struck stretch was a pair of lone `~`, which are put back
+    /// and the stretch let be. Both in one text: parsed again with its lone `~` escaped (`singleTildes`).
+    public static func markdown(_ source: String, options: AttributedString.MarkdownParsingOptions) -> AttributedString? {
+        guard var out = try? AttributedString(markdown: source, options: options) else { return nil }
+        let struck = out.runs.filter { $0.inlinePresentationIntent?.contains(.strikethrough) == true }.map(\.range)
+        guard !struck.isEmpty else { return out }
+        if source.contains("~~") { return (try? AttributedString(markdown: singleTildes(source), options: options)) ?? out }
+        // The struck stretches, each as one (a stretch may be several runs: bold in it, a link).
+        var stretches: [Range<AttributedString.Index>] = []
+        for r in struck {
+            if let last = stretches.last, last.upperBound == r.lowerBound { stretches[stretches.count - 1] = last.lowerBound..<r.upperBound } else { stretches.append(r) }
+        }
+        for stretch in stretches.reversed() {
+            for run in out[stretch].runs {
+                var intent = run.inlinePresentationIntent ?? []
+                intent.remove(.strikethrough)
+                out[run.range].inlinePresentationIntent = intent.isEmpty ? nil : intent
+            }
+            var tilde = AttributedString("~")
+            // As the words beside it look (bold, a colour), not a link.
+            if let look = out[stretch].runs.first?.attributes { tilde.mergeAttributes(look) }
+            tilde.link = nil
+            out.insert(tilde, at: stretch.upperBound)
+            out.insert(tilde, at: stretch.lowerBound)
+        }
+        return out
+    }
+
+    /// Each `~` that is not next to another escaped, outside code spans, `<…>` autolinks and written-out addresses
+    /// (`http://`, `https://`, `www.`, any case, to a space, a bracket or a character past ASCII) — where an escape
+    /// is not undone; escaped already, it is left.
     public static func singleTildes(_ text: String) -> String {
         guard text.contains("~") else { return text }
         let chars = Array(text)
@@ -60,8 +90,11 @@ public enum DispatchMarkdown {
         var address = false
         while i < chars.count {
             let c = chars[i]
-            if c.isWhitespace { address = false }
-            if !address, c == "h", String(chars[i..<min(chars.count, i + 8)]).hasPrefix("http://") || String(chars[i..<min(chars.count, i + 8)]).hasPrefix("https://") { address = true }
+            if c.isWhitespace || !c.isASCII || ")]>".contains(c) { address = false }
+            if !address, "hHwW".contains(c) {
+                let ahead = String(chars[i..<min(chars.count, i + 8)]).lowercased()
+                if ahead.hasPrefix("http://") || ahead.hasPrefix("https://") || ahead.hasPrefix("www.") { address = true }
+            }
             if c == "`" {
                 // A code span: as many backticks closing it as open it; none closing, the backticks are words.
                 var n = 0
@@ -80,8 +113,9 @@ public enum DispatchMarkdown {
                 i = end
                 continue
             }
-            if c == "<", let close = chars[i...].firstIndex(of: ">"), !chars[i..<close].contains(where: \.isWhitespace),
-               String(chars[(i + 1)..<close]).contains(":") {
+            // An autolink: `<scheme:…>` or `<a@b>`, no space nor `<` in it (the search ends at either: one pass).
+            if c == "<", let close = chars[(i + 1)...].firstIndex(where: { $0 == ">" || $0 == "<" || $0.isWhitespace }), chars[close] == ">",
+               chars[(i + 1)..<close].contains(where: { $0 == ":" || $0 == "@" }) {
                 out += String(chars[i...close])
                 i = close + 1
                 continue

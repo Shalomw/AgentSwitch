@@ -120,6 +120,26 @@ final class DispatchMarkdownTests: XCTestCase {
         XCTAssertEqual(DispatchMarkdown.singleTildes("`~/a` https://a.com/~u ~/b \\~ <https://b.com/~v>"), "`~/a` https://a.com/~u \\~/b \\~ <https://b.com/~v>")
         let link = DispatchMarkdown.inline("见 https://a.com/~u/x 和 ~/b")
         XCTAssertEqual(link.runs.compactMap(\.link).map(\.absoluteString), ["https://a.com/~u/x"])
+        // review #1791: addresses and links as Foundation reads them — the words, where they lead, what is struck.
+        func links(_ s: String) -> [String] { DispatchMarkdown.inline(s).runs.compactMap(\.link).map(\.absoluteString) }
+        for s in ["www.example.com/~foo", "HTTPS://a.org/~u", "<test~u@example.com>", "见 https://a.com/~u/x 和 a~b"] {
+            let plain = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            XCTAssertEqual(text(s), plain.map { String($0.characters) }, s)
+            XCTAssertFalse(links(s).contains { $0.contains("%5C") }, s)
+        }
+        XCTAssertEqual(struck("[链接](https://example.org/)~/a和~/b"), [])
+        XCTAssertEqual(text("[链接](https://example.org/)~/a和~/b"), "链接~/a和~/b")
+        XCTAssertEqual(links("[链接](https://example.org/)~/a和~/b"), ["https://example.org/"])
+        // Both kinds in one text: the lone ones escaped, addresses (any case, `www.`) and autolinks left as written.
+        let both = "~~删~~ 和 WWW.x.com/~u、<a~b@x.com> 和 a~b~c"
+        XCTAssertEqual(struck(both), ["删"])
+        XCTAssertEqual(text(both).contains("\\"), false)
+        XCTAssertFalse(links(both).contains { $0.contains("%5C") })
+        // A `<` that never closes is passed over once (review #1792).
+        let many = String(repeating: "<", count: 16_000) + "~/x ~~y~~"
+        let start = Date()
+        _ = DispatchMarkdown.singleTildes(many)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
     }
 
     func testAMarkdownFilesLinksByPlaceToOtherMarkdownFilesStay() {

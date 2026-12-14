@@ -340,7 +340,7 @@ private struct StageMarkdown: View {
     }
 
     private func inline(_ s: String) -> Text {
-        Text((try? AttributedString(markdown: DispatchMarkdown.singleTildes(s), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s))
+        Text(DispatchMarkdown.markdown(s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) ?? AttributedString(s))
     }
 
     var body: some View {

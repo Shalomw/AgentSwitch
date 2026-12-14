@@ -172,7 +172,7 @@ struct RoomTopicReplyLine: View {
                 RoomFaceView(seat: room?.seat(reply.from), side: 16, cell: 2.4)
                 Text(reply.from == Room.you ? youWord : reply.from).font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.ink2).fixedSize()
                 // Its Markdown as it reads (`code`, **bold**), not its marks.
-                Text((try? AttributedString(markdown: DispatchMarkdown.singleTildes(words), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words))
+                Text(DispatchMarkdown.markdown(words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) ?? AttributedString(words))
                     .font(.system(size: 12.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
             }
             .padding(.horizontal, 6).padding(.vertical, 2.5)
