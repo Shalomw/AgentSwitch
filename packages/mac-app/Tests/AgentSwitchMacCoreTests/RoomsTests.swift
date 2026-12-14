@@ -99,6 +99,27 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(Room.word("web", you: "Ada", at: false), "web")
     }
 
+    /// Review #1197, #1211: the slower of two asks for one room does not undo the newer; a node let go — even come back
+    /// to — takes nothing asked before; rooms and the list are each their own.
+    func testAnAnswerOvertakenOrFromANodeLeftIsLetGo() {
+        var asks = Room.Asks()
+        let old = asks.ask(), new = asks.ask()
+        XCTAssertTrue(asks.take(new, for: "r1"))
+        XCTAssertFalse(asks.take(old, for: "r1"), "old/v1 after new/v2: let go")
+        XCTAssertFalse(asks.current(old, for: "r1"), "nor its failure told")
+        XCTAssertTrue(asks.current(new, for: "r1"), "what follows the newer answer goes on")
+        XCTAssertTrue(asks.take(old, for: "r2"), "another room's answer is its own")
+        let list = asks.ask()
+        XCTAssertTrue(asks.take(list, for: ""))
+
+        let slow = asks.ask()
+        asks.forget()  // node A → B (→ A)
+        XCTAssertFalse(asks.take(slow, for: "r1"))
+        XCTAssertFalse(asks.current(slow, for: ""))
+        let fresh = asks.ask()
+        XCTAssertTrue(asks.take(fresh, for: "r1"), "the node's own asks after: taken")
+    }
+
     func testTopicsRelayedAndTheUsersNameAreRead() throws {
         let json = """
         {"room":{"id":"r","name":"r","topic":"","paused":false,"lastSeq":5,"readSeq":5},

@@ -61,6 +61,8 @@ struct RoomsPage: View {
                         if shown || dispatch == nil { await readDispatch(on: node) }
                         if model.pinned != nil, shown { await model.load() }
                     } else if shown { await model.load() } else if state.windowVisible { await model.loadList() }
+                    // A task of a node left (or a page gone) says nothing to the window (review #1211).
+                    guard !Task.isCancelled else { return }
                     tell()
                     try? await Task.sleep(for: shown ? .milliseconds(1500) : .seconds(15))
                 }

@@ -879,6 +879,27 @@ public struct Room: Decodable, Equatable, Sendable {
         public var word: String { Room.youWord(name) }
     }
 
+    /// The asks made of one node for its rooms (the list's key: ""), in order: an answer is taken only when no later ask
+    /// of the same key was answered before it — the polling and a channel chosen ask at once, and the slower answer
+    /// must not undo the newer one (review #1211). A node let go (`forget`) takes nothing asked before.
+    public struct Asks: Sendable {
+        private var made = 0
+        private var since = 0
+        private var answered: [String: Int] = [:]
+        public init() {}
+        public mutating func ask() -> Int { made += 1; return made }
+        /// Whether `ask`'s answer (any answer: "nothing new" too) is the newest of `key`'s; it is noted if so.
+        public mutating func take(_ ask: Int, for key: String) -> Bool {
+            guard ask > since, ask > answered[key, default: 0] else { return false }
+            answered[key] = ask
+            return true
+        }
+        /// Whether `ask` still stands — the node not let go, no later ask of `key` answered: a failure of it may be told,
+        /// what follows its answer may go on.
+        public func current(_ ask: Int, for key: String) -> Bool { ask > since && ask >= answered[key, default: 0] }
+        public mutating func forget() { since = made; answered = [:] }
+    }
+
     /// A handle as the screens say it: the user's name for `you`, else `@handle` (`at`) or the handle itself.
     public static func word(_ handle: String, you: String, at: Bool = true) -> String {
         handle == Room.you ? you : at ? "@" + handle : handle

@@ -25,8 +25,9 @@ final class RoomsModel {
     /// The name the user goes by on this page's node (user #591), the same in every room of it: whichever room is read
     /// says it; gone with the node (`reset`). Each page its own (audit #1069).
     private(set) var you = Room.You()
-    /// Counts the nodes taken up (`reset`): a room's answer asked for before is let go.
-    @ObservationIgnored private var nodeRound = 0
+    /// The asks for the list and the rooms: an answer to one made before the node was taken up, or overtaken by a later
+    /// ask's, is let go (review #1197, #1211).
+    @ObservationIgnored private var asks = Room.Asks()
     /// What the user is called on this page: the name, or "You" (`\.youWord` below the page).
     var youWord: String { you.word }
 
@@ -551,7 +552,7 @@ final class RoomsModel {
     func reset() {
         kept = [:]
         you.forget()
-        nodeRound += 1
+        asks.forget()
         rooms = []
         pictures = [:]
         asked = []
@@ -589,12 +590,16 @@ final class RoomsModel {
     /// The list alone: the rail's mark while another page is shown.
     func loadList() async {
         guard !demo else { return }
+        let ask = asks.ask()
         do {
-            if let answer = try await client().rooms(version: listVersion) {
+            let answer = try await client().rooms(version: listVersion)
+            guard asks.take(ask, for: "") else { return }
+            if let answer {
                 listVersion = answer.version
                 if answer.value != rooms { rooms = answer.value }
             }
             await loadFollowed()
+            guard asks.current(ask, for: "") else { return }
             loaded = true
             if error != nil { error = nil }
             if let pinned {
@@ -604,6 +609,7 @@ final class RoomsModel {
                 selected = rooms.first { $0.id == kept }?.id ?? rooms.first?.id
             }
         } catch {
+            guard asks.current(ask, for: "") else { return }
             self.error = Self.say(error)
         }
     }
@@ -621,10 +627,12 @@ final class RoomsModel {
     func loadRoom() async {
         guard !demo, let id = selected else { return }
         // An answer from a node left meanwhile (even one come back to) is not kept, shown, nor said (review #1197).
-        let round = nodeRound
+        let ask = asks.ask()
         do {
-            if let answer = try await client().room(id, version: roomVersion) {
-                guard round == nodeRound else { return }
+            let answer = try await client().room(id, version: roomVersion)
+            // "Nothing new" answers too: an earlier ask's answer is no newer than what it says is current.
+            guard asks.take(ask, for: id) else { return }
+            if let answer {
                 kept[id] = (answer.value, answer.version)
                 guard id == selected else { return }
                 roomVersion = answer.version
@@ -641,7 +649,7 @@ final class RoomsModel {
                 try? await client().markRead(room.room.lastSeq, in: id)
             }
         } catch {
-            guard round == nodeRound else { return }
+            guard asks.current(ask, for: id) else { return }
             // A room deleted elsewhere: the list says so next time.
             self.error = Self.say(error)
         }
