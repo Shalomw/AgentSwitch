@@ -13,8 +13,9 @@ from pathlib import Path
 
 from OpenSSL import SSL
 from mitmproxy import ctx, tls
-from mitmproxy.addons.tlsconfig import _default_ciphers  # mirror mitmproxy's own defaults for the context we replace
 from mitmproxy.net import tls as net_tls
+
+from secret_gate.mitm_compat import default_ciphers  # mitmproxy's own defaults for the context we replace
 
 UPSTREAM_INSECURE_FILE = "upstream-insecure.txt"
 
@@ -71,7 +72,7 @@ class UpstreamTlsAddon:
             method=net_tls.Method.DTLS_CLIENT_METHOD if tls_start.is_dtls else net_tls.Method.TLS_CLIENT_METHOD,
             min_version=min_version,
             max_version=net_tls.Version[ctx.options.tls_version_server_max],
-            cipher_list=tuple(server.cipher_list or _default_ciphers(min_version)),
+            cipher_list=tuple(server.cipher_list or default_ciphers(min_version)),
             ecdh_curve=net_tls.get_curve(ctx.options.tls_ecdh_curve_server),
             verify=net_tls.Verify.VERIFY_NONE,
             ca_path=None,

@@ -563,13 +563,13 @@ class ModelGate:
             return
         if self._via(data.context.client) != data.context.server.via:
             return
-        from mitmproxy.proxy.layers.http import HttpStream
-        from mitmproxy.proxy.layers.http._upstream_proxy import HttpUpstreamProxy
+        from .mitm_compat import tunnel_layers, upstream_proxy_layer
+        stream, upstream = tunnel_layers()
         layers = data.context.layers
         # Right after the CONNECT was answered, once: the layer above is the stream that took the CONNECT.
-        if not layers or not isinstance(layers[-1], HttpStream) or any(isinstance(l, HttpUpstreamProxy) for l in layers):
+        if not layers or not isinstance(layers[-1], stream) or any(isinstance(l, upstream) for l in layers):
             return
-        data.layer = HttpUpstreamProxy.make(data.context, True)[0]
+        data.layer = upstream_proxy_layer(data.context)
 
     def http_connect_upstream(self, flow: Any) -> None:
         _, scope = self._scope(flow.client_conn)

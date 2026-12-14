@@ -101,8 +101,19 @@ def _mitmdump_in_process():  # noqa: ANN202 - mitmproxy.tools.main.mitmdump, or 
     return mitmdump
 
 
+def _unverified_mitmproxy() -> bool:
+    """True (and said) when this mitmproxy is not one the gate was checked with (mitm_compat.py)."""
+    from .mitm_compat import unverified_reason
+    reason = unverified_reason()
+    if reason:
+        print(reason, file=sys.stderr)
+    return reason is not None
+
+
 def _cmd_proxy(args: argparse.Namespace) -> int:
     load_private_key(gate_home())  # fail early with a clear message
+    if _unverified_mitmproxy():
+        return 1
     entry = Path(__file__).with_name("mitm_entry.py")
     if sys.platform == "win32":
         # No exec on Windows (os.execv starts a new process and ends this one, so whoever supervises this process,
@@ -123,6 +134,8 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
 
 def _cmd_model_proxy(args: argparse.Namespace) -> int:
     """The model traffic gateway (model_gate.py): needs no key of the gate, its table comes on stdin."""
+    if _unverified_mitmproxy():
+        return 1
     entry = Path(__file__).with_name("model_entry.py")
     if sys.platform == "win32":
         run_mitmdump = _mitmdump_in_process()
