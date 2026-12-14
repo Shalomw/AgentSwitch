@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { EngineStore } from "../src/browser/engine/store.js";
@@ -196,6 +196,8 @@ describe("the engine's folder (docs/browser-v0.md §7.3; review #1069 §2, §3)"
       ["a copy's folder", (store) => renameSync(store.dir("camoufox"), store.dir("camoufox").replace("beta", "Beta"))],
       ["a part's folder", (store) => renameSync(join(store.root, "camoufox"), join(store.root, "CAMOUFOX"))],
       ["the list", (store) => renameSync(join(store.root, "active.json"), join(store.root, "ACTIVE.JSON"))],
+      // A part the list does not name, with only an old copy spelt otherwise (review #1218).
+      ["an old copy's folder", (store) => mkdirSync(join(store.root, "playwright", "Current"), { recursive: true })],
     ];
     const all = (dir: string): string[] => readdirSync(dir, { recursive: true }).map(String).sort();
     for (const [what, spoil] of spoils) {
@@ -824,7 +826,7 @@ describe("an engine archive", () => {
       const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-fit-"))), "playwright-core");
       mkdirSync(join(dir, "lib", "server"), { recursive: true });
       writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "playwright-core", version }));
-      for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
+      for (const [file, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), text); }
       return dir;
     };
     // Older than the text: nothing to do. Newer than checked, without it: nothing to do either.
@@ -838,12 +840,35 @@ describe("an engine archive", () => {
       ["1.66.0", { "lib/coreBundle.js": line.replace(": ", ":") }],
       ["1.67.0", { "lib/coreBundle.js": line }],
       ["1.64.1", { "lib/coreBundle.js": line }],
+      // Anywhere in the package, in any of its module kinds, a folder with a dot in its name included (review #1218).
+      ["1.66.0", { "lib/coreBundle.js": line, "lib/sub.v2/other.js": line }],
+      ["1.66.0", { "lib/coreBundle.js": line, "lib/other.mjs": line }],
+      ["1.66.0", { "lib/coreBundle.js": line, "lib/other.cjs": line }],
+      ["1.66.0", { "lib/coreBundle.js": line, "index.js": line }],
+      ["1.66.0", { "lib/coreBundle.js": line, "lib/noextension/inner.js": line }],
+      // A pre-release is not a version any fit was checked on.
+      ["1.65.0-beta.1", { "lib/coreBundle.js": line }],
+      ["1.66.0-next.2", { "lib/coreBundle.js": line }],
+      ["", { "lib/coreBundle.js": line }],
     ];
     for (const [version, files] of cases) {
       const dir = pkg(version, files);
       expect(() => fitPlaywrightToCamoufox(dir), `${version} ${Object.keys(files)}`).toThrow("核对过的不同");
       for (const [file, text] of Object.entries(files)) expect(readFileSync(join(dir, file), "utf8")).toBe(text);
       expect(existsSync(join(dir, "agentswitch-fit.json"))).toBe(false);
+    }
+    // A package that cannot all be read, or that links elsewhere: refused, the file as it was.
+    const linked = pkg("1.66.0", { "lib/coreBundle.js": line });
+    symlinkSync("coreBundle.js", join(linked, "lib", "again.js"));
+    expect(() => fitPlaywrightToCamoufox(linked)).toThrow("是链接");
+    expect(readFileSync(join(linked, "lib", "coreBundle.js"), "utf8")).toBe(line);
+    if (process.getuid?.() !== 0) {
+      const shut = pkg("1.66.0", { "lib/coreBundle.js": line, "lib/server/x.js": "x" });
+      chmodSync(join(shut, "lib", "server"), 0o000);
+      try {
+        expect(() => fitPlaywrightToCamoufox(shut)).toThrow("读不了 lib/server");
+        expect(readFileSync(join(shut, "lib", "coreBundle.js"), "utf8")).toBe(line);
+      } finally { chmodSync(join(shut, "lib", "server"), 0o755); }
     }
   });
 

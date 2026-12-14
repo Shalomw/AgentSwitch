@@ -2,7 +2,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, type Dirent, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -75,12 +75,17 @@ function before(a: string, b: string): boolean {
   for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i]! < y[i]!;
   return false;
 }
+/** A version as npm's stable releases are numbered: a pre-release (`1.66.0-next.2`) is not one any fit was checked on. */
+const STABLE = /^\d+\.\d+\.\d+$/;
+/** What the package's code is in: every one is read, wherever it is, for the text (review #1218). */
+const SCRIPT = /\.(?:js|mjs|cjs)$/;
 const times = (text: string, part: string): number => text.split(part).length - 1;
 const digest = (text: string): string => `sha256:${createHash("sha256").update(text).digest("hex")}`;
 
 /** Rewrites an unpacked playwright-core's own code for Camoufox; how many rewrites were made (0: none needed, or
  *  made already). Throws, rewriting nothing, when the code is not as it was checked: the text in a version it is not
- *  made in, elsewhere than in its file, or not there the times it should be. */
+ *  made in (a pre-release included), elsewhere than in its file, or not there the times it should be; or when the
+ *  package cannot all be read (a folder or file that cannot, a link). */
 export function fitPlaywrightToCamoufox(pkg: string): number {
   let version = "";
   try { version = String((JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")) as { version?: unknown }).version ?? ""); } catch { /* none */ }
@@ -88,27 +93,32 @@ export function fitPlaywrightToCamoufox(pkg: string): number {
     throw new Error(`playwright-core ${version || "?"} 的代码和核对过的不同（${why}），不能确定 Camoufox 能用，没有安装。`);
   };
   const found = new Map<string, number>();
+  // The whole package, by what each entry is (a folder's name may have a dot, a file's may not): the text anywhere but
+  // its file is a layout nobody checked.
   const walk = (dir: string, rel: string): void => {
-    let names: string[];
-    try { names = readdirSync(dir); } catch { return; }
-    for (const name of names) {
-      const path = join(dir, name), at = `${rel}/${name}`;
-      if (!name.includes(".")) { walk(path, at); continue; }
-      if (!name.endsWith(".js")) continue;
-      const text = readFileSync(path, "utf8");
+    let entries: Dirent[];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return refuse(`读不了 ${rel || "包的文件夹"}`); }
+    for (const entry of entries) {
+      const path = join(dir, entry.name), at = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) refuse(`${at} 是链接`);
+      if (entry.isDirectory()) { walk(path, at); continue; }
+      if (!entry.isFile() || !SCRIPT.test(entry.name)) continue;
+      let text: string;
+      try { text = readFileSync(path, "utf8"); } catch { return refuse(`读不了 ${at}`); }
       for (const fit of CAMOUFOX_FITS) {
         const n = times(text, fit.from);
         if (n) found.set(`${fit.from}\n${at}`, n);
       }
     }
   };
-  walk(join(pkg, "lib"), "lib");
+  walk(pkg, "");
   const plan: { fit: CamoufoxFit; text: string }[] = [];
   for (const fit of CAMOUFOX_FITS) {
     const where = [...found].filter(([key]) => key.startsWith(`${fit.from}\n`)).map(([key, n]) => [key.slice(fit.from.length + 1), n] as const);
-    const made = !before(version, fit.versions[0]) && before(version, fit.versions[1]);
+    const stable = STABLE.test(version);
+    const made = stable && !before(version, fit.versions[0]) && before(version, fit.versions[1]);
     if (!made) {
-      if (where.length) refuse("这一版不在要改的版本里，却有要改的内容");
+      if (where.length) refuse(stable ? "这一版不在要改的版本里，却有要改的内容" : `${version || "没有版本号"} 不是正式版，却有要改的内容`);
       continue;
     }
     if (where.some(([file]) => file !== fit.file)) refuse(`要改的内容出现在 ${where.map(([file]) => file).join("、")}`);

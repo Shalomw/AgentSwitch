@@ -205,7 +205,9 @@ export class EngineStore {
       const keep = active[name as EnginePart]?.folder;
       for (const inner of list(join(this.root, name))) {
         if (inner === keep) continue;
-        if (keep !== undefined && twin(inner, [keep])) return [];
+        // Where no copy is listed, a `Current` may be the old `current` in use: on a disk that tells case apart it was
+        // not found by that name, so whether it is cannot be told (review #1218).
+        if (twin(inner, keep !== undefined ? [keep] : [LEGACY])) return [];
         going.push(join(this.root, name, inner));
       }
     }
