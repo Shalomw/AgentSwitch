@@ -20,7 +20,7 @@ final class RoomsModel {
     /// The rooms are this Mac's own: a file's path is one this Mac has, so files can be picked and shown in Finder.
     var onThisMac = true
     /// The node the rooms are on; nil: this Mac.
-    @ObservationIgnored var nodeId: String?
+    @ObservationIgnored var nodeId: String? { didSet { if nodeId != oldValue { previewRound += 1 } } }
 
     private(set) var rooms: [RoomSummary] = []
     private(set) var room: Room? {
@@ -41,6 +41,8 @@ final class RoomsModel {
             // A channel taken from the list, the one shown again too: the Topics page gives way to it.
             topicsPage = false
             guard selected != oldValue else { return }
+            // A preview still on its way belongs to the room left, even if it is come back to (review #1181).
+            previewRound += 1
             // What was being written stays with its channel (user #345: 聊天框的缓存是全channel共享的？).
             if let oldValue { drafts[oldValue] = Draft(text: draft, files: files, tokens: attachTokens, replyTo: replyTo, task: draftTask) }
             // The channel as it was last seen is shown at once, and asked for now — not at the page's next look, a
