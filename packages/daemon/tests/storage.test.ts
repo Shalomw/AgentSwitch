@@ -122,6 +122,19 @@ describe("what may go", () => {
     expect(existsSync(join(home, "terminals", "bbbbbbbb", "meta.json"))).toBe(true);
   });
 
+  it("both reasons to leave some, said apart (review #1850)", () => {
+    const { home, place } = setUp({ keepPicturesIn: (folder) => !folder.endsWith("cccccccc") });
+    file(join(home, "terminals", "bbbbbbbb", "meta.json"), 2);
+    chmodSync(join(home, "terminals", "bbbbbbbb"), 0o000);
+    try {
+      const cleared = place("attachments").clear();
+      expect(cleared.left).toBe("1 个终端的附件里有图片没能留副本，先没删，1 个终端读不出是否还要接回，先没删");
+      expect(cleared.held).toEqual([{ code: "pictures", count: 1 }, { code: "unsure", count: 1 }]);
+    } finally {
+      chmodSync(join(home, "terminals", "bbbbbbbb"), 0o755);
+    }
+  });
+
   it("with no copies made here, leaves a folder with pictures and says why; one without goes (review #1188)", () => {
     const { attachRoot, outside, place } = setUp({ noKeeper: true });
     file(join(attachRoot, "dddddddd", "notes.txt"), 5);

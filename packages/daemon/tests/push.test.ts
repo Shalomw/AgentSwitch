@@ -225,6 +225,10 @@ describe("the routes", () => {
     expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true, relayPin: null });
     expect(targets.get("p1")!.look).toEqual({ classic: true });
     expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, pin: null, phones: [{ device: "p1", name: "iPhone", pushing: true }] });
+    // One kept by a service of before, shown with no 。 (review #1850).
+    targets.noted("p1", { error: "推送许可过期了，等手机重新登记。" });
+    expect(((await call("GET", "/push/settings")).json!.phones as { lastError?: string }[])[0]!.lastError).toBe("推送许可过期了，等手机重新登记");
+    targets.noted("p1", { at: 9 });
     settings.set({ mode: "phone" });
     expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, relayPin: null });
   });

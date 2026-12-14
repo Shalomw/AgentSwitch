@@ -44,10 +44,12 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     const push = deps.push;
     if (!push) return c.json(off, 503);
     const choice = push.settings.get();
+    // A phone's last error as the Settings page shows it: one kept by a service of before ends with no 。 either
+    // (review #1850).
     const phones = push.targets.all().flatMap((t) => {
       const name = push.deviceName(t.deviceId);
       if (name === null) return [];
-      return [{ device: t.deviceId, name, pushing: pushing(t, choice), ...(t.lastPushAt !== null ? { lastPushAt: t.lastPushAt } : {}), ...(t.lastError !== null ? { lastError: t.lastError } : {}) }];
+      return [{ device: t.deviceId, name, pushing: pushing(t, choice), ...(t.lastPushAt !== null ? { lastPushAt: t.lastPushAt } : {}), ...(t.lastError !== null ? { lastError: t.lastError.replace(/。$/, "") } : {}) }];
     });
     return c.json({ mode: choice.mode, relay: choice.relay, pin: choice.pin, phones });
   });

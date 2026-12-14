@@ -211,7 +211,7 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
           : `${unkept} 个终端的附件里有图片，这台节点不保存会话图片的副本，删了旧会话里就看不到这些图片，先没删`;
         const left = [...(unkept ? [why] : []), ...(found.unsure ? [unsureLeft(found.unsure)] : [])];
         const held = [...(unkept ? [{ code: d.keepPicturesIn ? "pictures" as const : "no-copies" as const, count: unkept }] : []), ...(found.unsure ? [{ code: "unsure" as const, count: found.unsure }] : [])];
-        return left.length ? { ...done, left: left.join(""), held } : done;
+        return left.length ? { ...done, left: left.join("，"), held } : done;
       },
     },
     {
