@@ -106,11 +106,19 @@ final class LiveActivities: @unchecked Sendable {
     }
 
     /// The start token, watched from launch (iOS 17.2 on): the Mac starts a card with it while the app is not running.
+    /// A card it started (push-v2-plan.md §2.3, `input-push-token`) has a token of its own for the Mac's updates: watched
+    /// as it comes, the app woken for it.
     func watchStart() {
         guard PushTokens.enabled else { return }
         if #available(iOS 17.2, *) {
             Task { [weak self] in
                 for await data in Activity<AgentActivityAttributes>.pushToStartTokenUpdates { self?.startToken?(data) }
+            }
+            Task { [weak self] in
+                for await activity in Activity<AgentActivityAttributes>.activityUpdates {
+                    Self.log.notice("Live Activity came: \(activity.id, privacy: .public)")
+                    self?.watch(activity.id)
+                }
             }
         }
     }

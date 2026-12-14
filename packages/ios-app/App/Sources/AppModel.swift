@@ -113,6 +113,11 @@ final class AppModel {
         live.tokens = { id, token in Task { @MainActor in push.received(activity: id, token: token) } }
         live.startToken = { token in Task { @MainActor in push.received(start: token) } }
         push.changed = { [weak self] in self?.registerPush() }
+        // Nothing pops up of the terminal or the room on screen: a push from the Mac about it included.
+        notifier.onScreen = { [weak self] in
+            guard let self, self.inFront else { return (nil, nil) }
+            return (self.viewedTerminal, self.viewedRoom)
+        }
     }
 
     /// Pushes, where the build may receive them: the phone's end-to-end key made once (push-v2-plan.md §2.1), the
@@ -415,12 +420,16 @@ final class AppModel {
     /// What newly waits in a room (等你处理), told while the app is not in front: one notification each.
     private func tellAttention(_ items: [RoomAttentionItem]) {
         guard !inFront else { return }
-        for item in items {
+        // Where the Mac pushes, a question to the user and a member waiting on them came from it already (§2.8).
+        for item in items where !(macPushes && [.question, .permission, .trust, .asks].contains(item.kind)) {
             let at = RoomAttentionPage.where(item)
             notifier.post(room: item.room, id: item.id, title: item.roomName.isEmpty ? "等你处理" : item.roomName,
                           body: "等你处理：" + item.noticeLine, topic: at.topic, seq: at.seq, card: at.card)
         }
     }
+
+    /// The current Mac pushes this phone's notifications through its relay (its answer to `POST /push/register`).
+    private var macPushes: Bool { profile.map { pushRegistrar.answers[$0.fingerprint]?.pushing == true } ?? false }
 
     /// From a notification: the Rooms tab opens the room, at the task, the message or the member's card.
     func openRoom(_ id: String, at: RoomRoute.Open? = nil) {
@@ -458,7 +467,8 @@ final class AppModel {
         }
         // A notification for each that newly waits and each whose turn ended — not for the one on screen in front.
         let seen = inFront ? viewedTerminal : nil
-        for terminal in fresh where terminal.id != seen { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Needs You", body: terminal.noticeWait) }
+        // Where the Mac pushes, it told of those that wait already (push-v2-plan.md §2.8); the turns ended are told here.
+        for terminal in fresh where terminal.id != seen && !macPushes { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Needs You", body: terminal.noticeWait) }
         for terminal in terminalDone.newlyDone(terminals.terminals) where terminal.id != seen {
             notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了")
         }

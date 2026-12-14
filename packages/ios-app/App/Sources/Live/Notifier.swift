@@ -7,10 +7,11 @@ import UserNotifications
 /// the app open or not (user: 就算我开着app 也不会给我推送通知).
 ///
 /// Local ones: the app posts them when it learns of the change, which it does while it runs — in front, and for the
-/// short while iOS lets it go on behind. With the app closed nothing is learnt and nothing is posted: that takes a
-/// push from Apple's service, which needs the paid developer programme and a sender (not done).
+/// short while iOS lets it go on behind. With the app closed nothing is learnt here: the Mac pushes them, through its
+/// relay (push-v2-plan.md; the notification extension opens them), and while it does the app does not post them too.
 ///
-/// Shown as a banner with the app in front too (`willPresent`); tapping one opens its terminal.
+/// Shown as a banner with the app in front too (`willPresent`) — not one about the terminal or the room on screen;
+/// tapping one opens its terminal or its room.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let terminalKey = "terminal"
     /// A notification was tapped: its terminal's id.
@@ -18,6 +19,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     static let roomKey = "room"
     /// A room's notification was tapped (等你处理): the room, and where in it — a task, a message, a member's card.
     var openedRoom: (@MainActor (_ room: String, _ topic: Int?, _ seq: Int?, _ card: String?) -> Void)?
+    /// The terminal and the room on screen with the app in front: nothing about them pops up.
+    var onScreen: (@MainActor () -> (terminal: String?, room: String?))?
     private let center: UNUserNotificationCenter?
 
     override init() {
@@ -88,7 +91,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        let info = notification.request.content.userInfo
+        if let onScreen {
+            let shown = await MainActor.run { onScreen() }
+            if let terminal = info[Self.terminalKey] as? String, terminal == shown.terminal { return [] }
+            if let room = info[Self.roomKey] as? String, room == shown.room { return [] }
+        }
+        return [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
