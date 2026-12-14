@@ -4,12 +4,13 @@
  *  channel in memory; then the real process: its program starts under tsx, Playwright MCP answers from it, and an
  *  engine check loads the new Playwright there, never here. */
 
+import { fork } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { AgentEngine, EngineConnection, EngineOptions, JsonRpcMessage } from "../src/browser/agents.js";
+import { BrowserAgents, type AgentEngine, type EngineConnection, type EngineOptions, type JsonRpcMessage } from "../src/browser/agents.js";
 import { bundledPlaywright, playwrightIn } from "../src/browser/engine/loader.js";
 import { BrowserHost } from "../src/browser/host.js";
 import { AGENT_FILE_REFUSAL, type FileRules } from "../src/browser/rules.js";
@@ -17,7 +18,7 @@ import { sharedBrowser } from "../src/browser/setup.js";
 import { BrowserError, YOU, type BrowserEvent, type TabOwner } from "../src/browser/types.js";
 import { selfCheckApart } from "../src/browser/worker/check.js";
 import { channelPair, Peer, PeerGone, type Channel } from "../src/browser/worker/peer.js";
-import { forkBrowserProcess } from "../src/browser/worker/process.js";
+import { forkBrowserProcess, processChannel } from "../src/browser/worker/process.js";
 import { copyOf, copyRef, type DriverSpec } from "../src/browser/worker/protocol.js";
 import { BrowserWorker, RemotePage } from "../src/browser/worker/remote.js";
 import { serveBrowser, type MirroredTabs } from "../src/browser/worker/serve.js";
@@ -50,22 +51,28 @@ const settle = async (turns = 20): Promise<void> => { for (let i = 0; i < turns;
 
 type FakeConn = EngineConnection & { readonly owner: TabOwner; closed: boolean; readonly received: JsonRpcMessage[] };
 
+/** The bridge's questions to the engine there (which tab is current, which at an index): how many so far, and what
+ *  runs as each is asked, before it is answered. */
+type Asks = { count: number; on: ((n: number) => void) | null; atCall: number[] };
+
 /** An engine there that answers from the mirrored tabs: `open` opens a tab through the host and says whether the
  *  tab was known there by the time the opening was answered. */
-function fakeEngine(tabs: MirroredTabs, conns: FakeConn[]): AgentEngine {
+function fakeEngine(tabs: MirroredTabs, conns: FakeConn[], asks: Asks): AgentEngine {
+  const asked = <T>(answer: T): T => { asks.count += 1; asks.on?.(asks.count); return answer; };
   return async ({ owner, send }) => {
     const conn: FakeConn = {
       owner, closed: false, received: [],
       receive(m) {
         conn.received.push(m);
+        if (m.method === "tools/call") asks.atCall.push(asks.count);
         if (m.method === "open") {
           void tabs.open(owner, "about:blank").then((tab) => send({ jsonrpc: "2.0", id: m.id!, result: { tab: tab.id, known: tabs.tabsOf(owner).some((t) => t.id === tab.id) } }));
           return;
         }
         send({ jsonrpc: "2.0", id: m.id!, result: { echo: m.params ?? null } });
       },
-      currentTab: async () => tabs.tabsOf(owner)[0]?.id ?? null,
-      tabAt: async (index) => tabs.tabsOf(owner)[index]?.id ?? null,
+      currentTab: async () => asked(tabs.tabsOf(owner)[0]?.id ?? null),
+      tabAt: async (index) => asked(tabs.tabsOf(owner)[index]?.id ?? null),
       box: async (target) => target === "e1" ? { x: 1, y: 2, width: 3, height: 4 } : null,
       close: async () => { conn.closed = true; },
     };
@@ -83,12 +90,13 @@ type World = {
   readonly sides: Channel[];
   readonly mirrors: MirroredTabs[];
   readonly conns: FakeConn[];
+  readonly asks: Asks;
   ports: number[];
 };
 
 function world(): World {
   const fake = new FakeDriver();
-  const w: World = { fake, specs: [], sides: [], mirrors: [], conns: [], ports: [4711] } as unknown as World;
+  const w: World = { fake, specs: [], sides: [], mirrors: [], conns: [], asks: { count: 0, on: null, atCall: [] }, ports: [4711] } as unknown as World;
   const worker = new BrowserWorker({
     log: () => undefined, portsEveryMs: 5,
     start: () => {
@@ -96,7 +104,7 @@ function world(): World {
       w.sides.push(side);
       serveBrowser(new Peer(side, () => undefined), {
         driver: (spec) => { w.specs.push(spec); return fake; },
-        engine: (tabs) => { w.mirrors.push(tabs); return fakeEngine(tabs, w.conns); },
+        engine: (tabs) => { w.mirrors.push(tabs); return fakeEngine(tabs, w.conns, w.asks); },
         log: () => undefined,
       });
       return service;
@@ -235,6 +243,54 @@ describe("the browser there, driven from here", () => {
     await w.fake.page(0).close();
   });
 
+  it("a tab whose browser dies while it is opened is not opened: no tab of a browser that is gone, its late page let go of (review #1386)", async () => {
+    // A page made while the browser dies: refused there, and here when there it came all the same.
+    for (const where of ["there", "here"] as const) {
+      const w = where === "there" ? world() : null;
+      const fake = w?.fake ?? new FakeDriver();
+      const host = w?.host ?? new BrowserHost({ driver: fake, profileDir: join(home, "profile"), files: rules, ownPorts: () => [4711], log: () => undefined, mac: true });
+      if (!w) cleanups.push(() => host.shutdown());
+      await host.open(YOU, "https://a.example/");
+      const browser = fake.browser;
+      const make = browser.newPage.bind(browser);
+      let made!: () => void;
+      browser.newPage = async () => { await new Promise<void>((r) => { made = r; }); return make(); };
+      const opening = host.open(YOU, "https://b.example/").then(() => null, (err: unknown) => err);
+      await vi.waitFor(() => expect(made).toBeTypeOf("function"));
+      browser.crash();
+      await vi.waitFor(() => expect(host.running).toBe(false));
+      made();
+      const err = await opening;
+      expect(err, where).toBeInstanceOf(BrowserError);
+      expect((err as BrowserError).code).toBe("unavailable");
+      expect(host.list()).toEqual([]);
+      await vi.waitFor(() => expect(browser.pages.at(-1)!.closed).toBe(true));
+    }
+  });
+
+  it("a tab whose browser dies while it is sized is not opened, and nothing reads a tab that is gone (review #1386)", async () => {
+    const w = world();
+    await w.host.open(YOU, "https://a.example/");
+    const browser = w.fake.browser;
+    const make = browser.newPage.bind(browser);
+    let sized!: () => void;
+    browser.newPage = async () => {
+      const page = (await make()) as FakePage;
+      const set = page.setViewport.bind(page);
+      page.setViewport = async (v, r) => { await new Promise<void>((go) => { sized = go; }); return set(v, r); };
+      return page;
+    };
+    const opening = w.host.open(YOU, "https://b.example/").then(() => null, (err: unknown) => err);
+    await vi.waitFor(() => expect(sized).toBeTypeOf("function"));
+    browser.crash();
+    await vi.waitFor(() => expect(w.host.running).toBe(false));
+    sized();
+    const err = await opening;
+    expect(err).toBeInstanceOf(BrowserError);
+    expect((err as BrowserError).code).toBe("unavailable");
+    expect(w.host.list()).toEqual([]);
+  });
+
   it("the browser dying there closes the tabs here, as Chrome dying does; the next tab starts it again", async () => {
     const w = world();
     const tab = await w.host.open(YOU, "https://a.example/");
@@ -296,6 +352,46 @@ describe("shutting it down", () => {
     await expect(worker.driver(async () => CHROME).launch({ profileDir: home, guard: async () => ({ action: "continue" }) })).rejects.toThrow("stopped");
   });
 
+  it("within its budget: a start that fails late, then a process that never answers its stop, given up with it (review #1396)", async () => {
+    const worker = new BrowserWorker({ log: () => undefined, stopMs: 60_000, start: () => {
+      const [service, side] = channelPair();
+      const there = new Peer(side, () => undefined);
+      there.handle("launch", async () => { await new Promise((r) => setTimeout(r, 150)); throw new Error("no browser here"); });
+      there.handle("stop", () => new Promise(() => undefined));
+      return service;
+    } });
+    const browser = sharedBrowser({ home: mkdtempSync(join(home, "shut-")), userHome: home, protected: rules.protected, ownPorts: () => [], worker, closeMs: 200,
+      own: { name: "codex.x2", forwarder: { start: async () => ({ server: "http://127.0.0.1:1", username: "a", password: "b" }) } } });
+    const opening = browser.host.open(YOU, "https://a.example/").then(() => null, (err: unknown) => err);
+    await vi.waitFor(() => expect(worker.running).toBe(true));
+    const started = Date.now();
+    await browser.shutdown();
+    // Its 0.2 s to close in order (the start's failure came within them), then as long again at most for the process.
+    expect(Date.now() - started).toBeLessThan(700);
+    expect(worker.running).toBe(false);
+    expect(await opening).toBeInstanceOf(BrowserError);
+  });
+
+  it("the tabs and the browser are closed though the agents' sessions are not (review #1397)", async () => {
+    const worker = new BrowserWorker({ log: () => undefined, start: () => {
+      const [service, side] = channelPair();
+      serveBrowser(new Peer(side, () => undefined), { driver: () => new FakeDriver(), engine: (tabs) => fakeEngine(tabs, [], { count: 0, on: null, atCall: [] }), log: () => undefined });
+      return service;
+    } });
+    const browser = sharedBrowser({ home: mkdtempSync(join(home, "shut-")), userHome: home, protected: rules.protected, ownPorts: () => [], worker,
+      own: { name: "codex.x3", forwarder: { start: async () => ({ server: "http://127.0.0.1:1", username: "a", password: "b" }) } } });
+    await browser.host.open(YOU, "https://a.example/");
+    vi.spyOn(browser.agents, "shutdown").mockRejectedValueOnce(new Error("EACCES"));
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await browser.shutdown();
+    expect(said.mock.calls.map((c) => String(c[0]))).toContain("browser: the agents' sessions did not close in order: EACCES");
+    said.mockRestore();
+    expect(browser.host.list()).toEqual([]);
+    expect(browser.host.running).toBe(false);
+    await expect(browser.host.open(YOU, "https://b.example/")).rejects.toBeInstanceOf(BrowserError);
+    expect(worker.running).toBe(false);
+  });
+
   it("in order when it answers: the browser there is closed before its process ends", async () => {
     const w = world();
     await w.host.open(YOU, "https://a.example/");
@@ -347,6 +443,45 @@ describe("the agents' engine there", () => {
   });
 });
 
+describe("the bridge in front of the engine there", () => {
+  /** The bridge on the world's engine, an agent's tab open, and a connection of its. */
+  async function bridged() {
+    const w = world();
+    const agents = new BrowserAgents({ host: w.host, engine: w.worker.engine, dir: realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-worker-agents-"))), log: () => undefined });
+    cleanups.push(() => agents.shutdown());
+    const tab = await w.host.open(CODEX, "https://a.example/");
+    await settle();
+    const session = agents.mint(CODEX);
+    const sent: JsonRpcMessage[] = [];
+    const conn = await agents.connect(session.id, session.token, (m) => sent.push(m));
+    const call = (id: number, name: string): Promise<JsonRpcMessage> => {
+      conn.receive({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+      return vi.waitFor(() => { const answer = sent.find((m) => m.id === id); if (!answer) throw new Error("no answer yet"); return answer; });
+    };
+    const handed = () => w.conns.flatMap((c) => c.received).filter((m) => m.method === "tools/call");
+    return { w, tab: tab.id, call, handed };
+  }
+
+  it("a take while any of the bridge's questions before the call is handed over is on its way across sends the call back to waiting (review #1387)", async () => {
+    const plain = await bridged();
+    plain.w.asks.count = 0;
+    await plain.call(1, "browser_click");
+    const asks = plain.w.asks.atCall[0]!;
+    expect(asks).toBeGreaterThanOrEqual(2);
+    for (let at = 1; at <= asks; at += 1) {
+      const { w, tab, call, handed } = await bridged();
+      w.asks.count = 0;
+      w.asks.on = (n) => { if (n === at) w.host.take(tab, "phone-1"); };
+      const answered = call(1, "browser_click");
+      await new Promise((r) => setTimeout(r, 30));
+      expect(handed(), `taken at question ${at} of ${asks}`).toEqual([]);
+      w.host.release(tab, "phone-1");
+      expect((await answered).result).not.toHaveProperty("isError");
+      expect(handed()).toHaveLength(1);
+    }
+  });
+});
+
 describe("Playwright's copy, named across", () => {
   it("the bundled one and an installed one are named by their folder and found again", () => {
     expect(copyOf(copyRef(bundledPlaywright()))!.dir).toBe(bundledPlaywright().dir);
@@ -375,6 +510,25 @@ const loadedBy = (folder: string): number => Number(readFileSync(join(folder, "l
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 describe("the real process", () => {
+  it("one that lets go of its channel and stays: what was asked of it is given up then, and it is ended a moment later (review #1389)", async () => {
+    const script = join(home, "let-go.mjs");
+    writeFileSync(script, 'process.on("message", () => { process.disconnect(); setTimeout(() => undefined, 10_000); });\n');
+    const child = fork(script, [], { serialization: "advanced", stdio: ["ignore", "inherit", "inherit", "ipc"], execArgv: [] });
+    const exited = new Promise<number>((r) => child.once("exit", () => r(Date.now())));
+    cleanups.push(() => { child.kill("SIGKILL"); });
+    const lines: string[] = [];
+    const channel = processChannel(child, "browser", { log: (line) => lines.push(line), letGoMs: 100, killAfterMs: 1_000 });
+    const peer = new Peer(channel, () => undefined);
+    const started = Date.now();
+    await expect(peer.call("launch")).rejects.toBeInstanceOf(PeerGone);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(peer.alive).toBe(false);
+    await expect(peer.call("launch")).rejects.toBeInstanceOf(PeerGone);
+    expect(await exited - started).toBeLessThan(3_000);
+    expect(lines).toEqual(["browser: its process let go of its channel; it is ended"]);
+    await channel.close();
+  });
+
   it("stopping it resolves once it has exited", async () => {
     const channel = forkBrowserProcess("browser", { execArgv: TSX, log: () => undefined });
     const peer = new Peer(channel, () => undefined);

@@ -52,6 +52,9 @@ export const CALL_TIMED_OUT = "AgentSwitch's shared browser gave up on this call
 const MAX_CONNECTIONS = 8;
 /** The box of the element a call acts on is given this long; the call does not wait longer for it. */
 const BOX_MS = 1_000;
+/** The engine's answers about its tabs (which is current, which is at an index, its page's kind, the grace after a
+ *  hold) are waited for this long: the call fails rather than wait on a browser process that is stuck. */
+export const ENGINE_ASK_MS = 10_000;
 const DESCRIPTION_CHARS = 60;
 
 export const USER_HOLDS_TAB = "The user is using this tab in AgentSwitch (they took it over) and did not hand it back within 2 minutes, so this call was not run. Try again later, or ask the user to hand the tab back.";
@@ -139,6 +142,8 @@ export type BrowserAgentsOptions = {
   readonly holdWaitMs?: number;
   /** Tests: how long a call handed to the engine may take (`CALL_DEADLINE_MS`). */
   readonly callDeadlineMs?: number;
+  /** Tests: how long the engine's answers about its tabs are waited for (`ENGINE_ASK_MS`). */
+  readonly engineAskMs?: number;
   /** Tests: how long a file handed to a page is kept (`UPLOAD_KEEP_MS`). */
   readonly uploadKeepMs?: number;
   readonly log?: (line: string) => void;
@@ -382,13 +387,14 @@ export class BrowserAgents {
     return { id: conn.id, session: id, receive: (m) => this.fromAgent(conn, m), close: () => this.closeConnection(conn) };
   }
 
-  /** The session ends: its token stops working, its connections close, its token file goes. */
+  /** The session ends: its token stops working, its connections close, its token file goes (one that cannot be removed
+   *  is said in the log, and works no more: the token is checked against the session). */
   revoke(id: string): void {
     const session = this.sessions.get(id);
     if (!session) return;
     this.sessions.delete(id);
-    rmSync(session.tokenFile, { force: true });
     for (const conn of [...session.connections.values()]) void this.closeConnection(conn);
+    try { rmSync(session.tokenFile, { force: true }); } catch (err) { this.log(`browser: a session's token file was not removed: ${(err as Error)?.message?.split("\n")[0]}`); }
   }
 
   /** `owner`'s agent is gone (its terminal exited or was deleted): every session of it is revoked and its tabs go idle,
@@ -453,102 +459,132 @@ export class BrowserAgents {
   /** One call after another, per session: the agent's order is the order they run in. */
   private enqueue(conn: Connection, request: JsonRpcMessage): void {
     const session = conn.session;
-    const run = () => this.call(conn, request).catch((err: unknown) => {
-      this.log(`browser: agent call failed: ${(err as Error)?.message?.split("\n")[0]}`);
-      this.send(conn, failure(request.id!, "AgentSwitch's shared browser could not run this call."));
-    });
+    const run = () => this.call(conn, request);
     conn.queued.add(request.id!);
     session.queue = session.queue.then(run, run);
   }
 
   private async call(conn: Connection, request: JsonRpcMessage): Promise<void> {
     const id = request.id!;
-    conn.queued.delete(id);
-    if (conn.cancelled.delete(id) || conn.closed) return;
-    const params = (request.params ?? {}) as { name?: unknown; arguments?: unknown };
-    const tool = typeof params.name === "string" ? params.name : "";
-    const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Args;
     const owner = conn.session.owner;
-    const refused = this.refusal(conn.session, tool, args);
-    if (refused) { this.send(conn, failure(id, refused)); return; }
-    const engine = conn.engine!;
-    const shown = describeCall(tool, args);
-    const element = targetArg(tool, args);
-    // Nobody may hold what the call acts on when it is handed over: wait for the hand-back, and look again after
-    // anything that took a moment (the element's box, the grace after a hold), since a screen may take it meanwhile.
-    let box: MeasuredBox | null = null;
-    let exposed: readonly string[] = [];
-    for (;;) {
-      if (!(await this.free(conn, id, await this.reachOf(engine, owner, tool, args)))) {
-        if (!conn.cancelled.delete(id)) this.send(conn, failure(id, USER_HOLDS_TAB));
+    // The call stays queued until it is handed over, so the agent may cancel it during any of the waits on the way;
+    // after each, a call cancelled or a connection closed goes no further.
+    const gone = () => conn.closed || conn.cancelled.has(id);
+    let acting = false;
+    try {
+      if (gone()) return;
+      const params = (request.params ?? {}) as { name?: unknown; arguments?: unknown };
+      const tool = typeof params.name === "string" ? params.name : "";
+      const args = (params.arguments && typeof params.arguments === "object" ? params.arguments : {}) as Args;
+      const refused = this.refusal(conn.session, tool, args);
+      if (refused) { this.send(conn, failure(id, refused)); return; }
+      const engine = conn.engine!;
+      if (tool === "browser_close") {
+        if (!(await this.free(conn, id, this.reachFrom(owner, tool, args, null)))) { if (!gone()) this.send(conn, failure(id, USER_HOLDS_TAB)); return; }
+        if (!gone()) await this.closeAll(conn, id, owner);
         return;
       }
-      if (conn.closed) return;
-      if (tool === "browser_close") break;
-      const reached = await this.targetOf(engine, tool, args);
-      box = reached && element ? await this.boxOf(engine, element) : null;
-      exposed = (await engine.settle?.().catch(() => null)) ?? [];
-      if (conn.closed) return;
-      if (!(await this.reachOf(engine, owner, tool, args)).some((tab) => this.heldNow(tab))) break;
-    }
-    if (tool === "browser_close") { await this.closeAll(conn, id, owner); return; }
-    const target = await this.targetOf(engine, tool, args);
-    if (LOG_TOOLS.has(tool) && target && exposed.includes(target)) { this.send(conn, failure(id, HELD_LOGS_REFUSED)); return; }
-    // An upload's files, checked again now (the wait above may have been long) and handed over as copies.
-    let handed = request;
-    let uploaded: readonly string[] = [];
-    if (UPLOAD_TOOLS.has(tool) && Array.isArray(args.paths) && args.paths.length) {
-      const staged = this.stage(conn, args.paths);
-      if (typeof staged === "string") { this.send(conn, failure(id, staged)); return; }
-      handed = { ...request, params: { ...params, arguments: { ...args, paths: staged.map((f) => f.copy) } } };
-      uploaded = staged.map((f) => f.shown);
-    }
-    // A room secret typed as its ciphertext (user #312): the gate gives the value for the page the field is on, and the
-    // page gets that; the agent is answered without it, now and after.
-    if (!conn.session.gate && this.opts.fill && (tool === "browser_type" || tool === "browser_fill_form")) {
-      const page = target ? this.opts.host.get(target)?.url ?? "" : "";
-      const swapped = await this.unsealed(conn.session, tool, (handed.params as { arguments?: Args }).arguments ?? args, page);
-      if (typeof swapped === "string") { this.send(conn, failure(id, swapped)); return; }
-      if (swapped) handed = { ...handed, params: { ...(handed.params as object), arguments: swapped } };
-    }
-    const before = await engine.currentTab();
-    if (target) {
-      this.quietly(() => this.opts.host.setStatus(target, "busy"));
-      // The box with where the page stood when it was measured: the host moves it as the page scrolls (actionBox.ts).
-      if (shown) this.quietly(() => this.opts.host.setAction(target, { tool, description: shown, ...(box ? { box: { x: box.x, y: box.y, width: box.width, height: box.height } } : {}) }, box?.scroll));
-    }
-    // Playwright's points are CSS pixels: the agent's tabs at the CSS size while it may point at the page.
-    const pointing = !POINTLESS_TOOLS.has(tool);
-    if (pointing) await this.opts.host.agentActing(owner).catch((err: unknown) => this.log(`browser: agent's tabs not redrawn: ${(err as Error)?.message}`));
-    let answer: JsonRpcMessage | null;
-    try {
-      answer = await this.forward(conn, handed);
+      const shown = describeCall(tool, args);
+      const element = targetArg(tool, args);
+      const pointing = !POINTLESS_TOOLS.has(tool);
+      // Nobody may hold what the call acts on when it is handed over: wait for the hand-back, then make it ready (the
+      // engine's answers, the element's box, the gate, the redraw), and look again with nothing awaited between that
+      // look and the handing over. A screen may take a tab meanwhile, or close one so that the engine's current tab is
+      // another: the call is then made ready again.
+      let target: string | null = null;
+      let before: string | null = null;
+      let box: MeasuredBox | null = null;
+      let staged = null as { readonly args: Args; readonly shown: readonly string[] } | null;
+      let unsealed = null as { readonly page: string; readonly args: Args | null } | null;
+      for (;;) {
+        const reach = await this.asked(this.reachOf(engine, owner, tool, args));
+        if (gone()) return;
+        if (!(await this.free(conn, id, reach))) { if (!gone()) this.send(conn, failure(id, USER_HOLDS_TAB)); return; }
+        if (gone()) return;
+        const moves = this.moves(owner);
+        try {
+          target = await this.asked(this.targetOf(engine, tool, args));
+          before = tool === "browser_tabs" ? await this.asked(engine.currentTab()) : target;
+          box = target && element ? await this.boxOf(engine, element) : null;
+          const exposed = (engine.settle ? await this.asked(engine.settle()).catch(() => null) : null) ?? [];
+          if (gone()) return;
+          if (LOG_TOOLS.has(tool) && target && exposed.includes(target)) { this.send(conn, failure(id, HELD_LOGS_REFUSED)); return; }
+          // An upload's files, checked again now (the wait above may have been long) and handed over as copies.
+          if (!staged && UPLOAD_TOOLS.has(tool) && Array.isArray(args.paths) && args.paths.length) {
+            const files = this.stage(conn, args.paths);
+            if (typeof files === "string") { this.send(conn, failure(id, files)); return; }
+            staged = { args: { ...args, paths: files.map((f) => f.copy) }, shown: files.map((f) => f.shown) };
+          }
+          // A room secret typed as its ciphertext (user #312): the gate gives the value for the page the field is on,
+          // and the page gets that; the agent is answered without it, now and after.
+          if (!conn.session.gate && this.opts.fill && (tool === "browser_type" || tool === "browser_fill_form")) {
+            const page = target ? this.opts.host.get(target)?.url ?? "" : "";
+            if (unsealed?.page !== page) {
+              const swapped = await this.unsealed(conn.session, tool, staged?.args ?? args, page);
+              if (gone()) return;
+              if (typeof swapped === "string") { this.send(conn, failure(id, swapped)); return; }
+              unsealed = { page, args: swapped };
+            }
+          }
+          // Playwright's points are CSS pixels: the agent's tabs at the CSS size while it may point at the page.
+          if (pointing && !acting) {
+            acting = true;
+            await this.opts.host.agentActing(owner).catch((err: unknown) => this.log(`browser: agent's tabs not redrawn: ${(err as Error)?.message}`));
+            if (gone()) return;
+          }
+          if (!moves.moved() && !this.reachFrom(owner, tool, args, target).some((tab) => this.heldNow(tab))) break;
+        } finally {
+          moves.stop();
+        }
+        if (acting) { acting = false; this.quietly(() => this.opts.host.agentDone(owner)); }
+      }
+      const handedArgs = unsealed?.args ?? staged?.args;
+      const handed = handedArgs ? { ...request, params: { ...params, arguments: handedArgs } } : request;
+      const uploaded = staged?.shown ?? [];
+      if (target) {
+        this.quietly(() => this.opts.host.setStatus(target!, "busy"));
+        // The box with where the page stood when it was measured: the host moves it as the page scrolls (actionBox.ts).
+        if (shown) this.quietly(() => this.opts.host.setAction(target!, { tool, description: shown, ...(box ? { box: { x: box.x, y: box.y, width: box.width, height: box.height } } : {}) }, box?.scroll));
+      }
+      // Handed over: a cancel now goes to the engine's pending call.
+      conn.queued.delete(id);
+      let answer: JsonRpcMessage | null;
+      try {
+        answer = await this.forward(conn, handed);
+      } finally {
+        if (acting) { acting = false; this.quietly(() => this.opts.host.agentDone(owner)); }
+      }
+      const after = conn.closed ? null : await this.asked(engine.currentTab()).catch(() => null);
+      // Playwright MCP brings the tab it selects to the front of Chrome's window.
+      if (tool === "browser_tabs" && args.action === "select" && after) this.quietly(() => this.opts.host.fronted(after));
+      for (const tab of new Set([target, after])) if (tab && this.opts.host.get(tab)) this.quietly(() => this.opts.host.setStatus(tab, "idle"));
+      if (!target && after && shown) this.quietly(() => this.opts.host.setAction(after, { tool, description: shown }));
+      sweep(conn.outputDir, this.opts.uploadKeepMs ?? UPLOAD_KEEP_MS);
+      if (!answer) return;
+      if (uploaded.length && !failed(answer)) {
+        const onto = target ?? after;
+        this.opts.audit?.record({ tab: onto, action: "upload", via: "agent", detail: { owner: `${owner.kind}:${owner.id}`, site: auditUrl(onto ? this.opts.host.get(onto)?.url ?? "" : ""), files: uploaded } });
+      }
+      if (tool === "browser_navigate" && after && !failed(answer)) {
+        this.opts.audit?.record({ tab: after, action: "navigate", via: "agent", detail: { owner: `${owner.kind}:${owner.id}`, target: auditUrl(completed(String(args.url ?? ""))) } });
+      }
+      // A page that is not HTML (an SVG file): its snapshot is empty, which reads as a page that failed to load.
+      if (READS_PAGE.has(tool) && after && !failed(answer)) {
+        const type = engine.bodiless ? await this.asked(engine.bodiless(after)).catch(() => null) : null;
+        if (type) answer = withNote(answer, `This page is a ${type} document, not HTML: there is nothing to snapshot. It is open and showing; use browser_take_screenshot to look at it.`);
+      }
+      // With no gate in front (which drops them), the answer's links to this connection's folder, emptied above.
+      if (!conn.session.gate) answer = withoutFileLinks(answer, conn.outputDir);
+      answer = scrubbed(answer, conn.session.filled);
+      this.send(conn, !before && after && !failed(answer) ? withNote(answer, `Opened in tab "${owner.label}" of AgentSwitch's shared browser: the user sees it in AgentSwitch and can take it over.`) : answer);
+    } catch (err) {
+      this.log(`browser: agent call failed: ${(err as Error)?.message?.split("\n")[0]}`);
+      if (!gone()) this.send(conn, failure(id, "AgentSwitch's shared browser could not run this call."));
     } finally {
-      if (pointing) this.quietly(() => this.opts.host.agentDone(owner));
+      if (acting) this.quietly(() => this.opts.host.agentDone(owner));
+      conn.queued.delete(id);
+      conn.cancelled.delete(id);
     }
-    const after = conn.closed ? null : await engine.currentTab().catch(() => null);
-    // Playwright MCP brings the tab it selects to the front of Chrome's window.
-    if (tool === "browser_tabs" && args.action === "select" && after) this.quietly(() => this.opts.host.fronted(after));
-    for (const tab of new Set([target, after])) if (tab && this.opts.host.get(tab)) this.quietly(() => this.opts.host.setStatus(tab, "idle"));
-    if (!target && after && shown) this.quietly(() => this.opts.host.setAction(after, { tool, description: shown }));
-    sweep(conn.outputDir, this.opts.uploadKeepMs ?? UPLOAD_KEEP_MS);
-    if (!answer) return;
-    if (uploaded.length && !failed(answer)) {
-      const onto = target ?? after;
-      this.opts.audit?.record({ tab: onto, action: "upload", via: "agent", detail: { owner: `${owner.kind}:${owner.id}`, site: auditUrl(onto ? this.opts.host.get(onto)?.url ?? "" : ""), files: uploaded } });
-    }
-    if (tool === "browser_navigate" && after && !failed(answer)) {
-      this.opts.audit?.record({ tab: after, action: "navigate", via: "agent", detail: { owner: `${owner.kind}:${owner.id}`, target: auditUrl(completed(String(args.url ?? ""))) } });
-    }
-    // A page that is not HTML (an SVG file): its snapshot is empty, which reads as a page that failed to load.
-    if (READS_PAGE.has(tool) && after && !failed(answer)) {
-      const type = await engine.bodiless?.(after).catch(() => null);
-      if (type) answer = withNote(answer, `This page is a ${type} document, not HTML: there is nothing to snapshot. It is open and showing; use browser_take_screenshot to look at it.`);
-    }
-    // With no gate in front (which drops them), the answer's links to this connection's folder, emptied above.
-    if (!conn.session.gate) answer = withoutFileLinks(answer, conn.outputDir);
-    answer = scrubbed(answer, conn.session.filled);
-    this.send(conn, !before && after && !failed(answer) ? withNote(answer, `Opened in tab "${owner.label}" of AgentSwitch's shared browser: the user sees it in AgentSwitch and can take it over.`) : answer);
   }
 
   /** A person filled a value into one of `owner`'s tabs: its sessions are answered without it. */
@@ -672,19 +708,48 @@ export class BrowserAgents {
   /** Every tab the call may act on, which nobody may hold when it starts: the target; when the engine cannot tell it
    *  (no current tab known, an index it does not have), every tab of the agent's; for `browser_close`, all of them. */
   private async reachOf(engine: EngineConnection, owner: TabOwner, tool: string, args: Args): Promise<string[]> {
+    const targeted = tool !== "browser_close" && (tool !== "browser_tabs" || args.action === "select" || args.action === "close");
+    return this.reachFrom(owner, tool, args, targeted ? await this.targetOf(engine, tool, args) : null);
+  }
+
+  /** `reachOf` with the call's target known (`targetOf`). */
+  private reachFrom(owner: TabOwner, tool: string, args: Args, target: string | null): string[] {
     const all = () => this.opts.host.tabsOf(owner).map((t) => t.id);
     if (tool === "browser_close") return all();
     if (tool === "browser_tabs" && args.action !== "select" && args.action !== "close") return [];
-    return [(await this.targetOf(engine, tool, args)) ?? all()].flat();
+    return target ? [target] : all();
   }
 
   private heldNow(tab: string): boolean {
     return (this.opts.host.get(tab)?.heldBy ?? null) !== null;
   }
 
+  /** Whether a tab of `owner`'s was taken or closed since: what the engine said of its tabs may be out of date then
+   *  (a closed tab makes another its current one). Stopped with `stop`. */
+  private moves(owner: TabOwner): { readonly moved: () => boolean; readonly stop: () => void } {
+    const mine = new Set(this.opts.host.tabsOf(owner).map((t) => t.id));
+    let moved = false;
+    const stop = this.opts.host.watch((ev) => {
+      if (ev.type === "opened") { if (sameOwner(ev.owner, owner)) mine.add(ev.id); return; }
+      if (mine.has(ev.id) && (ev.type === "closed" || ev.heldBy !== null)) moved = true;
+    });
+    return { moved: () => moved, stop };
+  }
+
+  /** What the engine answers, or an error once it has not for `ENGINE_ASK_MS` (the browser's process may be stuck). */
+  private asked<T>(answer: Promise<T>): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("the browser did not answer in time")), this.opts.engineAskMs ?? ENGINE_ASK_MS);
+      timer.unref?.();
+    });
+    return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+  }
+
   /** True once nobody holds any of `tabs` (at once when nobody does, or they are gone); false after the wait, or when
    *  the call was cancelled or the connection closed meanwhile. */
   private free(conn: Connection, id: JsonRpcId, tabs: readonly string[]): Promise<boolean> {
+    if (conn.closed) return Promise.resolve(false);
     if (!tabs.some((tab) => this.heldNow(tab))) return Promise.resolve(true);
     return new Promise((resolve) => {
       const done = (free: boolean) => { clearTimeout(timer); stop(); conn.waits.delete(id); resolve(free); };
@@ -733,7 +798,7 @@ export class BrowserAgents {
     for (const [, stop] of conn.waits) stop();
     try { conn.onEnd(); } catch { /* the stream is gone already */ }
     await conn.engine?.close().catch((err: unknown) => this.log(`browser: agent connection did not close cleanly: ${(err as Error)?.message?.split("\n")[0]}`));
-    rmSync(conn.outputDir, { recursive: true, force: true });
+    try { rmSync(conn.outputDir, { recursive: true, force: true }); } catch (err) { this.log(`browser: an agent connection's folder was not removed: ${(err as Error)?.message?.split("\n")[0]}`); }
   }
 
   private quietly(fn: () => void): void {

@@ -16,6 +16,9 @@ export type ProfileBrowserMaker = (key: string, forwarder: { start(): Promise<Fo
 
 export class ProfileBrowsers {
   private readonly made = new Map<string, { readonly setting: string; readonly browser: SharedBrowser }>();
+  /** Browsers shutting down (stopped, dropped, or made anew for another proxy): `stop` waits for every one. */
+  private readonly closing = new Set<Promise<void>>();
+  private stopping: Promise<void> | null = null;
 
   constructor(private readonly make: ProfileBrowserMaker, private readonly exits: Pick<ExitPool, "address">,
               /** Each profile's way out now, by its key: its own proxy, or none (this Mac's own way out). Null:
@@ -24,9 +27,11 @@ export class ProfileBrowsers {
               /** Removes what profile `key`'s browser kept on disk (setup.ts `removeOwnBrowserFiles`). */
               private readonly forget?: (key: string) => void) {}
 
-  /** The browser of profile `key`; null when there is no such profile. One made for a proxy that has since been
-   *  changed, set or taken away is shut down and made anew: its traffic is not to go the old way. */
+  /** The browser of profile `key`; null when there is no such profile, or once they are being stopped. One made for a
+   *  proxy that has since been changed, set or taken away is shut down and made anew: its traffic is not to go the
+   *  old way. */
   of(key: string): SharedBrowser | null {
+    if (this.stopping) return null;
     const profile = this.profile(key);
     if (!profile) { void this.drop(key); return null; }
     const proxy = profile.proxy;
@@ -61,13 +66,20 @@ export class ProfileBrowsers {
     this.forget?.(key);
   }
 
-  async stop(): Promise<void> {
-    const all = [...this.made.values()];
-    this.made.clear();
-    await Promise.all(all.map((b) => this.shut(b.browser)));
+  /** Every one shut down, those already on their way among them; none is made after. Once (again: the same). */
+  stop(): Promise<void> {
+    this.stopping ??= (async () => {
+      for (const { browser } of [...this.made.values()]) void this.shut(browser);
+      this.made.clear();
+      await Promise.all([...this.closing]);
+    })();
+    return this.stopping;
   }
 
-  private async shut(browser: SharedBrowser): Promise<void> {
-    await browser.shutdown().catch(() => undefined);
+  private shut(browser: SharedBrowser): Promise<void> {
+    const done = browser.shutdown().catch(() => undefined);
+    this.closing.add(done);
+    void done.then(() => this.closing.delete(done));
+    return done;
   }
 }

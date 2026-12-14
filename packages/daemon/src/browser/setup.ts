@@ -30,7 +30,7 @@ import { BrowserWorker } from "./worker/remote.js";
 export const MAIN_PROFILE = "main";
 
 /** How long a browser is given to close in order (the agents' connections, the tabs, the browser) when the service
- *  stops it; after that its process is given `LATE_STOP_MS` to close what it has, and is ended (review #1384). */
+ *  stops it; then its process is given `LATE_STOP_MS` to close what it still has, and is ended (review #1384, #1396). */
 const CLOSE_MS = 10_000;
 const LATE_STOP_MS = 2_000;
 
@@ -158,15 +158,24 @@ export function sharedBrowser(opts: SharedBrowserOptions): SharedBrowser {
   agentsLate = agents;
   let closing: Promise<void> | null = null;
   const shutdown = async (): Promise<void> => {
-    const orderly = (async () => { await agents.shutdown(); await host.shutdown(); })()
-      .then(() => true, (err: unknown) => { console.error(`browser: did not close in order: ${String((err as Error)?.message ?? err).split("\n")[0]}`); return true; });
+    const closeMs = opts.closeMs ?? CLOSE_MS;
+    const failed = (what: string) => (err: unknown): false => {
+      console.error(`browser: ${what} did not close in order: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
+      return false;
+    };
+    // The tabs and the browser are closed even when the agents' sessions are not (review #1397).
+    const orderly = (async () => {
+      const agentsClosed = await agents.shutdown().then(() => true, failed("the agents' sessions"));
+      return await host.shutdown().then(() => agentsClosed, failed("the browser"));
+    })();
     let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), opts.closeMs ?? CLOSE_MS); });
-    const inOrder = await Promise.race([orderly, late]);
+    const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), closeMs); });
+    const closed = await Promise.race([orderly, late]);
     clearTimeout(timer);
     // A browser still starting, or a process that does not answer: given up with the process.
-    if (!inOrder) console.error(`browser: did not close within ${(opts.closeMs ?? CLOSE_MS) / 1000} s; its process is ended`);
-    await worker?.stop(inOrder ? undefined : Math.min(LATE_STOP_MS, opts.closeMs ?? CLOSE_MS));
+    if (closed === "late") console.error(`browser: did not close within ${closeMs / 1000} s; its process is ended`);
+    // Closed in order, its process has nothing left to close: either way it is given the same short while.
+    await worker?.stop(Math.min(LATE_STOP_MS, closeMs));
     await shared?.stop();
   };
   return {

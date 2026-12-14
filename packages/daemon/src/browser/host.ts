@@ -224,8 +224,15 @@ export class BrowserHost {
     const browser = await this.ensure();
     let page: DriverPage;
     try { page = await browser.newPage(); } catch (err) { throw new BrowserError("unavailable", `无法打开新标签：${firstLine(err)}`); }
+    // The browser ended, or was stopped, while the page was made: no tab of a browser that is gone (its page let go of).
+    if (this.browser !== browser || this.shutDown) {
+      void page.close().catch(() => undefined);
+      throw new BrowserError("unavailable", "浏览器在打开标签时退出了，请再试一次。");
+    }
     const id = this.register(page, owner);
     await this.applyViewport(id);
+    // The tab may have gone while it was sized (the browser ended, the page closed itself).
+    if (!this.runtimes.has(id)) throw new BrowserError("unavailable", "标签在打开时被关闭了，请再试一次。");
     this.go(id, target);
     return this.get(id)!;
   }

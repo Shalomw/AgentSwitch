@@ -48,3 +48,34 @@ it("a removed profile's browser is stopped before its folders are deleted", asyn
   await fleet.remove("claude-code.never00000");
   expect(order.at(-1)).toBe("forget claude-code.never00000");
 });
+
+it("stopping them waits for every browser shutting down, one dropped or made anew before among them; none is made after; again is the same (review #1395)", async () => {
+  const finish = new Map<string, () => void>();
+  let made = 0;
+  // Each with its one shutdown (setup.ts), done when the test says.
+  const maker = (key: string) => {
+    const name = `${key}#${++made}`;
+    let once: Promise<void> | null = null;
+    return { shutdown: () => once ??= new Promise<void>((done) => { finish.set(name, done); }) } as never;
+  };
+  let proxy: unknown = null;
+  const fleet = new ProfileBrowsers(maker, { address: async () => ({}) as never }, () => ({ proxy: proxy as never }));
+  fleet.of("a"); fleet.of("b"); fleet.of("c");
+  proxy = { kind: "http", host: "proxy.example", port: 8080 };
+  fleet.of("a");            // made anew for the new proxy: a#1 on its way out
+  void fleet.drop("b");     // b#2 on its way out
+  const first = fleet.stop();
+  expect(fleet.stop()).toBe(first);
+  expect(fleet.of("a")).toBeNull();
+  expect(fleet.keys()).toEqual([]);
+  expect([...finish.keys()].sort()).toEqual(["a#1", "a#4", "b#2", "c#3"]);
+  let stopped = false;
+  void first.then(() => { stopped = true; });
+  for (const name of ["a#4", "c#3", "b#2"]) finish.get(name)!();
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  expect(stopped).toBe(false);
+  finish.get("a#1")!();
+  await first;
+  expect(made).toBe(4);
+  expect(fleet.keys()).toEqual([]);
+});

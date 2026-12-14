@@ -158,7 +158,16 @@ export function serveBrowser(peer: Peer, deps: BrowserProcessDeps): { readonly s
     return { cookies: typeof browser.setCookie === "function", pages: typeof browser.onPage === "function" };
   });
   peer.on("ports", (id: number, ports: readonly number[]) => { if (portsOf.has(id)) portsOf.set(id, ports); });
-  peer.handle("browser.newPage", async (id: number): Promise<PageRef> => ref(await browserOf(id).newPage(), id));
+  peer.handle("browser.newPage", async (id: number): Promise<PageRef> => {
+    const browser = browserOf(id);
+    const page = await browser.newPage();
+    // The browser ended while the page was made: the page is not numbered (nothing would forget it).
+    if (browsers.get(id) !== browser) {
+      void page.close().catch(() => undefined);
+      throw new Error("the browser is not running");
+    }
+    return ref(page, id);
+  });
   peer.handle("browser.setCookie", async (id: number, cookie: DriverCookie, site: string, keep: boolean): Promise<boolean> => {
     const browser = browserOf(id);
     if (!browser.setCookie) throw new Error("this browser cannot be given a cookie");

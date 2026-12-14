@@ -4,13 +4,13 @@
  *  the CSS size for a call that points at the page or takes its picture, the bridge's own refusals, `browser_close`,
  *  and what the overlay never shows (the typed text). */
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FillRefused, type FillResolver } from "../src/browser/fill.js";
-import { BrowserAgents, bridgeCommand, CALL_TIMED_OUT, describeCall, FILES_REFUSED, HELD_LOGS_REFUSED, NOT_UPLOADED, RESIZE_REFUSED, terminalOwner, USER_HOLDS_TAB, type AgentConnection, type EngineConnection, type EngineOptions, type JsonRpcMessage, directTools, withoutFileLinks } from "../src/browser/agents.js";
+import { BrowserAgents, bridgeCommand, CALL_TIMED_OUT, ENGINE_ASK_MS, describeCall, FILES_REFUSED, HELD_LOGS_REFUSED, NOT_UPLOADED, RESIZE_REFUSED, terminalOwner, USER_HOLDS_TAB, type AgentConnection, type EngineConnection, type EngineOptions, type JsonRpcMessage, directTools, withoutFileLinks } from "../src/browser/agents.js";
 import { BrowserAudit } from "../src/browser/audit.js";
 import { BrowserHost } from "../src/browser/host.js";
 import { YOU, type TabOwner } from "../src/browser/types.js";
@@ -38,8 +38,12 @@ class FakeConnection implements EngineConnection {
 
   constructor(readonly opts: EngineOptions, private readonly host: BrowserHost) {}
 
+  /** `asks` when each call came. */
+  readonly asksAtCall: number[] = [];
+
   receive(m: JsonRpcMessage): void {
     this.received.push(m);
+    if (m.method === "tools/call") this.asksAtCall.push(this.asks);
     if (m.method === "initialize") { this.opts.send({ jsonrpc: "2.0", id: m.id!, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } } }); return; }
     if (m.method === "tools/list") { this.opts.send({ jsonrpc: "2.0", id: m.id!, result: { tools: [] } }); return; }
     if (m.method === "tools/call") { void this.call(m); return; }
@@ -65,8 +69,19 @@ class FakeConnection implements EngineConnection {
   }
 
   calls(): string[] { return this.received.filter((m) => m.method === "tools/call").map((m) => (m.params as { name: string }).name); }
-  async currentTab(): Promise<string | null> { return this.current; }
-  async tabAt(index: number): Promise<string | null> { return this.tabs[index] ?? null; }
+  /** How often the bridge asked which tab is current or at an index; `onAsk` runs as it is asked, before the answer
+   *  (which is the tab of that moment), and the answer then waits for `askGate`. */
+  asks = 0;
+  onAsk: ((n: number) => void) | null = null;
+  askGate: Promise<void> | null = null;
+  async currentTab(): Promise<string | null> { return this.asked(this.current); }
+  async tabAt(index: number): Promise<string | null> { return this.asked(this.tabs[index] ?? null); }
+  private async asked(tab: string | null): Promise<string | null> {
+    this.asks += 1;
+    this.onAsk?.(this.asks);
+    if (this.askGate) await this.askGate;
+    return tab;
+  }
   /** While set, finding an element's box waits for it (a screen may take the tab meanwhile). */
   boxGate: Promise<void> | null = null;
   async box(target: string) {
@@ -86,14 +101,14 @@ class FakeConnection implements EngineConnection {
 const hosts: BrowserHost[] = [];
 afterEach(async () => { for (const h of hosts.splice(0)) await h.shutdown(); });
 
-function setup(holdWaitMs = 5_000, agentQuietMs = 2_000, callDeadlineMs?: number, fill?: FillResolver) {
+function setup(holdWaitMs = 5_000, agentQuietMs = 2_000, callDeadlineMs?: number, fill?: FillResolver, engineAskMs?: number) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-agents-")));
   const driver = new FakeDriver();
   const host = new BrowserHost({ driver, profileDir: join(root, "profile"), files: { protected: { roots: [], exempt: [] }, home: root }, ownPorts: () => [4711], log: () => undefined, mac: true, agentQuietMs });
   hosts.push(host);
   const audit = new BrowserAudit(join(root, "browser", "audit.jsonl"));
   const engines: FakeConnection[] = [];
-  const agents = new BrowserAgents({ host, audit, dir: join(root, "browser"), holdWaitMs, ...(callDeadlineMs ? { callDeadlineMs } : {}), ...(fill ? { fill } : {}), log: () => undefined,
+  const agents = new BrowserAgents({ host, audit, dir: join(root, "browser"), holdWaitMs, ...(callDeadlineMs ? { callDeadlineMs } : {}), ...(fill ? { fill } : {}), ...(engineAskMs ? { engineAskMs } : {}), log: () => undefined,
     engine: async (opts) => { const c = new FakeConnection(opts, host); engines.push(c); return c; } });
   const auditLines = (): Record<string, unknown>[] => {
     try { return readFileSync(join(root, "browser", "audit.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>); } catch { return []; }
@@ -167,6 +182,21 @@ describe("sessions", () => {
     expect(engines[0]!.closed).toBe(true);
     expect(existsSync(dir)).toBe(false);
     expect(agents.connection(s.id, s.token, c.conn.id)).toBeNull();
+  });
+
+  it("every session is revoked at the end, its connections closed, though a token file cannot be removed (review #1397)", async () => {
+    const { root, agents, engines } = setup();
+    const a = await connect(agents, agents.mint(CODEX));
+    const sb = agents.mint(CLAUDE);
+    const b = await connect(agents, sb);
+    const sessions = join(root, "browser", "sessions");
+    chmodSync(sessions, 0o500);
+    try {
+      await agents.shutdown();
+      await waitUntil(() => a.ended() === 1 && b.ended() === 1);
+      expect(engines.map((e) => e.closed)).toEqual([true, true]);
+      await expect(agents.connect(sb.id, sb.token, () => undefined)).rejects.toThrow("revoked");
+    } finally { chmodSync(sessions, 0o700); }
   });
 
   it("an earlier run's tokens and files are gone when the daemon starts", () => {
@@ -572,6 +602,154 @@ describe("holds the bridge used to miss (review, 2026-10-02)", () => {
     expect(isError(await c.call("browser_snapshot"))).toBe(false);
     expect(engines[0]!.calls()).toEqual(["browser_navigate", "browser_snapshot"]);
     expect(engines[0]!.settles).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("a take while the call is made ready, the engine in another process (review #1387–#1389)", () => {
+  const CALLS: [string, Record<string, unknown>][] = [
+    ["browser_click", { target: "e12", element: "Merge" }],
+    ["browser_snapshot", {}],
+    ["browser_network_requests", {}],
+    ["browser_tabs", { action: "select", index: 0 }],
+  ];
+  for (const [tool, args] of CALLS) {
+    it(`${tool}: a take while any of the engine's answers before it is handed over is on its way sends it back to waiting`, async () => {
+      const ready = async () => {
+        const made = setup();
+        const c = await connect(made.agents, made.agents.mint(CODEX));
+        await c.call("browser_navigate", { url: "https://github.com/" });
+        const engine = made.engines[0]!;
+        engine.asks = 0;
+        return { ...made, c, engine, tab: engine.current! };
+      };
+      const plain = await ready();
+      expect(isError(await plain.c.call(tool, args))).toBe(false);
+      const asks = plain.engine.asksAtCall.at(-1)!;
+      expect(asks).toBeGreaterThanOrEqual(2);
+      for (let at = 1; at <= asks; at += 1) {
+        const { host, c, engine, tab } = await ready();
+        engine.onAsk = (n) => { if (n === at) host.take(tab, "phone-1"); };
+        const call = c.call(tool, args);
+        await new Promise((r) => setTimeout(r, 30));
+        expect(engine.calls(), `taken at answer ${at} of ${asks}`).toEqual(["browser_navigate"]);
+        host.release(tab, "phone-1");
+        expect(isError(await call)).toBe(false);
+        expect(engine.calls()).toEqual(["browser_navigate", tool]);
+      }
+    });
+  }
+
+  it("a take while the agent's tabs are redrawn at the CSS size, or while the gate opens a ciphertext, sends the call back to waiting", async () => {
+    let onFill = (): void => undefined;
+    const fill: FillResolver = async () => { onFill(); return { value: "hunter2", label: "Janus" }; };
+    firstPage = "https://janus.example/login";
+    try {
+      const { agents, host, engines } = setup(5_000, 2_000, undefined, fill);
+      const c = await connect(agents, agents.mint(CODEX));
+      await c.call("browser_snapshot");
+      const tab = engines[0]!.current!;
+      const acting = host.agentActing.bind(host);
+      const redraw = vi.spyOn(host, "agentActing").mockImplementationOnce(async (owner) => { host.take(tab, "phone-1"); await acting(owner); });
+      const click = c.call("browser_click", { target: "e12" });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(engines[0]!.calls()).toEqual(["browser_snapshot"]);
+      host.release(tab, "phone-1");
+      expect(isError(await click)).toBe(false);
+      expect(redraw).toHaveBeenCalledTimes(2);
+      onFill = () => { onFill = () => undefined; host.take(tab, "phone-1"); };
+      const typed = c.call("browser_type", { target: "e12", text: `enc:v1:${"A".repeat(40)}` });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(engines[0]!.calls()).toEqual(["browser_snapshot", "browser_click"]);
+      host.release(tab, "phone-1");
+      expect(isError(await typed)).toBe(false);
+      expect(engines[0]!.calls()).toEqual(["browser_snapshot", "browser_click", "browser_type"]);
+    } finally { firstPage = "about:blank"; }
+  });
+
+  it("a tab closed while the call is made ready, so that the engine's current tab is another, one a screen holds: the call waits for that one", async () => {
+    const { agents, host, engines } = setup();
+    const c = await connect(agents, agents.mint(CODEX));
+    await c.call("browser_navigate", { url: "https://a.example/" });
+    const engine = engines[0]!;
+    const first = engine.current!;
+    const other = (await host.open(CODEX, "https://b.example/")).id;
+    engine.tabs.push(other);
+    host.take(other, "phone-1");
+    engine.asks = 0;
+    engine.onAsk = (n) => {
+      if (n !== 2) return;
+      engine.boxGate = host.close(first);   // done once the host has let it go
+      engine.current = other;               // Playwright MCP's current tab now; the answer on its way still says the first
+    };
+    const click = c.call("browser_click", { target: "e12" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(host.get(first)).toBeNull();
+    expect(engine.calls()).toEqual(["browser_navigate"]);
+    engine.boxGate = null;
+    host.release(other, "phone-1");
+    expect(isError(await click)).toBe(false);
+    expect(engine.calls()).toEqual(["browser_navigate", "browser_click"]);
+  });
+
+  it("a call cancelled while the engine's answer is on its way is not handed over, and not answered", async () => {
+    const { agents, engines } = setup();
+    const c = await connect(agents, agents.mint(CODEX));
+    await c.call("browser_navigate", { url: "https://github.com/" });
+    const engine = engines[0]!;
+    engine.asks = 0;
+    let answer!: () => void;
+    engine.askGate = new Promise((r) => { answer = r; });
+    void c.call("browser_click", { target: "e12" });
+    await waitUntil(() => engine.asks > 0);
+    c.conn.receive({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 2 } });
+    engine.askGate = null;
+    answer();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(engine.calls()).toEqual(["browser_navigate"]);
+    expect(c.out.filter((m) => m.id === 2)).toEqual([]);
+    expect(text(await c.call("browser_snapshot"))).toContain("did browser_snapshot");
+  });
+
+  it("a connection closed while the engine's answer is on its way waits for no hand-back: the session's next connection runs at once", async () => {
+    const { agents, host, engines } = setup();
+    const s = agents.mint(CODEX);
+    const a = await connect(agents, s);
+    await a.call("browser_navigate", { url: "https://github.com/" });
+    const tab = engines[0]!.current!;
+    engines[0]!.asks = 0;
+    let answer!: () => void;
+    engines[0]!.askGate = new Promise((r) => { answer = r; });
+    void a.call("browser_click", { target: "e12" });
+    await waitUntil(() => engines[0]!.asks > 0);
+    host.take(tab, "phone-1");
+    await a.conn.close();
+    const b = await connect(agents, s);
+    answer();
+    const listed = await Promise.race([b.call("browser_tabs", { action: "list" }), new Promise<null>((r) => setTimeout(() => r(null), 1_000))]);
+    expect(listed && text(listed)).toContain("did browser_tabs");
+    expect(engines[0]!.calls()).toEqual(["browser_navigate"]);
+  });
+
+  it("an engine that does not say which tab is current fails the call, in time; the session's next call runs", async () => {
+    const { agents, engines } = setup(5_000, 2_000, undefined, undefined, 50);
+    const c = await connect(agents, agents.mint(CODEX));
+    await c.call("browser_navigate", { url: "https://github.com/" });
+    const engine = engines[0]!;
+    engine.asks = 0;
+    engine.askGate = new Promise(() => undefined);
+    const stuck = c.call("browser_snapshot");
+    await waitUntil(() => engine.asks > 0);
+    engine.askGate = null;
+    const next = c.call("browser_tabs", { action: "list" });
+    const failedCall = await stuck;
+    expect(isError(failedCall)).toBe(true);
+    expect(text(failedCall)).toContain("could not run this call");
+    expect(text(await next)).toContain("did browser_tabs");
+    expect(engine.calls()).toEqual(["browser_navigate", "browser_tabs"]);
+    // Once the call is handed over: its answer is given though the engine says nothing more.
+    engine.onAsk = () => { if (engine.calls().length === 3) engine.askGate = new Promise(() => undefined); };
+    expect(text(await c.call("browser_snapshot"))).toContain("did browser_snapshot");
+    expect(ENGINE_ASK_MS).toBeLessThan(60_000);
   });
 });
 
