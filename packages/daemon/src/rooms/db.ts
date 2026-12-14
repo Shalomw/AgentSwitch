@@ -320,6 +320,28 @@ export class RoomDb {
           done.push({ room: m.room, from: m.src, to: m.dst });
         }
       }
+      // What was kept of a reply of a chain with nothing said in its topic — followed, read or closed there, a status
+      // given it — goes too (review #1733: it stayed on the reply, read and written by the first).
+      const ids = room === undefined ? (this.db.prepare("SELECT id FROM rooms").all() as { id: string }[]).map((r) => r.id) : [room];
+      const head = this.db.prepare("SELECT topic, json_extract(body, '$.thread') AS thread FROM messages WHERE room = ? AND seq = ?");
+      for (const id of ids) {
+        const row = state.get(id) as { state: string } | undefined;
+        if (!row) continue;
+        let kept: { topics?: Record<string, unknown>; tasks?: { topic?: unknown }[] };
+        try { kept = JSON.parse(row.state) as typeof kept; } catch { continue; }
+        const keys = new Set([...Object.keys(kept.topics ?? {}).map(Number), ...(kept.tasks ?? []).map((t) => t.topic)].filter((n): n is number => Number.isInteger(n) && (n as number) > 0));
+        let next = row.state;
+        for (const k of [...keys].sort((x, y) => x - y)) {
+          const m = head.get(id, k) as { topic: number | null; thread: number | null } | undefined;
+          if (!m || m.topic !== null || m.thread === null || m.thread === k) continue;
+          const moved = this.moveTopic(next, k, m.thread);
+          // A status left on the reply beside its first's own (review #1686) stays: nothing moved, nothing said.
+          if (moved === next) continue;
+          next = moved;
+          done.push({ room: id, from: k, to: m.thread });
+        }
+        if (next !== row.state) put.run(next, id);
+      }
     });
     return done;
   }

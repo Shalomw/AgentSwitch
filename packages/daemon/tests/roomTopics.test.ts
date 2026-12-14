@@ -293,6 +293,56 @@ describe("a chain of replies is one conversation (user #1493, #1497)", () => {
     }
   });
 
+  it("a status left on a reply beside its first's is that reply's: shown, done and closed as #2, the first's untouched (review #1732)", async () => {
+    const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
+    let store = new RoomStore(home, () => Date.now());
+    const room = store.create({ name: "r" });
+    store.seat(room.id, { terminal: "t1", was: was("lead"), canAdd: true });
+    store.post(room.id, { from: "you", text: "a" });               // #1
+    store.post(room.id, { from: "you", text: "b", replyTo: 1 });   // #2
+    store.post(room.id, { from: "you", text: "c", topic: 1 });     // #3: #2's topic, as before
+    const raw = new DatabaseSync(join(home, "rooms.db"));
+    const m3 = store.messages(room.id).at(-1)!;
+    raw.prepare("UPDATE messages SET topic = 2, body = ? WHERE room = ? AND seq = 3").run(JSON.stringify({ ...m3, topic: 2 }), room.id);
+    const state = JSON.parse((raw.prepare("SELECT state FROM rooms WHERE id = ?").get(room.id) as { state: string }).state) as Record<string, unknown>;
+    const tasks = [1, 2].map((topic) => ({ n: topic, title: topic === 1 ? "一的" : "二的", state: "doing", by: "you", createdAt: topic, updatedAt: topic, topic }));
+    raw.prepare("UPDATE rooms SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, tasks, lastTask: 2 }), room.id);
+    raw.exec("PRAGMA user_version = 0");
+    raw.close();
+    store = new RoomStore(home, () => Date.now());
+    const seat = (): SeatLive | null => ({ state: "busy", card: { agent: "claude-code", name: "t1", cwd: "/w", model: null, profile: null, mode: "default", node: null } });
+    const kit = new RoomKit({ store, seat, delivery: new RoomDelivery({ store, seat }) });
+    expect(store.statusOf(room.id, 2)?.title).toBe("二的");
+    expect(store.statusOf(room.id, 1)?.title).toBe("一的");
+    expect((await kit.call("t1", "room_topics", { action: "show", n: 2 })).text).toContain("二的");
+    expect((await kit.call("t1", "room_topics", { action: "done", n: 2, note: "好了" })).isError).toBeFalsy();
+    expect(store.get(room.id).tasks.map((t) => [t.title, t.state])).toEqual([["一的", "doing"], ["二的", "done"]]);
+    expect(store.get(room.id).topics[1]?.closed).toBeUndefined();
+  });
+
+  it("what was kept of a reply with nothing said in its topic goes to the chain's first too; nothing is kept where no topic hangs (review #1733)", () => {
+    const home = mkdtempSync(join(tmpdir(), "as-roomt-"));
+    let store = new RoomStore(home, () => Date.now());
+    const room = store.create({ name: "r" });
+    store.post(room.id, { from: "you", text: "a" });               // #1
+    store.post(room.id, { from: "you", text: "b", replyTo: 1 });   // #2, nothing said in its topic
+    store.post(room.id, { from: "you", text: "c" });               // #3
+    store.post(room.id, { from: "you", text: "d", topic: 3 });     // #4
+    const raw = new DatabaseSync(join(home, "rooms.db"));
+    const state = JSON.parse((raw.prepare("SELECT state FROM rooms WHERE id = ?").get(room.id) as { state: string }).state) as Record<string, unknown>;
+    const topics = { "2": { followers: ["you"], seen: 2, closed: { at: 1, by: "you", text: "结了" } } };
+    const tasks = [{ n: 1, title: "二的", state: "doing", by: "you", createdAt: 1, updatedAt: 1, topic: 2 }];
+    raw.prepare("UPDATE rooms SET state = ? WHERE id = ?").run(JSON.stringify({ ...state, topics, tasks, lastTask: 1 }), room.id);
+    raw.exec("PRAGMA user_version = 0");
+    raw.close();
+    store = new RoomStore(home, () => Date.now());
+    expect(store.get(room.id).topics).toEqual({ "1": { followers: ["you"], seen: 2, closed: { at: 1, by: "you", text: "结了" } } });
+    expect(store.get(room.id).tasks.map((t) => [t.title, t.topic])).toEqual([["二的", 1]]);
+    // Followed or read where no topic hangs: refused, not kept out of sight.
+    for (const n of [4, 999]) expect(() => store.topicMark(room.id, n, { follow: true }), `#${n}`).toThrow(/not where a topic hangs/);
+    expect(Object.keys(store.topicMark(room.id, 2, { seen: 3 }).topics)).toEqual(["1"]);
+  });
+
   it("a long one is given a page at a time, the one it was opened from among them (review #1614)", () => {
     const { store, room } = made();
     store.post(room.id, { from: "you", text: "a" });                                                  // #1
