@@ -32,6 +32,8 @@ struct RoomPage: View {
     @State private var atEnd = true
     /// The topic open on its page, by the message it hangs from (the Mac's #568).
     @State private var openTopic: Int?
+    /// The message the topic opened on is to be shown at (a `#n` followed into it, lead #1582).
+    @State private var topicFocus: Int?
     /// The room's topics listed, from the 话题 button on its bar (user #833).
     @State private var topicList = false
     @AppStorage(RoomTopicEntry.key) private var topicEntry = RoomTopicEntry.both.rawValue
@@ -119,6 +121,9 @@ struct RoomPage: View {
             }
             if let detail { timeline(detail) } else { Spacer(minLength: 0) }
         }
+        // `#1572` in what is said, a link to it (lead #1582).
+        .environment(\.roomRefs, detail.map { RoomRefs.Known(last: $0.room.lastSeq, deleted: Set(model.shown.lazy.filter(\.deleted).map(\.seq))) })
+        .modifier(RoomRefTaps { go(to: $0) })
         .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let detail {
@@ -137,7 +142,15 @@ struct RoomPage: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarWhenPushed(tabTitle == nil)
-        .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n).followsLook() }
+        .navigationDestination(item: $openTopic) { n in
+            RoomTopicPage(room: model, n: n, focus: topicFocus) { seq in
+                // A `#n` not in this topic: the room's page, and from there to it.
+                openTopic = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { go(to: seq) }
+            }
+            .followsLook()
+        }
+        .onChange(of: openTopic) { _, n in if n == nil { topicFocus = nil } }
         .navigationDestination(isPresented: $topicList) { RoomTopicListPage(model: model).followsLook() }
         .environment(\.roomPictureZoom, pictureZoom)
         .fullScreenCover(item: $viewing) { set in
@@ -297,6 +310,9 @@ struct RoomPage: View {
         case "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen", "roomchainlist": topicList = true
         // A chain of answers opened from its last answer (user #1493): the first one's page, all of it.
         case "roomchainopen": if let d = model.detail, let c = model.message(45) { openTopic = topicRoot(of: c, detail: d) }
+        // A `#n` tapped (lead #1582): one in a topic, one in the room's talk.
+        case "roomrefstopic": go(to: 41)
+        case "roomrefsroom": go(to: 32)
         // The pictures large, paged through (user #813): on the first; on the second; zoomed.
         case "roompicture", "roompicturepage", "roompicturezoom":
             if let m = model.roomMessages.first(where: { $0.files.contains(where: RoomMessage.isPicture) }), let first = m.files.first(where: RoomMessage.isPicture) {
@@ -743,6 +759,23 @@ struct RoomPage: View {
     /// opened from any of them, the first one's), or its own — as far as the page goes (`RoomChains.root`).
     private func topicRoot(of m: RoomMessage, detail: RoomDetail) -> Int {
         RoomChains.root(of: m.seq, topics: detail.topics) { $0 == m.seq ? m : model.message($0) }
+    }
+
+    /// A `#n` tapped (lead #1582): the message where it is — in its topic, the topic's page opened at it; in the room's
+    /// talk, scrolled to, the pages above read first. One the room does not have says so.
+    private func go(to seq: Int) {
+        Task {
+            guard let m = await model.find(seq, api: app.api), !m.deleted else {
+                app.banner = "没有 #\(seq) 这条消息"
+                return
+            }
+            if let topic = m.topic, !m.alsoRoom {
+                topicFocus = seq
+                openTopic = topic
+            } else {
+                await model.reveal(seq, api: app.api)
+            }
+        }
     }
 
     /// Where 等你处理 asked the page to open, once.

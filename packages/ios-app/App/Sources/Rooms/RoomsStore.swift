@@ -329,6 +329,17 @@ final class RoomPageModel {
         detail?.message(seq) ?? older.first { $0.seq == seq }
     }
 
+    /// A message by number, wherever it is — this page's, or asked of the Mac (a topic's reply, one far above); nil when
+    /// the room has none.
+    func find(_ seq: Int, api: AgentSwitchAPI?) async -> RoomMessage? {
+        if let m = message(seq) { return m }
+        #if DEBUG
+        if api == nil, DemoRooms.isDemo { return [34, 31].flatMap(DemoRooms.topicThread).first { $0.seq == seq } }
+        #endif
+        guard let api, let page = try? await api.roomMessages(id, before: seq + 1, limit: 1) else { return nil }
+        return page.messages.first { $0.seq == seq }
+    }
+
     /// Bring a message into view: the pages above read until it is there (a few at most).
     func reveal(_ seq: Int, api: AgentSwitchAPI?) async {
         if !(shown.contains { $0.seq == seq }), let api {

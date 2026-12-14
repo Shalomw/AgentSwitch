@@ -68,6 +68,11 @@ enum DemoRooms {
         ,{"seq":44,"from":"you","to":["mac-app"],"replyTo":33,"thread":33,"text":"@mac-app 截图右上角那个按钮是做什么的？","at":\(now - 90_000)},\
         {"seq":45,"from":"mac-app","to":["you"],"replyTo":44,"thread":33,"text":"@you 切换局域网和 Tailscale 两个地址的，点一下就换。","at":\(now - 45_000)}
         """
+        // `roomrefs…`: numbers in what is said (lead #1582) — one in the room's talk, one in a topic, one in code, one
+        // the room has not.
+        let refsSaid = screen?.hasPrefix("roomrefs") != true ? "" : """
+        ,{"seq":44,"from":"daemon","to":["you"],"text":"@you 顺序在 #35 定的，Tailscale 那条见话题里的 #41；#32 是接口。`#36` 是代码，#99 还没有。\\n```\\nlet first = #33\\n```","at":\(now - 30_000)}
+        """
         let chainList = !chain ? "" : """
         "threads":{"33":{"kind":"thread","replies":2,"last":{"seq":45,"from":"mac-app","at":\(now - 45_000)},"people":["you","mac-app"],"following":true,"title":"收到，卡片今天做完。先看一眼样子："}},
         """
@@ -90,7 +95,7 @@ enum DemoRooms {
           {"seq":36,"from":"you","to":["web","gate","ios-app"],"text":"@web @gate @ios-app 文档里的地址也要跟着改","at":\(now - 900_000),"files":["/Users/me/Projects/AgentSwitch/docs/clash-v0.md","/Users/me/Projects/AgentSwitch/packages/daemon/src/clash/phone.ts"]},
           {"seq":37,"from":"ios-app","to":["you"],"replyTo":36,"text":"@you 订阅页的字段名还没定，`links` 是数组还是对象？定了我接着做。","at":\(now - 600_000),"task":4,"expects":"answer"},
           {"seq":38,"from":"daemon","to":["android","ios-app"],"relayed":true,"text":"@android @ios-app `PROCESS-NAME` 的规则手机上都去掉了，重新拉一次配置。","at":\(now - 300_000),"task":3},
-          {"seq":39,"from":"daemon","to":["you"],"replyTo":34,"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}\(chainSaid)],
+          {"seq":39,"from":"daemon","to":["you"],"replyTo":34,"aside":true,"text":"@you 两个版本都用真的 mihomo 内核验过了：\\n| 客户端 | 内核 | 结果 |\\n|---|---|:--:|\\n| Stash | `mihomo 1.19` | **通过** |\\n| Clash Verge | `mihomo 1.18` | **通过** |\\n详见 [mihomo-check.md](https://example.com)。\\n规则页截图 ![规则页](out/rules-page.png)","at":\(now - 120_000),"files":["\(folder)/mihomo-check.md","\(folder)/shots/clash-rules.png"],"task":3}\(chainSaid)\(refsSaid)],
          "topics":{"34":{"replies":3,"last":{"seq":41,"from":"daemon","at":\(now - 120_000)},"people":["mac-app","daemon"],"followers":["mac-app","daemon"],"seen":35,"following":true,"answers":1,
                          "recent":[{"seq":40,"from":"mac-app","text":"好。那 Tailscale 没开的时候，links 里就只有一条？","at":\(now - 300_000)},{"seq":41,"from":"daemon","text":"对，只有局域网那条。卡片上照有几条画几条就行。","at":\(now - 120_000)}]},
                    "31":{"replies":2,"last":{"seq":43,"from":"you","at":\(now - 86_400_000 - 300_000)},"people":["you","daemon"],"followers":["you","daemon"],"seen":43,

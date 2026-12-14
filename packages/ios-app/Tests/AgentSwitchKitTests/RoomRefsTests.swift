@@ -1,0 +1,71 @@
+import XCTest
+@testable import AgentSwitchKit
+
+/// `#1572` in a message, a link to that message (lead #1582).
+final class RoomRefsTests: XCTestCase {
+    private func seqs(_ text: String) -> [Int] { RoomRefs.refs(in: text).map(\.seq) }
+
+    func testNumbersStandingAlone() {
+        XCTAssertEqual(seqs("看 #1572 和 #12。"), [1572, 12])
+        XCTAssertEqual(seqs("#7"), [7])
+        XCTAssertEqual(seqs("（#33）、#34，#35"), [33, 34, 35])
+        XCTAssertEqual(seqs("@lead #1557 收到"), [1557])
+        // Chinese written right against it, as it is: still the number.
+        XCTAssertEqual(seqs("见#12里说的，#1572的截图"), [12, 1572])
+    }
+
+    func testNotAfterALetterADigitOrASlash() {
+        XCTAssertEqual(seqs("C#12 F#3 a#1 9#2"), [])
+        XCTAssertEqual(seqs("https://example.com/#123 and /#4"), [])
+    }
+
+    func testNotFollowedByALetterOrADigit() {
+        XCTAssertEqual(seqs("#12abc #4_ #5."), [4, 5])
+        XCTAssertEqual(seqs("#ff00ff #a1 #"), [])
+        XCTAssertEqual(seqs("#1234567890"), [])
+    }
+
+    func testLinkURLRoundTrip() {
+        XCTAssertEqual(RoomRefs.seq(from: RoomRefs.url(1572)), 1572)
+        XCTAssertNil(RoomRefs.seq(from: URL(string: "https://example.com/1572")!))
+        XCTAssertNil(RoomRefs.seq(from: URL(string: "roommsg:0")!))
+        XCTAssertNil(RoomRefs.seq(from: URL(string: "roommsg:x")!))
+    }
+
+    func testKnownNumbersOnly() {
+        let known = RoomRefs.Known(last: 40, deleted: [12])
+        XCTAssertTrue(known.has(40) && known.has(1))
+        XCTAssertFalse(known.has(41) || known.has(12) || known.has(0))
+        let run = RoomRefs.linked(AttributedString("#3 #12 #41 #40"), known: known)
+        let links = run.runs.compactMap { r in r.link.map { (String(run[r.range].characters), $0) } }
+        XCTAssertEqual(links.map(\.0), ["#3", "#40"])
+        XCTAssertEqual(links.map { RoomRefs.seq(from: $0.1) }, [3, 40])
+    }
+
+    func testNotInCodeNorAnotherLink() {
+        var run = AttributedString("see #5 and ")
+        var code = AttributedString("#6")
+        code.inlinePresentationIntent = .code
+        var web = AttributedString("#7")
+        web.link = URL(string: "https://example.com")
+        run += code + AttributedString(" ") + web
+        let out = RoomRefs.linked(run, known: RoomRefs.Known(last: 10))
+        let linked = out.runs.filter { $0.link.flatMap(RoomRefs.seq(from:)) != nil }.map { String(out[$0.range].characters) }
+        XCTAssertEqual(linked, ["#5"])
+    }
+
+    func testFencedBlocksApart() {
+        var fenced = false
+        let text = "看 #1\n```\nlet x = #2\n```\n再看 #3"
+        let parts = RoomRefs.stretches(text, fenced: &fenced)
+        XCTAssertEqual(parts.map(\.text).joined(), text)
+        XCTAssertEqual(parts.map(\.code), [false, true, false])
+        XCTAssertEqual(parts[1].text, "```\nlet x = #2\n```\n")
+        XCTAssertFalse(fenced)
+        // A block left open goes on in the next piece of the same message.
+        var open = false
+        _ = RoomRefs.stretches("a\n```swift\nb", fenced: &open)
+        XCTAssertTrue(open)
+        XCTAssertEqual(RoomRefs.stretches("#4 c\n```\nd", fenced: &open).map(\.code), [true, false])
+    }
+}

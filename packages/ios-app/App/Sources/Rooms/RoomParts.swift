@@ -237,9 +237,11 @@ enum RoomWords {
         return run
     }
 
-    static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size: CGFloat = 15) -> AttributedString {
+    /// `known`: the room's numbers, `#1572` written alone a link to it (RoomRefs), not in code.
+    static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size: CGFloat = 15, known: RoomRefs.Known? = nil) -> AttributedString {
         var out = AttributedString()
         var lineStart = true
+        var fenced = false
         for piece in RoomText.pieces(text, handles: handles) {
             defer {
                 switch piece {
@@ -249,7 +251,11 @@ enum RoomWords {
             }
             switch piece {
             case .text(let s):
-                var run = RoomMarkdown.attributed(s, lineStart: lineStart)
+                var run = AttributedString()
+                for (i, stretch) in RoomRefs.stretches(s, fenced: &fenced).enumerated() {
+                    let part = RoomMarkdown.attributed(stretch.text, lineStart: i > 0 || lineStart)
+                    run += known.flatMap { stretch.code ? nil : RoomRefs.linked(part, known: $0) } ?? part
+                }
                 for r in run.runs where r.inlinePresentationIntent?.contains(.code) == true {
                     run[r.range].font = .system(size: size - 1, design: .monospaced)
                     run[r.range].backgroundColor = Theme.code
@@ -287,6 +293,7 @@ struct RoomSaidText: View {
     let handles: Set<String>
     let look: InterfaceLook
     let fold: Int?
+    @Environment(\.roomRefs) private var known
 
     var body: some View {
         let stretches = RoomTable.stretches(text)
@@ -307,10 +314,29 @@ struct RoomSaidText: View {
     }
 
     private func words(_ s: String) -> some View {
-        Text(RoomWords.text(s, handles: handles, look: look))
+        Text(RoomWords.text(s, handles: handles, look: look, known: known))
             .font(.system(size: 15)).foregroundStyle(Theme.ink).lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
     }
 }
 
+
+extension EnvironmentValues {
+    /// The numbers of the room whose words are drawn, `#1572` in them a link (RoomRefs); nil: none is.
+    @Entry var roomRefs: RoomRefs.Known? = nil
+}
+
+/// `#1572` links taken here (RoomRefs): `go` to the message; any other link as the page above takes it.
+struct RoomRefTaps: ViewModifier {
+    let go: (Int) -> Void
+    @Environment(\.openURL) private var outer
+
+    func body(content: Content) -> some View {
+        content.environment(\.openURL, OpenURLAction { url in
+            if let seq = RoomRefs.seq(from: url) { go(seq); return .handled }
+            outer(url)
+            return .handled
+        })
+    }
+}

@@ -322,10 +322,17 @@ struct RoomTopicPage: View {
     /// The pictures drawn small, for the viewer to open out of (user #978).
     @Namespace private var pictureZoom
     @FocusState private var writing: Bool
+    /// The message to be shown once the topic is read (a `#n` followed into it, lead #1582); then the one standing out.
+    @State private var focus: Int?
+    @State private var flash: Int?
+    /// A `#n` tapped that is not in this topic: the room's page goes to it.
+    private let leave: ((Int) -> Void)?
 
-    init(room: RoomPageModel, n: Int) {
+    init(room: RoomPageModel, n: Int, focus: Int? = nil, leave: ((Int) -> Void)? = nil) {
         self.room = room
+        self.leave = leave
         _model = State(initialValue: RoomTopicModel(room: room.id, n: n))
+        _focus = State(initialValue: focus)
     }
 
     private var detail: RoomDetail? { room.detail }
@@ -346,6 +353,14 @@ struct RoomTopicPage: View {
         .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) { writer }
         .environment(\.roomPictureZoom, pictureZoom)
+        // `#1572` in what is said, a link to it (lead #1582): here when it is this topic's, else the room's page.
+        .environment(\.roomRefs, detail.map { d in
+            RoomRefs.Known(last: max(d.room.lastSeq, model.thread.last?.seq ?? 0),
+                           deleted: Set((model.thread + room.shown).lazy.filter(\.deleted).map(\.seq)))
+        })
+        .modifier(RoomRefTaps { seq in
+            if model.thread.contains(where: { $0.seq == seq }) { focus = seq } else { leave?(seq) }
+        })
         .fullScreenCover(item: $viewing) { set in
             if let detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
         }
@@ -403,7 +418,7 @@ struct RoomTopicPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let first = rows.first {
-                        row(first, detail: detail, handles: handles)
+                        row(first, detail: detail, handles: handles).id(first.id)
                         HStack(spacing: 8) {
                             Text(RoomTopicWords.replies(rows.count - 1)).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.inkDim).fixedSize()
                             Rectangle().fill(Theme.line).frame(height: 1)
@@ -421,14 +436,33 @@ struct RoomTopicPage: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.thread.last?.seq) { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: model.thread.last?.seq) {
+                // Not over the message asked for, once it is there.
+                guard focus == nil else { return }
+                withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            // The message asked for, once the topic has it: brought into view, standing out a moment.
+            .onChange(of: FocusAt(seq: focus, loaded: model.thread.contains { $0.seq == focus }), initial: true) { _, now in
+                guard let seq = now.seq, now.loaded else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(seq, anchor: .center) }
+                    flash = seq
+                    focus = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { withAnimation(.easeOut(duration: 0.4)) { if flash == seq { flash = nil } } }
+                }
+            }
         }
+    }
+
+    private struct FocusAt: Equatable {
+        let seq: Int?
+        let loaded: Bool
     }
 
     private func row(_ row: RoomRow, detail: RoomDetail, handles: Set<String>) -> some View {
         RoomMessageRow(row: row, detail: detail, handles: handles,
                        quoted: row.message.replyTo.flatMap { n in model.thread.first { $0.seq == n } ?? room.message(n) },
-                       forMe: false, flashing: false,
+                       forMe: false, flashing: flash == row.id,
                        openCard: { _ in },
                        reply: nil,
                        mention: { handle in mention(handle) },
