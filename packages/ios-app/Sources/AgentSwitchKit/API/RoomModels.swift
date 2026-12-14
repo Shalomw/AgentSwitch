@@ -197,7 +197,17 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
     /// What the user has to do for a seat without the Kit.
     public static let noKitSays = "这个会话在 Chat Room 上线之前就已开着，身上没有 Chatroom Kit：它不能在房间里发言，也不会被消息唤醒。请将它恢复一次（记录不丢）。"
 
-    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, state, card, kit, muted, mutedBy, avatar, rewound, from, name }
+    /// Its work now is for another room, or for the user in its terminal (the Mac's #636): not answering here.
+    public var elsewhere = false
+    /// Its agent is compacting its context now (the Mac's #344).
+    public var compacting = false
+    /// Its last turn ended in an error and it has not worked since (the Mac's #350): the error's line.
+    public var failedLine: String?
+    /// It waits to try its service again.
+    public var retrying = false
+
+    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, state, card, kit, muted, mutedBy, avatar, rewound, from, name, elsewhere, compacting, failed, retrying }
+    private struct Failed: Decodable { let line: String? }
 
     public init(handle: String, isUser: Bool = false, terminal: String? = nil, face: RoomFace? = nil, joinedAt: Int64 = 0, addedBy: String = RoomSeat.you,
                 canAdd: Bool = false, byAgent: Bool = false, left: Int64? = nil, state: SeatState? = nil, card: SeatCard? = nil, kit: Bool? = nil, muted: Bool = false, mutedBy: String? = nil, avatar: RoomAvatar? = nil,
@@ -242,6 +252,10 @@ public struct RoomSeat: Decodable, Sendable, Hashable, Identifiable {
         rewound = (try? c.decodeIfPresent(Rewound.self, forKey: .rewound)).flatMap { $0 }
         from = (try? c.decodeIfPresent(String.self, forKey: .from)).flatMap { $0 }
         name = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        elsewhere = (try? c.decodeIfPresent(Bool.self, forKey: .elsewhere)).flatMap { $0 } ?? false
+        compacting = (try? c.decodeIfPresent(Bool.self, forKey: .compacting)).flatMap { $0 } ?? false
+        failedLine = (try? c.decodeIfPresent(Failed.self, forKey: .failed)).flatMap { $0 }.map { $0.line ?? "" }
+        retrying = ((try? c.decodeNil(forKey: .retrying)) == false)
     }
 }
 

@@ -103,6 +103,11 @@ struct RoomPage: View {
         let detail = model.detail
         VStack(spacing: 0) {
             HairRule()
+            // Who is here and what each is at, under the room's name (#1045); a face opens its card.
+            if let detail, !detail.strip.isEmpty {
+                RoomMemberStrip(seats: detail.strip) { members = MembersRequest(card: $0) }
+                HairRule()
+            }
             // No word any more of sessions going back and forth without the user (§7, user #575): the Mac says none.
             if let detail, detail.room.paused { pausedBanner }
             if let detail, !detail.ended.isEmpty { endedBanner(detail.ended) }
@@ -582,6 +587,8 @@ struct RoomPage: View {
                             .id(row.id)
                         }
                     }
+                    // Those answering now (#1045, the Mac's #543).
+                    RoomTypingRows(seats: detail.typing)
                     Color.clear.frame(height: 8).id("end").reportsListEnd(in: "roomTimeline")
                         .onAppear {
                             OpenClock.mark("timeline laid out")
@@ -616,6 +623,10 @@ struct RoomPage: View {
                     model.focus = nil
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { withAnimation(.easeOut(duration: 0.4)) { if flash == seq { flash = nil } } }
                 }
+            }
+            // One more answering at the end, the end in sight: it stays there.
+            .onChange(of: detail.typing.map(\.handle)) { _, now in
+                if atEnd, !now.isEmpty { DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } } }
             }
             .onChange(of: writing) { _, on in if on && atEnd { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo("end", anchor: .bottom) } } }
             .overlay(alignment: .bottomTrailing) {
