@@ -228,7 +228,12 @@ final class PushRegistrar {
     nonisolated static func permit(_ relay: String, renew: Bool = false, now: Date = Date()) async throws -> (PushPermit, anew: Bool) {
         // Still to be put aside for a removed Mac: neither used again nor written over (review #1664).
         if forgetting.values.contains(where: { $0.contains(relay) }) { throw PushRegister.Stopped() }
-        if let kept = PushPermitStore.load(relay), !renew || made.recently(relay, now: now) { return (kept, false) }
+        switch PushPermitStore.find(relay) {
+        case .kept(let kept) where !renew || made.recently(relay, now: now): return (kept, false)
+        // Not read now (the keychain locked): not written over with another, tried again later (review #1679).
+        case .unreadable: throw PushRelay.Failure.answer
+        default: break
+        }
         let permit = try await PushRelay.permit(relay)
         // Not kept: no handles made with it — the next would be made with another — and put aside to be revoked.
         guard PushPermitStore.save(permit, for: relay) else {
@@ -313,8 +318,12 @@ extension AppModel {
                 let taken = pushRegistrar.record(fp, asked: asked, what, answer: answer, at: now)
                 PushRegistrar.log.notice("registered with a Mac: \(answer.map { "\($0.mode), pushing \($0.pushing)" } ?? "not supported", privacy: .public)\(taken ? "" : " (not taken: asked again since)", privacy: .public)")
             } catch is PushRegister.Stopped {
+                // Asked again or removed: nothing to undo; a relay still to be put aside: not counted on meanwhile.
+                pushRegistrar.unconfirmed(fp, asked)
                 PushRegistrar.log.notice("registering with a Mac stopped: removed or asked again meanwhile")
             } catch {
+                // What it held is not known now (review #1680): not counted on, asked again with the next pass.
+                pushRegistrar.unconfirmed(fp, asked)
                 PushRegistrar.log.error("registering with a Mac failed: \(String(describing: type(of: error)), privacy: .public)")
             }
         }
