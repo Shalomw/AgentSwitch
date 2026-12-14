@@ -102,7 +102,7 @@ final class PushRegisterTests: XCTestCase {
         let tokens = PushRegister.Tokens(device: "aa01", start: "bb02", activity: (id: "A-1", token: "cc03"))
         let look = PushRegister.Look(classic: false, pictures: [])
         var asked: [String] = []
-        let answer = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { relay, renew in
+        let answer = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { relay, _, renew in
             XCTAssertFalse(renew)
             asked.append(relay)
             return self.permit
@@ -118,12 +118,12 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertNil(sent[2]["key"])
         XCTAssertNotNil(sent[2]["alert"] as? String)
 
-        let phone = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { _, _ in
+        let phone = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { _, _, _ in
             XCTFail("no relay, no permit"); return self.permit
         }
         XCTAssertEqual(phone.answer?.mode, "phone")
         XCTAssertTrue(phone.confirmed)
-        let old = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: false, env: "sandbox") { _, _ in self.permit }
+        let old = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: false, env: "sandbox") { _, _, _ in self.permit }
         XCTAssertNil(old.answer)
         XCTAssertEqual(transport.requests.count, 5)
     }
@@ -137,13 +137,37 @@ final class PushRegisterTests: XCTestCase {
         let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
         var renewed: [Bool] = []
         let answer = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
-                                                 tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, renew in
+                                                 tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, _, renew in
             renewed.append(renew)
             return self.permit
         }
         XCTAssertEqual(renewed, [true])
         XCTAssertEqual(answer, .init(answer: .init(mode: "relay", relay: "https://relay.example", pushing: true), confirmed: true))
         XCTAssertEqual(try JSONDecoder().decode(PushRegister.Answer.self, from: Data(#"{"mode":"phone","relay":null,"pushing":false}"#.utf8)).newPermit, false)
+    }
+
+    /// A relay with its own certificate (lead #1720): its pin said with the relay, in the answer and with a 409, given
+    /// where the permit is had; none from a relay with a domain's certificate or a Mac before; not one: none.
+    func testTheRelaysPinGoesWithIt() async throws {
+        let a = String(repeating: "ab", count: 32), b = String(repeating: "CD", count: 32)
+        let replies: [(Int, String)] = [(200, #"{"mode":"relay","relay":"https://one.example","pushing":false,"relayPin":"\#(a)"}"#),
+                                        (409, #"{"relay":"https://two.example","relayPin":"\#(b)"}"#),
+                                        (200, #"{"mode":"relay","relay":"https://two.example","pushing":true}"#)]
+        let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        var asked: [String] = []
+        let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
+                                                tokens: .init(device: "aa01"), current: true, env: "sandbox") { relay, pin, _ in
+            asked.append("\(relay) \(pin ?? "-")")
+            return self.permit
+        }
+        XCTAssertTrue(reply.confirmed)
+        XCTAssertEqual(asked, ["https://one.example \(a)", "https://two.example \(b.lowercased())"])
+        let decode = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).relayPin }
+        XCTAssertNil(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true}"#))
+        XCTAssertNil(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true,"relayPin":"xyz"}"#))
+        let kept = try JSONDecoder().decode(PushPermit.self, from: Data(#"{"phone":"p1","secret":"AAAA"}"#.utf8))
+        XCTAssertNil(kept.pin)   // kept before pins: the system's trust
     }
 
     /// No token to make a handle for (review #1668): no permit asked for, new or kept; the handles cleared, the
@@ -155,7 +179,7 @@ final class PushRegisterTests: XCTestCase {
         let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
         var asked = 0
         let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
-                                                tokens: .init(start: "bb02"), current: true, card: false, env: "sandbox") { _, _ in
+                                                tokens: .init(start: "bb02"), current: true, card: false, env: "sandbox") { _, _, _ in
             asked += 1
             return self.permit
         }
@@ -180,7 +204,7 @@ final class PushRegisterTests: XCTestCase {
         let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
         var renewed: [Bool] = []
         let answer = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
-                                                 tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, renew in
+                                                 tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, _, renew in
             renewed.append(renew)
             return self.permit
         }
@@ -198,7 +222,7 @@ final class PushRegisterTests: XCTestCase {
             let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
             let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
             let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(),
-                                                    tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, _ in self.permit }
+                                                    tokens: .init(device: "aa01"), current: true, env: "sandbox") { _, _, _ in self.permit }
             XCTAssertEqual(reply.answer?.pushing, true)
             XCTAssertFalse(reply.confirmed)
         }
@@ -214,7 +238,7 @@ final class PushRegisterTests: XCTestCase {
         var paired = true, permits = 0
         do {
             _ = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(), tokens: .init(device: "aa01"),
-                                            current: true, env: "sandbox", still: { let p = paired; paired = false; return p }) { _, _ in
+                                            current: true, env: "sandbox", still: { let p = paired; paired = false; return p }) { _, _, _ in
                 permits += 1
                 return self.permit
             }
@@ -224,7 +248,7 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertEqual(permits, 0)
         var given: [String] = []
         let reply = try await PushRegister.tell(api, key: key, look: .init(classic: true, pictures: []), alerts: .init(), tokens: .init(device: "aa01"),
-                                                current: true, env: "sandbox", giving: { given.append($0) }) { _, _ in self.permit }
+                                                current: true, env: "sandbox", giving: { given.append($0) }) { _, _, _ in self.permit }
         XCTAssertTrue(reply.confirmed)
         XCTAssertEqual(given, ["https://relay.example"])
     }

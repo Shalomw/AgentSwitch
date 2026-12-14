@@ -72,12 +72,16 @@ public enum PushRegister {
         /// had before the handles are made again (docs/push-v0.md §2.7, lead #1648). Said until they are; never by a
         /// Mac before it.
         public let newPermit: Bool
+        /// The relay's certificate, where it is its own (self-signed, lead #1720): its SHA-256, as a Mac's at pairing —
+        /// the relay is talked to only where it shows that one. None: the system's trust (a relay with a domain's
+        /// certificate, a Mac before).
+        public let relayPin: String?
 
-        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false) {
-            self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit
+        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayPin: String? = nil) {
+            self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit; self.relayPin = relayPin
         }
 
-        private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit }
+        private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit, relayPin }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
@@ -85,6 +89,7 @@ public enum PushRegister {
             relay = try c.decodeIfPresent(String.self, forKey: .relay)
             pushing = try c.decode(Bool.self, forKey: .pushing)
             newPermit = (try? c.decodeIfPresent(Bool.self, forKey: .newPermit)) ?? false
+            relayPin = PushRelay.pin((try? c.decodeIfPresent(String.self, forKey: .relayPin)) ?? nil)
         }
 
         public var throughRelay: String? { mode == "relay" ? relay : nil }
@@ -92,8 +97,8 @@ public enum PushRegister {
 
     public enum Outcome: Equatable, Sendable {
         case answered(Answer)
-        /// The handles were for another relay than the Mac's now (409): this one.
-        case otherRelay(String?)
+        /// The handles were for another relay than the Mac's now (409): this one, and its certificate's pin where given.
+        case otherRelay(String?, pin: String? = nil)
         /// A Mac before pushes (404): asked again next time.
         case unsupported
     }
@@ -173,7 +178,7 @@ public enum PushRegister {
     /// the answer is lost. With no token to make a handle for, no permit is asked for: the handles are cleared.
     public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, card: Bool = true, env: String,
                             now: Date = Date(), still: () async -> Bool = { true }, giving: (String) async -> Void = { _ in },
-                            permit: (_ relay: String, _ renew: Bool) async throws -> PushPermit) async throws -> Reply {
+                            permit: (_ relay: String, _ pin: String?, _ renew: Bool) async throws -> PushPermit) async throws -> Reply {
         func check() async throws { if !(await still()) { throw Stopped() } }
         try await check()
         guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current, card: card)) else {
@@ -181,11 +186,12 @@ public enum PushRegister {
         }
         try await check()
         guard var relay = first.throughRelay else { return Reply(answer: first, confirmed: true) }
+        var pin = first.relayPin
         // Nothing to make: the handles cleared, no permit asked for — a new one waits for a token (review #1668).
         let makes = makes(tokens, current: current, card: card)
         var renew = makes && first.newPermit, renewed = false, moved = false
         while true {
-            let given = makes ? try await permit(relay, renew) : nil
+            let given = makes ? try await permit(relay, pin, renew) : nil
             if makes { try await check() }
             let body = try second(relay: relay, permit: given, tokens: tokens, env: env, current: current, card: card, now: now)
             renewed = renewed || renew
@@ -201,10 +207,11 @@ public enum PushRegister {
                 guard !renewed else { return Reply(answer: answer, confirmed: false) }
                 renew = true
             case .unsupported: return Reply(answer: first, confirmed: false)
-            case .otherRelay(let now):
+            case .otherRelay(let now, let nowPin):
                 guard !moved, let now, now != relay else { return Reply(answer: first, confirmed: false) }
                 moved = true
                 relay = now
+                pin = nowPin
             }
         }
     }
@@ -219,8 +226,9 @@ extension AgentSwitchAPI {
         switch response.statusCode {
         case 404: return .unsupported
         case 409:
-            struct Current: Decodable { let relay: String? }
-            return .otherRelay((try? JSONDecoder().decode(Current.self, from: reply))?.relay)
+            struct Current: Decodable { let relay: String?; let relayPin: String? }
+            let current = try? JSONDecoder().decode(Current.self, from: reply)
+            return .otherRelay(current?.relay, pin: PushRelay.pin(current?.relayPin))
         default:
             return .answered(try Self.decode(reply, response))
         }
@@ -231,7 +239,9 @@ extension AgentSwitchAPI {
 public struct PushPermit: Codable, Equatable, Sendable {
     public let phone: String
     public let secret: Data
-    public init(phone: String, secret: Data) { self.phone = phone; self.secret = secret }
+    /// The relay's certificate pin it was had with, or as a Mac said it since (lead #1720): revoked with that one.
+    public var pin: String?
+    public init(phone: String, secret: Data, pin: String? = nil) { self.phone = phone; self.secret = secret; self.pin = pin }
 }
 
 /// A relay, as the phone talks to it.
@@ -250,8 +260,34 @@ public enum PushRelay {
         return base.appendingPathComponent(path)
     }
 
+    /// A pin as a Mac gives it, made the one compared (64 hex digits, lower case); nil where there is none, or it is
+    /// not one.
+    public static func pin(_ text: String?) -> String? { text.flatMap(CertificatePin.normalize) }
+
+    /// The session a relay is talked to with: where `pin`, one that takes only the certificate with it (lead #1720).
+    static func session(pin: String?) -> URLSession {
+        guard let pin else { return .shared }
+        return URLSession(configuration: PinnedSessionTransport.defaultConfiguration(), delegate: PinnedTrustDelegate(fingerprint: pin), delegateQueue: nil)
+    }
+
+    /// A new permit: `POST <relay>/v1/phones` — where `pin`, from a relay showing that certificate only.
+    public static func permit(_ relay: String, pin: String?) async throws -> PushPermit {
+        let session = session(pin: pin)
+        defer { if pin != nil { session.finishTasksAndInvalidate() } }
+        var got = try await permit(relay, session: session)
+        got.pin = pin
+        return got
+    }
+
+    /// `POST <relay>/v1/phones/revoke` with the pin `permit` was had with (or last given).
+    public static func revoke(_ relay: String, permit: PushPermit) async throws {
+        let session = session(pin: permit.pin)
+        defer { if permit.pin != nil { session.finishTasksAndInvalidate() } }
+        try await revoke(relay, permit: permit, session: session)
+    }
+
     /// A new permit: `POST <relay>/v1/phones`.
-    public static func permit(_ relay: String, session: URLSession = .shared) async throws -> PushPermit {
+    public static func permit(_ relay: String, session: URLSession) async throws -> PushPermit {
         var req = URLRequest(url: try endpoint(relay, "v1/phones"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -266,7 +302,7 @@ public enum PushRelay {
     }
 
     /// `POST <relay>/v1/phones/revoke`: the handles made with `permit` stop working.
-    public static func revoke(_ relay: String, permit: PushPermit, session: URLSession = .shared) async throws {
+    public static func revoke(_ relay: String, permit: PushPermit, session: URLSession) async throws {
         var req = URLRequest(url: try endpoint(relay, "v1/phones/revoke"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
