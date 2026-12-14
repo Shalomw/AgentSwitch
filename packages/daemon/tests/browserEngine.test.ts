@@ -778,8 +778,8 @@ describe("an engine archive", () => {
   it("a Playwright 1.65 is unpacked fit for Camoufox: no legacyInterceptor unless asked for (user #483)", async () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-archive-")));
     mkdirSync(join(dir, "src", "package", "lib"), { recursive: true });
-    writeFileSync(join(dir, "src", "package", "package.json"), JSON.stringify({ name: "playwright-core", version: "1.65.2", main: "lib/index.js" }));
-    writeFileSync(join(dir, "src", "package", "lib", "index.js"),
+    writeFileSync(join(dir, "src", "package", "package.json"), JSON.stringify({ name: "playwright-core", version: "1.65.2", main: "lib/coreBundle.js" }));
+    writeFileSync(join(dir, "src", "package", "lib", "coreBundle.js"),
       "module.exports = () => ({ behavior: 'cancel', downloadsDir: 'd',\n  legacyInterceptor: !!process.env.PLAYWRIGHT_FIREFOX_LEGACY_DOWNLOADS\n});");
     execFileSync("tar", ["-czf", join(dir, "archive"), "-C", join(dir, "src"), "package"]);
     const into = join(dir, "into");
@@ -791,6 +791,37 @@ describe("an engine archive", () => {
     process.env.PLAYWRIGHT_FIREFOX_LEGACY_DOWNLOADS = "1";
     try { expect(options()).toEqual({ behavior: "cancel", downloadsDir: "d", legacyInterceptor: true }); } finally { delete process.env.PLAYWRIGHT_FIREFOX_LEGACY_DOWNLOADS; }
     expect(fitPlaywrightToCamoufox(join(into, "node_modules", "playwright-core"))).toBe(0);
+    expect(JSON.parse(readFileSync(join(into, "node_modules", "playwright-core", "agentswitch-fit.json"), "utf8")))
+      .toMatchObject({ version: "1.65.2", files: [{ file: "lib/coreBundle.js", before: expect.stringMatching(/^sha256:/), after: expect.stringMatching(/^sha256:/) }] });
+  });
+
+  it("rewrites only a layout it was checked against, and refuses any other, rewriting nothing (review #1069 §8)", () => {
+    const line = "legacyInterceptor: !!process.env.PLAYWRIGHT_FIREFOX_LEGACY_DOWNLOADS";
+    const pkg = (version: string, files: Record<string, string>): string => {
+      const dir = join(realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-fit-"))), "playwright-core");
+      mkdirSync(join(dir, "lib", "server"), { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "playwright-core", version }));
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
+      return dir;
+    };
+    // Older than the text: nothing to do. Newer than checked, without it: nothing to do either.
+    expect(fitPlaywrightToCamoufox(pkg("1.64.1", { "lib/coreBundle.js": "x" }))).toBe(0);
+    expect(fitPlaywrightToCamoufox(pkg("1.67.0", { "lib/coreBundle.js": "x" }))).toBe(0);
+    // Not as checked: refused, and the file is as it was.
+    const cases: [string, Record<string, string>][] = [
+      ["1.66.0", { "lib/coreBundle.js": "nothing of it" }],
+      ["1.66.0", { "lib/coreBundle.js": `${line}; ${line}` }],
+      ["1.66.0", { "lib/coreBundle.js": line, "lib/server/other.js": line }],
+      ["1.66.0", { "lib/coreBundle.js": line.replace(": ", ":") }],
+      ["1.67.0", { "lib/coreBundle.js": line }],
+      ["1.64.1", { "lib/coreBundle.js": line }],
+    ];
+    for (const [version, files] of cases) {
+      const dir = pkg(version, files);
+      expect(() => fitPlaywrightToCamoufox(dir), `${version} ${Object.keys(files)}`).toThrow("核对过的不同");
+      for (const [file, text] of Object.entries(files)) expect(readFileSync(join(dir, file), "utf8")).toBe(text);
+      expect(existsSync(join(dir, "agentswitch-fit.json"))).toBe(false);
+    }
   });
 
   it("Camoufox's zip is unpacked as the app it holds; what is not an archive is refused", async () => {
