@@ -843,16 +843,14 @@ struct RoomMessageRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
-    /// Dragged to the left to answer it, as Telegram's (user #991) — back to nothing when the drag ends however it does
-    /// (review #1071: cut short by the system too). This one before iOS 18, SwiftUI's drag; `panned` from iOS 18 on.
-    @GestureState private var pull = ReplySwipe()
-    /// The drag as last seen, for where it ends: its `@GestureState` is back to the start by then.
-    @State private var pullSeen = PullSeen()
-    /// iOS 18 on (`RoomReplyPan`): put back by its end, or its being cut short.
+    /// Dragged to the left to answer it, as Telegram's (user #991), iOS 18 on (`RoomReplyPan`) — back to nothing when
+    /// the drag ends however it does (review #1071: cut short by the system too).
     @State private var panned = ReplySwipe()
+    /// When a sideways drag was last let go.
+    @State private var pullSeen = PullSeen()
     /// `-uiDemoScreen roomswipe`: held pulled.
     @State private var held: CGFloat = 0
-    private var swipe: CGFloat { pull.offset + panned.offset + held }
+    private var swipe: CGFloat { panned.offset + held }
     private static let swipeAnswers = ReplySwipe.answers
 
     private static let faceSide: CGFloat = 30
@@ -891,8 +889,8 @@ struct RoomMessageRow: View {
             .padding(.bottom, 2)
             .overlay(alignment: .trailing) { if swipe < 0 { swipeArrow } }
             // Following the finger as it is; let go, it springs back.
-            .animation(pull.sideways == true || panned.sideways == true ? nil : reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.75), value: swipe)
-            .replySwipe(swipeToAnswer, enabled: canSwipe, changed: { panned.follow($0) }) { at in
+            .animation(panned.sideways == true ? nil : reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.75), value: swipe)
+            .replySwipe(enabled: canSwipe, changed: { panned.follow($0) }) { at in
                 let answers = canSwipe && at.map { panned.answers(at: $0) } == true
                 if panned.sideways == true { pullSeen.endedAt = Date() }
                 panned = ReplySwipe()
@@ -927,27 +925,11 @@ struct RoomMessageRow: View {
 
     /// Pulled sideways now, or let go a moment ago: the picture or file the drag began on does not open as it ends.
     private var swiping: Bool {
-        pull.sideways == true || panned.sideways == true || pullSeen.endedAt.map { Date().timeIntervalSince($0) < 0.5 } == true
+        panned.sideways == true || pullSeen.endedAt.map { Date().timeIntervalSince($0) < 0.5 } == true
     }
 
     /// Answered by a drag: not a deleted message, nor where there is no Reply.
     private var canSwipe: Bool { reply != nil && !row.message.deleted }
-
-    /// `ReplySwipe`: to the left only, when sideways at first; let go past the mark — where the finger is then, and
-    /// the message still one to answer — it is answered; short of it, it springs back.
-    private var swipeToAnswer: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .updating($pull) { drag, pull, _ in
-                pull.follow(drag.translation)
-                pullSeen.pull = pull
-            }
-            .onEnded { drag in
-                let answers = canSwipe && pullSeen.pull.answers(at: drag.translation)
-                if pullSeen.pull.sideways == true { pullSeen.endedAt = Date() }
-                pullSeen.pull = ReplySwipe()
-                if answers { reply?() }
-            }
-    }
 
     /// Shown as the message is pulled: the reply arrow, coming in with the pull, full at `swipeAnswers`.
     private var swipeArrow: some View {
@@ -1317,10 +1299,8 @@ extension EnvironmentValues {
     @Entry var roomTimelineHeight: CGFloat = 0
 }
 
-/// A drag's state where its end can read it, drawing nothing when it changes.
+/// When the reply swipe was last let go, kept where changing it draws nothing.
 private final class PullSeen {
-    var pull = ReplySwipe()
-    /// When a sideways one was last let go.
     var endedAt: Date?
 }
 

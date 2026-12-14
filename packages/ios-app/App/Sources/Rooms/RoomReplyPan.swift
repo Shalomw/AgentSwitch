@@ -5,15 +5,14 @@ extension View {
     /// A message's drag to answer it (user #991, `ReplySwipe`). iOS 18 on, a UIKit pan that begins only when the
     /// drag's first move is to the left, more sideways than not: a drag up or down is never taken, so the timeline
     /// scrolls wherever the finger lands — on a picture, a face, a link (user #1475, #1482: SwiftUI's drag on the row
-    /// held the scroll when it began on a button, and the button then took it as a tap). Before iOS 18, SwiftUI's
-    /// `drag` as it was. `changed`: the finger from where it began; `ended`: where it was let go, nil when it was cut
-    /// short.
-    @ViewBuilder func replySwipe<G: Gesture>(_ drag: G, enabled: Bool, changed: @escaping (CGSize) -> Void,
-                                            ended: @escaping (CGSize?) -> Void) -> some View {
+    /// held the scroll when it began on a button, and the button then took it as a tap). Before iOS 18 there is no
+    /// swipe (lead #1535): SwiftUI's drag, all there is there, could hold the scroll too; the message's menu has Reply. `changed`: the
+    /// finger from where it began; `ended`: where it was let go, nil when it was cut short.
+    @ViewBuilder func replySwipe(enabled: Bool, changed: @escaping (CGSize) -> Void, ended: @escaping (CGSize?) -> Void) -> some View {
         if #available(iOS 18.0, *) {
             gesture(RoomReplyPan(enabled: enabled, changed: changed, ended: ended))
         } else {
-            simultaneousGesture(drag, including: enabled ? .all : .subviews)
+            self
         }
     }
 }
