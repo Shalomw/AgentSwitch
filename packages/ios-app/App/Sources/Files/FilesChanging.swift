@@ -242,41 +242,78 @@ struct FileChangeQuestions: ViewModifier {
 
     private var mac: String { model.profile?.name ?? "Mac" }
 
+    // The questions in three groups, each a function of its own, and their bindings typed apart: as one chain this
+    // took GitHub's Xcode-size time to type-check (4.1 s here, CI run 49232703108 measured it).
     func body(content: Content) -> some View {
-        content
-            .alert(session.naming?.title ?? "", isPresented: Binding(get: { session.naming != nil && session.naming?.error == nil }, set: { _ in })) {
-                TextField("名称", text: Binding(get: { session.naming?.value ?? "" }, set: { session.naming?.value = $0 }))
+        shareSheet(questions(nameAlerts(content)))
+    }
+
+    // MARK: on screen
+
+    /// A name asked for, and what is wrong with it.
+    private func nameAlerts<V: View>(_ view: V) -> some View {
+        view
+            .alert(session.naming?.title ?? "", isPresented: askingName) {
+                TextField("名称", text: nameText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Button("Cancel", role: .cancel) { session.naming = nil }
                 Button(session.naming?.renaming == true ? "Rename" : "Create") { Task { await commitName() } }
                     .disabled((session.naming?.value ?? "").trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .alert(session.naming?.title ?? "", isPresented: Binding(get: { session.naming?.error != nil }, set: { _ in }), presenting: session.naming?.error) { _ in
+            .alert(session.naming?.title ?? "", isPresented: nameWrong, presenting: session.naming?.error) { (_: String) in
                 Button("OK") { session.naming?.error = nil }
-            } message: { Text($0) }
-            .confirmationDialog(trashTitle, isPresented: Binding(get: { session.trashing != nil }, set: { if !$0 { session.trashing = nil } }), titleVisibility: .visible, presenting: session.trashing) { t in
+            } message: { (why: String) in Text(why) }
+    }
+
+    /// Before the Trash, a name taken, a folder a terminal runs in; what the Mac refused.
+    private func questions<V: View>(_ view: V) -> some View {
+        view
+            .confirmationDialog(trashTitle, isPresented: askingTrash, titleVisibility: .visible, presenting: session.trashing) { (t: FilesSession.Trashing) in
                 Button(t.permanent ? "Delete Permanently" : "Move to Trash", role: .destructive) { Task { await trash(t) } }
                 Button("Cancel", role: .cancel) { session.trashing = nil }
-            } message: { t in Text(trashMessage(t)) }
-            .confirmationDialog(clashTitle, isPresented: Binding(get: { session.clashing != nil }, set: { if !$0 { answerClash(nil) } }), titleVisibility: .visible, presenting: session.clashing) { _ in
+            } message: { (t: FilesSession.Trashing) in Text(trashMessage(t)) }
+            .confirmationDialog(clashTitle, isPresented: askingClash, titleVisibility: .visible, presenting: session.clashing) { (_: FilesSession.Clashing) in
                 Button("Keep Both") { answerClash(.keep) }
                 Button("Replace") { answerClash(.replace) }
                 Button("Stop", role: .cancel) { answerClash(nil) }
-            } message: { _ in Text("原来的会移到 \(mac) 的废纸篓。") }
-            .confirmationDialog(renameTitle, isPresented: Binding(get: { session.renameAsk != nil }, set: { if !$0 { session.renameAsk = nil } }), titleVisibility: .visible, presenting: session.renameAsk) { r in
+            } message: { (_: FilesSession.Clashing) in Text("原来的会移到 \(mac) 的废纸篓。") }
+            .confirmationDialog(renameTitle, isPresented: askingRename, titleVisibility: .visible, presenting: session.renameAsk) { (r: FilesSession.RenameAsk) in
                 Button("Rename", role: .destructive) { Task { await rename(r) } }
                 Button("Cancel", role: .cancel) { session.renameAsk = nil }
-            } message: { r in Text("终端“\(r.terminal)”正在此文件夹中运行。改名后，其中的 agent 仍会使用原来的路径，可能出错。") }
-            .alert("Error", isPresented: Binding(get: { session.refused != nil }, set: { if !$0 { session.refused = nil } }), presenting: session.refused) { _ in
+            } message: { (r: FilesSession.RenameAsk) in Text(Self.renameWarning(r.terminal)) }
+            .alert("Error", isPresented: refusedShown, presenting: session.refused) { (_: String) in
                 Button("OK") { session.refused = nil }
-            } message: { Text($0) }
+            } message: { (why: String) in Text(why) }
+    }
+
+    /// What is shared: fetched, then the share sheet.
+    private func shareSheet<V: View>(_ view: V) -> some View {
+        view
             .overlay(alignment: .bottom) { if let s = session.sharing, s.files == nil { fetching(s) } }
-            .sheet(item: Binding(get: { session.sharing?.files == nil ? nil : session.sharing }, set: { if $0 == nil { endSharing() } })) { s in
+            .sheet(item: shared) { (s: FilesSession.Sharing) in
                 ActivitySheet(items: s.files ?? []) { endSharing() }
                     .presentationDetents([.medium, .large])
                     .ignoresSafeArea()
             }
+    }
+
+    private static func renameWarning(_ terminal: String) -> String {
+        "终端“\(terminal)”正在此文件夹中运行。改名后，其中的 agent 仍会使用原来的路径，可能出错。"
+    }
+
+    // MARK: bindings
+
+    private var askingName: Binding<Bool> { Binding(get: { session.naming != nil && session.naming?.error == nil }, set: { _ in }) }
+    private var nameWrong: Binding<Bool> { Binding(get: { session.naming?.error != nil }, set: { _ in }) }
+    private var nameText: Binding<String> { Binding(get: { session.naming?.value ?? "" }, set: { session.naming?.value = $0 }) }
+    private var askingTrash: Binding<Bool> { Binding(get: { session.trashing != nil }, set: { if !$0 { session.trashing = nil } }) }
+    private var askingClash: Binding<Bool> { Binding(get: { session.clashing != nil }, set: { if !$0 { answerClash(nil) } }) }
+    private var askingRename: Binding<Bool> { Binding(get: { session.renameAsk != nil }, set: { if !$0 { session.renameAsk = nil } }) }
+    private var refusedShown: Binding<Bool> { Binding(get: { session.refused != nil }, set: { if !$0 { session.refused = nil } }) }
+    /// The sharing once its files are here: the sheet's item.
+    private var shared: Binding<FilesSession.Sharing?> {
+        Binding(get: { session.sharing?.files == nil ? nil : session.sharing }, set: { if $0 == nil { endSharing() } })
     }
 
     // MARK: names
