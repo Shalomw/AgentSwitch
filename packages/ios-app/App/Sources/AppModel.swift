@@ -182,6 +182,14 @@ final class AppModel {
         registerPush()
     }
 
+    /// A pushed notification's Mac (its certificate's fingerprint, lead #1662) made the current one, where it is
+    /// paired and is not already: true when it was.
+    func switchTo(pushedBy mac: String) -> Bool {
+        guard let fp = CertificatePin.normalize(mac), fp != profile?.fingerprint, macs.server(fp) != nil else { return false }
+        switchTo(fp)
+        return true
+    }
+
     /// Removes the current Mac (its token, its details and everything fetched from it) and moves to the next one, or
     /// back to pairing when none is left.
     func forget() {

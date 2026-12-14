@@ -68,7 +68,7 @@ struct AgentSwitchApp: App {
                                                                           MacPick(path: "\(DemoFiles.project)/.env", isFolder: false, sensitive: true)])
             // Chat Room (docs/chatroom-v0.md): the list, a room, its members, a member's card, a new room.
             case "rooms", "roomnew", "roomattention", "topics", "topicsclosed": model.tab = .rooms
-            case "room", "roompaused", "roomended", "roomcarried", "roomcarriedcard", "roomrounds", "roomnotes", "roomboard", "roomfiles", "roommembers", "roomcard", "roomturn", "roomturnfailed", "roomavatar", "roomavatarclassic", "roomname", "roomtopic", "roomtopicclosed", "roomtopicnostatus", "roompicture", "roompicturepage", "roompicturezoom", "roompictureopen", "roompictureback", "roomswipe", "roomsend", "roomsendslow", "roomsendtwo", "roomchain", "roomchainlist", "roomchainopen", "roomrefs", "roomrefstopic", "roomrefsroom", "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen", "roomtopics", "roomadd", "roomsearch", "roomattach", "roomtextfiles": model.tab = .rooms; model.openRoomRequest = DemoRooms.roomId
+            case "room", "roompaused", "roomended", "roomcarried", "roomcarriedcard", "roomrounds", "roomnotes", "roomboard", "roomfiles", "roommembers", "roomcard", "roomturn", "roomturnfailed", "roomavatar", "roomavatarclassic", "roomname", "roomtopic", "roomtopicclosed", "roomtopicnostatus", "roompicture", "roompicturepage", "roompicturezoom", "roompictureopen", "roompictureback", "roomswipe", "roomsend", "roomsendslow", "roomsendtwo", "roomchain", "roomchainlist", "roomchainopen", "roomrefs", "roomrefstopic", "roomrefsroom", "roomrefslist", "roomtopiclist", "roomtopicliststatus", "roomtopiclistopen", "roomtopics", "roomadd", "roomsearch", "roomattach", "roomtextfiles": model.tab = .rooms; model.openRoomRequest = DemoRooms.roomId
             case let s? where s.hasPrefix("browser"): model.tab = .browser; model.openBrowserRequest = DemoBrowser.openRequest(s)
             // A link tapped on a terminal's screen: its page over the terminal, `Done` back to it.
             case "linkedpage":
@@ -94,6 +94,7 @@ struct AgentSwitchApp: App {
                     delegate.push = model.push
                     model.startPush()
                     model.notifier.opened = { model.openTerminal($0) }
+                    model.notifier.openedOnMac = { model.switchTo(pushedBy: $0) }
                     model.notifier.openedRoom = { room, topic, seq, card in
                         model.openRoom(room, at: topic == nil && seq == nil && card == nil ? nil : RoomRoute.Open(seq: seq, card: card, topic: topic))
                     }

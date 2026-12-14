@@ -13,12 +13,18 @@ public struct PushAlert: Codable, Equatable, Sendable {
     public let terminal: String?
     public let room: String?
     public let seq: Int?
+    /// The topic the message is in (the number it hangs from): opened there (lead #1662); nil from a Mac before it.
+    public let topic: Int?
+    /// The Mac it came from, by its certificate's fingerprint as the phone paired with it: that Mac's terminal or room
+    /// (lead #1662); nil from a Mac before it.
+    public let mac: String?
     /// When, ms since 1970.
     public let at: Double
 
-    public init(kind: Kind, title: String, subtitle: String? = nil, body: String, terminal: String? = nil, room: String? = nil, seq: Int? = nil, at: Double) {
+    public init(kind: Kind, title: String, subtitle: String? = nil, body: String, terminal: String? = nil, room: String? = nil, seq: Int? = nil,
+                topic: Int? = nil, mac: String? = nil, at: Double) {
         self.kind = kind; self.title = title; self.subtitle = subtitle; self.body = body
-        self.terminal = terminal; self.room = room; self.seq = seq; self.at = at
+        self.terminal = terminal; self.room = room; self.seq = seq; self.topic = topic; self.mac = mac; self.at = at
     }
 
     /// The `e2e` of a notification's payload, opened; nil where there is none or it cannot be opened.

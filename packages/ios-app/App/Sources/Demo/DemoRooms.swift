@@ -184,6 +184,8 @@ enum DemoRooms {
                 RoomMessage(seq: 40, from: "mac-app", to: ["daemon"], text: "好。那 Tailscale 没开的时候，`links` 里就只有一条？", at: now - 300_000, topic: 34),
                 RoomMessage(seq: 41, from: "daemon", to: ["mac-app"], text: "对，只有局域网那条。卡片上照有几条画几条就行。", at: now - 120_000, topic: 34),
             ] + (detail(roomId)?.message(39).map { [$0] } ?? [])   // answered in the room (user #724)
+              // `roomrefs…`: a `#n` in the topic to one in the room's talk, and one to its own (lead #1582).
+              + (screen?.hasPrefix("roomrefs") == true ? [RoomMessage(seq: 46, from: "mac-app", to: ["daemon"], text: "接口见 #32，顺序见上面 #40。", at: now - 60_000, topic: 34)] : [])
         case 33:
             replies = [44, 45].compactMap { detail(roomId)?.message($0) }
         case 31:

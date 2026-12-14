@@ -299,6 +299,8 @@ private struct RoomTopicCard: View {
 /// list is there again.
 struct RoomTopicListPage: View {
     let model: RoomPageModel
+    /// A `#n` on a topic opened here that is not in it: the room's page goes to it.
+    var leave: ((Int) -> Void)? = nil
     @Environment(\.interfaceLook) private var look
     @State private var filter = RoomTopicListFilter.all
     @State private var openTopic: Int?
@@ -346,12 +348,12 @@ struct RoomTopicListPage: View {
         .safeAreaInset(edge: .top, spacing: 0) { HairRule() }
         .navigationTitle("话题 \(items.count)")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n).followsLook() }
+        .navigationDestination(item: $openTopic) { n in RoomTopicPage(room: model, n: n, leave: leave).followsLook() }
         #if DEBUG
         .onAppear {
             guard DemoRooms.isDemo else { return }
             if DemoRooms.screen == "roomtopicliststatus" { filter = .status }
-            if DemoRooms.screen == "roomtopiclistopen" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { openTopic = 34 } }
+            if DemoRooms.screen == "roomtopiclistopen" || DemoRooms.screen == "roomrefslist" { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { openTopic = 34 } }
         }
         #endif
     }

@@ -24,6 +24,8 @@ final class NotificationService: UNNotificationServiceExtension {
         if let terminal = alert.terminal { info["terminal"] = terminal }
         if let room = alert.room { info["room"] = room }
         if let seq = alert.seq { info["seq"] = seq }
+        if let topic = alert.topic { info["topic"] = topic }
+        if let mac = alert.mac { info["mac"] = mac }
         content.userInfo = info
         Self.log.notice("notification opened")
         contentHandler(content)

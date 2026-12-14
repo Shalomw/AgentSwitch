@@ -36,6 +36,9 @@ struct RoomPage: View {
     @State private var topicFocus: Int?
     /// The room's topics listed, from the 话题 button on its bar (user #833).
     @State private var topicList = false
+    #if DEBUG
+    @State private var sampled = false
+    #endif
     @AppStorage(RoomTopicEntry.key) private var topicEntry = RoomTopicEntry.both.rawValue
     @AppStorage(RoomHeaderStyle.key) private var headerStyle = RoomHeaderStyle.compact.rawValue
     /// The pictures being looked at (user #813): the room's, from the one tapped.
@@ -212,7 +215,9 @@ struct RoomPage: View {
         #if DEBUG
         // The sample screens' sheets, as taps would open them.
         .onAppear {
-            guard DemoRooms.isDemo else { return }
+            // Once: back on the room from a page it opened, not opened again.
+            guard DemoRooms.isDemo, !sampled else { return }
+            sampled = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { openSampleSheets() }
         }
         #endif
@@ -282,7 +287,7 @@ struct RoomPage: View {
         .hidesTabBarWhenPushed(tabTitle == nil)
         .navigationDestination(item: $openTopic) { n in topicPage(n) }
         .onChange(of: openTopic) { _, n in if n == nil { topicFocus = nil } }
-        .navigationDestination(isPresented: $topicList) { RoomTopicListPage(model: model).followsLook() }
+        .navigationDestination(isPresented: $topicList) { topicListPage }
         .environment(\.roomPictureZoom, pictureZoom)
         .fullScreenCover(item: $viewing) { set in
             if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
@@ -299,6 +304,16 @@ struct RoomPage: View {
     private func topicPage(_ n: Int) -> some View {
         RoomTopicPage(room: model, n: n, focus: topicFocus) { seq in
             openTopic = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { go(to: seq) }
+        }
+        .followsLook()
+    }
+
+    /// The room's topics listed; a `#n` on a topic opened from there that is not in it goes by the room's page (review
+    /// #1616), the list and the topic gone first.
+    private var topicListPage: some View {
+        RoomTopicListPage(model: model) { seq in
+            topicList = false
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { go(to: seq) }
         }
         .followsLook()
@@ -328,6 +343,7 @@ struct RoomPage: View {
         // A `#n` tapped (lead #1582): one in a topic, one in the room's talk.
         case "roomrefstopic": go(to: 41)
         case "roomrefsroom": go(to: 32)
+        case "roomrefslist": topicList = true
         // The pictures large, paged through (user #813): on the first; on the second; zoomed.
         case "roompicture", "roompicturepage", "roompicturezoom":
             if let m = model.roomMessages.first(where: { $0.files.contains(where: RoomMessage.isPicture) }), let first = m.files.first(where: RoomMessage.isPicture) {
@@ -632,7 +648,7 @@ struct RoomPage: View {
                                        reply: { model.replyTo = row.message.seq; writing = true },
                                        mention: { mention($0) },
                                        openFile: { showFile($0) },
-                                       jump: { seq in Task { await model.reveal(seq, api: app.api) } },
+                                       jump: { seq in Task { if let said = await model.reveal(seq, api: app.api) { app.banner = said } } },
                                        poke: { handles in Task { await model.poke(handles, api: app.api) } },
                                        delete: { deletingMessage = $0 },
                                        topic: threads[m.seq],
@@ -787,8 +803,8 @@ struct RoomPage: View {
             if let topic = m.topic, !m.alsoRoom {
                 topicFocus = seq
                 openTopic = topic
-            } else {
-                await model.reveal(seq, api: app.api)
+            } else if let said = await model.reveal(seq, api: app.api) {
+                app.banner = said
             }
         }
     }
@@ -797,10 +813,15 @@ struct RoomPage: View {
     private func openAsked() {
         guard let open = opening else { return }
         opening = nil
-        if let seq = open.seq { Task { await model.reveal(seq, api: app.api) } }
+        // A message in a topic (a pushed mention's `topic`, lead #1662): the topic's page opened at it, not the room's
+        // talk searched for it.
+        if let seq = open.seq, open.topic == nil || open.topic == seq { Task { if let said = await model.reveal(seq, api: app.api) { app.banner = said } } }
         if let card = open.card { members = MembersRequest(card: card) }
         // Once the room has come in: a push during its own is lost.
-        if let topic = open.topic { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { openTopic = topic } }
+        if let topic = open.topic {
+            if let seq = open.seq, seq != topic { topicFocus = seq }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { openTopic = topic }
+        }
     }
 
     /// A file by where it is on the Mac — one a message came with from outside the shared folder, or any `Show in

@@ -19,6 +19,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     static let roomKey = "room"
     /// A room's notification was tapped (等你处理): the room, and where in it — a task, a message, a member's card.
     var openedRoom: (@MainActor (_ room: String, _ topic: Int?, _ seq: Int?, _ card: String?) -> Void)?
+    /// A pushed notification of another paired Mac than the current one was tapped (its `mac`, lead #1662): that
+    /// Mac made the current one first; true when it was.
+    var openedOnMac: (@MainActor (String) -> Bool)?
     /// The terminal and the room on screen with the app in front: nothing about them pops up.
     var onScreen: (@MainActor () -> (terminal: String?, room: String?))?
     private let center: UNUserNotificationCenter?
@@ -102,6 +105,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
+        if let mac = info["mac"] as? String {
+            let switched = await MainActor.run { openedOnMac?(mac) ?? false }
+            // Its connection begun and its pages let go before the terminal or the room is opened there.
+            if switched { try? await Task.sleep(for: .milliseconds(800)) }
+        }
         if let room = info[Self.roomKey] as? String {
             let topic = info["topic"] as? Int, seq = info["seq"] as? Int, card = info["card"] as? String
             await MainActor.run { openedRoom?(room, topic, seq, card) }

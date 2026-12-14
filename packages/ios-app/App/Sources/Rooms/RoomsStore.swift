@@ -340,18 +340,29 @@ final class RoomPageModel {
         return page.messages.first { $0.seq == seq }
     }
 
-    /// Bring a message into view: the pages above read until it is there (a few at most).
-    func reveal(_ seq: Int, api: AgentSwitchAPI?) async {
+    /// Bring a message into view: the pages above read until it is there (a few at most). What stopped it, when it is
+    /// not there after all (review #1616): nil once it is.
+    @discardableResult
+    func reveal(_ seq: Int, api: AgentSwitchAPI?) async -> String? {
         if !(shown.contains { $0.seq == seq }), let api {
             var tries = 0
-            while tries < 10, let top = shown.first?.seq, top > seq {
+            var failed = false
+            while tries < Self.revealPages, let top = shown.first?.seq, top > seq {
                 tries += 1
-                guard let page = try? await api.roomMessages(id, before: top, limit: 200, main: true), !page.messages.isEmpty else { break }
+                guard let page = try? await api.roomMessages(id, before: top, limit: 200, main: true) else { failed = true; break }
+                guard !page.messages.isEmpty else { break }
                 older = (page.messages + older).sorted { $0.seq < $1.seq }
+            }
+            if !(shown.contains { $0.seq == seq }) {
+                return failed ? "没能往前读到 #\(seq)，稍后再试" : tries >= Self.revealPages ? "#\(seq) 太早了：往前读了 \(Self.revealPages * 200) 条还没到，可以搜它的字" : "群里没有 #\(seq)"
             }
         }
         focus = seq
+        return nil
     }
+
+    /// How many pages above a message is read for at most.
+    static let revealPages = 10
 
     /// The words found in the room, newest first.
     func search(_ query: String, api: AgentSwitchAPI?) async throws -> [RoomMessage] {

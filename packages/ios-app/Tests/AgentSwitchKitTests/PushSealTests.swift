@@ -79,6 +79,13 @@ final class PushSealTests: XCTestCase {
         let mention = #"{"kind":"mention","title":"接口联调","body":"@你 看一下","room":"r-1","seq":9,"at":1765402400250}"#
         let sealed = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(mention.utf8), key: key, purpose: .alert)))
         XCTAssertEqual(PushAlert.open(["e2e": sealed], keys: [key])?.seq, 9)
+        XCTAssertNil(PushAlert.open(["e2e": sealed], keys: [key])?.mac, "a Mac before says neither")
+        // The Mac it came from and the topic the message is in (lead #1662).
+        let inTopic = #"{"kind":"mention","title":"接口联调","body":"@你 看一下","room":"r-1","seq":12,"topic":9,"mac":"ab12cd","at":1765402400250}"#
+        let topical = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(inTopic.utf8), key: key, purpose: .alert)))
+        let opened = PushAlert.open(["e2e": topical], keys: [key])
+        XCTAssertEqual(opened?.topic, 9)
+        XCTAssertEqual(opened?.mac, "ab12cd")
         let card = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(mention.utf8), key: key, purpose: .live)))
         XCTAssertNil(PushAlert.open(["e2e": card], keys: [key]), "a card's seal is not a notification's")
     }
