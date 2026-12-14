@@ -1,7 +1,7 @@
 # Tests and builds every package on GitHub's runners, with the commands each package's README gives. No job calls a
 # real model or needs a secret: the scripts that do stay in each package's scripts/ and are run by hand (CLAUDE.md).
 # What it builds — the Linux runtimes (started once as a throw-away node) and the Mac app (ad-hoc signed) — is kept
-# as the run's artifacts for a week.
+# as the run's artifacts for a week; the iPhone and Android apps are built and tested, not kept.
 name: CI
 
 on:
@@ -173,10 +173,40 @@ jobs:
       - name: build-sim.sh
         run: scripts/build-sim.sh
 
+  android-app:
+    name: Android · kit tests, app tests, debug and release builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/android-app
+    steps:
+      - uses: actions/checkout@v7
+      # The JDK the wrapper asks for (gradle/gradle-daemon-jvm.properties) and the platform the app compiles against;
+      # the runner's Android SDK has its licenses accepted, and the build fetches the build tools it lacks.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Android platform 36
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" > /dev/null'
+      # As README "Build and test" gives them. The release build runs :app:checkOpenSourceLicenses (Settings › About ›
+      # 开源许可 against the libraries it carries) and, without a release key, is signed with the runner's debug key.
+      - run: ./gradlew --no-daemon :kit:test :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-test-reports
+          path: |
+            packages/android-app/kit/build/reports/tests/
+            packages/android-app/app/build/reports/
+          retention-days: 7
+
   release:
     name: Publish GitHub Release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [daemon, secret-gate, linux-runtime, mac-tests, mac-app, ios-app]
+    needs: [daemon, secret-gate, linux-runtime, mac-tests, mac-app, ios-app, android-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
