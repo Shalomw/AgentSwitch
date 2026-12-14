@@ -34,13 +34,13 @@ export const pushing = (t: PushTarget, choice: PushChoice): boolean =>
   choice.mode === "relay" && !!choice.relay && t.relay === choice.relay && !!t.key && !!t.alert;
 
 export function mountPush(app: Hono, deps: ApiDeps): void {
-  const off = { error: "这个节点的服务不能推送（需要更新 AgentSwitch）。" };
+  const off = { error: "这个节点的服务不能推送（需要更新 AgentSwitch）" };
   /** Each save's number, taken as it comes in: one whose relay answered after a later save began is not taken (review
    *  #1783), nor one whose words came after a later one's (review #1813). `taken`: the latest one asked for rightly. */
   let saves = 0, taken = 0;
 
   app.get("/push/settings", (c) => {
-    if (remoteCaller(c.env)) return c.json({ error: "只有这台 Mac 能看推送设置。" }, 403);
+    if (remoteCaller(c.env)) return c.json({ error: "只有这台 Mac 能看推送设置" }, 403);
     const push = deps.push;
     if (!push) return c.json(off, 503);
     const choice = push.settings.get();
@@ -53,7 +53,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
   });
 
   app.put("/push/settings", async (c) => {
-    if (remoteCaller(c.env)) return c.json({ error: "只有这台 Mac 能改推送设置。" }, 403);
+    if (remoteCaller(c.env)) return c.json({ error: "只有这台 Mac 能改推送设置" }, 403);
     const push = deps.push;
     if (!push) return c.json(off, 503);
     const mine = ++saves;
@@ -66,7 +66,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     catch (err) { if (err instanceof PushSettingsError) return c.json({ error: err.message }, 400); throw err; }
     taken = Math.max(taken, mine);
     const late = () => mine < taken;
-    const stale = { error: "推送设置刚被另一次保存改过，这次的没有采用。" };
+    const stale = { error: "推送设置刚被另一次保存改过，这次的没有采用" };
     if (late()) return c.json(stale, 409);
     try {
       // Relay mode: what the relay shows now is what it must show from now on (a certificate of its own), or nothing
@@ -74,7 +74,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
       let pin: string | null | undefined;
       if (body.data.mode === "relay" && relay) {
         try { pin = await (push.probe ?? probeRelay)(relay); }
-        catch (err) { return c.json({ error: `连不上中转服务器（${(err as Error).message}），没有保存。` }, 502); }
+        catch (err) { return c.json({ error: `连不上中转服务器（${(err as Error).message}），没有保存` }, 502); }
         if (late()) return c.json(stale, 409);
       }
       push.settings.set({ mode: body.data.mode, ...(relay !== null ? { relay } : {}), ...(pin !== undefined ? { pin } : {}) });
@@ -89,7 +89,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
   // pushes. Not a node, not this Mac.
   app.post("/push/register", async (c) => {
     const caller = remoteCaller(c.env);
-    if (!caller || caller.platform !== "ios") return c.json({ error: "只有配对的 iPhone 能登记推送。" }, 403);
+    if (!caller || caller.platform !== "ios") return c.json({ error: "只有配对的 iPhone 能登记推送" }, 403);
     const push = deps.push;
     if (!push) return c.json(off, 503);
     const body = await parseBody(c, Registration);
@@ -99,7 +99,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     let key: { id: string; secret: Buffer } | null | undefined;
     if (r.key) {
       const secret = Buffer.from(r.key.secret, "base64");
-      if (secret.length !== 32 || kidOf(secret) !== r.key.id) return c.json({ error: "推送钥匙和它的编号对不上。" }, 400);
+      if (secret.length !== 32 || kidOf(secret) !== r.key.id) return c.json({ error: "推送钥匙和它的编号对不上" }, 400);
       key = { id: r.key.id, secret };
     } else key = r.key;
     // Handles are good only with the relay that gave the phone its permission: this Mac's.
@@ -107,7 +107,7 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     let relay: string | undefined;
     if (r.relay !== undefined || handles) {
       try { relay = r.relay === undefined ? undefined : relayAddress(r.relay); } catch { relay = undefined; }
-      if (relay === undefined || relay !== choice.relay) return c.json({ error: "这些推送许可不是这台 Mac 的中转服务器的。", relay: choice.relay, relayPin: choice.relay ? choice.pin : null }, 409);
+      if (relay === undefined || relay !== choice.relay) return c.json({ error: "这些推送许可不是这台 Mac 的中转服务器的", relay: choice.relay, relayPin: choice.relay ? choice.pin : null }, 409);
     }
     const t = push.targets.register(caller.deviceId, {
       ...(key !== undefined ? { key } : {}),

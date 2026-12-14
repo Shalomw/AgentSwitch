@@ -19,10 +19,10 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
  *  fragment, no trailing slash. Why not, in words for the user. */
 export function relayAddress(text: string): string {
   let url: URL;
-  try { url = new URL(text.trim()); } catch { throw new PushSettingsError("中转服务器地址不是一个网址。"); }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new PushSettingsError("中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。");
-  if (url.username || url.password) throw new PushSettingsError("中转服务器地址里不能带用户名或密码。");
-  if (url.search || url.hash || text.includes("?") || text.includes("#")) throw new PushSettingsError("中转服务器地址里不能带 ? 或 #。");
+  try { url = new URL(text.trim()); } catch { throw new PushSettingsError("中转服务器地址不是一个网址"); }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new PushSettingsError("中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）");
+  if (url.username || url.password) throw new PushSettingsError("中转服务器地址里不能带用户名或密码");
+  if (url.search || url.hash || text.includes("?") || text.includes("#")) throw new PushSettingsError("中转服务器地址里不能带 ? 或 #");
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
@@ -50,7 +50,7 @@ export class PushSettings {
    *  wrong address, `relay` mode with none). */
   relayFor(wanted: { readonly mode?: PushMode | undefined; readonly relay?: string | undefined }): string | null {
     const relay = wanted.relay !== undefined ? relayAddress(wanted.relay) : this.choice.relay;
-    if (wanted.mode === "relay" && !relay) throw new PushSettingsError("选中转推送时要填中转服务器地址。");
+    if (wanted.mode === "relay" && !relay) throw new PushSettingsError("选中转推送时要填中转服务器地址");
     return relay;
   }
 
@@ -60,7 +60,7 @@ export class PushSettings {
     const relay = this.relayFor(wanted);
     const was = this.choice;
     const pin = wanted.pin !== undefined ? wanted.pin : relay === was.relay ? was.pin : null;
-    if (pin !== null && !PIN.test(pin)) throw new PushSettingsError("中转服务器证书的指纹不对。");
+    if (pin !== null && !PIN.test(pin)) throw new PushSettingsError("中转服务器证书的指纹不对");
     const next: PushChoice = { mode: wanted.mode, relay, pin };
     // Kept on disk first: one that could not be written is not taken up either (review #1615: it was, and pushing
     // changed until the service started again).

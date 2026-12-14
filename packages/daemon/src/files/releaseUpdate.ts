@@ -42,7 +42,7 @@ export class ReleaseUpdater {
     const link = join(dirname(root), "current");
     if (machine.platform === "linux" && existsSync(join(root, "daemon", "package.json")) && existsSync(link) && realpathSync(link) === realpathSync(root)) this.runtime = root;
     const supported = Boolean(this.asset && (app || this.runtime));
-    this.state = { current, supported, phase: "idle", ...(!supported ? { reason: "此节点未使用受支持的安装包运行；请先在节点上安装标准 runtime 或 Mac app。" } : {}) };
+    this.state = { current, supported, phase: "idle", ...(!supported ? { reason: "此节点未使用受支持的安装包运行，请先在节点上安装标准 runtime 或 Mac app" } : {}) };
   }
   snapshot(): State {
     let last: unknown;

@@ -203,7 +203,7 @@ describe("the routes", () => {
     expect((await call("PUT", "/push/settings", { mode: "phone" }, phone)).status).toBe(403);
     expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: null, pin: null, phones: [] });
     const bad = await call("PUT", "/push/settings", { mode: "relay", relay: "http://push.example.com" });
-    expect([bad.status, bad.json!.error]).toEqual([400, "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）。"]);
+    expect([bad.status, bad.json!.error]).toEqual([400, "中转服务器地址必须以 https:// 开头（只有本机调试可以用 http://）"]);
     expect((await call("PUT", "/push/settings", { mode: "relay", relay: RELAY })).status).toBe(204);
     expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
     expect((await call("GET", "/push/settings")).json).toEqual({ mode: "phone", relay: RELAY, pin: null, phones: [] });
@@ -300,7 +300,7 @@ describe("the routes", () => {
     // Out of reach: nothing saved, said why.
     shows = new Error("connect ECONNREFUSED");
     const failed = await call("PUT", "/push/settings", { mode: "relay", relay: "https://other.example.com" });
-    expect([failed.status, failed.json!.error]).toEqual([502, "连不上中转服务器（connect ECONNREFUSED），没有保存。"]);
+    expect([failed.status, failed.json!.error]).toEqual([502, "连不上中转服务器（connect ECONNREFUSED），没有保存"]);
     expect(settings.get()).toEqual({ mode: "relay", relay: RELAY, pin: PIN });
     // Saved again, a certificate the system trusts now: none kept, none told.
     shows = null;
@@ -560,7 +560,7 @@ describe("what is pushed when", () => {
     w.set([row("t1"), waiting("t2"), waiting("t3"), waiting("t4")]);
     await w.pusher.look();
     expect(w.targets.get("p1")!.alert).toBeNull();
-    expect(w.targets.get("p1")!.lastError).toBe("这台手机已收回推送许可。");
+    expect(w.targets.get("p1")!.lastError).toBe("这台手机已收回推送许可");
   });
 
   it("a notification the relay keeps putting off is tried after 2, 10 and 60 s, then given up for the next (review #1610)", async () => {
