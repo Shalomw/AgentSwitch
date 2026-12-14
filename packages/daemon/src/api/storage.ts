@@ -5,7 +5,7 @@ import type { Hono } from "hono";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { sizeOf, STORAGE_KEYS, storagePlaces, StorageRefusal, type StorageKey } from "../files/storage.js";
+import { inClearingOrder, sizeOf, STORAGE_KEYS, storagePlaces, StorageRefusal, type Cleared, type StorageKey } from "../files/storage.js";
 import { parseBody, type ApiDeps } from "./shared.js";
 
 export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy: () => boolean }): void {
@@ -18,8 +18,9 @@ export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy
     home,
     releaseBusy: o.releaseBusy,
     terminalIds: () => new Set((deps.terminals?.host.list() ?? []).map((t) => t.id)),
+    terminalsSettled: () => deps.terminalsTaken?.done ?? true,
     attachRoot: deps.terminals?.attachDir ?? join(tmpdir(), "agentswitch-attach"),
-    keepPicturesIn: (folder) => sessions?.keepPicturesIn(folder),
+    keepPicturesIn: (folder) => sessions?.keepPicturesIn(folder) ?? true,
     ...(sessions && pictures ? { pictures: { dir: pictures, clear: () => sessions.clearPictures() } } : {}),
     ...(rooms ? { orphanRoomFolders: () => rooms.orphanFolders(), sweepRoomFolders: () => rooms.sweep() } : {}),
   });
@@ -48,12 +49,11 @@ export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy
     if (clearing) return c.json({ error: "正在清理，请稍后再试" }, 409);
     clearing = true;
     try {
-      const results: { key: StorageKey; bytes: number; items: number; error?: string }[] = [];
-      for (const key of new Set(body.data.keys)) {
-        const place = places.find((p) => p.key === key);
-        if (!place) { results.push({ key, bytes: 0, items: 0, error: "这台节点没有这一项" }); continue; }
-        try { results.push({ key, ...(await place.clear()) }); }
-        catch (err) { results.push({ key, bytes: 0, items: 0, error: err instanceof StorageRefusal ? err.message : "清理失败" }); }
+      const results: (Cleared & { key: StorageKey; error?: string })[] = [];
+      for (const key of body.data.keys) if (!places.some((p) => p.key === key)) results.push({ key, bytes: 0, items: 0, error: "这台节点没有这一项" });
+      for (const place of inClearingOrder(places, body.data.keys)) {
+        try { results.push({ key: place.key, ...place.clear() }); }
+        catch (err) { results.push({ key: place.key, bytes: 0, items: 0, error: err instanceof StorageRefusal ? err.message : "清理失败" }); }
       }
       return c.json({ results, report: await report() });
     } finally {

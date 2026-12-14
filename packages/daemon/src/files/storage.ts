@@ -1,21 +1,29 @@
 /** Settings › Storage (user #1031: 群里的文件和缓存应该有个清理入口; #1034: 历史上的孤儿缓存也要支持删): how much each
  *  room's shared folder holds, and what else this node keeps that may go — caches it can make again or do without, and
  *  what is left over from things that are no more (orphans). Only these fixed places are measured or emptied: nothing
- *  of the vault, the gate, the agents' profiles and records, the browser's sessions or anyone's own folders. Links are
- *  never followed: a link is counted and removed as itself. */
+ *  of the vault, the gate, the agents' profiles and records, the browser's sessions or anyone's own folders.
+ *
+ *  Each place is found from a trusted root (resolved once) step by step, every step a folder and not a link: a place
+ *  that is a link, or under one, is neither measured nor emptied (review #1097). Inside it links are never followed —
+ *  a link is counted and removed as itself. Clearing is synchronous from its last look to its last removal, so nothing
+ *  else of the service (an update starting, a terminal coming back) runs in between (review #1100). */
 
+import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { TERMINAL_ID } from "../terminals/stateFiles.js";
 
 export type StorageKey = "release-update" | "kept-pictures" | "attachments" | "uploads" | "room-folders" | "terminal-files";
-export const STORAGE_KEYS: readonly StorageKey[] = ["release-update", "kept-pictures", "attachments", "uploads", "room-folders", "terminal-files"];
+/** Also the order they are cleared in, whatever order they are asked in: the attachments' pictures are copied before
+ *  the copies go (review #1100). */
+export const STORAGE_KEYS: readonly StorageKey[] = ["release-update", "attachments", "uploads", "terminal-files", "room-folders", "kept-pictures"];
 
 /** `cache`: made again when wanted, or only a convenience; `orphan`: left by something that is gone. */
 export type StorageGroup = "cache" | "orphan";
 
 export type Measured = { readonly bytes: number; readonly items: number };
+/** What a clearing did; `left`: why some of it stayed. */
+export type Cleared = Measured & { readonly left?: string };
 
 export type StoragePlace = {
   readonly key: StorageKey;
@@ -25,21 +33,26 @@ export type StoragePlace = {
   readonly note: string;
   /** What is there now, by the files in it (`items`: the things the list would name: folders, packages, files). */
   measure(): Promise<Measured>;
-  /** Removed; what went. Throws a StorageRefusal when it may not go now. */
-  clear(): Promise<Measured>;
+  /** Removed, synchronously; what went. Throws a StorageRefusal when it may not go now. */
+  clear(): Cleared;
 };
 
 export class StorageRefusal extends Error {}
 
-export type RoomUsage = { readonly id: string; readonly name: string; readonly bytes: number; readonly files: number };
-
-export type StorageReport = {
-  readonly rooms: readonly RoomUsage[];
-  readonly places: readonly (Measured & { readonly key: StorageKey; readonly group: StorageGroup; readonly label: string; readonly note: string; readonly busy?: string })[];
-};
-
 /** How many entries one measure walks at most: a folder past it is counted so far. */
 const MAX_ENTRIES = 200_000;
+
+/** `steps` under `root` as a folder that is really there: `root` resolved (it is trusted), then each step a folder and
+ *  not a link. Null when any is not. */
+export function realFolder(root: string, ...steps: string[]): string | null {
+  let at: string;
+  try { at = realpathSync(root); } catch { return null; }
+  for (const step of steps) {
+    at = join(at, step);
+    try { if (!lstatSync(at).isDirectory()) return null; } catch { return null; }
+  }
+  return at;
+}
 
 /** Bytes and files under `path` (itself when it is a file or a link), links not followed. */
 export async function sizeOf(path: string, budget = { left: MAX_ENTRIES }): Promise<{ bytes: number; files: number }> {
@@ -57,13 +70,27 @@ export async function sizeOf(path: string, budget = { left: MAX_ENTRIES }): Prom
   return { bytes, files };
 }
 
-/** The folders (or files) directly in `dir` whose names `wanted` says go, as paths. */
-async function entries(dir: string, wanted: (name: string) => boolean | Promise<boolean>): Promise<string[]> {
+/** `sizeOf`, at once: for what is about to be removed. */
+export function sizeOfNow(path: string, budget = { left: MAX_ENTRIES }): number {
+  let st;
+  try { st = lstatSync(path); } catch { return 0; }
+  if (!st.isDirectory()) return st.size;
   let names: string[];
-  try { names = await readdir(dir); } catch { return []; }
-  const out: string[] = [];
-  for (const name of names) if (await wanted(name)) out.push(join(dir, name));
-  return out;
+  try { names = readdirSync(path); } catch { return 0; }
+  let bytes = 0;
+  for (const name of names) {
+    if (--budget.left < 0) break;
+    bytes += sizeOfNow(join(path, name), budget);
+  }
+  return bytes;
+}
+
+/** The entries directly in `dir` (null: not a real folder, nothing) whose names `wanted` says go, as paths. */
+function entries(dir: string | null, wanted: (name: string) => boolean): string[] {
+  if (!dir) return [];
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return []; }
+  return names.filter(wanted).map((name) => join(dir, name));
 }
 
 async function measureAll(paths: readonly string[]): Promise<Measured> {
@@ -72,11 +99,11 @@ async function measureAll(paths: readonly string[]): Promise<Measured> {
   return { bytes, items: paths.length };
 }
 
-/** Each removed whole; what went (one that could not be is not counted). */
-async function removeAll(paths: readonly string[]): Promise<Measured> {
+/** Each removed whole, a link as itself; what went (one that could not be is not counted). */
+function removeAll(paths: readonly string[]): Measured {
   let bytes = 0, items = 0;
   for (const p of paths) {
-    const size = (await sizeOf(p)).bytes;
+    const size = sizeOfNow(p);
     try { rmSync(p, { recursive: true, force: true }); bytes += size; items += 1; } catch { /* left */ }
   }
   return { bytes, items };
@@ -88,10 +115,14 @@ export type StorageDeps = {
   readonly releaseBusy: () => boolean;
   /** The terminals this service has (any state): what was sent to them and their folders stay. */
   readonly terminalIds: () => ReadonlySet<string>;
+  /** Whether the terminals the last service left have all been taken up again (or ended): until then one of them is
+   *  in no list yet, and what is theirs may not be told from an orphan's. */
+  readonly terminalsSettled: () => boolean;
   /** `$TMPDIR/agentswitch-attach` (api/terminals.ts `attachDir`). */
   readonly attachRoot: string;
-  /** Given each attachment folder before it goes (Codex's record names a picture by its place there). */
-  readonly keepPicturesIn?: (folder: string) => void;
+  /** Given each attachment folder before it goes (Codex's record names a picture by its place there): false when a
+   *  picture there that should have been kept could not be — the folder then stays. */
+  readonly keepPicturesIn?: (folder: string) => boolean;
   /** The copies of the pictures records name (sessions/pictures.ts), when kept. */
   readonly pictures?: { readonly dir: string; clear(): Measured };
   /** Shared folders no room has any more, and putting them in the Trash (rooms/store.ts `sweep`). */
@@ -106,79 +137,98 @@ const UPLOAD_ID = /^[0-9a-f-]{12}$/;
 
 export function storagePlaces(d: StorageDeps): StoragePlace[] {
   const now = d.now ?? Date.now;
-  const releaseDir = join(d.home, "release-update");
+  const isFile = (path: string): boolean => { try { return lstatSync(path).isFile(); } catch { return false; } };
   // The outcome of the last install is said from here: it stays.
-  const releaseFiles = (): Promise<string[]> => entries(releaseDir, (name) => name !== "result.json");
-  const attachments = (): Promise<string[]> => {
+  const releaseFiles = (): string[] => entries(realFolder(d.home, "release-update"), (name) => name !== "result.json");
+  const terminalsDir = (): string | null => realFolder(d.home, "terminals");
+  /** A terminal the last service left to be taken up again (stateFiles.ts): its folder has meta.json. */
+  const held = (id: string): boolean => { const dir = terminalsDir(); return dir !== null && isFile(join(dir, id, "meta.json")); };
+  const attachments = (): string[] => {
     const live = d.terminalIds();
-    return entries(d.attachRoot, (name) => TERMINAL_ID.test(name) && !live.has(name));
+    return entries(realFolder(dirname(d.attachRoot), basename(d.attachRoot)), (name) => TERMINAL_ID.test(name) && !live.has(name) && !held(name));
   };
-  const terminalsDir = join(d.home, "terminals");
-  const terminalFiles = (): Promise<string[]> => {
+  const terminalFiles = (): string[] => {
     const live = d.terminalIds();
-    // A folder with meta.json is a terminal held to be taken up again (stateFiles.ts): not an orphan.
-    return entries(terminalsDir, async (name) => TERMINAL_ID.test(name) && !live.has(name) && !(await lstat(join(terminalsDir, name, "meta.json")).then(() => true, () => false)));
+    return entries(terminalsDir(), (name) => TERMINAL_ID.test(name) && !live.has(name) && !held(name));
   };
-  const uploadsDir = join(d.home, "uploads");
-  const staleUploads = (): Promise<string[]> => entries(uploadsDir, async (name) => {
-    if (!UPLOAD_ID.test(name)) return false;
-    try { return now() - (await lstat(join(uploadsDir, name))).mtimeMs > STALE_UPLOAD_MS; } catch { return false; }
-  });
+  const staleUploads = (): string[] => {
+    const dir = realFolder(d.home, "uploads");
+    return entries(dir, (name) => {
+      if (!UPLOAD_ID.test(name)) return false;
+      try { return now() - lstatSync(join(dir!, name)).mtimeMs > STALE_UPLOAD_MS; } catch { return false; }
+    });
+  };
+  const settled = (): void => { if (!d.terminalsSettled()) throw new StorageRefusal("服务刚启动，终端还在接回，稍后再清理。"); };
 
   const places: StoragePlace[] = [
     {
       key: "release-update", group: "cache", label: "下载的更新包", note: "安装完成后就用不到了；下次更新会重新下载。",
-      measure: async () => measureAll(await releaseFiles()),
-      clear: async () => {
+      measure: async () => measureAll(releaseFiles()),
+      clear: () => {
         if (d.releaseBusy()) throw new StorageRefusal("更新正在下载或等待安装，装好后再清理。");
-        return removeAll(await releaseFiles());
+        return removeAll(releaseFiles());
       },
     },
-  ];
-  if (d.pictures) {
-    const pictures = d.pictures;
-    places.push({
-      key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来。",
-      measure: async () => { const got = await sizeOf(pictures.dir); return { bytes: got.bytes, items: got.files }; },
-      clear: async () => pictures.clear(),
-    });
-  }
-  places.push(
     {
       key: "attachments", group: "orphan", label: "已结束终端收到的附件", note: "终端已经不在了，发给它的图片和文件没人再用。",
-      measure: async () => measureAll(await attachments()),
-      clear: async () => {
-        const folders = await attachments();
-        for (const folder of folders) { try { d.keepPicturesIn?.(folder); } catch { /* copies are a convenience */ } }
-        return removeAll(folders);
+      measure: async () => measureAll(attachments()),
+      clear: () => {
+        settled();
+        const going: string[] = [];
+        let unkept = 0;
+        for (const folder of attachments()) {
+          let ok = true;
+          try { ok = d.keepPicturesIn?.(folder) ?? true; } catch { ok = false; }
+          if (ok) going.push(folder); else unkept += 1;
+        }
+        const done = removeAll(going);
+        return unkept ? { ...done, left: `${unkept} 个终端的附件里有图片没能留副本，先没删。` } : done;
       },
     },
     {
       key: "uploads", group: "orphan", label: "没发出去的上传", note: "选了文件但一天内没有发出去。",
-      measure: async () => measureAll(await staleUploads()),
-      clear: async () => removeAll(await staleUploads()),
+      measure: async () => measureAll(staleUploads()),
+      clear: () => removeAll(staleUploads()),
     },
     {
       key: "terminal-files", group: "orphan", label: "已结束终端的设置文件", note: "终端已经不在了。",
-      measure: async () => measureAll(await terminalFiles()),
-      clear: async () => removeAll(await terminalFiles()),
+      measure: async () => measureAll(terminalFiles()),
+      clear: () => { settled(); return removeAll(terminalFiles()); },
     },
-  );
+  ];
   if (d.orphanRoomFolders && d.sweepRoomFolders) {
     const orphans = d.orphanRoomFolders, sweep = d.sweepRoomFolders;
     places.push({
       key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "移到废纸篓，需要时还能从那里找回。",
       measure: async () => measureAll(orphans()),
-      clear: async () => {
+      clear: () => {
         const before = orphans();
-        const was = await measureAll(before);
+        const sizes = new Map(before.map((p) => [p, sizeOfNow(p)] as const));
         sweep();
-        // What went is what was there less what is still there (one the Trash could not take stays).
-        const left = orphans();
-        const still = await measureAll(left);
-        return { bytes: Math.max(0, was.bytes - still.bytes), items: before.filter((p) => !left.includes(p)).length };
+        // What went is what is no longer there (one the Trash could not take stays).
+        const left = new Set(orphans());
+        const gone = before.filter((p) => !left.has(p));
+        return { bytes: gone.reduce((n, p) => n + (sizes.get(p) ?? 0), 0), items: gone.length, ...(left.size ? { left: `${left.size} 个没能移到废纸篓，留在原处。` } : {}) };
       },
     });
   }
+  if (d.pictures) {
+    const pictures = d.pictures;
+    places.push({
+      key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来。",
+      measure: async () => {
+        if (!realFolder(dirname(pictures.dir), basename(pictures.dir))) return { bytes: 0, items: 0 };
+        const got = await sizeOf(pictures.dir);
+        return { bytes: got.bytes, items: got.files };
+      },
+      clear: () => pictures.clear(),
+    });
+  }
   return places;
+}
+
+/** The places in the order they are cleared (STORAGE_KEYS). */
+export function inClearingOrder(places: readonly StoragePlace[], keys: Iterable<StorageKey>): StoragePlace[] {
+  const asked = new Set(keys);
+  return STORAGE_KEYS.flatMap((key) => (asked.has(key) ? places.filter((p) => p.key === key) : []));
 }

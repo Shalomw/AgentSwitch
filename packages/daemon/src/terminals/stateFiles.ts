@@ -28,14 +28,16 @@ export function sweepTerminalFiles(dir: string, live: ReadonlySet<string>): numb
 
 /** What was sent to terminals that are no more (`$TMPDIR/agentswitch-attach/<id>`: pictures and files of a reply). The
  *  folder goes when its terminal is deleted; one whose terminal ended with a daemon stayed. `keep` is given each
- *  folder first (Codex's record names a picture by its place there: session monitor's `keepPicturesIn`). */
-export function sweepAttachments(dir: string, live: ReadonlySet<string>, keep?: (folder: string) => void): number {
+ *  folder first (Codex's record names a picture by its place there: session monitor's `keepPicturesIn`); false from
+ *  it keeps the folder. */
+export function sweepAttachments(dir: string, live: ReadonlySet<string>, keep?: (folder: string) => boolean | void): number {
   let names: string[];
   try { names = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && TERMINAL_ID.test(d.name)).map((d) => d.name); } catch { return 0; }
   let removed = 0;
   for (const id of names) {
     if (live.has(id)) continue;
-    try { keep?.(join(dir, id)); } catch { continue; }
+    // A picture there that should have been kept and could not be: the folder stays for the next time.
+    try { if (keep?.(join(dir, id)) === false) continue; } catch { continue; }
     try { rmSync(join(dir, id), { recursive: true, force: true }); removed += 1; } catch { /* left for the next start */ }
   }
   return removed;

@@ -326,8 +326,9 @@ export class SessionMonitor {
 
   /** The picture files in `dir` are kept now: the folder is about to go (a terminal's attached files, which Codex's
    *  record names by their place). */
-  keepPicturesIn(dir: string): void {
-    this.sources.pictures?.keepIn(dir);
+  /** False when a picture there that should have been kept could not be (the folder had better stay). */
+  keepPicturesIn(dir: string): boolean {
+    return (this.sources.pictures?.keepIn(dir).failed ?? 0) === 0;
   }
 
   /** Where the copies of those pictures are, if any are kept; and all of them gone (Settings › Storage). */

@@ -40,3 +40,10 @@ it("sweeps what was sent to terminals that are no more, after its pictures are k
   expect(existsSync(join(dir, "aaaaaaaa"))).toBe(false);
   for (const stays of ["bbbbbbbb", "cccccccc", "not-an-id"]) expect(existsSync(join(dir, stays))).toBe(true);
 });
+
+it("leaves an attachment folder whose pictures could not be kept, for the next time", () => {
+  const dir = terminals();
+  expect(sweepAttachments(dir, new Set(["cccccccc"]), (folder) => !folder.endsWith("aaaaaaaa"))).toBe(1);
+  expect(existsSync(join(dir, "aaaaaaaa"))).toBe(true);
+  expect(existsSync(join(dir, "bbbbbbbb"))).toBe(false);
+});

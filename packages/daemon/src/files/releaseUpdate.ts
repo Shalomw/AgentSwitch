@@ -51,12 +51,16 @@ export class ReleaseUpdater {
     const version = v.tag_name?.replace(/^v/, "") ?? "";
     if (v.draft || v.prerelease || !/^v\d+\.\d+\.\d+$/.test(v.tag_name ?? "")) throw new Error("发布版本格式无效");
     const file = v.assets?.find((a) => a.name === this.asset);
+    // Downloaded and waiting to be installed: still so while the release offered is the same one (review #1100: a
+    // look again took `ready` away, and Settings › Storage then took the package it waits with).
+    const staged = this.state.phase === "ready" ? this.state.staged : undefined;
     this.offer = undefined;
     if (newerRelease(version, this.current)) {
       if (!file || !/^sha256:[a-f0-9]{64}$/.test(file.digest ?? "") || file.browser_download_url !== `https://github.com/${REPO}/releases/download/v${version}/${this.asset}`) throw new Error("发布缺少本节点的安装包或 SHA-256 校验信息");
       this.offer = { version, asset: file.name, url: file.browser_download_url, digest: file.digest!.slice(7) };
     }
-    this.state = { current: this.current, supported: this.state.supported, ...(this.state.reason ? { reason: this.state.reason } : {}), phase: "checked", ...(this.offer ? { available: version } : {}) };
+    const stillReady = staged !== undefined && this.offer?.version === staged;
+    this.state = { current: this.current, supported: this.state.supported, ...(this.state.reason ? { reason: this.state.reason } : {}), phase: stillReady ? "ready" : "checked", ...(this.offer ? { available: version } : {}), ...(stillReady ? { staged } : {}) };
     return this.snapshot();
   }
   prepare(version: string): State {

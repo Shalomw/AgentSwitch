@@ -1,20 +1,21 @@
 /** Settings › Storage (files/storage.ts, api/storage.ts; user #1031, #1034): what is measured and what goes — only the
- *  fixed places, links as themselves, what is in use left. */
+ *  fixed places and only when each is a folder of its own, links as themselves, what is in use or not yet known left. */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountRooms } from "../src/api/rooms.js";
 import type { ApiDeps } from "../src/api/shared.js";
 import { mountStorage } from "../src/api/storage.js";
+import { ReleaseUpdater } from "../src/files/releaseUpdate.js";
 import { sizeOf, STALE_UPLOAD_MS, storagePlaces, StorageRefusal, type StorageDeps, type StorageKey } from "../src/files/storage.js";
 import { RoomStore } from "../src/rooms/store.js";
 import { KeptPictures } from "../src/sessions/pictures.js";
 
 const roots: string[] = [];
-afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
+afterEach(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); vi.unstubAllGlobals(); });
 
 function base(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "as-storage-")));
@@ -35,9 +36,11 @@ function setUp(o: Partial<StorageDeps> = {}) {
   file(join(home, "release-update", "AgentSwitch-mac-arm64.zip"), 100);
   file(join(home, "release-update", "unpack", "AgentSwitch.app", "Contents", "x"), 50);
   file(join(home, "release-update", "result.json"), 7);
-  // What was sent to terminals: a live one, an ended one, something that is not a terminal's, a link out.
+  // What was sent to terminals: a live one, an ended one, a held one (to be taken up again), something that is not a
+  // terminal's, a link out.
   file(join(attachRoot, "aaaaaaaa", "a.png"), 10);
   file(join(attachRoot, "bbbbbbbb", "b.png"), 20);
+  file(join(attachRoot, "eeeeeeee", "e.png"), 25);
   file(join(attachRoot, "not-an-id", "c.png"), 30);
   symlinkSync(outside, join(attachRoot, "cccccccc"));
   // Uploads: one given up on, one just made, one that is not an upload's.
@@ -55,7 +58,8 @@ function setUp(o: Partial<StorageDeps> = {}) {
     home, attachRoot,
     releaseBusy: () => false,
     terminalIds: () => new Set(["aaaaaaaa"]),
-    keepPicturesIn: (folder) => { kept.push(folder); },
+    terminalsSettled: () => true,
+    keepPicturesIn: (folder) => { kept.push(folder); return true; },
     ...o,
   };
   const places = storagePlaces(deps);
@@ -68,38 +72,76 @@ describe("what may go", () => {
     let busy = true;
     const { home, place } = setUp({ releaseBusy: () => busy });
     expect(await place("release-update").measure()).toEqual({ bytes: 150, items: 2 });
-    await expect(place("release-update").clear()).rejects.toBeInstanceOf(StorageRefusal);
+    expect(() => place("release-update").clear()).toThrow(StorageRefusal);
     expect(existsSync(join(home, "release-update", "AgentSwitch-mac-arm64.zip"))).toBe(true);
     busy = false;
-    expect(await place("release-update").clear()).toEqual({ bytes: 150, items: 2 });
+    expect(place("release-update").clear()).toEqual({ bytes: 150, items: 2 });
     expect(readdirSync(join(home, "release-update"))).toEqual(["result.json"]);
   });
 
-  it("removes what was sent to terminals that are gone, keeps the live one's and anything else, and a link goes as itself", async () => {
+  it("removes what was sent to terminals that are gone, keeps a live one's, a held one's and anything else, and a link goes as itself", async () => {
     const { attachRoot, outside, kept, place } = setUp();
-    // The link is counted as itself, not as what it points at.
     const measured = await place("attachments").measure();
     expect(measured.items).toBe(2);
     expect(measured.bytes).toBeLessThan(500);
-    const cleared = await place("attachments").clear();
-    expect(cleared.items).toBe(2);
-    expect(readdirSync(attachRoot).sort()).toEqual(["aaaaaaaa", "not-an-id"]);
+    expect(place("attachments").clear().items).toBe(2);
+    expect(readdirSync(attachRoot).sort()).toEqual(["aaaaaaaa", "eeeeeeee", "not-an-id"]);
     expect(existsSync(join(outside, "keep.bin"))).toBe(true);
     expect(kept.map((k) => k.split("/").pop()).sort()).toEqual(["bbbbbbbb", "cccccccc"]);
+  });
+
+  it("removes no terminal's things until the terminals the last service left are taken up again", () => {
+    let settled = false;
+    const { attachRoot, home, place } = setUp({ terminalsSettled: () => settled });
+    expect(() => place("attachments").clear()).toThrow(StorageRefusal);
+    expect(() => place("terminal-files").clear()).toThrow(StorageRefusal);
+    expect(existsSync(join(attachRoot, "bbbbbbbb"))).toBe(true);
+    expect(existsSync(join(home, "terminals", "dddddddd"))).toBe(true);
+    settled = true;
+    expect(place("terminal-files").clear().items).toBe(1);
+  });
+
+  it("leaves a folder whose pictures could not be kept, and says so", () => {
+    const { attachRoot, place } = setUp({ keepPicturesIn: (folder) => !folder.endsWith("bbbbbbbb") });
+    const cleared = place("attachments").clear();
+    expect(cleared.items).toBe(1);
+    expect(cleared.left).toContain("1 个");
+    expect(existsSync(join(attachRoot, "bbbbbbbb", "b.png"))).toBe(true);
   });
 
   it("removes uploads not sent on within a day, and nothing else there", async () => {
     const { home, place } = setUp();
     expect(await place("uploads").measure()).toEqual({ bytes: 40, items: 1 });
-    await place("uploads").clear();
+    place("uploads").clear();
     expect(readdirSync(join(home, "uploads")).sort()).toEqual(["README", "ba9876543210"]);
   });
 
   it("removes the folders of ended terminals, not a held one's nor a live one's", async () => {
     const { home, place } = setUp();
     expect(await place("terminal-files").measure()).toEqual({ bytes: 3, items: 1 });
-    await place("terminal-files").clear();
+    place("terminal-files").clear();
     expect(readdirSync(join(home, "terminals")).sort()).toEqual(["aaaaaaaa", "eeeeeeee"]);
+  });
+
+  it("neither measures nor empties a place that is a link, or under one", async () => {
+    const dir = base();
+    const home = join(dir, "home"), elsewhere = join(dir, "elsewhere");
+    file(join(elsewhere, "0123456789ab", "x"), 40);
+    const old = new Date(Date.now() - STALE_UPLOAD_MS - 60_000);
+    utimesSync(join(elsewhere, "0123456789ab"), old, old);
+    file(join(elsewhere, "AgentSwitch-mac-arm64.zip"), 9);
+    file(join(elsewhere, "dddddddd", "settings.json"), 3);
+    mkdirSync(home);
+    for (const name of ["uploads", "release-update", "terminals"]) symlinkSync(elsewhere, join(home, name));
+    const attachParent = join(dir, "tmp");
+    mkdirSync(attachParent);
+    symlinkSync(elsewhere, join(attachParent, "agentswitch-attach"));
+    const places = storagePlaces({ home, attachRoot: join(attachParent, "agentswitch-attach"), releaseBusy: () => false, terminalIds: () => new Set(), terminalsSettled: () => true, keepPicturesIn: () => true });
+    for (const p of places) {
+      expect(await p.measure()).toEqual({ bytes: 0, items: 0 });
+      expect(p.clear()).toEqual({ bytes: 0, items: 0 });
+    }
+    expect(readdirSync(elsewhere).sort()).toEqual(["0123456789ab", "AgentSwitch-mac-arm64.zip", "dddddddd"]);
   });
 
   it("empties the kept copies of pictures through their keeper", async () => {
@@ -108,11 +150,11 @@ describe("what may go", () => {
     let cleared = 0;
     const { place } = setUp({ pictures: { dir: join(dir, "pictures"), clear: () => { cleared += 1; return { bytes: 9, items: 1 }; } } });
     expect(await place("kept-pictures").measure()).toEqual({ bytes: 9, items: 1 });
-    expect(await place("kept-pictures").clear()).toEqual({ bytes: 9, items: 1 });
+    expect(place("kept-pictures").clear()).toEqual({ bytes: 9, items: 1 });
     expect(cleared).toBe(1);
   });
 
-  it("has the keeper of pictures empty its folder, and say what went", () => {
+  it("has the keeper of pictures empty its own folder only, and say what went", () => {
     const dir = base();
     file(join(dir, "pictures", "a.png"), 9);
     file(join(dir, "pictures", "b.jpg"), 6);
@@ -120,6 +162,22 @@ describe("what may go", () => {
     expect(keeper.clear()).toEqual({ bytes: 15, items: 2 });
     expect(readdirSync(join(dir, "pictures"))).toEqual([]);
     expect(new KeptPictures(join(dir, "missing")).clear()).toEqual({ bytes: 0, items: 0 });
+    file(join(dir, "elsewhere", "c.png"), 4);
+    symlinkSync(join(dir, "elsewhere"), join(dir, "linked"));
+    expect(new KeptPictures(join(dir, "linked")).clear()).toEqual({ bytes: 0, items: 0 });
+    expect(existsSync(join(dir, "elsewhere", "c.png"))).toBe(true);
+  });
+
+  it("tells a picture that could not be kept from one that is not to be", () => {
+    const dir = base();
+    file(join(dir, "sent", "a.png"), 9);
+    file(join(dir, "sent", "empty.png"), 0);
+    file(join(dir, "sent", "notes.txt"), 9);
+    expect(new KeptPictures(join(dir, "pictures")).keepIn(join(dir, "sent"))).toEqual({ kept: 1, failed: 0 });
+    // Its folder cannot be made: under a file.
+    file(join(dir, "blocked"), 1);
+    expect(new KeptPictures(join(dir, "blocked", "pictures")).keepIn(join(dir, "sent"))).toEqual({ kept: 0, failed: 1 });
+    expect(new KeptPictures(join(dir, "pictures")).keepIn(join(dir, "missing"))).toEqual({ kept: 0, failed: 0 });
   });
 
   it("says what of the orphaned shared folders went to the Trash", async () => {
@@ -133,7 +191,7 @@ describe("what may go", () => {
       sweepRoomFolders: () => { rmSync(orphans[0]!, { recursive: true }); orphans = [orphans[1]!]; },
     });
     expect(await place("room-folders").measure()).toEqual({ bytes: 23, items: 2 });
-    expect(await place("room-folders").clear()).toEqual({ bytes: 11, items: 1 });
+    expect(place("room-folders").clear()).toMatchObject({ bytes: 11, items: 1 });
   });
 
   it("counts a link as itself", async () => {
@@ -158,17 +216,38 @@ describe("a room's shared folder", () => {
     file(join(dir, "outside", "secret.txt"), 30);
     symlinkSync(join(dir, "outside", "secret.txt"), join(folder, "link.txt"));
     symlinkSync(join(dir, "outside"), join(folder, "out"));
-    return { dir, store, id: made.id, folder };
+    return { dir, home, store, id: made.id, folder };
   }
 
   it("deletes the files asked for, and folders left empty by it, nothing else", () => {
     const { dir, store, id, folder } = room();
-    const results = store.removeFiles(id, ["a.png", "shots/deep/b.png", "_room/README.md", "link.txt", "out/secret.txt", "../home", "missing.png"]);
-    expect(results.map((r) => r.size ?? r.error)).toEqual([10, 20, "房间自己的记录不能在这里删", "不是文件", "bad path", "bad path", "这个文件不在共享文件夹里了"]);
+    const results = store.removeFiles(id, ["a.png", "shots/deep/b.png", "_room/README.md", "_ROOM/README.md", "link.txt", "out/secret.txt", "../home", "missing.png"]);
+    expect(results.map((r) => r.size ?? r.error)).toEqual([10, 20, "房间自己的记录不能在这里删", "房间自己的记录不能在这里删", "不是文件", "bad path", "bad path", "这个文件不在共享文件夹里了"]);
     expect(existsSync(join(folder, "a.png"))).toBe(false);
     expect(existsSync(join(folder, "shots"))).toBe(false);
     expect(existsSync(join(folder, "_room", "README.md"))).toBe(true);
     expect(existsSync(join(dir, "outside", "secret.txt"))).toBe(true);
+  });
+
+  it("deletes nothing when the room's folder is a link", () => {
+    const { dir, home, store, id, folder } = room();
+    rmSync(folder, { recursive: true });
+    file(join(dir, "elsewhere", "a.png"), 10);
+    symlinkSync(join(dir, "elsewhere"), join(home, "room-files", id));
+    expect(store.removeFiles(id, ["a.png"])[0]!.error).toBeDefined();
+    expect(existsSync(join(dir, "elsewhere", "a.png"))).toBe(true);
+  });
+
+  it("finds no orphaned shared folders under a root that is a link", () => {
+    const dir = base();
+    const home = join(dir, "home");
+    file(join(dir, "elsewhere", "zzzzzz", "x"), 1);
+    mkdirSync(home);
+    symlinkSync(join(dir, "elsewhere"), join(home, "room-files"));
+    const store = new RoomStore(home, () => Date.now(), () => { throw new Error("nothing goes to the Trash"); });
+    expect(store.orphanFolders()).toEqual([]);
+    store.sweep();
+    expect(existsSync(join(dir, "elsewhere", "zzzzzz", "x"))).toBe(true);
   });
 
   it("is deleted from over the API, and the freed bytes said", async () => {
@@ -181,8 +260,24 @@ describe("a room's shared folder", () => {
   });
 });
 
+describe("a release downloaded and waiting", () => {
+  it("is still waiting after a look again finds the same release, and not once a newer one is out", async () => {
+    const home = base();
+    const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app");
+    const asset = "AgentSwitch-mac-arm64.zip";
+    const release = (version: string) => ({ tag_name: `v${version}`, assets: [{ name: asset, browser_download_url: `https://github.com/l0tk3/AgentSwitch/releases/download/v${version}/${asset}`, digest: `sha256:${"a".repeat(64)}` }] });
+    (updater as unknown as { state: Record<string, unknown> }).state = { current: "0.2.0", supported: true, phase: "ready", staged: "0.3.0" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(release("0.3.0")))));
+    expect(await updater.check()).toMatchObject({ phase: "ready", staged: "0.3.0" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(release("0.4.0")))));
+    const after = await updater.check();
+    expect(after).toMatchObject({ phase: "checked", available: "0.4.0" });
+    expect(after.staged).toBeUndefined();
+  });
+});
+
 describe("over the API", () => {
-  it("reports each room and each place, and clears what is asked for", async () => {
+  it("reports each room and each place, and clears what is asked for in a fixed order", async () => {
     const dir = base();
     const home = join(dir, "home");
     mkdirSync(home);
@@ -195,10 +290,10 @@ describe("over the API", () => {
     const report = await (await app.request("/storage")).json() as { rooms: { id: string; bytes: number }[]; places: { key: string; bytes: number }[] };
     expect(report.rooms.find((r) => r.id === made.id)?.bytes).toBeGreaterThanOrEqual(64);
     expect(report.places.find((p) => p.key === "release-update")?.bytes).toBe(100);
-    const res = await app.request("/storage/clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ keys: ["release-update"] }) });
+    const res = await app.request("/storage/clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ keys: ["uploads", "release-update"] }) });
     expect(res.status).toBe(200);
     const done = await res.json() as { results: { key: string; bytes: number }[] };
-    expect(done.results).toEqual([{ key: "release-update", bytes: 100, items: 1 }]);
+    expect(done.results).toEqual([{ key: "release-update", bytes: 100, items: 1 }, { key: "uploads", bytes: 0, items: 0 }]);
     const bad = await app.request("/storage/clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ keys: ["vault"] }) });
     expect(bad.status).toBe(400);
   });

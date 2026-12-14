@@ -46,13 +46,15 @@ export function toTrash(dir: string, name: string, at: number = Date.now()): voi
   try {
     mkdirSync(files, { recursive: true, mode: 0o700 });
     const safe = name.replace(/[\/:\0\n\r]/g, " ").trim().slice(0, 120) || "AgentSwitch Room";
+    const info = (as: string): string => join(base, "info", `${as}.trashinfo`);
     let as = safe;
-    for (let n = 2; existsSync(join(files, as)); n++) as = `${safe} ${n}`;
-    renameSync(dir, join(files, as));
-    if (!mac) {
-      mkdirSync(join(base, "info"), { recursive: true, mode: 0o700 });
-      writeFileSync(join(base, "info", `${as}.trashinfo`), `[Trash Info]\nPath=${encodeURI(dir)}\nDeletionDate=${new Date(at).toISOString().slice(0, 19)}\n`);
-    }
+    for (let n = 2; existsSync(join(files, as)) || (!mac && existsSync(info(as))); n++) as = `${safe} ${n}`;
+    if (mac) { renameSync(dir, join(files, as)); return; }
+    // The note of where it was first, as the desktop's Trash has it (review #1101): without it the folder could not be
+    // put back, so with no note it is not moved; a move that fails takes the note away again.
+    mkdirSync(join(base, "info"), { recursive: true, mode: 0o700 });
+    writeFileSync(info(as), `[Trash Info]\nPath=${encodeURI(dir)}\nDeletionDate=${new Date(at).toISOString().slice(0, 19)}\n`, { flag: "wx" });
+    try { renameSync(dir, join(files, as)); } catch (err) { rmSync(info(as), { force: true }); throw err; }
   } catch { /* another disk, or no Trash: it stays */ }
 }
 
@@ -363,30 +365,49 @@ export class RoomStore {
   }
 
   /** Files of a room's shared folder deleted (Settings › Storage, user #1031), by their paths under it as `files`
-   *  lists them: a file itself, never what a link points at, nor a folder, nor the room's own record. Folders left
-   *  empty by it go too. Each path's outcome: its size when it went, else why not. */
+   *  lists them, and as `files` walks it (review #1097): the shared folders' root and the room's folder each a folder
+   *  and not a link, then every step of the path a folder and not a link, and the last a file — never what a link
+   *  points at, a folder, or anything in the room's own record (by name in any case, and by the folder itself, for a
+   *  disk that does not tell case apart). Folders left empty by it go too. Each path's outcome: its size when it went,
+   *  else why not. */
   removeFiles(id: string, paths: readonly string[]): { readonly path: string; readonly size?: number; readonly error?: string }[] {
-    const folder = realpathSync(this.folder(id));
+    this.get(id);
+    const folder = join(this.filesDir, id);
+    const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
+    if (!isFolder(this.filesDir) || !isFolder(folder)) return paths.map((path) => ({ path, error: "这个房间还没有共享文件夹" }));
+    let record: { readonly dev: number; readonly ino: number } | null = null;
+    try { const st = lstatSync(join(folder, RECORD_DIR)); record = { dev: st.dev, ino: st.ino }; } catch { /* none yet */ }
+    const isRecord = (st: { readonly dev: number; readonly ino: number }): boolean => record !== null && st.dev === record.dev && st.ino === record.ino;
     return paths.map((path) => {
       if (!path || path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "" || part.startsWith(".")) || /[\0\n\r]/.test(path)) return { path, error: "bad path" };
-      if (path.split("/")[0] === RECORD_DIR) return { path, error: "房间自己的记录不能在这里删" };
-      let parent: string;
-      try { parent = realpathSync(join(folder, dirname(path))); } catch { return { path, error: "这个文件不在共享文件夹里了" }; }
-      if (parent !== folder && !parent.startsWith(folder + sep)) return { path, error: "bad path" };
-      const at = join(parent, basename(path));
+      const parts = path.split("/");
+      const refusedRecord = { path, error: "房间自己的记录不能在这里删" };
+      if (parts[0]!.normalize("NFC").toLowerCase() === RECORD_DIR.toLowerCase()) return refusedRecord;
+      let dir = folder;
+      for (const part of parts.slice(0, -1)) {
+        dir = join(dir, part);
+        let st;
+        try { st = lstatSync(dir); } catch { return { path, error: "这个文件不在共享文件夹里了" }; }
+        if (!st.isDirectory()) return { path, error: "bad path" };
+        if (isRecord(st)) return refusedRecord;
+      }
+      const at = join(dir, parts[parts.length - 1]!);
       let stat;
       try { stat = lstatSync(at); } catch { return { path, error: "这个文件不在共享文件夹里了" }; }
+      if (isRecord(stat)) return refusedRecord;
       if (!stat.isFile()) return { path, error: "不是文件" };
       try { rmSync(at); } catch (err) { return { path, error: err instanceof Error ? err.message : "删不掉" }; }
-      for (let dir = parent; dir !== folder && dir.startsWith(folder + sep); dir = dirname(dir)) {
-        try { rmdirSync(dir); } catch { break; }
+      for (let up = dir; up !== folder; up = dirname(up)) {
+        try { rmdirSync(up); } catch { break; }
       }
       return { path, size: stat.size };
     });
   }
 
-  /** Shared folders no room has any more: what `sweep` puts in the Trash. */
+  /** Shared folders no room has any more: what `sweep` puts in the Trash. None when the shared folders' root is not a
+   *  folder of its own (a link). */
   orphanFolders(): string[] {
+    try { if (!lstatSync(this.filesDir).isDirectory()) return []; } catch { return []; }
     let names: string[];
     try { names = readdirSync(this.filesDir); } catch { return []; }
     const rooms = this.all();
@@ -682,10 +703,7 @@ export class RoomStore {
   /** At the start: shared folders no room has any more (left by a room removed before, or while the service was
    *  not running) go the same way. */
   sweep(): void {
-    let names: string[];
-    try { names = readdirSync(this.filesDir); } catch { return; }
-    const rooms = this.all();
-    for (const name of names) if (ID.test(name) && !rooms.has(name)) this.discard(name, "");
+    for (const dir of this.orphanFolders()) this.discard(basename(dir), "");
   }
 
   /** The sessions started for this room (an admin's `add` of a new one) that still sit here and in no other room:

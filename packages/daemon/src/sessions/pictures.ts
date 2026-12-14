@@ -69,14 +69,23 @@ export class KeptPictures {
    *  a closed folder, gone, too large). */
   keep(file: string): boolean {
     const at = this.place(file);
-    return at !== null && this.copy(at);
+    return at !== null && this.copy(at) === "kept";
   }
 
-  /** The picture files in `dir`, kept now: the folder is about to go (a terminal's attached files). */
-  keepIn(dir: string): number {
-    let kept = 0;
-    try { for (const name of readdirSync(dir)) if (this.keep(join(dir, name))) kept += 1; } catch { /* no such folder */ }
-    return kept;
+  /** The picture files in `dir`, kept now: the folder is about to go (a terminal's attached files). `failed`: pictures
+   *  that should have been kept and could not be (a full disk, a file that could not be read) — not one too large or
+   *  empty, which is never kept, nor a file that is not a picture. A folder that cannot be read is all failed. */
+  keepIn(dir: string): { kept: number; failed: number } {
+    let kept = 0, failed = 0;
+    let names: string[];
+    try { names = readdirSync(dir); } catch (err) { return { kept, failed: (err as NodeJS.ErrnoException).code === "ENOENT" ? 0 : 1 }; }
+    for (const name of names) {
+      const at = this.place(join(dir, name));
+      if (!at) continue;
+      const done = this.copy(at);
+      if (done === "kept") kept += 1; else if (done === "failed") failed += 1;
+    }
+    return { kept, failed };
   }
 
   /** A Codex record as the list sees it. What it grew by since it was last read is read for the picture files it
@@ -98,6 +107,8 @@ export class KeptPictures {
   /** Every copy gone (Settings › Storage, user #1031): a record whose picture's file is gone too shows it no more.
    *  What was there and went. */
   clear(): { bytes: number; items: number } {
+    // Its own folder only: not when it is a link, or not a folder (review #1097).
+    try { if (!lstatSync(this.dir).isDirectory()) return { bytes: 0, items: 0 }; } catch { return { bytes: 0, items: 0 }; }
     let names: string[];
     try { names = readdirSync(this.dir); } catch { return { bytes: 0, items: 0 }; }
     let bytes = 0, items = 0;
@@ -164,24 +175,27 @@ export class KeptPictures {
     return this.temporary.some((root) => from.startsWith(`${root}/`));
   }
 
-  private copy(at: Place): boolean {
+  /** `kept`: the copy is there; `skipped`: not one to keep (gone, not a file, empty, too large); `failed`: it should
+   *  have been and could not be. */
+  private copy(at: Place): "kept" | "skipped" | "failed" {
+    let st;
+    try { st = statSync(at.from); } catch { return "skipped"; }
+    if (!st.isFile() || st.size <= 0 || st.size > IMAGE_BYTES) return "skipped";
     try {
-      const st = statSync(at.from);
-      if (!st.isFile() || st.size <= 0 || st.size > IMAGE_BYTES) return false;
       const have = regular(at.to);
       // The same file as when it was copied: nothing to do (the copy carries the file's own time).
-      if (have && have.size === st.size && Math.abs(have.mtimeMs - st.mtimeMs) < 2) return true;
+      if (have && have.size === st.size && Math.abs(have.mtimeMs - st.mtimeMs) < 2) return "kept";
       mkdirSync(this.dir, { recursive: true, mode: 0o700 });
       const tmp = `${at.to}.${process.pid}.tmp`;
       copyFileSync(at.from, tmp);
-      if (statSync(tmp).size > IMAGE_BYTES) { rmSync(tmp, { force: true }); return false; }   // it grew while it was copied
+      if (statSync(tmp).size > IMAGE_BYTES) { rmSync(tmp, { force: true }); return "skipped"; }   // it grew while it was copied
       chmodSync(tmp, 0o600);
       utimesSync(tmp, new Date(this.now()), st.mtime);
       renameSync(tmp, at.to);
       this.tidy();
-      return true;
+      return "kept";
     } catch {
-      return false;
+      return "failed";
     }
   }
 

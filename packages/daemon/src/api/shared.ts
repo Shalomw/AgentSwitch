@@ -88,6 +88,9 @@ export type ApiDeps = {
   readonly cwdRules: CwdRules;
   /** `$AGENTSWITCH_HOME`: where the settings and the update request and result files are. */
   readonly home?: string;
+  /** Whether the terminals the last service left have all been taken up again or ended (daemon.ts `serve`): what
+   *  is theirs is not an orphan's until then (Settings › Storage). Absent: nothing to wait for. */
+  readonly terminalsTaken?: { readonly done: boolean };
   /** This node's name as other nodes know it (a room exported from here says it came from there). */
   readonly nodeName?: () => string;
   /** The AgentSwitch.app this daemon runs from (the Mac app passes it); absent outside the app: no updates. */
