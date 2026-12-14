@@ -23,12 +23,13 @@ public enum PhoneStorage {
         case .files: return [caches.appendingPathComponent("agentswitch-files", isDirectory: true)]
         case .pages: return [caches.appendingPathComponent("responses", isDirectory: true)]
         case .temporary:
-            func named(_ folder: URL, _ prefix: String) -> [URL] {
-                ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent.hasPrefix(prefix) }
+            func named(_ folder: URL, _ ours: (String) -> Bool) -> [URL] {
+                ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { ours($0.lastPathComponent) }
             }
-            // And what a clearing moved aside and did not get to delete (the app stopped meanwhile).
-            return [temp.appendingPathComponent("record-pictures", isDirectory: true)] + named(temp, "room-export-")
-                + named(temp, ".cleared-") + named(caches, ".cleared-")
+            // And what a clearing moved aside and did not get to delete (the app stopped meanwhile): only by the name
+            // it gives, `.cleared-<UUID>` (review #1329).
+            return [temp.appendingPathComponent("record-pictures", isDirectory: true)] + named(temp) { $0.hasPrefix("room-export-") }
+                + named(temp, isAside) + named(caches, isAside)
         }
     }
 
@@ -93,9 +94,16 @@ public enum PhoneStorage {
         }
     }
 
+    private static let asidePrefix = ".cleared-"
+
+    /// A name `aside` gives.
+    static func isAside(_ name: String) -> Bool {
+        name.hasPrefix(asidePrefix) && UUID(uuidString: String(name.dropFirst(asidePrefix.count))) != nil
+    }
+
     /// `url` renamed beside itself, out of every path a hold may name; nil when it is not there.
     private static func aside(_ url: URL) -> URL? {
-        let gone = url.deletingLastPathComponent().appendingPathComponent(".cleared-\(UUID().uuidString)")
+        let gone = url.deletingLastPathComponent().appendingPathComponent(asidePrefix + UUID().uuidString)
         do { try FileManager.default.moveItem(at: url, to: gone); return gone } catch { return nil }
     }
 

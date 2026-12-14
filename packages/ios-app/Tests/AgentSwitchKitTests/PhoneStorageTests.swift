@@ -148,12 +148,22 @@ final class PhoneStorageTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: two.appendingPathComponent("notes.md").path))
         PhoneStorage.release(two, removing: true)
 
-        try put("Caches/.cleared-1/a", 10)
-        try put("tmp/.cleared-2/b", 10)
+        let leftA = ".cleared-" + UUID().uuidString, leftB = ".cleared-" + UUID().uuidString
+        try put("Caches/\(leftA)/a", 10)
+        try put("tmp/\(leftB)/b", 10)
+        // Not ours, though named alike (review #1329).
+        try put("Caches/.cleared-notes", 10)
+        try put("tmp/.cleared-", 10)
         let temporary = PhoneStorage.folders(.temporary, caches: caches, temp: temp)
-        XCTAssertTrue(Set(temporary.map(\.lastPathComponent)).isSuperset(of: [".cleared-1", ".cleared-2"]))
+        let names = Set(temporary.map(\.lastPathComponent))
+        XCTAssertTrue(names.isSuperset(of: [leftA, leftB]))
+        XCTAssertFalse(names.contains(".cleared-notes"))
+        XCTAssertFalse(names.contains(".cleared-"))
         PhoneStorage.clear(temporary)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: caches.appendingPathComponent(".cleared-1").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: caches.appendingPathComponent(leftA).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: temp.appendingPathComponent(leftB).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: caches.appendingPathComponent(".cleared-notes").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: temp.appendingPathComponent(".cleared-").path))
     }
 
     func testOnePlaceHasOneKeyThroughTheSystemsLinks() {
