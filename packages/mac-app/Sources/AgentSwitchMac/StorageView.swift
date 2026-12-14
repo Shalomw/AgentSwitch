@@ -3,7 +3,8 @@ import SwiftUI
 
 /// 设置 › Storage (docs/files-v0.md §17, user #1031, #1034; storage-cleanup brief): what a node keeps — each room's
 /// shared folder, its caches, what nobody owns any more — this Mac's or a paired node's, and what this Mac's app keeps
-/// of its own. The service's `label` and `note` are shown as they are; nothing is read but sizes and names.
+/// of its own. Said in the app's language (user #1752, lead #1759): each place by its key, no note under it; nothing
+/// is read but sizes and names.
 struct StorageSettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var node: String
@@ -40,17 +41,10 @@ enum MacKept: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var label: String {
+    func name(zh: Bool) -> String {
         switch self {
-        case .pictures: "别的节点群里的图片"
-        case .copies: "预览和打开时取回的副本"
-        }
-    }
-
-    var note: String {
-        switch self {
-        case .pictures: "已经取回、留在内存里的图片；再看时会重新取。"
-        case .copies: "看别的节点的文件、群里的文件时取回的临时副本，不含“下载”文件夹；再打开时会重新取。"
+        case .pictures: zh ? "其他节点的群图片" : "Images from Other Nodes"
+        case .copies: zh ? "预览副本" : "Preview Copies"
         }
     }
 
@@ -96,9 +90,12 @@ struct StorageView: View {
     /// The design preview's: shown as given, nothing asked, nothing measured.
     var staged: StorageReport?
     var stagedKept: [MacKept: (bytes: Int64, items: Int)]?
+    /// Chinese, or English (`AppLanguage`; the design preview's both).
+    let zh: Bool
 
-    init(node: String?, staged: StorageReport? = nil, stagedKept: [MacKept: (bytes: Int64, items: Int)]? = nil, said: [String] = []) {
+    init(node: String?, staged: StorageReport? = nil, stagedKept: [MacKept: (bytes: Int64, items: Int)]? = nil, said: [String] = [], zh: Bool = AppLanguage.chinese) {
         self.node = node
+        self.zh = zh
         self.staged = staged
         self.stagedKept = stagedKept
         _said = State(initialValue: said)
@@ -121,8 +118,7 @@ struct StorageView: View {
         Form {
             if older {
                 Section {
-                    Text(node == nil ? "这台 Mac 的服务没有存储统计。请先更新 AgentSwitch。" : "那台节点需要更新到新版本，才能在这里查看和清理它的存储。")
-                        .foregroundStyle(.secondary)
+                    Text(StorageView.olderWords(thisMac: node == nil, zh: zh)).foregroundStyle(.secondary)
                 }
             } else if let problem {
                 Section { Text(problem).foregroundStyle(Color.failed) }
@@ -133,13 +129,13 @@ struct StorageView: View {
             if let report {
                 Section {
                     if report.rooms.isEmpty {
-                        Text("没有群。").foregroundStyle(.secondary)
+                        Text(zh ? "没有群。" : "No channels.").foregroundStyle(.secondary)
                     }
                     ForEach(report.roomsBySize) { r in
                         Button { room = r } label: {
                             LabeledContent {
                                 HStack(spacing: 6) {
-                                    Text(StorageWords.room(r)).monospacedDigit()
+                                    Text(StorageWords.room(r, zh: zh)).monospacedDigit()
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                                 }
                             } label: { Text(r.name) }
@@ -153,7 +149,7 @@ struct StorageView: View {
                 places("Caches", report.caches)
                 places("Orphaned", report.orphans)
             } else if loading, !older {
-                Section { HStack { ProgressView().controlSize(.small); Text("正在统计…").foregroundStyle(.secondary) } }
+                Section { HStack { ProgressView().controlSize(.small); Text(zh ? "正在统计…" : "Counting…").foregroundStyle(.secondary) } }
             }
             if node == nil { macSection }
         }
@@ -169,7 +165,7 @@ struct StorageView: View {
             Text(question.message)
         }
         .sheet(item: $room) { r in
-            RoomStorageSheet(client: client, room: r, changed: { Task { await load() } })
+            RoomStorageSheet(client: client, room: r, zh: zh, changed: { Task { await load() } })
         }
     }
 
@@ -180,7 +176,7 @@ struct StorageView: View {
         if !list.isEmpty {
             Section {
                 ForEach(list) { place in
-                    row(label: place.label, note: place.note, bytes: place.bytes, busy: place.busy,
+                    row(label: place.name(zh: zh), bytes: place.bytes, busy: place.busyWords(zh: zh),
                         empty: place.items == 0 && place.bytes == 0) { asking = .places([place]) }
                 }
             } header: {
@@ -194,11 +190,10 @@ struct StorageView: View {
         }
     }
 
-    private func row(label: String, note: String, bytes: Int64, busy: String?, empty: Bool, clear: @escaping () -> Void) -> some View {
+    private func row(label: String, bytes: Int64, busy: String?, empty: Bool, clear: @escaping () -> Void) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(label)
-                Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let busy { Text(busy).font(.caption).foregroundStyle(Color.waiting) }
             }
             Spacer(minLength: 8)
@@ -213,7 +208,7 @@ struct StorageView: View {
         Section {
             ForEach(MacKept.allCases) { k in
                 let m = kept[k] ?? (0, 0)
-                row(label: k.label, note: k.note, bytes: m.bytes, busy: nil, empty: m.items == 0 && m.bytes == 0) { asking = .mac([k]) }
+                row(label: k.name(zh: zh), bytes: m.bytes, busy: nil, empty: m.items == 0 && m.bytes == 0) { asking = .mac([k]) }
             }
         } header: {
             HStack {
@@ -235,10 +230,9 @@ struct StorageView: View {
 
     private var question: (title: String, message: String) {
         switch asking {
-        case .places(let p): StorageWords.clearQuestion(p)
+        case .places(let p): StorageWords.clearQuestion(p, zh: zh)
         case .mac(let k):
-            (k.count == 1 ? "清理“\(k[0].label)”？" : "清理这 \(k.count) 项？",
-             "将释放约 \(FilesText.size(k.reduce(0) { $0 + (kept[$1]?.bytes ?? 0) }, short: false))。再用到时会重新取回。")
+            StorageView.macQuestion(k, bytes: FilesText.size(k.reduce(0) { $0 + (kept[$1]?.bytes ?? 0) }, short: false), zh: zh)
         case nil: ("", "")
         }
     }
@@ -260,7 +254,7 @@ struct StorageView: View {
         } catch DaemonError.notSupported {
             older = true
         } catch {
-            problem = "读不到存储统计：\(error.localizedDescription)"
+            problem = (zh ? "读不到存储统计：" : "Could not read the storage figures: ") + error.localizedDescription
         }
     }
 
@@ -272,21 +266,34 @@ struct StorageView: View {
             do {
                 let done = try await client.clearStorage(places.map(\.key))
                 report = done.report
-                let labels = Dictionary(uniqueKeysWithValues: places.map { ($0.key, $0.label) })
-                said = [StorageWords.freed(done.freed)] + done.results.flatMap { r in
-                    [r.error, r.left].compactMap { $0 }.map { "“\(labels[r.key] ?? r.key)”：\($0)" }
-                }
-            } catch DaemonError.http(_, let message) {
-                said = [message]
+                let names = Dictionary(uniqueKeysWithValues: places.map { ($0.key, $0.name(zh: zh)) })
+                said = [StorageWords.freed(done.freed, zh: zh)] + done.problems(names: names, zh: zh)
+            } catch DaemonError.http(let status, let message) {
+                // One clearing at a time: the second is refused with 409 (`clearing`).
+                said = [status == 409 ? StorageWords.refused("clearing", zh: zh) ?? message : message]
             } catch {
-                said = ["没清理：\(error.localizedDescription)"]
+                said = [(zh ? "没清理：" : "Not cleared: ") + error.localizedDescription]
             }
         case .mac(let kinds):
             var freed: Int64 = 0
             for k in kinds { freed += await k.clear() }
             await measureMac()
-            said = [StorageWords.freed(freed)]
+            said = [StorageWords.freed(freed, zh: zh)]
         }
+    }
+
+    static func olderWords(thisMac: Bool, zh: Bool) -> String {
+        switch (thisMac, zh) {
+        case (true, true): "这台 Mac 的服务没有存储统计。请先更新 AgentSwitch。"
+        case (true, false): "This Mac's service does not count its storage. Update AgentSwitch first."
+        case (false, true): "那台节点需要更新到新版本，才能在这里查看和清理它的存储。"
+        case (false, false): "Update that node to see and clear its storage here."
+        }
+    }
+
+    static func macQuestion(_ k: [MacKept], bytes: String, zh: Bool) -> (title: String, message: String) {
+        zh ? (k.count == 1 ? "清理“\(k[0].name(zh: true))”？" : "清理这 \(k.count) 项？", "将释放约 \(bytes)。再用到时会重新取回。")
+           : (k.count == 1 ? "Clear \(k[0].name(zh: false))?" : "Clear These \(k.count) Items?", "About \(bytes) will be freed. They are fetched again when needed.")
     }
 }
 
@@ -295,6 +302,7 @@ struct StorageView: View {
 struct RoomStorageSheet: View {
     let client: DaemonClient
     let room: StorageReport.Room
+    let zh: Bool
     /// Something was deleted: the page measures again.
     let changed: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -311,9 +319,10 @@ struct RoomStorageSheet: View {
     var staged: RoomFiles?
     var stagedPicked: Set<String> = []
 
-    init(client: DaemonClient, room: StorageReport.Room, staged: RoomFiles? = nil, stagedPicked: Set<String> = [], changed: @escaping () -> Void) {
+    init(client: DaemonClient, room: StorageReport.Room, zh: Bool = AppLanguage.chinese, staged: RoomFiles? = nil, stagedPicked: Set<String> = [], changed: @escaping () -> Void) {
         self.client = client
         self.room = room
+        self.zh = zh
         self.staged = staged
         self.stagedPicked = stagedPicked
         self.changed = changed
@@ -343,20 +352,20 @@ struct RoomStorageSheet: View {
                     }
                     .toggleStyle(.checkbox)
                 }
-                if files?.files.isEmpty == true { Text("共享文件夹是空的。").foregroundStyle(.secondary) }
-                if files?.more == true { Text("只列出了最近的文件；删掉一些以后会列出更早的。").font(.caption).foregroundStyle(.secondary) }
+                if files?.files.isEmpty == true { Text(zh ? "共享文件夹是空的。" : "The shared folder is empty.").foregroundStyle(.secondary) }
+                if files?.more == true { Text(zh ? "只列出了最近的文件；删掉一些以后会列出更早的。" : "Only the latest files are listed; older ones show once some are deleted.").font(.caption).foregroundStyle(.secondary) }
             }
             .frame(minHeight: 260)
             if let results {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(StorageWords.freed(results.freed)).font(.caption)
+                    Text(StorageWords.freed(results.freed, zh: zh)).font(.caption)
                     ForEach(results.results.filter { $0.error != nil }) { r in
-                        Text("“\(r.path)”：\(r.error ?? "")").font(.caption).foregroundStyle(Color.failed)
+                        Text(zh ? "“\(r.path)”：\(r.error ?? "")" : "\(r.path): \(r.error ?? "")").font(.caption).foregroundStyle(Color.failed)
                     }
                 }
             }
             HStack {
-                Text(picked.isEmpty ? "" : "已选 \(picked.count) 个 · \(FilesText.size(pickedBytes, short: false))").font(.caption).foregroundStyle(.secondary)
+                Text(picked.isEmpty ? "" : (zh ? "已选 \(picked.count) 个" : "\(picked.count) Selected") + " · \(FilesText.size(pickedBytes, short: false))").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Delete…", role: .destructive) { asking = true }.disabled(picked.isEmpty || working)
@@ -368,15 +377,15 @@ struct RoomStorageSheet: View {
             if let staged { files = staged; picked = stagedPicked; return }
             await load()
         }
-        .confirmationDialog(StorageWords.removeQuestion(count: picked.count, bytes: pickedBytes).title, isPresented: $asking, titleVisibility: .visible) {
+        .confirmationDialog(StorageWords.removeQuestion(count: picked.count, bytes: pickedBytes, zh: zh).title, isPresented: $asking, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await remove() } }
         } message: {
-            Text(StorageWords.removeQuestion(count: picked.count, bytes: pickedBytes).message)
+            Text(StorageWords.removeQuestion(count: picked.count, bytes: pickedBytes, zh: zh).message)
         }
     }
 
     private func load() async {
-        do { files = try await client.roomFiles(room.id); problem = nil } catch { problem = "读不到共享文件夹：\(error.localizedDescription)" }
+        do { files = try await client.roomFiles(room.id); problem = nil } catch { problem = (zh ? "读不到共享文件夹：" : "Could not read the shared folder: ") + error.localizedDescription }
         picked = picked.filter { p in files?.files.contains { $0.path == p } ?? false }
     }
 
@@ -389,9 +398,9 @@ struct RoomStorageSheet: View {
             picked = []
             changed()
         } catch DaemonError.notSupported {
-            refused = "那台节点需要更新到新版本，才能在这里删除群文件。"
+            refused = zh ? "那台节点需要更新到新版本，才能在这里删除群文件。" : "Update that node to delete channel files here."
         } catch {
-            refused = "没删除：\(error.localizedDescription)"
+            refused = (zh ? "没删除：" : "Not deleted: ") + error.localizedDescription
         }
         await load()
     }
@@ -426,10 +435,13 @@ enum StoragePreview {
          {"path":"build-log.txt","size":96000,"modifiedAt":\(now - 52 * day)}]}
         """.utf8))
         let kept: [MacKept: (bytes: Int64, items: Int)] = [.pictures: (38_000_000, 24), .copies: (5_600_000, 7)]
-        for (name, appearance) in [("storage", NSAppearance(named: .darkAqua)), ("storage-light", NSAppearance(named: .aqua))] {
-            try await DesignPreview.renderSheet(StorageView(node: nil, staged: report, stagedKept: kept, said: [StorageWords.freed(24_300_000)]).frame(width: 640, height: 900),
+        // What a clearing came to: two terminals' attachments kept, one folder the Trash would not take.
+        let cleared = try JSONDecoder().decode(StorageCleared.self, from: Data(#"{"results":[{"key":"attachments","bytes":0,"items":0,"left":"x","held":[{"code":"no-copies","count":2}]},{"key":"room-folders","bytes":0,"items":0,"left":"y","held":[{"code":"trash","count":1}]}],"report":{"rooms":[],"places":[]}}"#.utf8))
+        for (name, appearance, zh) in [("storage", NSAppearance(named: .darkAqua), false), ("storage-light", NSAppearance(named: .aqua), false), ("storage-zh", NSAppearance(named: .darkAqua), true)] {
+            let said = [StorageWords.freed(24_300_000, zh: zh)] + cleared.problems(names: [:], zh: zh)
+            try await DesignPreview.renderSheet(StorageView(node: nil, staged: report, stagedKept: kept, said: said, zh: zh).frame(width: 640, height: 900),
                                                 model: model, appearance: appearance, to: directory.appendingPathComponent("\(name).png"))
-            try await DesignPreview.renderSheet(RoomStorageSheet(client: DaemonClient(port: 1), room: report.rooms[0], staged: files,
+            try await DesignPreview.renderSheet(RoomStorageSheet(client: DaemonClient(port: 1), room: report.rooms[0], zh: zh, staged: files,
                                                                  stagedPicked: StorageWords.older(files.files), changed: {}),
                                                 model: model, appearance: appearance, to: directory.appendingPathComponent("\(name)-room.png"))
         }
@@ -442,7 +454,7 @@ enum StoragePreview {
 /// The line an older node gets, as the page draws it.
 private struct StorageOlderPreview: View {
     var body: some View {
-        Form { Section { Text("那台节点需要更新到新版本，才能在这里查看和清理它的存储。").foregroundStyle(.secondary) } }.formStyle(.grouped)
+        Form { Section { Text(StorageView.olderWords(thisMac: false, zh: false)).foregroundStyle(.secondary) } }.formStyle(.grouped)
     }
 }
 #endif

@@ -34,17 +34,54 @@ final class StorageTests: XCTestCase {
     }
 
     func testThePagesSentences() {
-        XCTAssertEqual(StorageWords.room(.init(id: "a", name: "x", bytes: 2_100, files: 3)), "2.1 KB · 3 个文件")
-        XCTAssertEqual(StorageWords.freed(5_000_000), "已释放 5.0 MB。")
+        XCTAssertEqual(StorageWords.room(.init(id: "a", name: "x", bytes: 2_100, files: 3), zh: true), "2.1 KB · 3 个文件")
+        XCTAssertEqual(StorageWords.freed(5_000_000, zh: true), "已释放 5.0 MB。")
         let folders = StorageReport.Place(key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "", bytes: 1000, items: 1)
         let uploads = StorageReport.Place(key: "uploads", group: "orphan", label: "没发出去的上传", note: "", bytes: 1000, items: 1)
-        XCTAssertTrue(StorageWords.clearQuestion([folders]).message.contains("移到废纸篓"))
-        XCTAssertFalse(StorageWords.clearQuestion([folders]).message.contains("无法恢复"))
-        XCTAssertTrue(StorageWords.clearQuestion([uploads]).message.contains("删除后无法恢复"))
-        XCTAssertEqual(StorageWords.clearQuestion([folders, uploads]).title, "清理这 2 项？")
-        XCTAssertEqual(StorageWords.removeQuestion(count: 2, bytes: 2000).message, "删除后无法恢复。")
+        XCTAssertTrue(StorageWords.clearQuestion([folders], zh: true).message.contains("移到废纸篓"))
+        XCTAssertFalse(StorageWords.clearQuestion([folders], zh: true).message.contains("无法恢复"))
+        XCTAssertTrue(StorageWords.clearQuestion([uploads], zh: true).message.contains("删除后无法恢复"))
+        XCTAssertEqual(StorageWords.clearQuestion([folders, uploads], zh: true).title, "清理这 2 项？")
+        XCTAssertEqual(StorageWords.clearQuestion([uploads], zh: true).title, "清理“未发送的上传”？")
+        XCTAssertEqual(StorageWords.removeQuestion(count: 2, bytes: 2000, zh: true).message, "删除后无法恢复。")
         XCTAssertNil(StorageWords.dissolveFolder(bytes: 0, files: 0))
         XCTAssertEqual(StorageWords.dissolveFolder(bytes: 3_000_000, files: 4), "共享文件夹（3.0 MB）会移到废纸篓。")
+        // English, as the iPhone says it (user #1752, lead #1759).
+        XCTAssertEqual(StorageWords.room(.init(id: "a", name: "x", bytes: 2_100, files: 1), zh: false), "2.1 KB · 1 file")
+        XCTAssertEqual(StorageWords.freed(5_000_000, zh: false), "Freed 5.0 MB.")
+        XCTAssertEqual(StorageWords.clearQuestion([folders], zh: false).title, "Clear Deleted Channel Folders?")
+        XCTAssertEqual(StorageWords.clearQuestion([folders, uploads], zh: false).title, "Clear These 2 Items?")
+        XCTAssertEqual(StorageWords.clearQuestion([uploads], zh: false).message, "About 1.0 KB will be freed. This cannot be undone.")
+        XCTAssertEqual(StorageWords.removeQuestion(count: 2, bytes: 2000, zh: false).title, "Delete 2 files (2.0 KB)?")
+    }
+
+    func testAPlaceAndWhatBecameOfItAreSaidByKeyAndCode() throws {
+        // lead #1759: each place by its key, the service's label only for one the app does not know; `busy` of an
+        // update as `Updating`; no note.
+        let update = StorageReport.Place(key: "release-update", group: "cache", label: "下载的更新包", note: "n", bytes: 1, items: 1, busy: "更新正在下载或等待安装")
+        let other = StorageReport.Place(key: "new-thing", group: "cache", label: "新的一项", note: "", bytes: 1, items: 1, busy: "忙")
+        XCTAssertEqual([update.name(zh: false), update.name(zh: true), other.name(zh: false)], ["Downloaded Updates", "已下载的更新", "新的一项"])
+        XCTAssertEqual([update.busyWords(zh: false), update.busyWords(zh: true), other.busyWords(zh: false)], ["Updating", "正在更新", "忙"])
+        XCTAssertEqual(["kept-pictures", "attachments", "uploads", "terminal-files", "room-folders"].compactMap { StorageWords.name($0, zh: false) },
+                       ["Session Image Copies", "Closed Terminal Attachments", "Unsent Uploads", "Closed Terminal Config Files", "Deleted Channel Folders"])
+        let cleared = try JSONDecoder().decode(StorageCleared.self, from: Data(#"""
+        {"results":[
+          {"key":"attachments","bytes":0,"items":0,"left":"留下了","held":[{"code":"no-copies","count":2},{"code":"unsure","count":1}]},
+          {"key":"room-folders","bytes":0,"items":0,"left":"废纸篓拿不走 1 个","held":[{"code":"trash","count":1},{"code":"new","count":1}]},
+          {"key":"uploads","bytes":0,"items":0,"error":"不在","code":"absent"},
+          {"key":"terminal-files","bytes":0,"items":0,"error":"新的原因","code":"new"},
+          {"key":"kept-pictures","bytes":0,"items":0,"error":"旧节点的话"}],
+         "report":{"rooms":[],"places":[]}}
+        """#.utf8))
+        XCTAssertEqual(cleared.problems(names: [:], zh: false), [
+            "Closed Terminal Attachments: Kept 2 terminals' attachments: they hold pictures this node keeps no copies of, and old sessions would lose them. Kept the files of 1 terminal that may still be in use.",
+            "Deleted Channel Folders: 废纸篓拿不走 1 个",
+            "Unsent Uploads: Not on this node.",
+            "Closed Terminal Config Files: 新的原因",
+            "Session Image Copies: 旧节点的话",
+        ])
+        XCTAssertEqual(cleared.problems(names: [:], zh: true).first, "“已关闭终端的附件”：保留了 2 个终端的附件：这台节点不保存图片副本，旧会话会丢失这些图片。保留了 1 个可能还在使用的终端的文件。")
+        XCTAssertEqual(StorageWords.refused("clearing", zh: false), "Already clearing. Try again in a moment.")
     }
 
     func testTheQuickPicks() throws {
