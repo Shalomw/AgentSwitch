@@ -17,13 +17,26 @@ struct SeatTurnSection: View {
     @State private var problem: String?
     /// The last reading again failed: what is shown is from before (review #1205).
     @State private var stale: String?
-    /// Retry on its way.
-    @State private var retrying = false
-    /// What became of the last Retry, when it did not go.
+    /// What became of the last Retry pressed here, when nothing went.
     @State private var said: String?
-    /// The failure a Retry may have reached without saying so: not pressed again on it (review #1230) — a later
-    /// failure, or none, frees the button.
-    @State private var unsureAt: Int64?
+
+    /// The failure shown, as Retry would be pressed on it: its Mac, terminal, session and time (nil: not known well
+    /// enough to press on).
+    private var failureKey: RetryLedger.Key? {
+        guard let terminal = seat.terminal, let at = seat.failedAt, let info, info.id == terminal, let session = info.agentSessionId else { return nil }
+        return RetryLedger.Key(mac: model.mac, failure: RoomTurn.Failure(terminal: terminal, session: session, at: at))
+    }
+
+    /// What became of a Retry on this failure, from this card or an earlier one (review #1238): pressed once, not again.
+    private var pressed: RetryLedger.State? { failureKey.flatMap { app.rooms.retries.state($0) } }
+
+    private var pressedSays: String? {
+        switch pressed {
+        case .unsure: "未能确认 continue 是否已发送，请先打开终端查看。"
+        case .sent: "已发送 continue。"
+        case .sending, nil: said
+        }
+    }
 
     /// The turn read, while it is of the session its terminal is in now.
     private var shown: TurnRead? {
@@ -55,7 +68,7 @@ struct SeatTurnSection: View {
     var body: some View {
         Section {
             if let line = seat.failedLine, seat.state != .exited {
-                FailedTurnRow(line: line, said: said, busy: retrying || info == nil || seat.failedAt == nil || seat.failedAt == unsureAt || !reachable) { retry() }
+                FailedTurnRow(line: line, said: pressedSays, busy: failureKey == nil || pressed != nil || !reachable) { retry() }
             }
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 if let problem {
@@ -81,51 +94,49 @@ struct SeatTurnSection: View {
         }
         // Bound to the Mac the room was opened on: another chosen ends the reading, it does not move to that one.
         .task(id: seat.terminal) { await follow() }
-        .onChange(of: seat.failedAt) { said = nil; unsureAt = nil }
+        .onChange(of: seat.failedAt) { said = nil }
     }
 
     /// `continue` typed into its terminal — only if, read again just before, it is still the failure Retry was
     /// pressed on: the same terminal and session, at rest, the room still saying that failure; and the Mac still the
     /// one (review #1204). Otherwise nothing goes and the card shows what is there now.
     private func retry() {
-        // Pressed on what the card has read: its terminal as it was, the failure the room said — both known.
-        guard let api, let ticket, let terminal = seat.terminal, let seen = info, seen.id == terminal, !retrying else { return }
-        let failure = RoomTurn.Failure(terminal: terminal, session: seen.agentSessionId, at: seat.failedAt)
+        // Pressed on what the card has read: its terminal as it was, the failure the room said — both known, and not
+        // pressed on before (here or on a card opened earlier).
+        guard let api, let ticket, let key = failureKey, app.rooms.retries.begin(key) else { return }
+        let failure = key.failure
+        let terminal = failure.terminal
         let handle = seat.handle
         let room = model.id
-        retrying = true
         said = nil
         Task {
-            defer { retrying = false }
-            guard live(ticket) else { return }
+            guard live(ticket) else { app.rooms.retries.end(key, nil); return }
             // Past this, `continue` may have reached it even if no answer came back.
             var sending = false
             do {
                 // The room and the terminal as the Mac says them now — this reading's own, not the page's copy, which
                 // another reading may have left behind (review #1216). Either not read: nothing goes.
                 guard let fresh = try await api.room(room, etag: nil)?.room else { throw RetryNotRead() }
-                guard live(ticket) else { return }
+                guard live(ticket) else { app.rooms.retries.end(key, nil); return }
                 let now = try await api.terminal(terminal)
-                guard live(ticket) else { return }
+                guard live(ticket) else { app.rooms.retries.end(key, nil); return }
                 info = now
                 guard RoomTurn.mayRetry(failure, seat: fresh.seat(handle), terminal: now) else {
+                    app.rooms.retries.end(key, nil)
                     said = "它已经不在这次出错的状态了，没有发送。"
                     return
                 }
                 sending = true
                 _ = try await api.sendTerminalInput(terminal, text: RoomTurn.retry, sealed: false)
+                app.rooms.retries.end(key, .sent)
                 guard live(ticket) else { return }
                 await model.refresh(api)
             } catch {
+                // A send with no answer may still have gone: kept as such, so this failure is not pressed on again —
+                // its terminal is where to look (review #1230, #1238). Nothing went: free again.
+                app.rooms.retries.end(key, sending ? .unsure : nil)
                 guard live(ticket) else { return }
-                // A send with no answer may still have gone: not said to have failed, and not pressed again on this
-                // failure — its terminal is where to look (review #1230).
-                if sending {
-                    unsureAt = failure.at
-                    said = "未能确认 continue 是否已发送（\(error.localizedDescription)），请先打开终端查看。"
-                } else {
-                    said = "没重试：读不到它现在的状态（\(error.localizedDescription)）。"
-                }
+                if !sending { said = "没重试：读不到它现在的状态（\(error.localizedDescription)）。" }
             }
         }
     }

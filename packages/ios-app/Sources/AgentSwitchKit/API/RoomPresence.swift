@@ -65,7 +65,7 @@ public enum RoomTurn {
     public static let retry = "continue"
 
     /// The failure Retry was pressed on, as it was seen then.
-    public struct Failure: Sendable, Equatable {
+    public struct Failure: Sendable, Hashable {
         public let terminal: String
         public let session: String?
         public let at: Int64?
@@ -125,4 +125,38 @@ extension AgentSwitchAPI {
         let asked = items.contains { $0.kind == .user }
         return TurnRead(harness: harness, session: session, items: RoomTurn.last(items), cut: !asked && page.more)
     }
+}
+
+/// The Retries pressed, kept beyond one card (review #1238): for each failure — on its Mac, in its terminal and
+/// session, at its time — whether `continue` is on its way, went, or may have gone. A failure pressed on is not pressed
+/// again, from this card or one opened again; a later failure is another, free.
+public struct RetryLedger: Sendable, Equatable {
+    public enum State: Sendable, Equatable {
+        case sending
+        case sent
+        /// The send got no answer: it may have gone.
+        case unsure
+    }
+
+    public struct Key: Sendable, Hashable {
+        public let mac: String?
+        public let failure: RoomTurn.Failure
+        public init(mac: String?, failure: RoomTurn.Failure) { self.mac = mac; self.failure = failure }
+    }
+
+    private var states: [Key: State] = [:]
+
+    public init() {}
+
+    public func state(_ key: Key) -> State? { states[key] }
+
+    /// Pressed: true when nothing was pressed on this failure before; it is then on its way.
+    public mutating func begin(_ key: Key) -> Bool {
+        guard states[key] == nil else { return false }
+        states[key] = .sending
+        return true
+    }
+
+    /// What became of it: `.sent` or `.unsure` kept; nil — nothing went (not read, no longer that failure) — frees it.
+    public mutating func end(_ key: Key, _ state: State?) { states[key] = state }
 }

@@ -140,4 +140,21 @@ final class RoomPresenceTests: XCTestCase {
         return ["session": ["harness": "codex", "id": "s1", "cwd": "/w", "title": "t", "lastText": "", "updatedAt": 1, "active": true],
                 "items": Array(items[start..<before]), "more": start > 0, "cursor": start, "rev": "r"]
     }
+
+    func testARetryPressedIsNotPressedAgainOnTheSameFailure() {
+        var ledger = RetryLedger()
+        let a = RetryLedger.Key(mac: "mac-a", failure: RoomTurn.Failure(terminal: "t1", session: "s1", at: 7))
+        XCTAssertTrue(ledger.begin(a))
+        XCTAssertFalse(ledger.begin(a), "on its way")
+        ledger.end(a, .unsure)
+        XCTAssertEqual(ledger.state(a), .unsure)
+        XCTAssertFalse(ledger.begin(a), "may have gone: a card opened again does not send it twice")
+        XCTAssertTrue(ledger.begin(RetryLedger.Key(mac: "mac-a", failure: RoomTurn.Failure(terminal: "t1", session: "s1", at: 9))), "a later failure")
+        XCTAssertTrue(ledger.begin(RetryLedger.Key(mac: "mac-b", failure: RoomTurn.Failure(terminal: "t1", session: "s1", at: 7))), "another Mac's")
+        let b = RetryLedger.Key(mac: "mac-a", failure: RoomTurn.Failure(terminal: "t2", session: "s1", at: 7))
+        XCTAssertTrue(ledger.begin(b))
+        ledger.end(b, nil)
+        XCTAssertNil(ledger.state(b))
+        XCTAssertTrue(ledger.begin(b), "nothing went: free again")
+    }
 }

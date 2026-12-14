@@ -21,6 +21,9 @@ final class RoomsStore {
     @ObservationIgnored let turn = MacTurn()
     /// The Mac the list is from, by its fingerprint: whose name the user goes by in the widget's copy.
     @ObservationIgnored var mac: String?
+    /// The Retries pressed on members' failed turns (review #1238): kept here, not on a card, so a card opened again
+    /// does not send `continue` twice; by Mac, so kept across a switch.
+    var retries = RetryLedger()
 
     static let pollInterval: Duration = .seconds(3)
     static let backgroundInterval: Duration = .seconds(20)
