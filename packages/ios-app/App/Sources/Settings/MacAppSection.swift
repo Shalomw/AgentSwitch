@@ -7,7 +7,9 @@ struct MacAppSection: View {
     @Environment(AppModel.self) private var model
     @State private var update: AppUpdateInfo?
     @State private var confirming = false
+    /// The install asked for, and what the Mac said before it: the phone asks again until the Mac tells how it ended.
     @State private var requested = false
+    @State private var before: AppUpdateInfo?
     @State private var error: String?
 
     var body: some View {
@@ -33,6 +35,7 @@ struct MacAppSection: View {
             Text("安装时正在进行的任务将中断；新版本无法启动时将自动恢复至上一版本。")
         }
         .task { await load() }
+        .task(id: requested) { if requested { await follow() } }
         .confirmationDialog("安装新版本？", isPresented: $confirming, titleVisibility: .visible) {
             Button("Install and Restart") { Task { await install() } }
         } message: {
@@ -48,11 +51,28 @@ struct MacAppSection: View {
     private func install() async {
         guard let api = model.api else { return }
         do {
+            before = update
             try await api.installUpdate()
             requested = true
             error = nil
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// While it installs (review #965): `GET /update` every few seconds — unanswered while the Mac's AgentSwitch
+    /// restarts — until the Mac tells the outcome or another version runs; then the section shows it (a refusal's reason,
+    /// the button again). After three minutes it stops asking and shows what the Mac last said.
+    private func follow() async {
+        let until = Date().addingTimeInterval(180)
+        while requested, Date() < until {
+            try? await Task.sleep(for: .seconds(3))
+            if Task.isCancelled { return }
+            guard let api = model.api, let now = try? await api.appUpdate() else { continue }
+            update = now
+            if now.settles(before) { break }
+        }
+        if Task.isCancelled { return }
+        requested = false
     }
 }
