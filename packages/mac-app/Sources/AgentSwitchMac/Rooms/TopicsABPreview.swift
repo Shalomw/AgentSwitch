@@ -1,3 +1,4 @@
+#if DEBUG
 import AgentSwitchMacCore
 import AppKit
 import SwiftUI
@@ -158,3 +159,4 @@ enum TopicsABPreview {
         }
     }
 }
+#endif

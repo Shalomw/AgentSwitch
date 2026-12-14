@@ -176,6 +176,8 @@ struct PushSection: View {
     }
 }
 
+#if DEBUG
+/// `-designPreviewOnly push`: debug builds only, as DesignPreview, which it draws with.
 @MainActor enum PushPreview {
     static func render(model: AppModel, into directory: URL) async throws {
         let now = Date()
@@ -198,3 +200,4 @@ struct PushSection: View {
         }
     }
 }
+#endif
