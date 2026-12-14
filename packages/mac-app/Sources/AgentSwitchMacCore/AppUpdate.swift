@@ -105,8 +105,18 @@ public enum AppUpdate {
             try? fm.moveItem(at: previous, to: app)
             throw error
         }
-        try? fm.removeItem(at: staged.deletingLastPathComponent())
+        removeIfEmpty(staged.deletingLastPathComponent())
         refreshIcon(app)
+    }
+
+    /// The staging folder, once the bundle has gone from it, if nothing else is in it (review #1053: it was removed
+    /// whole, and whatever else was kept there with it). Finder's `.DS_Store` does not count.
+    static func removeIfEmpty(_ folder: URL) {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path), names.allSatisfy({ $0 == ".DS_Store" }) else { return }
+        for name in names { try? fm.removeItem(at: folder.appendingPathComponent(name)) }
+        // rmdir: refused if something came in meanwhile.
+        _ = folder.withUnsafeFileSystemRepresentation { $0.map { Darwin.rmdir($0) } }
     }
 
     /// The Dock and Finder keep the old bundle's icon for the same path (2026-09-29: the new icon did not show after an
@@ -165,15 +175,46 @@ public enum AppUpdate {
         return "\(device)/\(inode)"
     }
 
-    /// The previous bundle back in place; the one that did not start is kept as failed-AgentSwitch.app for a look.
-    public static func swapBack(app: URL, proceed: @Sendable () -> Bool = { true }) throws {
+    /// The previous bundle back in place; the one that did not start is kept as failed-AgentSwitch.app for a look, and
+    /// where it was kept is returned. Nothing is touched until the previous bundle is found to be AgentSwitch's and
+    /// `proceed` says go on; `proceed` is asked again before each move. If the previous one cannot be moved in, the one
+    /// that did not start goes back: the app's own path is never left empty (review #1053).
+    @discardableResult
+    public static func swapBack(app: URL, proceed: @Sendable () -> Bool = { true }) throws -> URL {
         let fm = FileManager.default
         let dir = app.deletingLastPathComponent()
-        let failed = dir.appendingPathComponent(failedName)
-        if fm.fileExists(atPath: failed.path) { try fm.removeItem(at: failed) }
+        let previous = dir.appendingPathComponent(previousName)
+        guard isOurs(previous) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "\(previous.path) 不是可以恢复的 AgentSwitch 旧版本"])
+        }
+        guard proceed() else { throw CocoaError(.userCancelled) }
+        let failed = try failedPlace(in: dir)
         guard proceed() else { throw CocoaError(.userCancelled) }
         try fm.moveItem(at: app, to: failed)
-        try fm.moveItem(at: dir.appendingPathComponent(previousName), to: app)
+        do {
+            guard proceed() else { throw CocoaError(.userCancelled) }
+            try fm.moveItem(at: previous, to: app)
+        } catch {
+            try? fm.moveItem(at: failed, to: app)
+            throw error
+        }
+        return failed
+    }
+
+    /// Where the bundle that did not start is kept: failed-AgentSwitch.app, an older AgentSwitch bundle there removed;
+    /// anything else under that name stays, and the next free failed-AgentSwitch-2.app, -3… is used.
+    static func failedPlace(in dir: URL) throws -> URL {
+        let fm = FileManager.default
+        let failed = dir.appendingPathComponent(failedName)
+        guard fm.fileExists(atPath: failed.path) else { return failed }
+        if isOurs(failed) {
+            try fm.removeItem(at: failed)
+            return failed
+        }
+        let stem = (failedName as NSString).deletingPathExtension
+        var n = 2
+        while fm.fileExists(atPath: dir.appendingPathComponent("\(stem)-\(n).app").path) { n += 1 }
+        return dir.appendingPathComponent("\(stem)-\(n).app")
     }
 
     /// `update-result.json` for the daemon, which tells the conversation how the switch went.
@@ -213,6 +254,17 @@ public final class StillGoing: @unchecked Sendable {
     public func start() { lock.lock(); going = true; lock.unlock() }
     public func done() { lock.lock(); going = false; lock.unlock() }
     public var isOn: Bool { lock.lock(); defer { lock.unlock() }; return going }
+}
+
+/// A path a step on a thread of its own found (where `swapBack` kept the bundle that did not start), read once it is done.
+public final class FoundPath: @unchecked Sendable {
+    private let lock = NSLock()
+    private var url: URL?
+
+    public init() {}
+
+    public func set(_ found: URL) { lock.lock(); url = found; lock.unlock() }
+    public var value: URL? { lock.lock(); defer { lock.unlock() }; return url }
 }
 
 public final class GiveUp: @unchecked Sendable {

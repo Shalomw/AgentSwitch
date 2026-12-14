@@ -386,12 +386,13 @@ final class AppModel {
         }
         if let started { await stopCopy(started, bundle: app) }
         let giveUpBack = GiveUp()
-        let back = await AppUpdate.offMain(wait: AppUpdate.accessWait * 4, { try AppUpdate.swapBack(app: app, proceed: { giveUpBack.proceed }) })
+        let kept = FoundPath()
+        let back = await AppUpdate.offMain(wait: AppUpdate.accessWait * 4, { kept.set(try AppUpdate.swapBack(app: app, proceed: { giveUpBack.proceed })) })
         if case .timedOut = back { giveUpBack.now() }
         switch back {
         case .done:
             writeUpdateResult(ok: false, reverted: true, from: from, to: staged,
-                              reason: "新版本 \(AppUpdate.healthWait) 秒内未启动（本机端口 \(ports.local)），已保留为 failed-AgentSwitch.app")
+                              reason: "新版本 \(AppUpdate.healthWait) 秒内未启动（本机端口 \(ports.local)），已保留为 \(kept.value?.lastPathComponent ?? AppUpdate.failedName)")
         case .failed(let error):
             writeUpdateResult(ok: false, reverted: false, from: from, to: staged, reason: "新版本未启动，恢复原版本失败：\(error.localizedDescription)")
         case .timedOut:

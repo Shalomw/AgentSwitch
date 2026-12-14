@@ -130,6 +130,69 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(mark("next/AgentSwitch.app"), "new")
     }
 
+    func testASwapLeavesWhatElseIsInTheStagingFolder() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
+        _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        let kept = dir.appendingPathComponent("next/notes.txt")
+        try "mine".write(to: kept, atomically: true, encoding: .utf8)
+        try AppUpdate.swapIn(app: app, running: [])
+        XCTAssertEqual(mark("AgentSwitch.app"), "new")
+        XCTAssertEqual(try String(contentsOf: kept, encoding: .utf8), "mine")
+        XCTAssertNil(mark("next/AgentSwitch.app"))
+    }
+
+    func testAStagingFolderWithOnlyFindersFileGoes() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T01:00:00Z", mark: "old")
+        _ = try bundle("next/AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        try Data().write(to: dir.appendingPathComponent("next/.DS_Store"))
+        try AppUpdate.swapIn(app: app, running: [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("next").path))
+    }
+
+    func testTheWayBackLeavesAnotherAppsFolderOfTheFailedName() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        _ = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
+        let other = dir.appendingPathComponent(AppUpdate.failedName)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try "mine".write(to: other.appendingPathComponent("mark"), atomically: true, encoding: .utf8)
+        let kept = try AppUpdate.swapBack(app: app)
+        XCTAssertEqual(kept.lastPathComponent, "failed-AgentSwitch-2.app")
+        XCTAssertEqual(mark("failed-AgentSwitch-2.app"), "new")
+        XCTAssertEqual(mark(AppUpdate.failedName), "mine")
+        XCTAssertEqual(mark("AgentSwitch.app"), "old")
+    }
+
+    func testTheWayBackGivenUpOnTouchesNothing() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        _ = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
+        _ = try bundle(AppUpdate.failedName, built: "2026-09-24T01:00:00Z", mark: "failed before")
+        let giveUp = GiveUp()
+        giveUp.now()
+        XCTAssertThrowsError(try AppUpdate.swapBack(app: app, proceed: { giveUp.proceed }))
+        XCTAssertEqual(mark(AppUpdate.failedName), "failed before", "removed only once it goes on")
+        XCTAssertEqual(mark("AgentSwitch.app"), "new")
+        XCTAssertEqual(mark(AppUpdate.previousName), "old")
+    }
+
+    func testTheWayBackWithNothingToGoBackToLeavesTheApp() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        XCTAssertThrowsError(try AppUpdate.swapBack(app: app))
+        XCTAssertEqual(mark("AgentSwitch.app"), "new")
+        XCTAssertNil(mark(AppUpdate.failedName))
+    }
+
+    func testTheWayBackThatCannotFinishPutsTheFailedOneBack() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        _ = try bundle(AppUpdate.previousName, built: "2026-09-25T01:00:00Z", mark: "old")
+        // Given up on between the two moves: the app's own one already moved aside.
+        let asked = Asked(yesFor: 2)
+        XCTAssertThrowsError(try AppUpdate.swapBack(app: app, proceed: { asked.next() }))
+        XCTAssertEqual(asked.count, 3)
+        XCTAssertEqual(mark("AgentSwitch.app"), "new", "the app's path is not left empty")
+        XCTAssertEqual(mark(AppUpdate.previousName), "old")
+        XCTAssertNil(mark(AppUpdate.failedName))
+    }
+
     func testAStepThatDoesNotEndInTimeIsGivenUpOn() async {
         let answer = await AppUpdate.offMain(wait: 0.2) { Thread.sleep(forTimeInterval: 2) }
         guard case .timedOut = answer else { return XCTFail("\(answer)") }
@@ -159,5 +222,20 @@ final class AppUpdateTests: XCTestCase {
         let runtime = RuntimeLayout(root: URL(fileURLWithPath: "/Apps/AgentSwitch.app/Contents/Resources/runtime"))
         XCTAssertEqual(runtime.appBundle?.path, "/Apps/AgentSwitch.app")
         XCTAssertNil(RuntimeLayout(root: URL(fileURLWithPath: "/dev/runtime")).appBundle, "a development runtime has no bundle to update")
+    }
+}
+
+/// A `proceed` that says yes the first `yesFor` times it is asked, then no.
+private final class Asked: @unchecked Sendable {
+    private let lock = NSLock()
+    private let yesFor: Int
+    private(set) var count = 0
+
+    init(yesFor: Int) { self.yesFor = yesFor }
+
+    func next() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        count += 1
+        return count <= yesFor
     }
 }
