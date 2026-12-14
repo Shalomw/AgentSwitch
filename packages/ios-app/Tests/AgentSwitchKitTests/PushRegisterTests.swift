@@ -1,0 +1,117 @@
+import AgentSwitchLive
+import XCTest
+@testable import AgentSwitchKit
+
+/// The phone telling its Macs how to push to it (push-v2-plan.md §2.5, §2.7): the two steps' requests, the Mac's
+/// answers, the relay's addresses. Made-up keys, tokens and relays only.
+final class PushRegisterTests: XCTestCase {
+    private let lan = APIEndpoint(host: "192.168.1.5", port: 4713, kind: .lan)
+    private let key = Data((0..<32).map { UInt8($0) })
+    private let permit = PushPermit(phone: "1QUJDRA", secret: Data(repeating: 5, count: 32))
+
+    private func text(_ body: PushRegister.Body) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return String(decoding: try encoder.encode(body), as: UTF8.self)
+    }
+
+    func testTheFirstStepSaysTheKeyTheLookAndTheAlerts() throws {
+        let look = PushRegister.Look(classic: true, pictures: ["a1b2c3d4e5f6"])
+        XCTAssertEqual(try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true)),
+                       #"{"alerts":{"mentions":true,"needsYou":true},"key":{"id":"630dcd29","secret":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="},"look":{"classic":true,"pictures":["a1b2c3d4e5f6"]}}"#)
+        // Not the current Mac: the card's handles cleared there.
+        let other = try text(PushRegister.first(key: key, look: look, alerts: .init(needsYou: true, mentions: false), current: false))
+        XCTAssertTrue(other.contains(#""activity":null"#) && other.contains(#""start":null"#))
+        XCTAssertTrue(other.contains(#""mentions":false"#))
+    }
+
+    func testTheSecondStepGivesHandlesForTheRelay() throws {
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        let tokens = PushRegister.Tokens(device: "aa01", start: "bb02", activity: (id: "A-1", token: "cc03"))
+        let body = try PushRegister.second(relay: "https://relay.example", permit: permit, tokens: tokens, env: "sandbox", current: true, now: now)
+        guard case .set(let alert) = body.alert, case .set(let start) = body.start, case .set(let activity) = body.activity else {
+            return XCTFail("three handles")
+        }
+        XCTAssertEqual(body.relay, .set("https://relay.example"))
+        XCTAssertEqual(activity.id, "A-1")
+        for (handle, kind, token) in [(alert, "alert", "aa01"), (start, "start", "bb02"), (activity.handle, "activity", "cc03")] {
+            let opened = try PushHandle.open(handle, secret: permit.secret)
+            XCTAssertEqual(opened.phone, permit.phone)
+            XCTAssertEqual(String(decoding: opened.json, as: UTF8.self),
+                           #"{"kind":"\#(kind)","token":"\#(token)","env":"sandbox","until":\#(1_765_000_000 + 30 * 86_400)}"#)
+        }
+        // Another Mac: the alerts only. No device token yet: cleared.
+        let other = try PushRegister.second(relay: "https://relay.example", permit: permit, tokens: PushRegister.Tokens(start: "bb02"), env: "sandbox", current: false)
+        XCTAssertEqual(other.alert, .clear)
+        XCTAssertEqual(other.start, .clear)
+        XCTAssertEqual(other.activity, .clear)
+        XCTAssertFalse(try text(other).contains("bb02"))
+    }
+
+    func testTheMacAnswersInThreeWays() async throws {
+        let replies: [(Int, String)] = [(200, #"{"mode":"relay","relay":"https://relay.example","pushing":true}"#),
+                                        (409, #"{"relay":"https://other.example"}"#), (404, #"{"error":"not found"}"#),
+                                        (200, #"{"mode":"phone","relay":null,"pushing":false}"#)]
+        let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        let body = PushRegister.first(key: key, look: .init(classic: false, pictures: []), alerts: .init(), current: true)
+        let first = try await api.pushRegister(body)
+        XCTAssertEqual(first, .answered(.init(mode: "relay", relay: "https://relay.example", pushing: true)))
+        if case .answered(let answer) = first { XCTAssertEqual(answer.throughRelay, "https://relay.example") }
+        let second = try await api.pushRegister(body)
+        XCTAssertEqual(second, .otherRelay("https://other.example"))
+        let third = try await api.pushRegister(body)
+        XCTAssertEqual(third, .unsupported)
+        let fourth = try await api.pushRegister(body)
+        if case .answered(let answer) = fourth { XCTAssertNil(answer.throughRelay) } else { XCTFail() }
+        XCTAssertEqual(transport.requests.first?.httpMethod, "POST")
+        XCTAssertEqual(transport.paths.first, "/push/register")
+    }
+
+    func testARelayIsHTTPSOrThisMachine() {
+        XCTAssertNotNil(PushRelay.url("https://relay.example"))
+        XCTAssertNotNil(PushRelay.url("http://127.0.0.1:8787"))
+        XCTAssertNotNil(PushRelay.url("http://localhost:8787"))
+        XCTAssertNil(PushRelay.url("http://relay.example"))
+        XCTAssertNil(PushRelay.url("https://user@relay.example"))
+        XCTAssertNil(PushRelay.url("ftp://relay.example"))
+        XCTAssertNil(PushRelay.url("relay.example"))
+    }
+
+    /// The two steps against a Mac whose relay changed between them: the handles made again for its new relay, with
+    /// that relay's permit; a Mac with no relay, one step; a Mac from before pushes, nil.
+    func testOneMacToldInTwoSteps() async throws {
+        let replies: [(Int, String)] = [(200, #"{"mode":"relay","relay":"https://relay.example","pushing":false}"#),
+                                        (409, #"{"relay":"https://other.example"}"#),
+                                        (200, #"{"mode":"relay","relay":"https://other.example","pushing":true}"#),
+                                        (200, #"{"mode":"phone","relay":null,"pushing":false}"#),
+                                        (404, #"{"error":"not found"}"#)]
+        let transport = FakeTransport { req, n in (Data(replies[n].1.utf8), httpResponse(req.url, status: replies[n].0)) }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        let tokens = PushRegister.Tokens(device: "aa01", start: "bb02", activity: (id: "A-1", token: "cc03"))
+        let look = PushRegister.Look(classic: false, pictures: [])
+        var asked: [String] = []
+        let answer = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { relay in
+            asked.append(relay)
+            return self.permit
+        }
+        XCTAssertEqual(answer, .init(mode: "relay", relay: "https://other.example", pushing: true))
+        XCTAssertEqual(asked, ["https://relay.example", "https://other.example"])
+        let sent = try transport.requests.map { try JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any] ?? [:] }
+        XCTAssertEqual(sent.count, 3)
+        XCTAssertNotNil(sent[0]["key"])
+        XCTAssertNil(sent[0]["relay"])
+        XCTAssertEqual(sent[1]["relay"] as? String, "https://relay.example")
+        XCTAssertEqual(sent[2]["relay"] as? String, "https://other.example")
+        XCTAssertNil(sent[2]["key"])
+        XCTAssertNotNil(sent[2]["alert"] as? String)
+
+        let phone = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: true, env: "sandbox") { _ in
+            XCTFail("no relay, no permit"); return self.permit
+        }
+        XCTAssertEqual(phone?.mode, "phone")
+        let old = try await PushRegister.tell(api, key: key, look: look, alerts: .init(), tokens: tokens, current: false, env: "sandbox") { _ in self.permit }
+        XCTAssertNil(old)
+        XCTAssertEqual(transport.requests.count, 5)
+    }
+}

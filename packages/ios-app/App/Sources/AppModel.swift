@@ -39,6 +39,8 @@ final class AppModel {
     let live = LiveActivities()
     /// What Apple's push service knows the phone by, for the Mac to push to it (Live/PushTokens.swift).
     let push = PushTokens()
+    /// What each paired Mac was told of how to push to the phone, and its answer (Live/PushRegistrar.swift).
+    let pushRegistrar = PushRegistrar()
     /// Syncs one after another: two at once could each start an activity.
     @ObservationIgnored private var liveSync: Task<Void, Never>?
     private var terminalCues = TerminalCueTracker()
@@ -110,6 +112,7 @@ final class AppModel {
         let push = push
         live.tokens = { id, token in Task { @MainActor in push.received(activity: id, token: token) } }
         live.startToken = { token in Task { @MainActor in push.received(start: token) } }
+        push.changed = { [weak self] in self?.registerPush() }
     }
 
     /// Pushes, where the build may receive them: the phone's end-to-end key made once (push-v2-plan.md §2.1), the
@@ -130,6 +133,7 @@ final class AppModel {
         _ = PushKeyStore.ensure()
         push.register()
         live.watchStart()
+        registerPush()
     }
 
     static func live() -> AppModel {
@@ -156,7 +160,10 @@ final class AppModel {
         stopConnection()
         resetSession()
         save(macs.adding(outcome.profile))
+        // A Mac paired anew knows nothing the phone told it before: told all once connected.
+        pushRegistrar.again(outcome.profile.fingerprint)
         connect(token: outcome.token, transport: transport)
+        registerPush()
     }
 
     /// Talk to another paired Mac: what came from the current one goes.
@@ -166,6 +173,8 @@ final class AppModel {
         resetSession()
         save(macs.activating(fingerprint))
         connectCurrent()
+        // The one before drops the card's handles; this one is told them once connected.
+        registerPush()
     }
 
     /// Removes the current Mac (its token, its details and everything fetched from it) and moves to the next one, or
@@ -180,6 +189,7 @@ final class AppModel {
         save(macs.removing(old.fingerprint))
         sheet = nil
         connectCurrent()
+        pushForgot(old.fingerprint)
     }
 
     /// The Mac no longer knows this phone: scan its QR code again (pairing renews it in place).
@@ -311,6 +321,8 @@ final class AppModel {
             Task {
                 await refreshAddresses()
                 shareWidgetLink()
+                // Told how to push to the phone: what changed, or all again where it did not know pushes before.
+                if let mac = profile?.fingerprint { registerPush(again: pushRegistrar.answers[mac] == nil ? mac : nil) }
                 if let who = await fetch({ try await $0.me() }, quiet: true) { me = who }
             }
         }
@@ -328,6 +340,7 @@ final class AppModel {
     func resume() {
         guard let manager, connection != .unauthorized else { return }
         let before = connection.endpoint
+        registerPush()
         Task {
             let state = await manager.verify()
             if let endpoint = state.endpoint, endpoint == before { await refreshAddresses() }
@@ -350,6 +363,9 @@ final class AppModel {
         let classic = InterfaceLook.current.isClassic
         let drawn = LivePictureDrawer.draw(LiveSummary.pictures(liveFeed, classic: classic), classic: classic)
         let state = LiveSummary.state(terminals: terminals.terminals, feed: liveFeed, message: liveMessage, classic: classic, drawn: drawn)
+        // The Macs draw the card the same way when they push it (200 names at most, as they take).
+        let look = PushRegister.Look(classic: classic, pictures: Array(drawn.sorted().prefix(200)))
+        if look != pushRegistrar.look { pushRegistrar.look = look; registerPush() }
         let mac = profile?.name ?? "Mac"
         let live = live
         let previous = liveSync

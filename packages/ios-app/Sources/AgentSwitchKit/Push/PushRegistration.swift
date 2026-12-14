@@ -1,0 +1,258 @@
+import AgentSwitchLive
+import Foundation
+import Security
+
+/// The phone telling a Mac how to push to it through a relay (push-v2-plan.md §2.5, §2.7): its end-to-end key, the
+/// look and the alerts it wants, and the handles it made with its permit from the Mac's relay. Two steps: the key and
+/// the rest first, then — where the Mac pushes through a relay — the handles for that relay.
+public enum PushRegister {
+    /// A field of the request: left out (the Mac keeps what it has), null (cleared), or a value.
+    public enum Field<T: Encodable & Equatable & Sendable>: Equatable, Sendable {
+        case keep, clear, set(T)
+    }
+
+    public struct Key: Encodable, Equatable, Sendable {
+        public let id: String
+        /// The key, standard base64.
+        public let secret: String
+        public init(_ key: Data) { id = PushSeal.kid(key); secret = key.base64EncodedString() }
+    }
+
+    public struct Activity: Encodable, Equatable, Sendable {
+        public let id: String
+        public let handle: String
+        public init(id: String, handle: String) { self.id = id; self.handle = handle }
+    }
+
+    public struct Look: Encodable, Equatable, Sendable {
+        public let classic: Bool
+        public let pictures: [String]
+        public init(classic: Bool, pictures: [String]) { self.classic = classic; self.pictures = pictures }
+    }
+
+    public struct Alerts: Encodable, Equatable, Sendable {
+        public let needsYou: Bool
+        public let mentions: Bool
+        public init(needsYou: Bool = true, mentions: Bool = true) { self.needsYou = needsYou; self.mentions = mentions }
+    }
+
+    public struct Body: Encodable, Equatable, Sendable {
+        public var key: Field<Key> = .keep
+        public var relay: Field<String> = .keep
+        public var alert: Field<String> = .keep
+        public var start: Field<String> = .keep
+        public var activity: Field<Activity> = .keep
+        public var look: Field<Look> = .keep
+        public var alerts: Field<Alerts> = .keep
+
+        public init() {}
+
+        private enum Keys: String, CodingKey { case key, relay, alert, start, activity, look, alerts }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: Keys.self)
+            func put<T>(_ field: Field<T>, _ k: Keys) throws {
+                switch field {
+                case .keep: break
+                case .clear: try c.encodeNil(forKey: k)
+                case .set(let v): try c.encode(v, forKey: k)
+                }
+            }
+            try put(key, .key); try put(relay, .relay); try put(alert, .alert); try put(start, .start)
+            try put(activity, .activity); try put(look, .look); try put(alerts, .alerts)
+        }
+    }
+
+    /// The Mac's answer: how it pushes, through which relay, whether it pushes to this phone now.
+    public struct Answer: Decodable, Equatable, Sendable {
+        public let mode: String
+        public let relay: String?
+        public let pushing: Bool
+        public init(mode: String, relay: String?, pushing: Bool) { self.mode = mode; self.relay = relay; self.pushing = pushing }
+        public var throughRelay: String? { mode == "relay" ? relay : nil }
+    }
+
+    public enum Outcome: Equatable, Sendable {
+        case answered(Answer)
+        /// The handles were for another relay than the Mac's now (409): this one.
+        case otherRelay(String?)
+        /// A Mac before pushes (404): asked again next time.
+        case unsupported
+    }
+
+    /// What the phone's tokens grant, for one Mac: the alerts' to every Mac, the card's and the start one's to the
+    /// current Mac only (null to the others: the card follows one Mac).
+    public struct Tokens: Equatable, Sendable {
+        public var device: String?
+        public var start: String?
+        public var activity: (id: String, token: String)?
+        public init(device: String? = nil, start: String? = nil, activity: (id: String, token: String)? = nil) {
+            self.device = device; self.start = start; self.activity = activity
+        }
+        public static func == (a: Tokens, b: Tokens) -> Bool {
+            a.device == b.device && a.start == b.start && a.activity?.id == b.activity?.id && a.activity?.token == b.activity?.token
+        }
+    }
+
+    /// The first step: the key, the look and the alerts; on a Mac not the current one, the card's handles cleared.
+    public static func first(key: Data, look: Look, alerts: Alerts, current: Bool) -> Body {
+        var body = Body()
+        body.key = .set(Key(key))
+        body.look = .set(look)
+        body.alerts = .set(alerts)
+        if !current { body.start = .clear; body.activity = .clear }
+        return body
+    }
+
+    /// The second step: the handles for `relay`, made with its permit, good for 30 days from `now`.
+    public static func second(relay: String, permit: PushPermit, tokens: Tokens, env: String, current: Bool, now: Date = Date()) throws -> Body {
+        let until = Int(now.timeIntervalSince1970) + 30 * 86_400
+        func handle(_ kind: PushHandle.Kind, _ token: String) throws -> String {
+            try PushHandle.make(PushHandle.Grant(kind: kind, token: token, env: env, until: until), phone: permit.phone, secret: permit.secret)
+        }
+        var body = Body()
+        body.relay = .set(relay)
+        body.alert = try tokens.device.map { .set(try handle(.alert, $0)) } ?? .clear
+        if current {
+            body.start = try tokens.start.map { .set(try handle(.start, $0)) } ?? .clear
+            body.activity = try tokens.activity.map { .set(Activity(id: $0.id, handle: try handle(.activity, $0.token))) } ?? .clear
+        } else {
+            body.start = .clear
+            body.activity = .clear
+        }
+        return body
+    }
+
+    /// One Mac told, in its two steps: the key, the look and the alerts; then, where it pushes through a relay, the
+    /// handles made with the phone's permit from that relay (`permit`: the one kept, or a new one). A Mac whose relay
+    /// changed in between (409) is told again with its new one, once. Nil: a Mac from before pushes.
+    public static func tell(_ api: AgentSwitchAPI, key: Data, look: Look, alerts: Alerts, tokens: Tokens, current: Bool, env: String,
+                            now: Date = Date(), permit: (String) async throws -> PushPermit) async throws -> Answer? {
+        guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current)) else {
+            return nil
+        }
+        guard var relay = first.throughRelay else { return first }
+        for _ in 0 ..< 2 {
+            let body = try second(relay: relay, permit: try await permit(relay), tokens: tokens, env: env, current: current, now: now)
+            switch try await api.pushRegister(body) {
+            case .answered(let answer): return answer
+            case .unsupported: return first
+            case .otherRelay(let now):
+                guard let now, now != relay else { return first }
+                relay = now
+            }
+        }
+        return first
+    }
+}
+
+extension AgentSwitchAPI {
+    /// `POST /push/register`.
+    public func pushRegister(_ body: PushRegister.Body) async throws -> PushRegister.Outcome {
+        let data: Data
+        do { data = try JSONEncoder().encode(body) } catch { throw APIError.decoding("request body: \(error)") }
+        let (reply, response) = try await exchange("POST", ["push", "register"], query: [], body: data)
+        switch response.statusCode {
+        case 404: return .unsupported
+        case 409:
+            struct Current: Decodable { let relay: String? }
+            return .otherRelay((try? JSONDecoder().decode(Current.self, from: reply))?.relay)
+        default:
+            return .answered(try Self.decode(reply, response))
+        }
+    }
+}
+
+/// The phone's permit with one relay (§2.5): its id there and the secret its handles are sealed with.
+public struct PushPermit: Codable, Equatable, Sendable {
+    public let phone: String
+    public let secret: Data
+    public init(phone: String, secret: Data) { self.phone = phone; self.secret = secret }
+}
+
+/// A relay, as the phone talks to it.
+public enum PushRelay {
+    public enum Failure: Error, Equatable { case address, refused(Int), answer }
+
+    /// A relay's address as the Mac gives it: `https://`, or `http://` on this machine only (for trying things out).
+    public static func url(_ text: String) -> URL? {
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(), url.user == nil else { return nil }
+        if scheme == "https" { return url }
+        return scheme == "http" && ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) ? url : nil
+    }
+
+    static func endpoint(_ relay: String, _ path: String) throws -> URL {
+        guard let base = url(relay) else { throw Failure.address }
+        return base.appendingPathComponent(path)
+    }
+
+    /// A new permit: `POST <relay>/v1/phones`.
+    public static func permit(_ relay: String, session: URLSession = .shared) async throws -> PushPermit {
+        var req = URLRequest(url: try endpoint(relay, "v1/phones"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        let (data, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Failure.refused(status) }
+        struct Given: Decodable { let phone: String; let secret: String }
+        guard let given = try? JSONDecoder().decode(Given.self, from: data), let secret = Base64URL.decode(given.secret), secret.count == 32,
+              !given.phone.isEmpty, !given.phone.contains(".") else { throw Failure.answer }
+        return PushPermit(phone: given.phone, secret: secret)
+    }
+
+    /// `POST <relay>/v1/phones/revoke`: the handles made with `permit` stop working.
+    public static func revoke(_ relay: String, permit: PushPermit, session: URLSession = .shared) async throws {
+        var req = URLRequest(url: try endpoint(relay, "v1/phones/revoke"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(["phone": permit.phone, "proof": PushHandle.revokeProof(phone: permit.phone, secret: permit.secret)])
+        let (_, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 204 || status == 200 else { throw Failure.refused(status) }
+    }
+}
+
+/// The permits, one per relay, in the app's own keychain: this device only, readable after the first unlock.
+public enum PushPermitStore {
+    static let service = "com.agentswitch.push-relay"
+
+    private static func query(_ relay: String?) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        if let relay { q[kSecAttrAccount as String] = relay }
+        return q
+    }
+
+    public static func load(_ relay: String) -> PushPermit? {
+        var q = query(relay)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return try? JSONDecoder().decode(PushPermit.self, from: data)
+    }
+
+    @discardableResult
+    public static func save(_ permit: PushPermit, for relay: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(permit) else { return false }
+        let update: [String: Any] = [kSecValueData as String: data, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemUpdate(query(relay) as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var add = query(relay)
+        add.merge(update) { _, new in new }
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    public static func remove(_ relay: String) { SecItemDelete(query(relay) as CFDictionary) }
+
+    /// Every relay the phone has a permit with.
+    public static func relays() -> [String] {
+        var q = query(nil)
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitAll
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
+        return items.compactMap { $0[kSecAttrAccount as String] as? String }
+    }
+}
