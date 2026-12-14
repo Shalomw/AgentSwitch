@@ -35,6 +35,8 @@ export const pushing = (t: PushTarget, choice: PushChoice): boolean =>
 
 export function mountPush(app: Hono, deps: ApiDeps): void {
   const off = { error: "这个节点的服务不能推送（需要更新 AgentSwitch）。" };
+  /** Each save's number: one whose relay answered after a later save began is not taken (review #1783). */
+  let saves = 0;
 
   app.get("/push/settings", (c) => {
     if (remoteCaller(c.env)) return c.json({ error: "只有这台 Mac 能看推送设置。" }, 403);
@@ -55,16 +57,19 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     if (!push) return c.json(off, 503);
     const body = await parseBody(c, Settings);
     if (!body.ok) return c.json({ error: body.error }, 400);
+    const mine = ++saves;
     try {
       // Relay mode: what the relay shows now is what it must show from now on (a certificate of its own), or nothing
-      // (one the system trusts). One out of reach is not saved: its certificate would be taken on trust later.
+      // (one the system trusts). One out of reach is not saved: its certificate would be taken on trust later. The
+      // address is the one asked for now, not whatever is kept once the relay answered.
       let pin: string | null | undefined;
       const relay = push.settings.relayFor(body.data);
       if (body.data.mode === "relay" && relay) {
         try { pin = await (push.probe ?? probeRelay)(relay); }
         catch (err) { return c.json({ error: `连不上中转服务器（${(err as Error).message}），没有保存。` }, 502); }
+        if (mine !== saves) return c.json({ error: "推送设置刚被另一次保存改过，这次的没有采用。" }, 409);
       }
-      push.settings.set({ ...body.data, ...(pin !== undefined ? { pin } : {}) });
+      push.settings.set({ mode: body.data.mode, ...(relay !== null ? { relay } : {}), ...(pin !== undefined ? { pin } : {}) });
     } catch (err) {
       if (err instanceof PushSettingsError) return c.json({ error: err.message }, 400);
       throw err;

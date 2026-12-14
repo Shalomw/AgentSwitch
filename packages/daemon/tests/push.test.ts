@@ -227,6 +227,35 @@ describe("the routes", () => {
     expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, relayPin: null });
   });
 
+  it("a save whose relay answered after a later save began is not taken: the later one stands (review #1783)", async () => {
+    const waiting: ((pin: string | null) => void)[] = [];
+    const { call, settings } = app({ probe: () => new Promise((done) => waiting.push(done)) });
+    // ① On, then off while it waits: off.
+    const on = call("PUT", "/push/settings", { mode: "relay", relay: RELAY });
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
+    waiting.shift()!(PIN);
+    expect((await on).status).toBe(409);
+    expect(settings.get()).toEqual({ mode: "phone", relay: null, pin: null });
+    // ② A, then B: B, with B's certificate.
+    const a = call("PUT", "/push/settings", { mode: "relay", relay: "https://a.example.com" });
+    await new Promise((r) => setTimeout(r, 0));
+    const b = call("PUT", "/push/settings", { mode: "relay", relay: "https://b.example.com" });
+    await new Promise((r) => setTimeout(r, 0));
+    waiting.shift()!("aa".repeat(32));
+    waiting.shift()!("bb".repeat(32));
+    expect([(await a).status, (await b).status]).toEqual([409, 204]);
+    expect(settings.get()).toEqual({ mode: "relay", relay: "https://b.example.com", pin: "bb".repeat(32) });
+    // ③ The kept one turned on, another saved off meanwhile: the other, with no certificate of the first.
+    expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
+    const kept = call("PUT", "/push/settings", { mode: "relay" });
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await call("PUT", "/push/settings", { mode: "phone", relay: "https://c.example.com" })).status).toBe(204);
+    waiting.shift()!("bb".repeat(32));
+    expect((await kept).status).toBe(409);
+    expect(settings.get()).toEqual({ mode: "phone", relay: "https://c.example.com", pin: null });
+  });
+
   it("a relay with a certificate of its own: what it shows when saved is kept, and told the phones (#1720)", async () => {
     let shows: string | null | Error = PIN;
     const probed: string[] = [];
