@@ -166,6 +166,11 @@ export type TopicReply = { readonly seq: number; readonly from: string; readonly
 export type TopicSummary = TopicState & Omit<TopicRow, "recent"> & { readonly recent: readonly TopicReply[]; readonly following: boolean;
   /** Its first message in a line (user #833: a channel's topics listed by it, as one may not be on the page). */
   readonly title: string };
+/** A chain of replies said in the room, listed with the topics (user #1508): its replies, the last, who said them, the
+ *  last two, its first message in a line. Opened as a topic is, by the first message's number. */
+export type ThreadSummary = Omit<TopicRow, "recent" | "answers"> & { readonly kind: "thread"; readonly recent: readonly TopicReply[]; readonly title: string };
+/** How many chains of replies a room's list has, the latest. */
+export const THREADS_LISTED = 200;
 /** The task a topic is the talk of, as a list shows it. */
 export type TopicTask = { readonly n: number; readonly title: string; readonly state: string; readonly owner: string | null };
 /** A topic the user follows, wherever it is (the rooms list's Topics, user #782; its page of them, #833). */
@@ -1398,6 +1403,14 @@ export class RoomStore {
     const following = this.followed(id, [...rows.keys()], rows);
     const roots = this.roots(id, [...rows.keys()]);
     return Object.fromEntries([...rows].map(([n, row]) => [String(n), { ...row, ...(room.topics[n] ?? {}), recent: parsed(row.recent).map(topicReply), following: following.has(n), title: titleOf(roots.get(n), n) }]));
+  }
+
+  /** The chains of replies said in the room whose first message no topic hangs from, the latest `limit` (user #1508). */
+  threadsOf(id: string, limit = THREADS_LISTED): Record<string, ThreadSummary> {
+    this.get(id);
+    const rows = this.db.chains(id, limit);
+    const roots = this.roots(id, [...rows.keys()]);
+    return Object.fromEntries([...rows].map(([n, row]) => [String(n), { kind: "thread" as const, ...row, recent: parsed(row.recent).map(topicReply), title: titleOf(roots.get(n), n) }]));
   }
 
   /** The messages topics hang from, by number. */

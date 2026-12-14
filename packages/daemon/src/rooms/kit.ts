@@ -66,7 +66,7 @@ const TOOLS: readonly KitTool[] = [
   },
   {
     name: "room_read",
-    description: "Read a room. No arguments: your unread. `seq`: one message whole (`part` of a long one). `topic` n: #n's topic. `search`, `from`, `since`/`until`, `replies`, `before`: an index, combinable; then read by `seq`. Much history: have a subagent read and sum it up.",
+    description: "Read a room. No arguments: your unread. `seq`: one message whole (`part` of a long one). `topic` n: #n's topic or replies. `search`, `from`, `since`/`until`, `replies`, `before`: an index, combinable; then read by `seq`. Much history: have a subagent read and sum it up.",
     inputSchema: {
       type: "object",
       properties: {
@@ -76,7 +76,7 @@ const TOOLS: readonly KitTool[] = [
         from: { type: "string", description: "A member's messages." },
         since: { type: "string", description: "HH:MM, MM-DD HH:MM, ISO, or 2h." },
         until: { type: "string" },
-        replies: { type: "integer", description: "Replies in #n's conversation (a chain counts for its first)." },
+        replies: { type: "integer", description: "Replies in #n's conversation." },
         topic: { type: "integer" },
         before: { type: "integer", description: "The page before #n." },
         room: ROOM_ARG,
@@ -85,7 +85,7 @@ const TOOLS: readonly KitTool[] = [
   },
   {
     name: "room_topics",
-    description: "The work of the room: topics with a status (to do, doing, blocked, done) and an owner. No action: the list. `open` (title, detail, owner): a new topic with a status. `track` n: give topic #n one. `show` n: it, its latest messages, files in change. `take` before you start; `block` + note when stuck (asker and user are told); `done` + note (the result in a line: names, file:line, the check run) closes it; `release`; `edit`; `untrack`: no status any more. n is the topic's #. An owner is told by itself: don't post it again.",
+    description: "The work of the room: topics with a status (to do, doing, blocked, done) and an owner. No action: the list, then the other topics and reply chains. `open` (title, detail, owner): a new topic with a status. `track` n: give topic #n one. `show` n: it, its latest messages, files in change. `take` before you start; `block` + note when stuck (asker and user are told); `done` + note (the result in a line: names, file:line, the check run) closes it; `release`; `edit`; `untrack`: no status any more. n is the topic's #. An owner is told by itself: don't post it again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -172,6 +172,9 @@ const ALIASES: Readonly<Record<string, (args: Record<string, unknown>) => [strin
 const said = (m: Message): string => (m.deleted ? "(deleted by the user)" : m.text);
 /** Where a message stands among the topics (user #568): said in one, or one hangs from it — how many replies, or
  *  what it came to once closed. */
+/** How many of the room's topics and chains of replies room_topics lists. */
+const TALK_LISTED = 30;
+
 const topicTag = (m: Message, topics?: Readonly<Record<string, TopicSummary>>): string => {
   if (m.topic !== undefined) return ` [in topic #${m.topic}${m.alsoRoom ? ", also to the room" : ""}]`;
   const t = topics?.[m.seq];
@@ -813,17 +816,28 @@ export class RoomKit {
       case "untrack": { store.removeTask(room.id, seat.handle, need()); return told(`${legacy ? `T${n}` : `#${n}`} has no status any more: a topic as any other.`); }
       default: {
         const all = room.tasks;
-        if (!all.length) return `"${room.name}" has no topics with a status yet. Open one with action open, or give a topic one with track.`;
         const count = (s: string): number => all.filter((t) => t.state === s).length;
         const done = all.filter((t) => t.state === "done").sort((a, b) => b.updatedAt - a.updatedAt);
-        return [
+        const work = all.length ? [
           `Work of "${room.name}" (topics with a status): ${count("doing")} doing · ${count("blocked")} blocked · ${count("todo")} to do · ${count("done")} done`,
           ...all.filter((t) => t.state === "blocked").map((t) => line(t, all)),
           ...all.filter((t) => t.state === "doing").map((t) => line(t, all)),
           ...all.filter((t) => t.state === "todo").map((t) => line(t, all)),
           ...done.slice(0, 10).map((t) => line(t, all)),
           ...(done.length > 10 ? [`(${done.length - 10} older done ones not shown)`] : []),
-        ].join("\n");
+        ] : [`"${room.name}" has no topics with a status yet. Open one with action open, or give a topic one with track.`];
+        // The rest of the room's talk on the side, for any member to read (user #1512: 不在群里发的其他模型也可以翻看): the
+        // topics without a status, and the chains of replies said in the room (user #1508: 有回复的消息就算一个话题).
+        const statused = new Set(all.map((t) => t.topic).filter((t) => t !== undefined));
+        const talk = [...Object.entries(store.topicsOf(room.id)).filter(([n]) => !statused.has(Number(n))).map(([n, t]) => ({ n: Number(n), title: t.title, replies: t.replies + t.answers, last: t.last, where: t.closed ? "topic, closed" : "topic" })),
+          ...Object.entries(store.threadsOf(room.id)).map(([n, t]) => ({ n: Number(n), title: t.title, replies: t.replies, last: t.last, where: "replies in the room" }))]
+          .sort((a, b) => b.last.seq - a.last.seq);
+        const shownTalk = talk.slice(0, TALK_LISTED);
+        return [...work, ...(talk.length ? [
+          `\nTopics and chains of replies, latest first — read one whole: room_read { topic: n }:`,
+          ...shownTalk.map((t) => `#${t.n} ${t.title} — ${t.replies} repl${t.replies === 1 ? "y" : "ies"} (${t.where}), last @${t.last.from} ${hm(t.last.at)}`),
+          ...(talk.length > shownTalk.length ? [`(${talk.length - shownTalk.length} older not shown)`] : []),
+        ] : [])].join("\n");
       }
     }
   }
@@ -886,7 +900,9 @@ export class RoomKit {
   private read(room: Room, seat: Seat, args: Record<string, unknown>): string {
     const seq = int(args.seq);
     if (seq !== undefined) return this.one(room, seat, seq, int(args.part) ?? 1);
-    const search = str(args.search), task = int(args.task), before = int(args.before), after = int(args.after), replies = int(args.replies), topic = int(args.topic);
+    const search = str(args.search), task = int(args.task), before = int(args.before), after = int(args.after), replies = int(args.replies);
+    // Asked for any message of a conversation, all of it: its topic and its chain of replies said in the room (user #1512).
+    const topic = ((n) => (n === undefined ? undefined : this.o.store.threadOf(room.id, n)))(int(args.topic));
     const from = str(args.from)?.replace(/^@/, "").toLowerCase();
     const now = Date.now();
     const since = args.since === undefined ? undefined : when(args.since, now), until = args.until === undefined ? undefined : when(args.until, now, true);
@@ -899,7 +915,7 @@ export class RoomKit {
     // The room's pages are its own talk; the topics' replies are read in their topics (user #568), or found by words,
     // member, time.
     const main = topic === undefined && !search && !from && since === undefined && until === undefined && replies === undefined && task === undefined;
-    const { messages: shown, total } = store.find(room.id, { words: search, from, since, until, task, replyTo: replies, beforeSeq: before, afterSeq: after, topic, main }, limit);
+    const { messages: shown, total } = store.find(room.id, { words: search, from, since, until, task, replyTo: replies, beforeSeq: before, afterSeq: after, conversation: topic, main }, limit);
     const topics = store.topicsOf(room.id);
     const root = topic === undefined ? undefined : store.find(room.id, { afterSeq: topic - 1 }, 1).messages.find((m) => m.seq === topic && m.topic === undefined);
     if (topic !== undefined && !root) throw new RoomError(404, `#${topic} is not where a topic hangs from.`);

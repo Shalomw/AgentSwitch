@@ -242,7 +242,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
 
   const whole = (room: Room, messages: readonly Message[]) => ({
     room: { id: room.id, name: room.name, topic: room.topic, paused: room.paused, ...(room.desk ? { desk: true } : {}), ...(room.endsAt === undefined ? {} : { endsAt: room.endsAt }), createdAt: room.createdAt, createdBy: room.createdBy, lastSeq: room.lastSeq, readSeq: room.readSeq, rounds: roundsOf(room), roundsLimit: room.roundsLimit },
-    seats: seatsOf(room), messages, topics: rooms.topicsOf(room.id), receipts: room.receipts, stage: room.stage ?? [], notes: room.notes, folder: rooms.folder(room.id), tasks: room.tasks, taskStats: room.taskStats, claims: rooms.claims(room.id), reads: room.reads,
+    seats: seatsOf(room), messages, topics: rooms.topicsOf(room.id), threads: rooms.threadsOf(room.id), receipts: room.receipts, stage: room.stage ?? [], notes: room.notes, folder: rooms.folder(room.id), tasks: room.tasks, taskStats: room.taskStats, claims: rooms.claims(room.id), reads: room.reads,
   });
 
   const seat = (roomId: string, terminal: string, canAdd: boolean | undefined): Seat => {

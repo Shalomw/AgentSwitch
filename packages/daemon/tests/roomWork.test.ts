@@ -1112,6 +1112,18 @@ describe("a session's avatar, its own in every room (2026-11-24)", () => {
 
 
 describe("topics for the screens (user #568)", () => {
+  it("list the chains of replies said in the room by themselves, beside the topics (user #1508)", async () => {
+    const { room, call } = made();
+    await call("POST", `/rooms/${room.id}/messages`, { text: "a" });
+    await call("POST", `/rooms/${room.id}/messages`, { text: "b", replyTo: 1 });
+    await call("POST", `/rooms/${room.id}/messages`, { text: "c", replyTo: 2 });
+    const whole = (await call("GET", `/rooms/${room.id}`)).body;
+    expect(whole.topics).toEqual({});
+    expect(whole.threads["1"]).toMatchObject({ kind: "thread", replies: 2, last: { seq: 3, from: "you" }, title: "a" });
+    expect(whole.messages.map((m: any) => m.thread ?? null)).toEqual([null, 1, 1]);
+    expect((await call("GET", `/rooms/${room.id}/messages?topic=3`)).body.messages.map((m: any) => m.seq)).toEqual([1, 2, 3]);
+  });
+
   it("are posted in, left out of the room's own talk, given whole, closed and followed", async () => {
     const { room, call } = made();
     await call("POST", `/rooms/${room.id}/messages`, { text: "@api 看一下" });
@@ -1120,6 +1132,7 @@ describe("topics for the screens (user #568)", () => {
     const main = (await call("GET", `/rooms/${room.id}?main=1`)).body;
     expect(main.messages.map((m: any) => m.seq)).toEqual([1, 3]);
     expect(main.topics["1"]).toMatchObject({ replies: 2, last: { seq: 3, from: "you" } });
+    expect(main.threads).toEqual({});
     expect((await call("GET", `/rooms/${room.id}`)).body.messages.length).toBe(3);          // the screens of before: all
     expect((await call("GET", `/rooms/${room.id}/messages?topic=1`)).body.messages.map((m: any) => m.seq)).toEqual([1, 2, 3]);
     expect((await call("GET", `/rooms/${room.id}/messages?main=1&before=4`)).body.messages.map((m: any) => m.seq)).toEqual([1, 3]);

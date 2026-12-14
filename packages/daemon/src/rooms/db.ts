@@ -32,7 +32,9 @@ export type MessageFilter = { readonly words?: string | undefined; readonly from
   readonly thread?: number | undefined; readonly beforeSeq?: number | undefined; readonly afterSeq?: number | undefined;
   /** One topic's replies (by its first message's number); `main`: the room's own talk — what is not said in a topic, or
    *  was sent to the room as well (user #568). */
-  readonly topic?: number | undefined; readonly main?: boolean | undefined };
+  readonly topic?: number | undefined; readonly main?: boolean | undefined;
+  /** What was said after a first message: in its topic, or in the room in a chain of replies from it (user #1512). */
+  readonly conversation?: number | undefined };
 /** A topic as its replies make it: how many, the last, who spoke in it first to last; the answers to its first message
  *  said in the room, which its page shows with its replies (user #724); its last two replies, shown under the message it
  *  hangs from (user #782, as Feishu does). */
@@ -172,6 +174,7 @@ export class RoomDb {
     if (f.beforeSeq !== undefined) { where.push("m.seq < ?"); args.push(f.beforeSeq); }
     if (f.afterSeq !== undefined) { where.push("m.seq > ?"); args.push(f.afterSeq); }
     if (f.topic !== undefined) { where.push("m.topic = ?"); args.push(f.topic); }
+    if (f.conversation !== undefined) { where.push("(m.topic = ? OR (m.topic IS NULL AND json_extract(m.body, '$.thread') = ?))"); args.push(f.conversation, f.conversation); }
     if (f.main) where.push("(m.topic IS NULL OR json_extract(m.body, '$.alsoRoom') = 1)");
     return [where.join(" AND "), args];
   }
@@ -188,6 +191,26 @@ export class RoomDb {
     // Said in the room in a chain of replies from its first message, not in the topic itself.
     const answers = this.replies(room, rows.map((r) => r.topic));
     return new Map(rows.map((r) => { const l = lasts.get(r.last)!; return [r.topic, { replies: r.n, last: { seq: l.seq, from: l.sender, at: l.at }, people: people.get(r.topic) ?? [], answers: answers.get(r.topic) ?? 0, recent: recent.get(r.topic) ?? [] }]; }));
+  }
+
+  /** The chains of replies said in the room whose first message no topic hangs from (user #1508: 有回复的消息也放进话题
+   *  列表), the latest `limit` by their last reply: as a topic's row, by the first message's number. */
+  chains(room: string, limit: number): Map<number, Omit<TopicRow, "answers">> {
+    const rows = this.db.prepare(`SELECT json_extract(body, '$.thread') AS n, COUNT(*) AS c, MAX(seq) AS last FROM messages
+      WHERE room = ? AND topic IS NULL AND json_extract(body, '$.thread') IS NOT NULL
+        AND json_extract(body, '$.thread') NOT IN (SELECT topic FROM messages WHERE room = ? AND topic IS NOT NULL)
+      GROUP BY n ORDER BY last DESC LIMIT ?`).all(room, room, limit) as { n: number; c: number; last: number }[];
+    if (!rows.length) return new Map();
+    const marks = rows.map(() => "?").join(",");
+    const ns = rows.map((r) => r.n);
+    const lasts = new Map((this.db.prepare(`SELECT seq, sender, at FROM messages WHERE room = ? AND seq IN (${marks})`).all(room, ...rows.map((r) => r.last)) as { seq: number; sender: string; at: number }[]).map((r) => [r.seq, r]));
+    const people = new Map<number, string[]>();
+    for (const r of this.db.prepare(`SELECT json_extract(body, '$.thread') AS n, sender, MIN(seq) AS first FROM messages WHERE room = ? AND topic IS NULL
+      AND json_extract(body, '$.thread') IN (${marks}) GROUP BY n, sender ORDER BY n, first`).all(room, ...ns) as { n: number; sender: string }[]) people.set(r.n, [...(people.get(r.n) ?? []), r.sender]);
+    const recent = new Map<number, StoredMessage[]>();
+    for (const r of this.db.prepare(`SELECT n, seq, body FROM (SELECT json_extract(body, '$.thread') AS n, seq, body, ROW_NUMBER() OVER (PARTITION BY json_extract(body, '$.thread') ORDER BY seq DESC) AS r
+      FROM messages WHERE room = ? AND topic IS NULL AND json_extract(body, '$.thread') IN (${marks})) WHERE r <= 2 ORDER BY seq`).all(room, ...ns) as { n: number; seq: number; body: string }[]) recent.set(r.n, [...(recent.get(r.n) ?? []), { seq: r.seq, body: r.body }]);
+    return new Map(rows.map((r) => { const l = lasts.get(r.last)!; return [r.n, { replies: r.c, last: { seq: l.seq, from: l.sender, at: l.at }, people: people.get(r.n) ?? [], recent: recent.get(r.n) ?? [] }]; }));
   }
 
   /** A topic's replies, oldest first. */

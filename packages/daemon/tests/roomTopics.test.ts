@@ -130,6 +130,42 @@ describe("tasks as topics (user #568: 任务即话题)", () => {
 });
 
 describe("a chain of replies is one conversation (user #1493, #1497)", () => {
+  it("is listed with the topics, for the apps and the sessions, and read whole from any of it (user #1508, #1512)", async () => {
+    const { store, room, kit } = made();
+    store.post(room.id, { from: "you", text: "我说a" });                                   // #1
+    store.post(room.id, { from: "web", text: "我说b", replyTo: 1 });                        // #2
+    store.post(room.id, { from: "you", text: "我说c", replyTo: 2 });                        // #3
+    store.post(room.id, { from: "you", text: "@web 开个话题" });                            // #4
+    store.post(room.id, { from: "web", text: "话题里的话", topic: 4 });                      // #5
+    store.post(room.id, { from: "you", text: "没人回的" });                                 // #6
+    expect(store.threadsOf(room.id)).toEqual({ "1": { kind: "thread", replies: 2, last: { seq: 3, from: "you", at: expect.any(Number) }, people: ["web", "you"],
+      recent: [expect.objectContaining({ seq: 2, from: "web", text: "我说b" }), expect.objectContaining({ seq: 3, text: "我说c" })], title: "我说a" } });
+    expect(Object.keys(store.topicsOf(room.id))).toEqual(["4"]);
+
+    // A session in neither finds both, the latest first, and reads either whole from any of its messages.
+    const list = (await kit.call("t3", "room_topics", {})).text;
+    expect(list).toContain("has no topics with a status yet");
+    expect(list.indexOf("#4 @web 开个话题 — 1 reply (topic), last @web")).toBeGreaterThan(-1);
+    expect(list.indexOf("#1 我说a — 2 replies (replies in the room), last @you")).toBeGreaterThan(list.indexOf("#4 @web"));
+    expect(list).not.toContain("没人回的");
+    const chain = (await kit.call("t3", "room_read", { topic: 3 })).text;
+    expect(chain).toContain("Topic #1");
+    expect(chain).toContain("#2 ");
+    expect(chain).toContain("#3 ");
+    expect(chain).not.toContain("#4 ");
+    expect((await kit.call("t3", "room_read", { topic: 5 })).text).toContain("话题里的话");
+
+    // A topic opened from the chain's first message: listed as that topic, not twice.
+    store.post(room.id, { from: "you", text: "在a的话题里说", topic: 2 });                   // #7
+    expect(store.threadsOf(room.id)).toEqual({});
+    expect(store.topicsOf(room.id)["1"]).toMatchObject({ replies: 1, answers: 2 });
+    // The latest chains only.
+    store.post(room.id, { from: "web", text: "回6", replyTo: 6 });
+    store.post(room.id, { from: "web", text: "再回一句", replyTo: 8 });
+    store.post(room.id, { from: "web", text: "回6的另一句", replyTo: 6 });
+    expect(Object.keys(store.threadsOf(room.id, 1))).toEqual(["6"]);
+  });
+
   it("b answers a, c answers b: both a's; a topic opened from any of them is the whole of it", () => {
     const { store, room } = made();
     store.post(room.id, { from: "you", text: "我说a" });                                   // #1
