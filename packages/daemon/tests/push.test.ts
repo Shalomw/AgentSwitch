@@ -364,11 +364,41 @@ describe("what is pushed when", () => {
     const w = world({ handles: { alert: true }, answer: () => ({ status: 502, body: { sent: false, reason: "InternalServerError" } }) });
     await w.pusher.look();
     w.set([waiting("t1"), waiting("t2", "p2")]);
-    for (const wait of [0, 2_000, 10_000, 60_000, 60_000]) {
+    for (const wait of [0, 2_000, 10_000, 60_000]) {
       w.later(wait);
       await w.pusher.look();
     }
     expect(w.sent.map((r) => opened(r).terminal)).toEqual(["t1", "t1", "t1", "t1", "t2"]);
+  });
+
+  it("a notification put off waits by its own count: the next starts afresh once it is given up, the card goes meanwhile; the relay's Retry-After holds all (review #1634)", async () => {
+    const w = world({ handles: { alert: true, activity: true }, answer: (r) => r.handle === handle(1) ? { status: 502, body: { sent: false } } : { status: 200, body: { sent: true } } });
+    const told = (sent: Record<string, unknown>[]) => sent.map((r) => r.handle === handle(1) ? opened(r).terminal : "card");
+    await w.pusher.look();
+    w.set([waiting("t1"), waiting("t2", "p2")]);
+    const at: string[] = [];
+    let seen = 0;
+    for (let s = 0; s <= 150; s += 2) {
+      if (s === 30) w.set([waiting("t1"), waiting("t2", "p2"), row("t3")]);
+      await w.pusher.look();
+      for (const what of told(w.sent.slice(seen))) at.push(`${s} ${what}`);
+      seen = w.sent.length;
+      w.later(2_000);
+    }
+    expect(at).toEqual(["0 t1", "0 card", "2 t1", "12 t1", "30 card", "72 t1", "72 t2", "74 t2", "84 t2", "144 t2"]);
+
+    let busy = true;
+    const v = world({ handles: { alert: true, activity: true }, answer: () => busy ? { status: 429, body: { error: "rate" }, retryAfterMs: 30_000 } : { status: 200, body: { sent: true } } });
+    await v.pusher.look();
+    v.set([waiting("t1")]);
+    await v.pusher.look();
+    busy = false;
+    v.later(28_000);
+    await v.pusher.look();
+    expect(told(v.sent)).toEqual(["t1"]);
+    v.later(2_000);
+    await v.pusher.look();
+    expect(told(v.sent)).toEqual(["t1", "t1", "card"]);
   });
 
   it("one more coming while the oldest of a full queue is out: the one sent is the one taken out (review #1615)", async () => {
