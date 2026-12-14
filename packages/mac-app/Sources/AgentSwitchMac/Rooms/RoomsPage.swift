@@ -743,6 +743,9 @@ private struct RoomView: View {
             HairRule(color: look.isClassic ? .clear : Look.line)
             RoomWriter(model: model, room: room)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { writerHeight = $0 }
+                // The names offered after `@` stand over the timeline's foot: while they show, the box is over the
+                // timeline, not under it (user #931: the last message lay over them).
+                .zIndex(model.offered.isEmpty ? 0 : 2)
         }
         .onChange(of: model.outgoing?.row.message.at) { fly() }
         // A file dropped anywhere on the room is attached, as if dropped on the box (user #914).
