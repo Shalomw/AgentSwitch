@@ -365,7 +365,7 @@ struct RoomStorageSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(StorageWords.freed(results.freed, zh: zh)).font(.caption)
                     ForEach(results.results.filter { $0.error != nil }) { r in
-                        Text(zh ? "“\(r.path)”：\(r.error ?? "")" : "\(r.path): \(r.error ?? "")").font(.caption).foregroundStyle(Color.failed)
+                        Text(r.problem(zh: zh) ?? "").font(.caption).foregroundStyle(Color.failed)
                     }
                 }
             }

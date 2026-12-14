@@ -64,6 +64,20 @@ struct PushSection: View {
                             Button("Save") { save() }.disabled(!canSave)
                         }
                     }
+                    // The saved relay's certificate, to be checked against the server's (lead #1808): not beside an
+                    // address typed and not saved.
+                    if saved == .relay, !relayChanged, let pin = settings.pin {
+                        LabeledContent("Certificate") {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(PushWords.fingerprint(pin)).mono(11).foregroundStyle(.secondary).textSelection(.enabled)
+                                    .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                                Button("Copy") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(pin, forType: .string)
+                                }
+                            }
+                        }
+                    }
                     if relayChanged, let why = PushWords.relayProblem(relay), !relay.isEmpty {
                         Text(why).foregroundStyle(.secondary)
                     } else if relayChanged, saved == .relay {
@@ -115,8 +129,12 @@ struct PushSection: View {
         }
     }
 
-    /// A refusal in the service's own words (a 400 says why the address was not taken).
-    private static func said(_ error: Error) -> String { (error as? DaemonError)?.reason ?? error.localizedDescription }
+    /// A refusal in the service's own words: a 400 says why the address was not taken, a 502 that the relay could not
+    /// be reached (nothing saved), a 409 that another save came over it (lead #1808).
+    private static func said(_ error: Error) -> String {
+        if case .http(let status, let message)? = error as? DaemonError, status == 502, !message.isEmpty { return message }
+        return (error as? DaemonError)?.reason ?? error.localizedDescription
+    }
 
     /// The service's settings looked at; the answer taken, nil when none was (failed, or come after a newer look).
     @discardableResult
@@ -205,10 +223,12 @@ struct PushSection: View {
             PushSettings.Phone(device: "d2", name: "iPhone 17", pushing: false),
             PushSettings.Phone(device: "d3", name: "Test iPhone", pushing: true, lastPushAt: now.addingTimeInterval(-3_900), lastError: "中转服务器暂时不可用（503），稍后重试"),
         ]
+        // A fingerprint for the picture.
+        let pin = "8227d3286a1964b7dbb0a353485a9298bc82d4c1aba50d59458be9b5d03ada76"
         let scenes: [(String, PushSection)] = [
             ("push-phone", PushSection(staged: PushSettings(mode: .phone, phones: Array(phones.prefix(2))))),
             ("push-relay-new", PushSection(staged: PushSettings(mode: .phone, phones: Array(phones.prefix(2))), picked: .relay, relay: "http://push.example.com")),
-            ("push-relay", PushSection(staged: PushSettings(mode: .relay, relay: "https://push.example.com", phones: phones))),
+            ("push-relay", PushSection(staged: PushSettings(mode: .relay, relay: "https://push.example.com", pin: pin, phones: phones))),
             ("push-relay-refused", PushSection(staged: PushSettings(mode: .relay, relay: "https://push.example.com", phones: phones), relay: "https://push2.example.com", problem: "无法连接中转服务器：push2.example.com")),
         ]
         for (name, section) in scenes {

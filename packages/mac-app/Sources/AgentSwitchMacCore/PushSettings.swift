@@ -42,20 +42,25 @@ public struct PushSettings: Decodable, Equatable, Sendable {
     /// A mode this app does not know (a newer service's) reads as nil: the page then changes nothing by itself.
     public var mode: Mode?
     public var relay: String?
+    /// The saved relay's own certificate, as taken when it was saved (SHA-256 of its DER, lowercase hex; lead #1808):
+    /// shown to be checked against the server's. Nil: one the system trusts, or none yet.
+    public var pin: String?
     public var phones: [Phone]
 
-    public init(mode: Mode?, relay: String? = nil, phones: [Phone] = []) {
+    public init(mode: Mode?, relay: String? = nil, pin: String? = nil, phones: [Phone] = []) {
         self.mode = mode
         self.relay = relay
+        self.pin = pin
         self.phones = phones
     }
 
-    enum CodingKeys: String, CodingKey { case mode, relay, phones }
+    enum CodingKeys: String, CodingKey { case mode, relay, pin, phones }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         mode = (try c.decodeIfPresent(String.self, forKey: .mode)).flatMap(Mode.init(rawValue:))
         relay = (try? c.decodeIfPresent(String.self, forKey: .relay)) ?? nil
+        pin = ((try? c.decodeIfPresent(String.self, forKey: .pin)) ?? nil).flatMap { $0.isEmpty ? nil : $0 }
         phones = (try? c.decodeIfPresent([Phone].self, forKey: .phones)) ?? []
     }
 }
@@ -73,6 +78,14 @@ public struct PushSettingsUpdate: Encodable, Equatable, Sendable {
 
 /// The page's checks and sentences, before anything is sent (the service checks again and says why not).
 public enum PushWords {
+    /// A fingerprint as shown: in groups of eight, to be read against the server's.
+    public static func fingerprint(_ pin: String) -> String {
+        stride(from: 0, to: pin.count, by: 8).map { i in
+            let start = pin.index(pin.startIndex, offsetBy: i)
+            return String(pin[start..<pin.index(start, offsetBy: min(8, pin.count - i))])
+        }.joined(separator: " ")
+    }
+
     /// The address as it will be sent: trimmed, without a trailing `/`.
     public static func normalized(_ relay: String) -> String {
         var s = relay.trimmingCharacters(in: .whitespacesAndNewlines)

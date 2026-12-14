@@ -101,7 +101,28 @@ public struct RoomFilesRemoved: Decodable, Equatable, Sendable {
         public let path: String
         public let size: Int64?
         public let error: String?
+        /// Why not, as a code (lead #1808): `no-folder`, `bad-path`, `record`, `gone`, `not-file`, `failed`.
+        public let code: String?
         public var id: String { path }
+        public init(path: String, size: Int64? = nil, error: String? = nil, code: String? = nil) {
+            self.path = path; self.size = size; self.error = error; self.code = code
+        }
+
+        /// Why it was not deleted, in the app's language (review #1788); a code it does not know: the service's words.
+        public func problem(zh: Bool = AppLanguage.chinese) -> String? {
+            guard let error else { return nil }
+            let why: String? = switch code {
+            case "no-folder": zh ? "这个群还没有共享文件夹" : "This channel has no shared folder yet."
+            case "bad-path": zh ? "路径不对" : "Not a path in the shared folder."
+            case "record": zh ? "群自己的记录不能在这里删" : "The channel's own record cannot be deleted here."
+            case "gone": zh ? "这个文件已经不在共享文件夹里了" : "No longer in the shared folder."
+            case "not-file": zh ? "不是文件" : "Not a file."
+            case "failed": zh ? "删不掉：\(error)" : "Could not be deleted: \(error)"
+            default: nil
+            }
+            let said = why ?? error
+            return zh ? "“\(path)”：\(said)" : "\(path): \(said)"
+        }
     }
 
     public let results: [Result]

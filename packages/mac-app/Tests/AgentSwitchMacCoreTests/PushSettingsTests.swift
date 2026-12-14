@@ -18,6 +18,12 @@ final class PushSettingsTests: XCTestCase {
         // A newer service's mode: nil, and the page changes nothing by itself.
         let newer = try JSONDecoder().decode(PushSettings.self, from: Data(#"{"mode":"fcm","phones":[]}"#.utf8))
         XCTAssertNil(newer.mode)
+        // lead #1808: the saved relay's certificate, shown in groups of eight; none, or an empty one: nil.
+        let pinned = try JSONDecoder().decode(PushSettings.self, from: Data(#"{"mode":"relay","relay":"https://1.2.3.4:8443","pin":"8227d3286a1964b7dbb0a353485a9298bc82d4c1aba50d59458be9b5d03ada76","phones":[]}"#.utf8))
+        XCTAssertEqual(pinned.pin.map(PushWords.fingerprint), "8227d328 6a1964b7 dbb0a353 485a9298 bc82d4c1 aba50d59 458be9b5 d03ada76")
+        XCTAssertNil(s.pin)
+        XCTAssertNil(try JSONDecoder().decode(PushSettings.self, from: Data(#"{"mode":"relay","pin":"","phones":[]}"#.utf8)).pin)
+        XCTAssertEqual(PushWords.fingerprint("abcdefghij"), "abcdefgh ij")
     }
 
     func testTheRelayAddress() {

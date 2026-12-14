@@ -237,4 +237,12 @@ final class StorageTests: XCTestCase {
         XCTAssertEqual(done.results[0].left, "1 个终端的附件里有图片没能留副本，先没删。")
         XCTAssertEqual(done.errors, ["1 个终端的附件里有图片没能留副本，先没删。", "busy"])
     }
+
+    func testWhyAFileWasNotDeletedIsSaidInTheAppsLanguage() throws {
+        // lead #1808: by its code; one not known, the service's words.
+        let json = #"{"freed":0,"results":[{"path":"a.png","error":"这个文件不在共享文件夹里了","code":"gone"},{"path":"b","error":"EPERM","code":"failed"},{"path":"c","error":"新的原因","code":"later"},{"path":"d.png","size":3}]}"#
+        let done = try JSONDecoder().decode(RoomFilesRemoved.self, from: Data(json.utf8))
+        XCTAssertEqual(done.results.map { $0.problem(zh: false) }, ["a.png: No longer in the shared folder.", "b: Could not be deleted: EPERM", "c: 新的原因", nil])
+        XCTAssertEqual(done.results.map { $0.problem(zh: true) }, ["“a.png”：这个文件已经不在共享文件夹里了", "“b”：删不掉：EPERM", "“c”：新的原因", nil])
+    }
 }
