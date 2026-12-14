@@ -104,12 +104,16 @@ export class PushTargets {
     return (this.db.prepare("SELECT * FROM push_targets ORDER BY device_id").all() as Row[]).map((r) => this.target(r));
   }
 
-  /** A handle the relay said is no more (the token gone, the handle expired or given up): not pushed with again. */
-  drop(deviceId: string, kind: HandleKind): void {
+  /** A handle the relay said is no more (the token gone, the handle expired or given up): not pushed with again — only
+   *  when it is still the one kept, `sent`. One the phone has since replaced stays (review #1609: an answer to an older
+   *  push came back after the phone registered anew, and took the new handle away). Whether it was dropped. */
+  drop(deviceId: string, kind: HandleKind, sent: string): boolean {
     const t = this.get(deviceId);
-    if (!t || !t[kind]) return;
+    const kept = kind === "activity" ? t?.activity?.handle : t?.[kind];
+    if (!t || kept !== sent) return false;
     this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(deviceId, { ...pick(t), [kind]: null }), deviceId);
     this.changed();
+    return true;
   }
 
   /** This Mac's relay changed: the handles made for another are of no use with it. */

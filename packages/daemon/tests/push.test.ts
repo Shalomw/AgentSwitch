@@ -111,7 +111,10 @@ describe("what each phone told", () => {
     expect(t.get("p1")!.alert).toBeNull();
     expect(t.get("p1")!.key).not.toBeNull();
     t.register("p1", { relay: RELAY, alert: handle(5) });
-    t.drop("p1", "alert");
+    // Only the handle a push went with: one registered since stays (review #1609).
+    expect(t.drop("p1", "alert", handle(9))).toBe(false);
+    expect(t.get("p1")!.alert).toBe(handle(5));
+    expect(t.drop("p1", "alert", handle(5))).toBe(true);
     expect(t.get("p1")!.alert).toBeNull();
     t.noted("p1", { error: "x" });
     t.noted("p1", { at: 5 });
@@ -215,7 +218,7 @@ describe("what is pushed when", () => {
       send: async (relay, request) => { expect(relay).toBe(RELAY); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
     });
     return {
-      pusher, targets, sent,
+      pusher, targets, settings, sent,
       set: (r: LiveRow[]) => { rows = r; },
       later: (ms: number) => { now += ms; },
       say: (m: Partial<Message>) => { const all = messages.get("r1")!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
@@ -352,5 +355,43 @@ describe("what is pushed when", () => {
     await w.pusher.look();
     expect(w.targets.get("p1")!.alert).toBeNull();
     expect(w.targets.get("p1")!.lastError).toBe("这台手机已收回推送许可。");
+  });
+
+  it("what changes while a push is out holds for the rest: unpaired, the relay off or another, a kind not wanted (review #1609)", async () => {
+    for (const change of ["unpaired", "off", "relay", "unwanted"] as const) {
+      let first = true;
+      const w = world({ handles: { alert: true, activity: true }, answer: () => {
+        if (first) {
+          first = false;
+          if (change === "unpaired") w.targets.forget("p1");
+          else if (change === "off") w.settings.set({ mode: "phone" });
+          else if (change === "relay") w.settings.set({ mode: "relay", relay: "https://other.example.com" });
+          else w.targets.register("p1", { alerts: { needsYou: false } });
+        }
+        return { status: 200, body: { sent: true } };
+      } });
+      await w.pusher.look();
+      w.set([waiting("t1"), waiting("t2", "p2")]);
+      await w.pusher.look();
+      // The first went before the change; after it, the second notification never, and the card only while the
+      // phone is still pushed to (its notifications of that kind turned off).
+      expect(w.sent.map((r) => r.handle), change).toEqual(change === "unwanted" ? [handle(1), handle(2)] : [handle(1)]);
+      await w.pusher.look();
+      expect(w.sent, change).toHaveLength(change === "unwanted" ? 2 : 1);
+    }
+  });
+
+  it("a handle given up after the phone registered another: the new one stays, and the push goes with it (review #1609)", async () => {
+    let n = 0;
+    const w = world({ handles: { alert: true }, answer: () => {
+      if (++n === 1) { w.targets.register("p1", { relay: RELAY, alert: handle(7) }); return { status: 410, body: { error: "expired" } }; }
+      return { status: 200, body: { sent: true } };
+    } });
+    await w.pusher.look();
+    w.set([waiting("t1")]);
+    await w.pusher.look();
+    expect([w.targets.get("p1")!.alert, w.targets.get("p1")!.lastError]).toEqual([handle(7), null]);
+    await w.pusher.look();
+    expect(w.sent.map((r) => [r.handle, opened(r).terminal])).toEqual([[handle(1), "t1"], [handle(7), "t1"]]);
   });
 });

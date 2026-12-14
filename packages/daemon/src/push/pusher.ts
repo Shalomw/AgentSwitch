@@ -162,19 +162,38 @@ export class Pusher {
   private async pushTo(t: PushTarget, relay: string, snap: LiveSnapshot): Promise<void> {
     this.busy.add(t.deviceId);
     try {
-      const q = this.queued.get(t.deviceId) ?? [];
-      for (let n = 0; q.length && t.alert && n < ALERTS_AT_ONCE; n++) {
+      for (let n = 0; n < ALERTS_AT_ONCE; n++) {
+        // The phone and the choice looked at again before each push: what changed while the last was out holds.
+        const now = this.current(t, relay);
+        if (!now) return;
+        const q = this.queued.get(t.deviceId) ?? [];
+        // What the phone no longer wants told, or anything without its handle for notifications: let go.
+        while (q.length && !(now.alert && wants(now, q[0]!))) q.shift();
+        if (!q.length) { this.queued.delete(t.deviceId); break; }
         const a = q[0]!;
-        const r = await this.deliver(t, relay, "alert", t.alert, alertPush(t.key!.secret, a, a.kind === "needsYou" ? 10 : 5));
-        if (r === "again") return;
+        const r = await this.deliver(now, relay, "alert", now.alert!, alertPush(now.key!.secret, a, a.kind === "needsYou" ? 10 : 5));
+        if (r === "again" || r === "changed") return;
         q.shift();
-        if (r === "gone") { q.length = 0; break; }
+        if (r === "gone") { q.length = 0; this.queued.delete(t.deviceId); break; }
       }
-      if (!q.length) this.queued.delete(t.deviceId);
-      await this.card(t, relay, snap);
+      const now = this.current(t, relay);
+      if (now) await this.card(now, relay, snap);
     } finally {
       this.busy.delete(t.deviceId);
     }
+  }
+
+  /** The phone as it is now, if it is still pushed to through `relay` with the key it had when the look began: the relay
+   *  still chosen, the phone still paired, its key and relay the same. Else nothing — and what waited for it goes
+   *  (review #1609: a phone unpaired, the relay turned off or changed while a push was out, and the rest of the batch
+   *  and the card still went to the old relay with the old handles). */
+  private current(was: PushTarget, relay: string): PushTarget | null {
+    const choice = this.o.settings.get();
+    const t = choice.mode === "relay" && choice.relay === relay ? this.o.targets.get(was.deviceId) : null;
+    if (t?.key && was.key && t.key.id === was.key.id && t.key.secret.equals(was.key.secret) && t.relay === relay) return t;
+    this.queued.delete(was.deviceId);
+    this.cards.delete(was.deviceId);
+    return null;
   }
 
   /** The phone's card: updated when its state changed (now, or 8 minutes on), ended when there is nothing, started
@@ -194,7 +213,7 @@ export class Pusher {
       if (json === null) {
         if (was.json === null) return;
         const ended = await this.deliver(t, relay, "activity", t.activity.handle, livePush(key, "end", { rows: [], running: 0, waiting: 0 }, now, 5));
-        if (ended !== "again") this.cards.set(t.deviceId, { json: null, at: now, needs, startedAt: was.startedAt });
+        if (ended !== "again" && ended !== "changed") this.cards.set(t.deviceId, { json: null, at: now, needs, startedAt: was.startedAt });
         return;
       }
       if (json === was.json && now - was.at < REFRESH_MS) return;
@@ -208,9 +227,10 @@ export class Pusher {
     if (started === "sent") this.cards.set(t.deviceId, { json, at: now, needs, startedAt: now });
   }
 
-  /** Handed to the relay: `sent`; `gone` — the handle is no more (dropped: the phone registers a new one); `refused`
-   *  — this push was wrong, not sent again; `again` — later (the relay or Apple busy, or out of reach). */
-  private async deliver(t: PushTarget, relay: string, kind: HandleKind, handle: string, push: { readonly priority: 5 | 10; readonly payload: object; readonly collapseId?: string }): Promise<"sent" | "gone" | "refused" | "again"> {
+  /** Handed to the relay: `sent`; `gone` — the handle is no more (dropped: the phone registers a new one); `changed` —
+   *  the handle is no more but the phone has registered another since: this push goes with that one at the next look;
+   *  `refused` — this push was wrong, not sent again; `again` — later (the relay or Apple busy, or out of reach). */
+  private async deliver(t: PushTarget, relay: string, kind: HandleKind, handle: string, push: { readonly priority: 5 | 10; readonly payload: object; readonly collapseId?: string }): Promise<"sent" | "gone" | "changed" | "refused" | "again"> {
     let answer: RelayAnswer;
     try {
       answer = await this.send(relay, { handle, ...push });
@@ -223,10 +243,10 @@ export class Pusher {
       this.o.targets.noted(t.deviceId, { at: this.now() });
       return "sent";
     }
-    if (answer.status === 200 && body.gone === true) return this.dropped(t, kind, "苹果说这个令牌已失效，等手机重新登记。");
+    if (answer.status === 200 && body.gone === true) return this.dropped(t, kind, handle, "苹果说这个令牌已失效，等手机重新登记。");
     const error = typeof body.error === "string" ? body.error : null;
-    if (answer.status === 400 && error === "bad-handle") return this.dropped(t, kind, "中转不认这张推送许可，等手机重新登记。");
-    if (answer.status === 410) return this.dropped(t, kind, error === "revoked" ? "这台手机已收回推送许可。" : "推送许可过期了，等手机重新登记。");
+    if (answer.status === 400 && error === "bad-handle") return this.dropped(t, kind, handle, "中转不认这张推送许可，等手机重新登记。");
+    if (answer.status === 410) return this.dropped(t, kind, handle, error === "revoked" ? "这台手机已收回推送许可。" : "推送许可过期了，等手机重新登记。");
     if (answer.status === 429 || answer.status >= 500) return this.later(t, `中转服务器暂时不能推送（${answer.status}${typeof body.reason === "string" ? ` ${body.reason}` : error ? ` ${error}` : ""}）`, answer.retryAfterMs);
     // The push itself was wrong (this service's mistake): said, and not sent again.
     this.log(`push: the relay refused a ${kind} push: ${answer.status} ${error ?? ""}`);
@@ -234,8 +254,9 @@ export class Pusher {
     return "refused";
   }
 
-  private dropped(t: PushTarget, kind: HandleKind, why: string): "gone" {
-    this.o.targets.drop(t.deviceId, kind);
+  /** Only the handle this push went with goes: one the phone registered while it was out stays (review #1609). */
+  private dropped(t: PushTarget, kind: HandleKind, handle: string, why: string): "gone" | "changed" {
+    if (!this.o.targets.drop(t.deviceId, kind, handle)) return "changed";
     this.o.targets.noted(t.deviceId, { error: why });
     return "gone";
   }
