@@ -2,11 +2,12 @@
  *  the formats the phone and the relay check too (vectors.json); how this Mac pushes, set on it alone; what each phone
  *  told, sealed at rest; and what is pushed when — against a stand-in of the relay. */
 
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { inflateRawSync } from "node:zlib";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LiveRow, LiveSnapshot } from "../src/api/live.js";
@@ -38,15 +39,26 @@ const targetsAt = (dbPath = ":memory:", s: Sealer | null = sealer) => {
 
 describe("sealed for the phone alone", () => {
   const v = JSON.parse(readFileSync(new URL("../../ios-app/Tests/Fixtures/push/vectors.json", import.meta.url), "utf8")) as {
-    e2e: { cases: { key: string; kid: string; purpose: "live" | "alert"; nonce: string; json: string; sealed: string; envelope: Envelope }[] };
+    e2e: { cases: { key: string; kid: string; purpose: "live" | "alert"; nonce: string; json: string; deflated: string; sealed: string; envelope: Envelope }[] };
   };
 
   it("as the formats shared with the phone have it", () => {
     for (const c of v.e2e.cases) {
-      const key = Buffer.from(c.key, "base64");
+      const key = Buffer.from(c.key, "base64"), nonce = Buffer.from(c.nonce, "base64");
       expect(kidOf(key)).toBe(c.kid);
-      expect(seal(key, c.purpose, c.json, Buffer.from(c.nonce, "base64"))).toEqual(c.envelope);
+      // The sealing, byte for byte, over the samples' own DEFLATE: what DEFLATE makes of the JSON is zlib's and differs
+      // between its versions (CI's node 24 and this Mac's 26 made other bytes, 2026-12-14, v1.5.13), any of them
+      // inflating to the same JSON — which is all the phone needs.
+      const cipher = createCipheriv("aes-256-gcm", key, nonce);
+      cipher.setAAD(Buffer.from(`agentswitch.push.v1.${c.purpose}`, "utf8"));
+      const sealed = Buffer.concat([cipher.update(Buffer.from(c.deflated, "base64")), cipher.final()]);
+      expect(Buffer.concat([nonce, sealed, cipher.getAuthTag()]).toString("base64")).toBe(c.envelope.s);
+      expect(inflateRawSync(Buffer.from(c.deflated, "base64")).toString("utf8")).toBe(c.json);
       expect(openEnvelope([key], c.envelope, c.purpose)).toBe(c.json);
+      // This service's own sealing: the samples' form, and what the phone opens is the JSON.
+      const mine = seal(key, c.purpose, c.json, nonce);
+      expect({ v: mine.v, k: mine.k }).toEqual({ v: c.envelope.v, k: c.envelope.k });
+      expect(openEnvelope([key], mine, c.purpose)).toBe(c.json);
     }
   });
 
