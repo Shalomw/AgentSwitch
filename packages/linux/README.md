@@ -1,6 +1,6 @@
 # AgentSwitch on Linux
 
-A Linux machine as a node (`docs/mesh-v0.md` §4): the same service as on a Mac — terminals, Dispatch, the browser,
+A Linux machine as a node (`docs/mesh-v0.md` §4): the same service as on a Mac — terminals, the browser,
 profiles, the remote listener for the iPhone and other nodes — without the Mac app. What the app does for the services
 is done by a keeper (`agentswitch node run`, in `packages/daemon/src/keeper/`) under a systemd user service, and the
 app's screens are replaced by the command line. You use it from the iPhone app and from a Mac's main window, as any
@@ -87,7 +87,7 @@ the Sessions list.
 With nobody logged in systemd stops a user's services; `loginctl enable-linger $USER` keeps the node up.
 
 The agents are your own installs and sign-ins, in their own places, found on your login shell's `PATH`:
-Claude Code, Codex, OpenCode 2 (Dispatch's router runs on it, with DeepSeek), pi. `agentswitch doctor` says which are
+Claude Code, Codex, OpenCode 2, pi. `agentswitch doctor` says which are
 there and signed in.
 
 ## node.json
@@ -100,9 +100,7 @@ service restart.
   "name": "workstation",
   "ports": { "local": 4711, "opencode": 4712, "remote": 4713, "gate": 8080 },
   "remote": true,
-  "lan": "wg0,enp0s31f6",
-  "executors": "real",
-  "router": "opencode"
+  "lan": "wg0,enp0s31f6"
 }
 ```
 
@@ -110,7 +108,8 @@ service restart.
 - `lan`: the addresses a pairing offers, by interface or address, instead of the ones found. Found by default: the
   private IPv4 addresses, the default route's first, without Docker, libvirt, VMware and other virtual interfaces;
   overlay addresses (100.64/10: Tailscale, NetBird) as the second kind.
-- `router: "echo"`: Dispatch without its model (no OpenCode needed); `executors: "echo"`: no real agents, for trying out.
+- `executors: "echo"`: for trying out: the terminals' model menus are not asked of the agents, so none of them is
+  started for it. A `router` left from the old Dispatch is read and changes nothing.
 
 ## Reaching it
 
@@ -120,7 +119,7 @@ public address is reached over one of those, or through `ssh -L 4713:127.0.0.1:4
 
 ## Commands
 
-Besides everything the daemon's CLI has (`task`, `tasks`, `watch`, `approve`, `pair`, `devices`, `nodes`, `--on`, …):
+Besides everything the daemon's CLI has (`pair`, `devices`, `nodes`, `--on`, …):
 
 | command | |
 |---|---|
@@ -132,7 +131,7 @@ Besides everything the daemon's CLI has (`task`, `tasks`, `watch`, `approve`, `p
 | `agentswitch doctor` | runtime, service, the gate's account, agents and their sign-ins, tools |
 | `agentswitch gate [--json]` | where the gate runs, and the exact `sudo … system install \| update \| rotate-key` to run (never run by it) |
 | `agentswitch profiles` | the agents' profiles, as the Mac's Settings › Agents: `new <agent> "<name>"` (an account; `--api [--base-url u] [--model m]` pays by a key), `api <agent> <profile>` (address, model, `--key` a new key), `color`, `rm`. A key is asked for with nothing echoed (or piped in) and sealed by this node's gate for the address's site; only the ciphertext reaches the service |
-| `agentswitch config [page] [--lang l]` | this node's settings on a full screen, as the Mac's Settings window (docs/tui-v0.md): Agents (profiles; a key-paying one's vendor, address, model chosen from what the address lists, key, connection test; proxy, session key, telemetry, colour), Models (saved, the service restarted), Permissions, Keys (the gate's key pairs), Node (name, pairing, held terminals, ports, language, the work folder), Environment (doctor), Context (CONTEXT.md and MEMORY.md in `$EDITOR`, what dispatch learned), Extensions (MCP servers, skills). English, 简体中文, 繁體中文, 日本語, Español: `--lang`, else `AGENTSWITCH_LANG`, else the one kept in node.json (L on the screen), else the locale. With `--on <node>`, another node's, read only |
+| `agentswitch config [page] [--lang l]` | this node's settings on a full screen, as the Mac's Settings window (docs/tui-v0.md): Agents (profiles; a key-paying one's vendor, address, model chosen from what the address lists, key, connection test; proxy, session key, telemetry, colour), Node (name, pairing, held terminals, ports, language, whether paired nodes may type, the work folder), Environment (doctor). English, 简体中文, 繁體中文, 日本語, Español: `--lang`, else `AGENTSWITCH_LANG`, else the one kept in node.json (L on the screen), else the locale. With `--on <node>`, another node's, read only |
 | `agentswitch console [--open]` | a one-time link into the web console on this machine |
 | `agentswitch engine update --camoufox latest` | the shared browser's engine (needs `unzip` and Firefox's libraries) |
 
