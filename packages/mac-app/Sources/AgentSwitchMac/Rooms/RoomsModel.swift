@@ -147,6 +147,7 @@ final class RoomsModel {
             topicLit = nil
             litWanted = nil
             // Its first as the room's page says, when it has the one opened (review #1716): else the topic's load's.
+            topicAt = nil
             topicRoot = openTopic.flatMap { n in room?.messages.first { $0.seq == n }.map { $0.topic ?? $0.thread ?? n } }
             topicThread = []
             topicDraft = ""
@@ -195,8 +196,15 @@ final class RoomsModel {
         do {
             let thread = try await ask.topicMessages(n, in: id, at: wanted ?? known, head: known)
             guard still() else { return }
+            // The page of a `#n` clicked before another: not shown over what that one did (review #1734).
+            if let wanted, litWanted.map({ $0.go != numberGoes || $0.n != wanted }) ?? true { return }
             topicThread = thread
-            if known == nil { topicRoot = RoomThread.head(thread, of: n) }
+            topicAt = wanted
+            // Its first, from a page that has the one opened; not from one that has not (review #1744).
+            if known == nil {
+                if thread.contains(where: { $0.seq == n }) { topicRoot = RoomThread.head(thread, of: n) }
+                else { problem = "没有读到这个话题，请稍后再试。" }
+            }
             // A message to light there (`#n`): lit if the load has it, not deleted (review #1639) — and only for the
             // last `#n` clicked, in this topic (review #1647); a click since has its own way.
             if let wanted = litWanted {
@@ -207,8 +215,7 @@ final class RoomsModel {
                 }
             }
             // Read: as far as it goes now.
-            let head = topicRoot ?? n
-            if let last = thread.last, last.seq > (room?.topics[head]?.seen ?? 0) { try? await ask.markTopic(head, seen: last.seq, in: id) }
+            if let head = topicRoot, let last = thread.last, last.seq > (room?.topics[head]?.seen ?? 0) { try? await ask.markTopic(head, seen: last.seq, in: id) }
         } catch {
             // Not loaded: no message is lit there either; one lit since by another click stays. A load for a `#n`
             // clicked before another says nothing over what that one said (review #1659).
@@ -218,6 +225,9 @@ final class RoomsModel {
             if !stale { problem = Self.say(error) }
         }
     }
+    /// The page shown was asked for by this message (a `#n` clicked), not the conversation's last: kept as it is when
+    /// the room says more, until a reply is sent or it is opened again (review #1735).
+    @ObservationIgnored private var topicAt: Int?
     /// The message a `#n` clicked lights once its topic is loaded (`loadTopic`): its number, the click, the topic.
     @ObservationIgnored private var litWanted: (n: Int, go: Int, topic: Int)?
     /// The open topic's conversation's first (`RoomThread.head`): what is written of it is written there (review #1687).
@@ -795,7 +805,7 @@ final class RoomsModel {
                     let heads: Set<Int> = [n, topicHead ?? n]
                     let topicLast = heads.compactMap { answer.value.topics[$0]?.last?.seq }.max() ?? n
                     let said = answer.value.messages.last { roots[$0.seq].map(heads.contains) == true }?.seq ?? n
-                    if max(topicLast, said) != topicThread.last?.seq { await loadTopic() }
+                    if topicAt == nil, max(topicLast, said) != topicThread.last?.seq { await loadTopic() }
                 }
             }
             if let room, room.room.id == id, room.room.lastSeq > room.room.readSeq {
