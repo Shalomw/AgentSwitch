@@ -492,7 +492,9 @@ final class RoomsModel {
     // what floats
     /// The file shown in a preview (Quick Look) now.
     /// Its copy's folder is let go when the preview closes (review #1153).
-    var previewing: URL? { didSet { if previewing == nil { shownCopy = nil } } }
+    var previewing: URL? { didSet { if previewing == nil { shownCopy = nil; previewRound += 1 } } }
+    /// Counts the previews asked for, and their closings: only the latest one asked, not closed meanwhile, is shown.
+    @ObservationIgnored private var previewRound = 0
     /// The folder of the copy shown, held from before it is fetched until the preview closes or another is shown (review #1140).
     @ObservationIgnored private var shownCopy: MacCopyClaim?
     var card: String?
@@ -801,6 +803,8 @@ final class RoomsModel {
     func preview(file path: String) {
         guard onThisMac else { return }
         guard FileManager.default.fileExists(atPath: path) else { problem = "文件不在了：\(path)"; return }
+        previewRound += 1  // a fetch still on its way is not shown over it
+        shownCopy = nil
         previewing = URL(fileURLWithPath: path)
     }
 
@@ -832,14 +836,17 @@ final class RoomsModel {
             let dir = MacFetchedCopies.roomFolder(id).appendingPathComponent(String(UUID().uuidString.prefix(8)), isDirectory: true)
             claim = MacCopyClaims.shared.claim(dir)
             target = dir.appendingPathComponent(name)
+            previewRound += 1
         }
         guard let target else { return }
         let node = nodeId
+        let round = previewRound
         Task {
             do {
                 let data = try await client().roomFile(wanted, in: id)
-                // A preview for a room left meanwhile (or another node's page): neither written nor shown.
-                if claim != nil, selected != id || nodeId != node { return }
+                // A preview for a room left meanwhile (or another node's page), or one asked after it, or the preview closed
+                // since: neither written nor shown (review #1174).
+                if claim != nil, !(selected == id && nodeId == node && previewRound == round) { return }
                 if claim != nil { try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true) }
                 try data.write(to: target)
                 switch how {
@@ -850,6 +857,8 @@ final class RoomsModel {
                 case .saveAs: NSWorkspace.shared.activateFileViewerSelecting([target])
                 }
             } catch {
+                // A stale preview's failure is not told to the room shown now.
+                if claim != nil, !(selected == id && nodeId == node && previewRound == round) { return }
                 problem = "\(name) 取不下来：\(Self.say(error))"
             }
         }
