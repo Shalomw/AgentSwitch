@@ -288,6 +288,10 @@ enum DesignPreview {
                     try await MainWindowPreview.renderTopics(model: model, into: directory)
                     exit(0)
                 }
+                if UserDefaults.standard.string(forKey: "designPreviewOnly") == "roomfold" {
+                    try await MainWindowPreview.renderFolded(model: model, into: directory)
+                    exit(0)
+                }
                 if UserDefaults.standard.string(forKey: "designPreviewOnly") == "rooms" {
                     try await MainWindowPreview.renderRooms(model: model, into: directory)
                     FileHandle.standardError.write(Data("design preview (Chat Room) written to \(directory.path)\n".utf8))

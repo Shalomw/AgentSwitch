@@ -148,6 +148,25 @@ enum MainWindowPreview {
     /// `main-rooms`: the Chat Room page (docs/chatroom-v0.md §10) over a made-up room — its list, the timeline with a
     /// reply, a message for the user and receipts still open, and the members in their states; in the look in force
     /// (`-appearance classic` for the other).
+    /// Two folded messages of one member in a row (user #1437), in both timelines, light and dark.
+    static func renderFolded(model: AppModel, into directory: URL) async throws {
+        let look = InterfaceLook.current.isClassic ? "classic" : "pixel"
+        RoomsDemo.instead = .folded
+        defer { RoomsDemo.instead = nil; UserDefaults.standard.removeObject(forKey: RoomTimeline.key) }
+        for timeline in ["stack", "table"] {
+            UserDefaults.standard.set(timeline, forKey: RoomTimeline.key)
+            for (tail, system) in [("", NSAppearance(named: .aqua)), ("-dark", NSAppearance(named: .darkAqua))] {
+                try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1180, height: 860), to: directory.appendingPathComponent("fold-\(look)-\(timeline)\(tail).png"))
+            }
+        }
+        // A row with a picture measured short (as one whose picture was readable only after the measure): laid out at
+        // its own height once drawn.
+        UserDefaults.standard.set("table", forKey: RoomTimeline.key)
+        RoomTable.measuredShortBy = 150
+        defer { RoomTable.measuredShortBy = 0 }
+        try await shot(model: model, page: .rooms, system: NSAppearance(named: .aqua), size: NSSize(width: 1180, height: 860), to: directory.appendingPathComponent("fold-\(look)-table-short.png"))
+    }
+
     static func renderRooms(model: AppModel, into directory: URL) async throws {
         let name = InterfaceLook.current.isClassic ? "main-rooms-classic" : "main-rooms"
         // The layouts side by side on a busy room (user #548), and two members answering while the user's message

@@ -63,6 +63,10 @@ struct RoomTableAsk: Equatable {
 }
 
 struct RoomTable: NSViewRepresentable {
+    #if DEBUG
+    /// The design preview's: rows with files measured this much short (`roomfold`).
+    @MainActor static var measuredShortBy: CGFloat = 0
+    #endif
     let lines: [RoomLine]
     let roomID: String
     let heights: RoomLineHeights
@@ -186,11 +190,33 @@ struct RoomTable: NSViewRepresentable {
             let range = table.rows(in: table.visibleRect)
             guard range.length > 0 else { return }
             for row in range.location..<(range.location + range.length) where row < lines.count {
-                (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? RoomLineCell)?.show(content(lines[row]))
+                if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? RoomLineCell { show(lines[row], in: cell) }
             }
         }
 
         private func content(_ line: RoomLine) -> AnyView { AnyView((parent?.content(line) ?? AnyView(EmptyView())).id(line.id)) }
+
+        /// A line put in its row, telling the height it is laid out at: a row drawn taller than it was measured (a
+        /// picture readable only after the measure, anything else its shape does not say) is given that height, not
+        /// left with its first lines under the row above and its foot cut off (user #1437).
+        private func show(_ line: RoomLine, in cell: RoomLineCell) {
+            let id = line.id
+            cell.show(AnyView(content(line).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self, weak cell] h in
+                MainActor.assumeIsolated { if let cell { self?.laidOut(id, height: h, in: cell) } }
+            }))
+        }
+
+        /// A row's content laid out at `height` in `cell`: kept, and the table told, when the row was given another.
+        private func laidOut(_ id: String, height: CGFloat, in cell: RoomLineCell) {
+            let h = ceil(height), w = currentWidth
+            // Only at the width the rows are measured at (not midway through a resize), and only for a row the table
+            // has a height for now.
+            guard h > 1, w > 100, abs(cell.bounds.width - w) <= 1, let given = given[id], abs(given - h) > 0.5,
+                  let row = lines.firstIndex(where: { $0.id == id }), let parent else { return }
+            parent.heights.keep(h, lines[row], width: w)
+            pending.insert(row)
+            flush()
+        }
 
         // MARK: the table
 
@@ -241,7 +267,7 @@ struct RoomTable: NSViewRepresentable {
             guard lines.indices.contains(row) else { return nil }
             let cell = (tableView.makeView(withIdentifier: RoomLineCell.id, owner: nil) as? RoomLineCell) ?? RoomLineCell()
             let line = lines[row]
-            cell.show(content(line))
+            show(line, in: cell)
             // Come into view not measured yet: measured now, and the table told when the guess was off.
             if currentWidth > 100 {
                 let h = exact(line)
@@ -258,7 +284,12 @@ struct RoomTable: NSViewRepresentable {
         private func measure(_ line: RoomLine) -> CGFloat {
             sizer.rootView = content(line)
             let w = max(currentWidth, 200)
-            return ceil(sizer.sizeThatFits(in: CGSize(width: w, height: 100_000)).height)
+            let h = ceil(sizer.sizeThatFits(in: CGSize(width: w, height: 100_000)).height)
+            #if DEBUG
+            // The design preview's row measured short, as one whose picture came only after the measure (user #1437).
+            if case .message(let row) = line.kind, !row.message.files.isEmpty { return max(1, h - RoomTable.measuredShortBy) }
+            #endif
+            return h
         }
 
         /// The rows measured since: the table told at once, after this pass of the layout.
