@@ -34,13 +34,58 @@ public enum DispatchMarkdown {
     public static func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        let source = cjkEmphasis(text)
+        let source = cjkEmphasis(singleTildes(text))
         var out = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(text)
         for run in out.runs {
             if let link = run.link, !isWebLink(link) { out[run.range].link = nil }
         }
-        if source != text {
+        if source.contains(zeroWidthSpace), !text.contains(zeroWidthSpace) {
             while let space = out.range(of: zeroWidthSpace) { out.removeSubrange(space) }
+        }
+        return out
+    }
+
+    /// A lone `~` as written (lead #1778: `~/Downloads 和 ~/agentswitch-relay` came out struck through): only `~~a~~`
+    /// strikes. Each `~` that is not next to another is escaped, outside code spans, `<…>` and written-out addresses
+    /// (where an escape is not undone); escaped already, it is left.
+    public static func singleTildes(_ text: String) -> String {
+        guard text.contains("~") else { return text }
+        let chars = Array(text)
+        var out = ""
+        out.reserveCapacity(text.count + 8)
+        var i = 0
+        var address = false
+        while i < chars.count {
+            let c = chars[i]
+            if c.isWhitespace { address = false }
+            if !address, c == "h", String(chars[i..<min(chars.count, i + 8)]).hasPrefix("http://") || String(chars[i..<min(chars.count, i + 8)]).hasPrefix("https://") { address = true }
+            if c == "`" {
+                // A code span: as many backticks closing it as open it; none closing, the backticks are words.
+                var n = 0
+                while i + n < chars.count, chars[i + n] == "`" { n += 1 }
+                var j = i + n, close: Int?
+                while j < chars.count {
+                    if chars[j] == "`" {
+                        var m = 0
+                        while j + m < chars.count, chars[j + m] == "`" { m += 1 }
+                        if m == n { close = j; break }
+                        j += m
+                    } else { j += 1 }
+                }
+                let end = (close ?? i) + n
+                out += String(chars[i..<end])
+                i = end
+                continue
+            }
+            if c == "<", let close = chars[i...].firstIndex(of: ">"), !chars[i..<close].contains(where: \.isWhitespace),
+               String(chars[(i + 1)..<close]).contains(":") {
+                out += String(chars[i...close])
+                i = close + 1
+                continue
+            }
+            if c == "\\", i + 1 < chars.count { out.append(c); out.append(chars[i + 1]); i += 2; continue }
+            if c == "~", !address, (i == 0 || chars[i - 1] != "~"), (i + 1 == chars.count || chars[i + 1] != "~") { out += "\\~" } else { out.append(c) }
+            i += 1
         }
         return out
     }

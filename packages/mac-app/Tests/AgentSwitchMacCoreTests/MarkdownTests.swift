@@ -100,4 +100,25 @@ final class DispatchMarkdownTests: XCTestCase {
         XCTAssertTrue(text.contains("filename=\"ab.txt\"\r\nContent-Type: application/octet-stream\r\n\r\nx\r\n"), "no header injection, a default type")
         XCTAssertTrue(text.hasSuffix("--B--\r\n"))
     }
+
+    func testOnlyDoubleTildesStrikeThrough() {
+        // lead #1778: two paths with a `~` each are no strikethrough; `~~a~~` is.
+        func struck(_ s: String) -> [String] {
+            let a = DispatchMarkdown.inline(s)
+            return a.runs.filter { $0.inlinePresentationIntent?.contains(.strikethrough) == true }.map { String(a[$0.range].characters) }
+        }
+        func text(_ s: String) -> String { String(DispatchMarkdown.inline(s).characters) }
+        for s in ["~/a 和 ~/b", "服务器地址:~/agentswitch-relay/AuthKey.p8 和 ~/Downloads/x", "a~b~c", "约 ~1.5 秒，~2 秒",
+                  "scp -P 5678 ~/Downloads/AuthKey.p8 user@host:~/agentswitch-relay/AuthKey.p8"] {
+            XCTAssertEqual(struck(s), [], s)
+            XCTAssertEqual(text(s), s, s)
+        }
+        XCTAssertEqual(struck("~~删掉~~ 和 ~/a"), ["删掉"])
+        XCTAssertEqual(text("~~删掉~~ 和 ~/a"), "删掉 和 ~/a")
+        // Code, an address and an escape stay as written.
+        XCTAssertEqual(text("`~/a` ~/b `x~y`"), "~/a ~/b x~y")
+        XCTAssertEqual(DispatchMarkdown.singleTildes("`~/a` https://a.com/~u ~/b \\~ <https://b.com/~v>"), "`~/a` https://a.com/~u \\~/b \\~ <https://b.com/~v>")
+        let link = DispatchMarkdown.inline("见 https://a.com/~u/x 和 ~/b")
+        XCTAssertEqual(link.runs.compactMap(\.link).map(\.absoluteString), ["https://a.com/~u/x"])
+    }
 }
