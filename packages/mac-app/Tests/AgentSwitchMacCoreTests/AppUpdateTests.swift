@@ -23,6 +23,8 @@ final class AppUpdateTests: XCTestCase {
         try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true)
         try "node=24\nbuilt=\(built)\n".write(to: runtime.appendingPathComponent("VERSIONS"), atomically: true, encoding: .utf8)
         try mark.write(to: app.appendingPathComponent("mark"), atomically: true, encoding: .utf8)
+        let info = try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "com.agentswitch.mac"], format: .xml, options: 0)
+        try info.write(to: app.appendingPathComponent("Contents/Info.plist"))
         return app
     }
 
@@ -74,6 +76,15 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: decided))
         XCTAssertEqual(mark(AppUpdate.previousName), "the running one")
         XCTAssertTrue(try AppUpdate.removePrevious(nextTo: app, running: [app], identity: AppUpdate.identity(previous)))
+    }
+
+    func testAFolderOfThatNameThatIsNotAgentSwitchStays() throws {
+        let app = try bundle("AgentSwitch.app", built: "2026-09-25T03:00:00Z", mark: "new")
+        let other = dir.appendingPathComponent(AppUpdate.previousName)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try "mine".write(to: other.appendingPathComponent("mark"), atomically: true, encoding: .utf8)
+        XCTAssertFalse(try AppUpdate.removePrevious(nextTo: app, running: [app]))
+        XCTAssertEqual(mark(AppUpdate.previousName), "mine")
     }
 
     func testASwapThatCannotFinishLeavesTheRunningBundleWhereItWas() throws {

@@ -66,7 +66,7 @@ cat >"$OPTIONS" <<EOF
 </dict>
 </plist>
 EOF
-echo "exporting${destination/upload/ and uploading to App Store Connect}"
+if [[ "$destination" == upload ]]; then echo "exporting and uploading to App Store Connect"; else echo "exporting"; fi
 set +e
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$OUT/export" -exportOptionsPlist "$OPTIONS" \
   -allowProvisioningUpdates >>"$LOG" 2>&1

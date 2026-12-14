@@ -123,10 +123,21 @@ public enum AppUpdate {
         let previous = app.deletingLastPathComponent().appendingPathComponent(previousName)
         guard FileManager.default.fileExists(atPath: previous.path) else { return false }
         if let identity, self.identity(previous) != identity { return false }
+        // AgentSwitch's own bundle only, not whatever else bears the name (review #950).
+        guard isOurs(previous) else { return false }
         let path = previous.standardizedFileURL.resolvingSymlinksInPath().path
         if running.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path == path }) { return false }
         try FileManager.default.removeItem(at: previous)
         return true
+    }
+
+    /// An AgentSwitch bundle by its Info.plist (read afresh: `Bundle` keeps what it read of a path).
+    static func isOurs(_ bundle: URL) -> Bool {
+        let plist = bundle.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: plist),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let id = info["CFBundleIdentifier"] as? String else { return false }
+        return id.hasPrefix("com.agentswitch.")
     }
 
     /// Which file a path is now (its device and inode), nil when there is none: a bundle moved in under a name is told

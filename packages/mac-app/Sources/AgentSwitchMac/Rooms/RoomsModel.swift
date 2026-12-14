@@ -877,6 +877,8 @@ final class RoomsModel {
     func send() {
         guard canSend, let id = selected else { return }
         let text = draft, reply = replyTo, sent = files, task = draftTask
+        // The names offered go with the press: open, they stand over the timeline, where the message flies from (review #950).
+        offered = []
         sending = true
         let after = room?.messages.last?.seq ?? 0, shownAt = Date()
         outgoing = (RoomRow.sending(text, files: sent, replyTo: reply, task: task, after: room?.messages.last), after)
