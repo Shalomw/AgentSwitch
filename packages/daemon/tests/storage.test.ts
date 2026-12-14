@@ -293,10 +293,22 @@ describe("a room's shared folder", () => {
     const { dir, store, id, folder } = room();
     const results = store.removeFiles(id, ["a.png", "shots/deep/b.png", "_room/README.md", "_ROOM/README.md", "link.txt", "out/secret.txt", "../home", "missing.png"]);
     expect(results.map((r) => r.size ?? r.error)).toEqual([10, 20, "房间自己的记录不能在这里删", "房间自己的记录不能在这里删", "不是文件", "bad path", "bad path", "这个文件不在共享文件夹里了"]);
+    // Said by code too, for the apps' own language (review #1773).
+    expect(results.map((r) => r.code ?? null)).toEqual([null, null, "record", "record", "not-file", "bad-path", "bad-path", "gone"]);
     expect(existsSync(join(folder, "a.png"))).toBe(false);
     expect(existsSync(join(folder, "shots"))).toBe(false);
     expect(existsSync(join(folder, "_room", "README.md"))).toBe(true);
     expect(existsSync(join(dir, "outside", "secret.txt"))).toBe(true);
+  });
+
+  it("lists the newest of all, not of the first come to (review #1787)", () => {
+    const { store, id, folder } = room();
+    for (let i = 0; i < 505; i++) file(join(folder, "a", `f${String(i).padStart(3, "0")}.txt`), 1);
+    const newest = join(folder, "z", "newest.txt");
+    file(newest, 1);
+    utimesSync(newest, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
+    const listed = store.files(id);
+    expect([listed.files.length, listed.files[0]!.path, listed.more]).toEqual([500, "z/newest.txt", true]);
   });
 
   it("deletes nothing when the room's folder is a link", () => {

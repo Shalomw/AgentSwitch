@@ -32,6 +32,11 @@ export const MAX_NOTES = 20_000, MAX_FILES = 10;
 export const ROUNDS_LIMIT = 6, MAX_STARTED = 4;
 /** §9: a room's shared folder is listed this far (files, and folders deep). */
 export const MAX_LISTED = 500, MAX_DEPTH = 6;
+/** How many entries a listing of a shared folder looks at, at most, to find the newest. */
+const MAX_SCANNED = 20_000;
+/** Why a file of a shared folder was not deleted, for an app to say in its own language (review #1773, #1788): the
+ *  room has no folder yet; not a path under it; the room's own record; not there any more; not a file; it could not. */
+export type RemoveCode = "no-folder" | "bad-path" | "record" | "gone" | "not-file" | "failed";
 /** The most one file put into a shared folder through the service (a picture from a phone) may be. */
 export const MAX_PUT = 25 * 1024 * 1024;
 /** Where every room's shared folder is, under the home: apart from what the rooms themselves are kept in, so that a
@@ -408,32 +413,32 @@ export class RoomStore {
    *  points at, a folder, or anything in the room's own record (by name in any case, and by the folder itself, for a
    *  disk that does not tell case apart). Folders left empty by it go too. Each path's outcome: its size when it went,
    *  else why not. */
-  removeFiles(id: string, paths: readonly string[]): { readonly path: string; readonly size?: number; readonly error?: string }[] {
+  removeFiles(id: string, paths: readonly string[]): { readonly path: string; readonly size?: number; readonly error?: string; readonly code?: RemoveCode }[] {
     this.get(id);
     const folder = this.ownFolder(id);
-    if (!folder) return paths.map((path) => ({ path, error: "这个房间还没有共享文件夹" }));
+    if (!folder) return paths.map((path) => ({ path, error: "这个房间还没有共享文件夹", code: "no-folder" as const }));
     let record: { readonly dev: number; readonly ino: number } | null = null;
     try { const st = lstatSync(join(folder, RECORD_DIR)); record = { dev: st.dev, ino: st.ino }; } catch { /* none yet */ }
     const isRecord = (st: { readonly dev: number; readonly ino: number }): boolean => record !== null && st.dev === record.dev && st.ino === record.ino;
     return paths.map((path) => {
-      if (!path || path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "" || part.startsWith(".")) || /[\0\n\r]/.test(path)) return { path, error: "bad path" };
+      if (!path || path.startsWith("/") || path.split("/").some((part) => part === ".." || part === "" || part.startsWith(".")) || /[\0\n\r]/.test(path)) return { path, error: "bad path", code: "bad-path" as const };
       const parts = path.split("/");
-      const refusedRecord = { path, error: "房间自己的记录不能在这里删" };
+      const refusedRecord = { path, error: "房间自己的记录不能在这里删", code: "record" as const };
       if (parts[0]!.normalize("NFC").toLowerCase() === RECORD_DIR.toLowerCase()) return refusedRecord;
       let dir = folder;
       for (const part of parts.slice(0, -1)) {
         dir = join(dir, part);
         let st;
-        try { st = lstatSync(dir); } catch { return { path, error: "这个文件不在共享文件夹里了" }; }
-        if (!st.isDirectory()) return { path, error: "bad path" };
+        try { st = lstatSync(dir); } catch { return { path, error: "这个文件不在共享文件夹里了", code: "gone" as const }; }
+        if (!st.isDirectory()) return { path, error: "bad path", code: "bad-path" as const };
         if (isRecord(st)) return refusedRecord;
       }
       const at = join(dir, parts[parts.length - 1]!);
       let stat;
-      try { stat = lstatSync(at); } catch { return { path, error: "这个文件不在共享文件夹里了" }; }
+      try { stat = lstatSync(at); } catch { return { path, error: "这个文件不在共享文件夹里了", code: "gone" as const }; }
       if (isRecord(stat)) return refusedRecord;
-      if (!stat.isFile()) return { path, error: "不是文件" };
-      try { rmSync(at); } catch (err) { return { path, error: err instanceof Error ? err.message : "删不掉" }; }
+      if (!stat.isFile()) return { path, error: "不是文件", code: "not-file" as const };
+      try { rmSync(at); } catch (err) { return { path, error: err instanceof Error ? err.message : "删不掉", code: "failed" as const }; }
       for (let up = dir; up !== folder; up = dirname(up)) {
         try { rmdirSync(up); } catch { break; }
       }
@@ -486,7 +491,7 @@ export class RoomStore {
   files(id: string): { readonly folder: string; readonly files: readonly RoomFile[]; readonly more: boolean } {
     const folder = this.folder(id);
     const found: RoomFile[] = [];
-    let more = false;
+    let more = false, scanned = 0;
     const walk = (dir: string, under: string, depth: number): void => {
       let names: string[];
       try { names = readdirSync(dir).sort(); } catch { return; }
@@ -496,12 +501,15 @@ export class RoomStore {
         let stat;
         try { stat = lstatSync(join(dir, name)); } catch { continue; }
         const path = under ? `${under}/${name}` : name;
+        if (++scanned > MAX_SCANNED) { more = true; return; }
         if (stat.isDirectory()) { if (depth < MAX_DEPTH) walk(join(dir, name), path, depth + 1); else more = true; }
-        else if (stat.isFile()) { if (found.length < MAX_LISTED) found.push({ path, size: stat.size, modifiedAt: Math.round(stat.mtimeMs) }); else more = true; }
+        else if (stat.isFile()) found.push({ path, size: stat.size, modifiedAt: Math.round(stat.mtimeMs) });
       }
     };
     walk(folder, "", 1);
-    return { folder, files: found.sort((a, b) => b.modifiedAt - a.modifiedAt || a.path.localeCompare(b.path)), more };
+    // The newest of all looked at, not of the first come to (review #1787).
+    const sorted = found.sort((a, b) => b.modifiedAt - a.modifiedAt || a.path.localeCompare(b.path));
+    return { folder, files: sorted.slice(0, MAX_LISTED), more: more || sorted.length > MAX_LISTED };
   }
 
   // ---- reading

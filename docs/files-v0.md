@@ -464,7 +464,7 @@
 
 - `GET /storage` → `{ rooms: [{ id, name, bytes, files }], places: [{ key, group, label, note, bytes, items, busy? }] }`。`rooms` 是每个群的共享文件夹（`room-files/<id>`），从大到小排列；共享文件夹的根或这个群的文件夹是链接的按 0 计，和删文件时同一个检查（审计 #1128）；`label`、`note` 是中文，只给不认识这个 `key` 的老客户端用：客户端按 `key` 用自己的语言写名字，不显示说明（2026-12-14，用户 #1752：英文设置下这些都要是英文，小字说明多余）。
 - `POST /storage/clear { keys: [...] }` → `{ results: [{ key, bytes, items, left?, held?, error?, code? }], report }`。`error`、`left` 是中文；客户端按 `code`（`absent` 这台节点没有这一项、`starting` 服务刚启动终端还在接回、`updating` 更新正在下载或等待安装、`failed`）和 `held: [{code, count}]`（`pictures` 附件里有图片没能留副本、`no-copies` 这台节点不保存图片副本、`unsure` 读不出终端是否还要接回、`trash` 没能移到废纸篓）用自己的语言说；409 带 `code: "clearing"`。不管请求里的顺序，总按固定顺序清：更新包、附件、上传、终端设置、群文件夹，最后才是图片副本（附件里的图片先留了副本，再清副本）。`left` 说明有一部分为什么留下。同一时间只能有一个清理在跑，第二个返回 409。手机和另一个节点的 Mac 也能用这三条路由（app-v0 §2）。
-- `POST /rooms/:id/files/remove { paths: [...] }`（路径和 `GET /rooms/:id/files` 列出的一样，相对于共享文件夹）→ `{ results: [{ path, size? , error? }], freed }`。按列表的规则逐层走：共享文件夹的根和这个群的文件夹都得是真文件夹，路径每一层都得是文件夹、不是链接，最后一层是文件。只删文件本身：链接、文件夹、`_room` 里群自己的记录都不删（按名字不分大小写，也按文件夹本身认，防大小写不敏感的磁盘）。删完变空的子文件夹一起删掉。
+- `POST /rooms/:id/files/remove { paths: [...] }`（路径和 `GET /rooms/:id/files` 列出的一样，相对于共享文件夹）→ `{ results: [{ path, size? , error?, code? }], freed }`。`error` 是中文；客户端按 `code` 用自己的语言说（`no-folder` 群还没有共享文件夹、`bad-path`、`record` 群自己的记录、`gone` 已经不在了、`not-file`、`failed`，审计 #1773）。按列表的规则逐层走：共享文件夹的根和这个群的文件夹都得是真文件夹，路径每一层都得是文件夹、不是链接，最后一层是文件。只删文件本身：链接、文件夹、`_room` 里群自己的记录都不删（按名字不分大小写，也按文件夹本身认，防大小写不敏感的磁盘）。删完变空的子文件夹一起删掉。
 
 | key | 分组 | 是什么 | 什么时候不删 |
 | --- | --- | --- | --- |
