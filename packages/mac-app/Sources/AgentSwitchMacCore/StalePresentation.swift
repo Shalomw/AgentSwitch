@@ -8,17 +8,19 @@ import Foundation
 public enum StalePresentation {
     /// What full screen asks for (AppKit's own): full screen, the menu bar and the Dock hiding themselves, the toolbar
     /// too — `NSApplication.PresentationOptions`' fullScreen, autoHideMenuBar, autoHideDock, autoHideToolbar. 1029 was
-    /// the left-over request seen. Only these are ever taken back: anything else set is someone's own (audit #1069).
+    /// the left-over request seen.
     public static let fullScreenFlags: UInt = (1 << 10) | (1 << 2) | (1 << 0) | (1 << 11)
+    static let fullScreen: UInt = 1 << 10
 
-    /// `options`: `NSApplication.presentationOptions`' raw value (0: the default).
+    /// Left over from full screen, surely (audit #1069): the full-screen flag itself with nothing but full screen's
+    /// own beside it, and no window full screen. Any other flag set — someone's own, or one AppKit ties to the Dock's
+    /// hiding (taking that away alone would make AppKit refuse the rest and stop the app) — leaves the request alone.
     public static func isStale(options: UInt, anyWindowFullScreen: Bool) -> Bool {
-        options & fullScreenFlags != 0 && !anyWindowFullScreen
+        options & fullScreen != 0 && options & ~fullScreenFlags == 0 && !anyWindowFullScreen
     }
 
-    /// The options with full screen's taken back, the rest as they were. (The menu bar's hiding goes with the Dock's,
-    /// so what is left is as allowed as before.)
-    public static func cleared(_ options: UInt) -> UInt { options & ~fullScreenFlags }
+    /// What is set instead: nothing (the default — always allowed).
+    public static func cleared(_ options: UInt) -> UInt { 0 }
 
     /// Looked at a moment apart: a window on its way into or out of full screen passes through such a state, so the
     /// request is taken back only when the same one was left over twice running.
