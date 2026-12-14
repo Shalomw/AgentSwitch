@@ -11,7 +11,6 @@
 import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { attachmentsMayGo, terminalHold, TERMINAL_ID } from "../terminals/stateFiles.js";
 
 export type StorageKey = "release-update" | "kept-pictures" | "attachments" | "uploads" | "room-folders" | "terminal-files";
 /** Also the order they are cleared in, whatever order they are asked in: the attachments' pictures are copied before
@@ -109,8 +108,18 @@ function removeAll(paths: readonly string[]): Measured {
   return { bytes, items };
 }
 
+/** What is a terminal's, as the terminals tell it (terminals/stateFiles.ts `storageTerminalRules`; handed down by the
+ *  API, files being below the terminals): a name that is a terminal's id; whether one the last service left is held
+ *  (to be taken up again), free, or cannot be told; whether a terminal's attachment folder may go. */
+export type StorageTerminalRules = {
+  isId(name: string): boolean;
+  hold(id: string): "held" | "free" | "unknown";
+  attachmentsMayGo(folder: string): boolean;
+};
+
 export type StorageDeps = {
   readonly home: string;
+  readonly terminalRules: StorageTerminalRules;
   /** Whether a release is being downloaded, waits to be installed or is being installed (its files are in use). */
   readonly releaseBusy: () => boolean;
   /** The terminals this service has (any state): what was sent to them and their folders stay. */
@@ -143,13 +152,13 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
   const terminalsDir = (): string | null => realFolder(d.home, "terminals");
   /** Whether a terminal the last service left is to be taken up again (stateFiles.ts: its folder has meta.json); one
    *  where that cannot be told is not taken for an orphan (review #1165). */
-  const hold = (id: string) => terminalHold(join(d.home, "terminals"), id);
+  const hold = (id: string) => d.terminalRules.hold(id);
   /** A terminal's things under `dir` no terminal here has: those that may go, and how many may not be told. */
   const orphansIn = (dir: string | null): { going: string[]; unsure: number } => {
     const live = d.terminalIds();
     let unsure = 0;
     const going = entries(dir, (name) => {
-      if (!TERMINAL_ID.test(name) || live.has(name)) return false;
+      if (!d.terminalRules.isId(name) || live.has(name)) return false;
       const h = hold(name);
       if (h === "unknown") unsure += 1;
       return h === "free";
@@ -186,7 +195,7 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
         const going: string[] = [];
         let unkept = 0;
         for (const folder of found.going) {
-          if (attachmentsMayGo(folder, d.keepPicturesIn)) going.push(folder); else unkept += 1;
+          if (d.terminalRules.attachmentsMayGo(folder)) going.push(folder); else unkept += 1;
         }
         const done = removeAll(going);
         const why = d.keepPicturesIn

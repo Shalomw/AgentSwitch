@@ -11,6 +11,7 @@ import type { ApiDeps } from "../src/api/shared.js";
 import { mountStorage } from "../src/api/storage.js";
 import { ReleaseUpdater } from "../src/files/releaseUpdate.js";
 import { sizeOf, STALE_UPLOAD_MS, storagePlaces, StorageRefusal, type StorageDeps, type StorageKey } from "../src/files/storage.js";
+import { storageTerminalRules } from "../src/terminals/stateFiles.js";
 import { RoomStore } from "../src/rooms/store.js";
 import { KeptPictures } from "../src/sessions/pictures.js";
 
@@ -54,16 +55,18 @@ function setUp(o: Partial<StorageDeps> & { readonly noKeeper?: boolean } = {}) {
   file(join(home, "terminals", "eeeeeeee", "meta.json"), 4);
   file(join(home, "terminals", "aaaaaaaa", "settings.json"), 5);
   const kept: string[] = [];
+  const keepPicturesIn = (folder: string) => { kept.push(folder); return true; };
   const deps: StorageDeps = {
     home, attachRoot,
+    terminalRules: storageTerminalRules(home, o.keepPicturesIn ?? keepPicturesIn),
     releaseBusy: () => false,
     terminalIds: () => new Set(["aaaaaaaa"]),
     terminalsSettled: () => true,
-    keepPicturesIn: (folder) => { kept.push(folder); return true; },
+    keepPicturesIn,
     ...o,
   };
   const { keepPicturesIn: _keeper, ...noKeeper } = deps;
-  const places = storagePlaces(o.noKeeper ? noKeeper : deps);
+  const places = storagePlaces(o.noKeeper ? { ...noKeeper, terminalRules: storageTerminalRules(home, undefined) } : deps);
   const place = (key: StorageKey) => places.find((p) => p.key === key)!;
   return { dir, home, attachRoot, outside, kept, places, place };
 }
@@ -162,7 +165,7 @@ describe("what may go", () => {
     const attachParent = join(dir, "tmp");
     mkdirSync(attachParent);
     symlinkSync(elsewhere, join(attachParent, "agentswitch-attach"));
-    const places = storagePlaces({ home, attachRoot: join(attachParent, "agentswitch-attach"), releaseBusy: () => false, terminalIds: () => new Set(), terminalsSettled: () => true, keepPicturesIn: () => true });
+    const places = storagePlaces({ home, terminalRules: storageTerminalRules(home, () => true), attachRoot: join(attachParent, "agentswitch-attach"), releaseBusy: () => false, terminalIds: () => new Set(), terminalsSettled: () => true, keepPicturesIn: () => true });
     for (const p of places) {
       expect(await p.measure()).toEqual({ bytes: 0, items: 0 });
       expect(p.clear()).toEqual({ bytes: 0, items: 0 });
@@ -323,9 +326,17 @@ describe("a room's shared folder", () => {
 });
 
 describe("a release downloaded and waiting", () => {
+  /** As on a Mac running the app, whatever this machine is (CI runs these on Linux, whose asset is the runtime's). */
+  const asMac = (updater: ReleaseUpdater): void => {
+    const u = updater as unknown as { asset: string; state: Record<string, unknown> };
+    u.asset = "AgentSwitch-mac-arm64.zip";
+    const { reason: _reason, ...state } = u.state;
+    u.state = { ...state, supported: true };
+  };
   it("is still waiting after a look again finds the same release, and not once a newer one is out", async () => {
     const home = base();
     const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app");
+    asMac(updater);
     const asset = "AgentSwitch-mac-arm64.zip";
     const release = (version: string) => ({ tag_name: `v${version}`, assets: [{ name: asset, browser_download_url: `https://github.com/l0tk3/AgentSwitch/releases/download/v${version}/${asset}`, digest: `sha256:${"a".repeat(64)}` }] });
     (updater as unknown as { state: Record<string, unknown> }).state = { current: "0.2.0", supported: true, phase: "ready", staged: "0.3.0" };
@@ -340,6 +351,7 @@ describe("a release downloaded and waiting", () => {
   it("a look that comes back after the download began does not take `downloading` away (review #1129)", async () => {
     const home = base();
     const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app");
+    asMac(updater);
     const asset = "AgentSwitch-mac-arm64.zip";
     const release = { tag_name: "v0.3.0", assets: [{ name: asset, browser_download_url: `https://github.com/l0tk3/AgentSwitch/releases/download/v0.3.0/${asset}`, digest: `sha256:${"a".repeat(64)}` }] };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(release))));

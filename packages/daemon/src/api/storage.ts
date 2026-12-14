@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { inClearingOrder, sizeOf, STORAGE_KEYS, storagePlaces, StorageRefusal, type Cleared, type StorageKey } from "../files/storage.js";
+import { storageTerminalRules } from "../terminals/stateFiles.js";
 import { parseBody, type ApiDeps } from "./shared.js";
 
 export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy: () => boolean }): void {
@@ -14,13 +15,15 @@ export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy
   const rooms = deps.rooms;
   const sessions = deps.sessions;
   const pictures = sessions?.keptPictures;
+  const keepPicturesIn = sessions ? (folder: string) => sessions.keepPicturesIn(folder) : undefined;
   const places = storagePlaces({
     home,
+    terminalRules: storageTerminalRules(home, keepPicturesIn),
     releaseBusy: o.releaseBusy,
     terminalIds: () => new Set((deps.terminals?.host.list() ?? []).map((t) => t.id)),
     terminalsSettled: () => deps.terminalsTaken?.done ?? true,
     attachRoot: deps.terminals?.attachDir ?? join(tmpdir(), "agentswitch-attach"),
-    ...(sessions ? { keepPicturesIn: (folder: string) => sessions.keepPicturesIn(folder) } : {}),
+    ...(keepPicturesIn ? { keepPicturesIn } : {}),
     ...(pictures ? { pictures } : {}),
     ...(rooms ? { orphanRoomFolders: () => rooms.orphanFolders(), sweepRoomFolders: () => rooms.sweep() } : {}),
   });

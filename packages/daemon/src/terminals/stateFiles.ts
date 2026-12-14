@@ -5,6 +5,7 @@
 
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type { StorageTerminalRules } from "../files/storage.js";
 import { pictureType } from "../sessions/record.js";
 
 export const TERMINAL_ID = /^[0-9a-f]{8}$/;
@@ -79,4 +80,15 @@ export function sweepAttachments(dir: string, live: ReadonlySet<string>, o: { re
     try { rmSync(join(dir, id), { recursive: true, force: true }); removed += 1; } catch { /* left for the next start */ }
   }
   return removed;
+}
+
+/** Settings › Storage's rules for what is a terminal's (files/storage.ts `StorageTerminalRules`), for the home's
+ *  terminals and with the keeper of pictures the attachments are given to first (none: a folder holding pictures stays). */
+export function storageTerminalRules(home: string, keep: ((folder: string) => boolean) | undefined): StorageTerminalRules {
+  const terminals = join(home, "terminals");
+  return {
+    isId: (name) => TERMINAL_ID.test(name),
+    hold: (id) => terminalHold(terminals, id),
+    attachmentsMayGo: (folder) => attachmentsMayGo(folder, keep),
+  };
 }
