@@ -394,26 +394,42 @@ final class RoomsModel {
     /// topic, that topic opened at it; one the room has not loaded, asked for — in a topic, opened there; an older one of
     /// the talk, whole in the search (the timeline holds the last page alone).
     func goTo(number n: Int) {
+        numberGoes += 1
         guard let room, let id = selected else { return }
         if let m = room.messages.first(where: { $0.seq == n }), m.topic == nil || m.alsoRoom { go(to: n); return }
         if openTopic != nil, topicThread.contains(where: { $0.seq == n }) { topicLit = n; return }
         guard !demo else { return }
+        // What the click was made on (review #1611): an answer come after anything of it changed — another `#n`
+        // clicked, another node, room or topic, the reply's draft or files touched, a search begun — is let go, found
+        // or not, and the page stays as the user has it.
+        let go = numberGoes, node = nodeId, round = resets, topic = openTopic, opening = topicOpenings
+        let edits = topicEdits, wasSearching = searching, words = query, wasOpened = opened
+        func still() -> Bool {
+            go == numberGoes && selected == id && nodeId == node && resets == round && openTopic == topic
+                && topicOpenings == opening && topicEdits == edits && searching == wasSearching && query == words
+                && opened == wasOpened
+        }
         Task {
             do {
                 let found = try await client().roomMessage(n, in: id)
-                guard selected == id else { return }
+                guard still() else { return }
                 guard let m = found, !m.deleted else { problem = "#\(n) 不在这个群里，或已经删除。"; return }
-                if let topic = m.topic {
-                    if openTopic == topic { await loadTopic() } else { openTopic = topic }
+                if let at = m.topic {
+                    if openTopic == at {
+                        await loadTopic()
+                        guard still() else { return }
+                    } else { openTopic = at }
                     topicLit = n
                 } else {
                     searching = true
                     self.found = [m]
                     opened = n
                 }
-            } catch { problem = Self.say(error) }
+            } catch { if still() { problem = Self.say(error) } }
         }
     }
+    /// Counts the `#n` clicked: only the last one's answer is acted on (review #1611).
+    @ObservationIgnored private var numberGoes = 0
 
     func go(to seq: Int) {
         guard let room else { return }
