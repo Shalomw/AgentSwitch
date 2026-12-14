@@ -3,7 +3,7 @@
  *  told, sealed at rest; and what is pushed when — against a stand-in of the relay. */
 
 import { createCipheriv, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -92,6 +92,17 @@ describe("how this Mac pushes", () => {
     expect(new PushSettings(h).get()).toEqual({ mode: "phone", relay: RELAY });
     expect(statSync(join(h, "push.json")).mode & 0o777).toBe(0o600);
     expect(told).toEqual([`phone:null→relay:${RELAY}`, `relay:${RELAY}→phone:${RELAY}`]);
+  });
+
+  it("a choice that could not be written down is not taken up (review #1615)", () => {
+    const h = home();
+    const s = new PushSettings(h, () => {});
+    const told: string[] = [];
+    s.watch((now) => told.push(now.mode));
+    mkdirSync(join(h, `push.json.${process.pid}.tmp`), { recursive: true });
+    expect(() => s.set({ mode: "relay", relay: RELAY })).toThrow();
+    expect(s.get()).toEqual({ mode: "phone", relay: null });
+    expect(told).toEqual([]);
   });
 });
 
@@ -196,7 +207,7 @@ describe("what is pushed when", () => {
   const row = (id: string, o: Partial<LiveRow> = {}): LiveRow => ({ id, kind: "terminal", title: `term ${id}`, step: "运行 npm test", doing: "Run", model: "Claude Code", agent: "claude-code", startedAt: 1_765_400_000_000, needsYou: false, ask: null, ...o });
   const waiting = (id: string, ask = "p1"): LiveRow => row(id, { needsYou: true, step: "Bash: rm -rf build", doing: "Allow?", ask: { kind: "permission", id: ask } as unknown as LiveRow["ask"] });
 
-  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer } = {}) {
+  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer> } = {}) {
     let now = 1_765_400_000_000;
     let rows: LiveRow[] = [];
     const messages = new Map<string, Message[]>([["r1", []]]);
@@ -399,6 +410,19 @@ describe("what is pushed when", () => {
     v.later(2_000);
     await v.pusher.look();
     expect(told(v.sent)).toEqual(["t1", "t1", "card"]);
+  });
+
+  it("an answer coming back after the service stopped touches nothing: its database is closed by then (review #1615)", async () => {
+    let answer!: (a: RelayAnswer) => void;
+    const w = world({ handles: { alert: true, activity: true }, answer: () => new Promise<RelayAnswer>((r) => { answer = r; }) });
+    await w.pusher.look();
+    w.set([waiting("t1")]);
+    const out = w.pusher.look();
+    w.pusher.stop();
+    w.targets.close();
+    answer({ status: 410, body: { error: "revoked" } });
+    await expect(out).resolves.toBeUndefined();
+    expect(w.sent).toHaveLength(1);
   });
 
   it("one more coming while the oldest of a full queue is out: the one sent is the one taken out (review #1615)", async () => {

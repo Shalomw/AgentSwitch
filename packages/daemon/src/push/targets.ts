@@ -146,7 +146,8 @@ export class PushTargets {
     return () => this.listeners.delete(listener);
   }
 
-  close(): void { this.db.close(); }
+  /** Once; again, nothing. */
+  close(): void { if (this.db.isOpen) this.db.close(); }
 
   private sealed(deviceId: string, s: Secret): string | null {
     if (!this.sealer) { this.held.set(deviceId, s); return null; }

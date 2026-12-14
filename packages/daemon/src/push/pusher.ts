@@ -95,6 +95,8 @@ export class Pusher {
   private readonly log: (line: string) => void;
   private readonly send: RelaySend;
   private timer: NodeJS.Timeout | null = null;
+  /** Stopped for good (the service closing): an answer still out touches nothing — the database is closed after. */
+  private stopped = false;
   /** The waits and the rooms' last messages already seen: only what comes after is told. */
   private needsSeen: Set<string> | null = null;
   private readonly lastSeq = new Map<string, number>();
@@ -121,13 +123,17 @@ export class Pusher {
     this.timer.unref();
   }
 
+  /** For good: what is out when it comes back is let be (review #1615: an answer after the service closed its database
+   *  wrote to it, and threw). */
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 
   /** One look: what is new, and for each phone that may be pushed to, what to push. Resolves when those are sent. */
   async look(): Promise<void> {
+    if (this.stopped) return;
     const choice = this.o.settings.get();
     if (choice.mode !== "relay" || !choice.relay) {
       // Off: nothing looked at; turned on again, the first look only takes note of what there is.
@@ -228,6 +234,7 @@ export class Pusher {
    *  sent (review #1609: a phone unpaired, the relay turned off or changed while a push was out, and the rest of the
    *  batch and the card still went to the old relay with the old handles). What waits for its new relay or key stays. */
   private current(was: PushTarget, relay: string): PushTarget | null {
+    if (this.stopped) return null;
     const choice = this.o.settings.get();
     const t = choice.mode === "relay" && choice.relay === relay ? this.o.targets.get(was.deviceId) : null;
     return t?.key && was.key && t.key.secret.equals(was.key.secret) && madeFor(t) === madeFor(was) ? t : null;
@@ -236,6 +243,7 @@ export class Pusher {
   /** Whether what was pushed for `t` is still for the phone as it is: answers to pushes for another relay or key change
    *  nothing of this one's. */
   private still(t: PushTarget): boolean {
+    if (this.stopped) return false;
     const choice = this.o.settings.get();
     const now = this.o.targets.get(t.deviceId);
     return choice.mode === "relay" && choice.relay === t.relay && !!now && madeFor(now) === madeFor(t);
@@ -302,15 +310,18 @@ export class Pusher {
   }
 
   /** Handed to the relay: `sent`; `gone` — the handle is no more (dropped: the phone registers a new one); `changed` —
-   *  the handle is no more but the phone has registered another since: this push goes with that one at the next look;
+   *  the handle is no more but the phone has registered another since: this push goes with that one at the next look
+   *  (or the pusher was stopped while it was out: nothing more is done);
    *  `refused` — this push was wrong, not sent again; `again` — later (the relay or Apple busy, or out of reach). */
   private async deliver(t: PushTarget, relay: string, kind: HandleKind, handle: string, push: { readonly priority: 5 | 10; readonly payload: object; readonly collapseId?: string }): Promise<Delivered> {
     let answer: RelayAnswer;
     try {
       answer = await this.send(relay, { handle, ...push });
     } catch (err) {
+      if (this.stopped) return "changed";
       return this.later(t, `连不上中转服务器：${(err as Error).message}`);
     }
+    if (this.stopped) return "changed";
     const body = answer.body ?? {};
     if (answer.status === 200 && body.sent === true) {
       if (this.still(t)) this.o.targets.noted(t.deviceId, { at: this.now() });

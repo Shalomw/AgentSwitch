@@ -47,11 +47,14 @@ export class PushSettings {
     const relay = wanted.relay !== undefined ? relayAddress(wanted.relay) : this.choice.relay;
     if (wanted.mode === "relay" && !relay) throw new PushSettingsError("选中转推送时要填中转服务器地址。");
     const was = this.choice;
-    this.choice = { mode: wanted.mode, relay };
+    const next: PushChoice = { mode: wanted.mode, relay };
+    // Kept on disk first: one that could not be written is not taken up either (review #1615: it was, and pushing
+    // changed until the service started again).
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(this.choice)}\n`, { mode: 0o600 });
+    writeFileSync(tmp, `${JSON.stringify(next)}\n`, { mode: 0o600 });
     renameSync(tmp, this.file);
+    this.choice = next;
     if (was.mode !== this.choice.mode || was.relay !== this.choice.relay) for (const l of this.listeners) { try { l(this.choice, was); } catch { /* a listener's own trouble */ } }
     return this.choice;
   }
