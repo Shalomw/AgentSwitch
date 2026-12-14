@@ -21,6 +21,9 @@ struct SeatTurnSection: View {
     @State private var retrying = false
     /// What became of the last Retry, when it did not go.
     @State private var said: String?
+    /// The failure a Retry may have reached without saying so: not pressed again on it (review #1230) — a later
+    /// failure, or none, frees the button.
+    @State private var unsureAt: Int64?
 
     /// The turn read, while it is of the session its terminal is in now.
     private var shown: TurnRead? {
@@ -52,7 +55,7 @@ struct SeatTurnSection: View {
     var body: some View {
         Section {
             if let line = seat.failedLine, seat.state != .exited {
-                FailedTurnRow(line: line, said: said, busy: retrying || info == nil || seat.failedAt == nil || !reachable) { retry() }
+                FailedTurnRow(line: line, said: said, busy: retrying || info == nil || seat.failedAt == nil || seat.failedAt == unsureAt || !reachable) { retry() }
             }
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 if let problem {
@@ -78,7 +81,7 @@ struct SeatTurnSection: View {
         }
         // Bound to the Mac the room was opened on: another chosen ends the reading, it does not move to that one.
         .task(id: seat.terminal) { await follow() }
-        .onChange(of: seat.failedAt) { said = nil }
+        .onChange(of: seat.failedAt) { said = nil; unsureAt = nil }
     }
 
     /// `continue` typed into its terminal — only if, read again just before, it is still the failure Retry was
@@ -115,10 +118,14 @@ struct SeatTurnSection: View {
                 await model.refresh(api)
             } catch {
                 guard live(ticket) else { return }
-                // A send with no answer may still have gone: not said to have failed, and the next press reads again
-                // first — a turn it started is no longer the failure, so nothing goes twice.
-                said = sending ? "不确定 continue 有没有发到（\(error.localizedDescription)），稍后看它的状态。"
-                               : "没重试：读不到它现在的状态（\(error.localizedDescription)）。"
+                // A send with no answer may still have gone: not said to have failed, and not pressed again on this
+                // failure — its terminal is where to look (review #1230).
+                if sending {
+                    unsureAt = failure.at
+                    said = "未能确认 continue 是否已发送（\(error.localizedDescription)），请先打开终端查看。"
+                } else {
+                    said = "没重试：读不到它现在的状态（\(error.localizedDescription)）。"
+                }
             }
         }
     }
