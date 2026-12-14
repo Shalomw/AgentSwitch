@@ -1,44 +1,95 @@
 /** The browser engine on disk (docs/browser-v0.md §7.3 引擎目录): Camoufox and, when one newer than the bundled copy was
- *  installed, playwright-core. One copy of each, ever:
+ *  installed, playwright-core. Each copy in a folder of its own that never changes once it is in use, and one list of
+ *  the pair in use (review #1069 §2, §3):
  *
- *    <root>/camoufox/current/      the app itself and `installed.json`
- *    <root>/playwright/current/    `node_modules/playwright-core` and `installed.json` (absent: the bundled one is used)
+ *    <root>/active.json            which folder of each part is in use and what that copy is; written whole, at once
+ *    <root>/camoufox/<folder>/     a copy of the app (and its `installed.json`, for a look)
+ *    <root>/playwright/<folder>/   `node_modules/playwright-core` (no entry in the list: the bundled one is used)
  *    <root>/incoming-<part>-<id>/  an update under way: its archive and the copy being unpacked
  *
- *  Nothing else stays: an archive goes with its `incoming` folder, the copy replaced is deleted as the new one takes its
- *  place, and what an interrupted update left is cleared when the service starts (`sweep`). */
+ *  A pair is switched to by one write of the list: both new copies are in use, or neither is — never a new Camoufox
+ *  with the old Playwright. A copy the list no longer names goes: Camoufox's at once (the browsers were stopped for the
+ *  switch: nothing runs from it), Playwright's when the service next starts (its code may be loaded in this process).
+ *  A new copy is at a new place, so it is loaded anew, not taken from Node's cache of the copy before it at the same
+ *  path. What an interrupted update left is cleared when the service starts (`sweep`).
+ *
+ *  A store from before the list (`<part>/current/` with its own `installed.json`) is read as it is, and gets its list
+ *  at the first switch. */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 
 export type EnginePart = "camoufox" | "playwright";
 export const ENGINE_PARTS: readonly EnginePart[] = ["camoufox", "playwright"];
 
-/** What a copy says of itself (`installed.json`). `digest`: of the archive it came from, as published. */
+/** What a copy says of itself. `digest`: of the archive it came from, as published. */
 export type Installed = { readonly version: string; readonly digest: string; readonly bytes: number; readonly installedAt: number };
 
-const CURRENT = "current";
+/** A new copy for `switchTo`: the unpacked folder and what it is. */
+export type EngineChange = { readonly part: EnginePart; readonly from: string; readonly note: Installed };
+
+type Entry = { readonly folder: string; readonly installed: Installed };
+type Active = Partial<Record<EnginePart, Entry>>;
+
+const LIST = "active.json";
+const LEGACY = "current";
 const NOTE = "installed.json";
 const INCOMING = "incoming-";
 const RM = { recursive: true, force: true } as const;
+/** A folder name the list may name: its own, under the part's folder, nothing above it. */
+const FOLDER = /^[A-Za-z0-9._-]{1,120}$/;
+
+function installedOf(value: unknown): Installed | null {
+  const note = value as Partial<Installed> | null;
+  if (!note || typeof note.version !== "string" || !note.version) return null;
+  return { version: note.version, digest: String(note.digest ?? ""), bytes: Number(note.bytes ?? 0), installedAt: Number(note.installedAt ?? 0) };
+}
 
 export class EngineStore {
   constructor(readonly root: string) {}
 
-  /** Where the copy in use is (whether or not there is one). */
-  dir(part: EnginePart): string {
-    return join(this.root, part, CURRENT);
-  }
-
-  installed(part: EnginePart): Installed | null {
+  /** The pair in use. `null`: a list is there and cannot be read — nothing is taken as in use, and nothing is swept. */
+  private read(): Active | null {
+    let text: string;
+    try { text = readFileSync(join(this.root, LIST), "utf8"); } catch { return this.legacy(); }
     try {
-      const note = JSON.parse(readFileSync(join(this.dir(part), NOTE), "utf8")) as Partial<Installed>;
-      if (typeof note.version !== "string" || !note.version) return null;
-      return { version: note.version, digest: String(note.digest ?? ""), bytes: Number(note.bytes ?? 0), installedAt: Number(note.installedAt ?? 0) };
+      const raw = JSON.parse(text) as Record<string, { folder?: unknown; installed?: unknown } | undefined>;
+      const out: { -readonly [P in EnginePart]?: Entry } = {};
+      for (const part of ENGINE_PARTS) {
+        const entry = raw[part];
+        const installed = installedOf(entry?.installed);
+        if (entry && typeof entry.folder === "string" && FOLDER.test(entry.folder) && entry.folder !== "." && entry.folder !== ".." && installed) out[part] = { folder: entry.folder, installed };
+      }
+      return out;
     } catch {
       return null;
     }
+  }
+
+  private active(): Active {
+    return this.read() ?? {};
+  }
+
+  /** The store as it was before the list: each part's `current` with its own note. */
+  private legacy(): Active {
+    const out: { -readonly [P in EnginePart]?: Entry } = {};
+    for (const part of ENGINE_PARTS) {
+      try {
+        const installed = installedOf(JSON.parse(readFileSync(join(this.root, part, LEGACY, NOTE), "utf8")));
+        if (installed) out[part] = { folder: LEGACY, installed };
+      } catch { /* none */ }
+    }
+    return out;
+  }
+
+  /** Where the copy in use is (whether or not there is one). */
+  dir(part: EnginePart): string {
+    return join(this.root, part, this.active()[part]?.folder ?? LEGACY);
+  }
+
+  installed(part: EnginePart): Installed | null {
+    return this.active()[part]?.installed ?? null;
   }
 
   /** A new, empty folder for an update of `part`. */
@@ -48,36 +99,67 @@ export class EngineStore {
     return dir;
   }
 
-  /** `from` (an unpacked copy) becomes the copy in use, and the one it replaces is deleted: one copy on disk after. The
-   *  old copy is put back if the new one cannot take its place. */
-  switchTo(part: EnginePart, from: string, note: Installed): void {
-    const home = join(this.root, part);
-    const current = this.dir(part);
-    const aside = join(home, `previous-${randomBytes(4).toString("hex")}`);
-    mkdirSync(home, { recursive: true, mode: 0o700 });
-    writeFileSync(join(from, NOTE), JSON.stringify(note));
-    const had = existsSync(current);
-    if (had) renameSync(current, aside);
+  /** The unpacked copies become the ones in use, all together or none: each is moved to a folder of its own, then the
+   *  list is written once. Anything failing before that leaves the pair in use as it was (the copies moved are
+   *  removed). After, the Camoufox replaced goes; a Playwright replaced stays until the service next starts. */
+  switchTo(changes: readonly EngineChange[]): void {
+    const before = this.read();
+    if (before === null) throw new Error("引擎目录的清单读不出来，没有切换。");
+    const placed: string[] = [];
+    const next: { -readonly [P in EnginePart]?: Entry } = { ...before };
     try {
-      renameSync(from, current);
+      for (const change of changes) {
+        const home = join(this.root, change.part);
+        mkdirSync(home, { recursive: true, mode: 0o700 });
+        const folder = `${change.note.version.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80)}-${randomBytes(4).toString("hex")}`;
+        writeFileSync(join(change.from, NOTE), JSON.stringify(change.note));
+        renameSync(change.from, join(home, folder));
+        placed.push(join(home, folder));
+        next[change.part] = { folder, installed: change.note };
+      }
+      this.write(next);
     } catch (err) {
-      if (had) renameSync(aside, current);
+      for (const dir of placed) try { rmSync(dir, RM); } catch { /* swept at the next start */ }
       throw err;
     }
-    if (had) rmSync(aside, RM);
+    const old = before.camoufox;
+    if (old && next.camoufox && old.folder !== next.camoufox.folder) {
+      try { rmSync(join(this.root, "camoufox", old.folder), RM); } catch { /* the switch is done; swept at the next start */ }
+    }
   }
 
+  /** `part` no longer in use (Playwright back to the bundled copy). Its folder goes when the service next starts. */
   remove(part: EnginePart): void {
-    rmSync(join(this.root, part), RM);
+    const before = this.read();
+    if (before === null) throw new Error("引擎目录的清单读不出来，没有改动。");
+    const { [part]: _gone, ...rest } = before;
+    this.write(rest);
   }
 
-  /** Clears what is not a copy in use: updates that never finished, a copy moved aside, stray files. Answers what went. */
+  /** The list, whole: written beside and renamed over the one before, so it is the old one or the new one. */
+  private write(active: Active): void {
+    mkdirSync(this.root, { recursive: true, mode: 0o700 });
+    const tmp = join(this.root, `${LIST}.${randomBytes(4).toString("hex")}.tmp`);
+    try {
+      writeFileSync(tmp, JSON.stringify(active), { mode: 0o600 });
+      renameSync(tmp, join(this.root, LIST));
+    } finally {
+      rmSync(tmp, { force: true });
+    }
+  }
+
+  /** Clears what is not a copy in use: updates that never finished, copies replaced, stray files. Nothing when the
+   *  list cannot be read (what is in use is not known then). Answers what went. */
   sweep(): string[] {
+    const active = this.read();
+    if (active === null) return [];
     const removed: string[] = [];
     const drop = (path: string) => { rmSync(path, RM); removed.push(path); };
     for (const name of list(this.root)) {
+      if (name === LIST) continue;
       if (!(ENGINE_PARTS as readonly string[]).includes(name)) { drop(join(this.root, name)); continue; }
-      for (const inner of list(join(this.root, name))) if (inner !== CURRENT) drop(join(this.root, name, inner));
+      const keep = active[name as EnginePart]?.folder;
+      for (const inner of list(join(this.root, name))) if (inner !== keep) drop(join(this.root, name, inner));
     }
     return removed;
   }

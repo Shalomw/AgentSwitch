@@ -1,6 +1,8 @@
 /** Where Playwright comes from (docs/browser-v0.md §7.3): the copy bundled with the service, or one installed beside it
- *  by an engine update (`<engine>/playwright/current/node_modules/playwright-core`) — the app bundle is signed and cannot
- *  be changed while it runs. Every user of Playwright in the service asks here. */
+ *  by an engine update (`<engine>/playwright/<folder>/node_modules/playwright-core`, store.ts) — the app bundle is signed
+ *  and cannot be changed while it runs. Every user of Playwright in the service asks here. Each installed copy is at a
+ *  folder of its own, so a newer one is loaded from its own files, not found in Node's cache under the older one's path
+ *  (review #1069 §3). */
 
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";

@@ -1,7 +1,8 @@
 /** Updating the browser engine (docs/browser-v0.md §7.2 第 6 条): for each part asked for — download, check the digest
  *  the release published, unpack — then the pair checks itself (the new copies, the copy in use for a part that is not
- *  changing), and only then are the new copies switched to and the old ones deleted. A digest that does not match, a
- *  pair that fails its check, a cancel: nothing switches and nothing is left on disk. One update at a time. */
+ *  changing), and only then are the new copies switched to, together (store.ts). A digest that does not match, a pair
+ *  that fails its check, a cancel, a switch that cannot finish: the pair in use stays as it was and nothing new is left
+ *  on disk. One update at a time. */
 
 import { createHash } from "node:crypto";
 import { createReadStream, rmSync } from "node:fs";
@@ -42,7 +43,7 @@ export type UpdateDeps = {
   unpack(part: EnginePart, archive: string, into: string, signal: AbortSignal): Promise<void>;
   selfCheck(candidate: Candidate, signal: AbortSignal): Promise<CheckResult>;
   /** The switch itself happens inside `apply`: whoever runs a browser on the copy in use stops it first and starts it
-   *  again after (the old copy is deleted as the new one takes its place). Absent: `apply` at once. */
+   *  again after (the Camoufox replaced is deleted as the switch is made). Absent: `apply` at once. */
   switching?: ((apply: () => void) => Promise<void>) | undefined;
   now(): number;
 };
@@ -115,11 +116,11 @@ export class EngineUpdater {
       signal.throwIfAborted();
       if (!checked.ok) return end({ ok: false, error: checked.reason });
       this.at({ phase: "switch" });
+      // The pair in one step (review #1069 §2): both new copies are in use after, or neither is.
       const apply = (): void => {
-        for (const source of sources) {
-          store.switchTo(source.part, folders.get(source.part)!, { version: source.version, digest: source.digest, bytes: source.bytes, installedAt: this.deps.now() });
-          folders.delete(source.part);
-        }
+        const installedAt = this.deps.now();
+        store.switchTo(sources.map((source) => ({ part: source.part, from: folders.get(source.part)!, note: { version: source.version, digest: source.digest, bytes: source.bytes, installedAt } })));
+        folders.clear();
       };
       if (this.deps.switching) await this.deps.switching(apply); else apply();
       return end({ ok: true });

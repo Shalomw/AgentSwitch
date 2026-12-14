@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { EngineStore } from "../src/browser/engine/store.js";
 import { EngineUpdater, type EngineSource, type UpdateDeps } from "../src/browser/engine/update.js";
+import { activePlaywright } from "../src/browser/engine/loader.js";
 import { camoufoxReleases, camoufoxSupported, firefoxOf, MIN_CAMOUFOX_BUILD, isNewerCamoufox, newestCamoufox, playwrightRelease } from "../src/browser/engine/releases.js";
 
 const root = () => join(realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-engine-"))), "engine");
@@ -18,7 +19,20 @@ function unpacked(store: EngineStore, part: "camoufox" | "playwright", marker: s
   return dir;
 }
 
-describe("the engine's folder (docs/browser-v0.md §7: one copy on disk)", () => {
+/** What a copy says of itself, made up. */
+const note = (version: string, installedAt = 1) => ({ version, digest: "sha256:aa", bytes: 1, installedAt });
+const one = (store: EngineStore, part: "camoufox" | "playwright", marker: string, version: string) =>
+  store.switchTo([{ part, from: unpacked(store, part, marker), note: note(version) }]);
+/** A playwright-core as an update unpacks it: its export says which copy it is. */
+function playwrightCopy(store: EngineStore, version: string): string {
+  const dir = store.incoming("playwright");
+  mkdirSync(join(dir, "node_modules", "playwright-core"), { recursive: true });
+  writeFileSync(join(dir, "node_modules", "playwright-core", "package.json"), JSON.stringify({ name: "playwright-core", version, main: "index.js" }));
+  writeFileSync(join(dir, "node_modules", "playwright-core", "index.js"), `module.exports = { copy: ${JSON.stringify(version)} };`);
+  return dir;
+}
+
+describe("the engine's folder (docs/browser-v0.md §7.3; review #1069 §2, §3)", () => {
   it("has nothing installed at first", () => {
     const store = new EngineStore(root());
     expect(store.installed("camoufox")).toBeNull();
@@ -26,31 +40,105 @@ describe("the engine's folder (docs/browser-v0.md §7: one copy on disk)", () =>
     expect(existsSync(store.dir("camoufox"))).toBe(false);
   });
 
-  it("puts a new copy in place and deletes the one it replaces: one copy after, and what it says of itself", () => {
+  it("puts a new Camoufox at a folder of its own and deletes the one it replaces: one copy after, and what it says of itself", () => {
     const store = new EngineStore(root());
-    store.switchTo("camoufox", unpacked(store, "camoufox", "one"), { version: "156.0.1-beta.39", digest: "sha256:aa", bytes: 10, installedAt: 1 });
-    expect(readFileSync(join(store.dir("camoufox"), "marker.txt"), "utf8")).toBe("one");
-    expect(store.installed("camoufox")).toEqual({ version: "156.0.1-beta.39", digest: "sha256:aa", bytes: 10, installedAt: 1 });
-    store.switchTo("camoufox", unpacked(store, "camoufox", "two"), { version: "156.0.1-beta.36", digest: "sha256:bb", bytes: 12, installedAt: 2 });
+    one(store, "camoufox", "one", "156.0.1-beta.39");
+    const first = store.dir("camoufox");
+    expect(readFileSync(join(first, "marker.txt"), "utf8")).toBe("one");
+    expect(store.installed("camoufox")).toEqual(note("156.0.1-beta.39"));
+    one(store, "camoufox", "two", "156.0.1-beta.36");
+    expect(store.dir("camoufox")).not.toBe(first);
     expect(readFileSync(join(store.dir("camoufox"), "marker.txt"), "utf8")).toBe("two");
     expect(store.installed("camoufox")?.version).toBe("156.0.1-beta.36");
-    // Nothing but the copy in use: no archive, no copy moved aside, no folder of an update.
-    expect(readdirSync(store.root).sort()).toEqual(["camoufox"]);
-    expect(readdirSync(join(store.root, "camoufox"))).toEqual(["current"]);
+    // Nothing but the list and the copy in use: no archive, no copy replaced, no folder of an update.
+    expect(readdirSync(store.root).sort()).toEqual(["active.json", "camoufox"]);
+    expect(readdirSync(join(store.root, "camoufox"))).toEqual([basename(store.dir("camoufox"))]);
   });
 
-  it("clears what an interrupted update left behind, and leaves the copy in use alone", () => {
+  it("switches the pair in one step: a part that cannot be put in place leaves both as they were (A2)", () => {
     const store = new EngineStore(root());
-    store.switchTo("playwright", unpacked(store, "playwright", "kept"), { version: "1.65.1", digest: "sha512-x", bytes: 1, installedAt: 1 });
+    store.switchTo([{ part: "camoufox", from: unpacked(store, "camoufox", "old fox"), note: note("156.0.1-beta.36") },
+      { part: "playwright", from: unpacked(store, "playwright", "old pw"), note: note("1.65.1") }]);
+    const before = { fox: store.dir("camoufox"), pw: store.dir("playwright") };
+    const fox = unpacked(store, "camoufox", "new fox");
+    const pw = unpacked(store, "playwright", "new pw");
+    rmSync(pw, { recursive: true });   // the second part cannot be moved in, after the first was
+    expect(() => store.switchTo([{ part: "camoufox", from: fox, note: note("156.0.1-beta.39") }, { part: "playwright", from: pw, note: note("1.66.0") }])).toThrow();
+    expect(store.installed("camoufox")?.version).toBe("156.0.1-beta.36");
+    expect(store.installed("playwright")?.version).toBe("1.65.1");
+    expect(store.dir("camoufox")).toBe(before.fox);
+    expect(readFileSync(join(store.dir("camoufox"), "marker.txt"), "utf8")).toBe("old fox");
+    expect(readFileSync(join(store.dir("playwright"), "marker.txt"), "utf8")).toBe("old pw");
+    // The new Camoufox moved in is gone again, the old one is still there.
+    expect(readdirSync(join(store.root, "camoufox"))).toEqual([basename(before.fox)]);
+  });
+
+  it("a newer Playwright is loaded from its own files, not from Node's cache of the copy before (A1)", () => {
+    const store = new EngineStore(root());
+    store.switchTo([{ part: "playwright", from: playwrightCopy(store, "1.65.1"), note: note("1.65.1") }]);
+    const first = activePlaywright(store);
+    expect(first).toMatchObject({ from: "installed", version: "1.65.1" });
+    expect(first.require("playwright-core")).toEqual({ copy: "1.65.1" });
+    store.switchTo([{ part: "playwright", from: playwrightCopy(store, "1.66.0"), note: note("1.66.0") }]);
+    const second = activePlaywright(store);
+    expect(second).toMatchObject({ from: "installed", version: "1.66.0" });
+    expect(second.require("playwright-core")).toEqual({ copy: "1.66.0" });
+    // The copy before may still be loaded in this process: it stays until the service next starts.
+    expect(first.require("playwright-core")).toEqual({ copy: "1.65.1" });
+    expect(readdirSync(join(store.root, "playwright"))).toHaveLength(2);
+    store.sweep();
+    expect(readdirSync(join(store.root, "playwright"))).toEqual([basename(store.dir("playwright"))]);
+  });
+
+  it("clears what an interrupted update left behind, and leaves the copies in use alone", () => {
+    const store = new EngineStore(root());
+    one(store, "playwright", "kept", "1.65.1");
     const half = store.incoming("camoufox");
     writeFileSync(join(half, "camoufox.zip.part"), "half of a download");
     mkdirSync(join(store.root, "playwright", "previous-1a2b"), { recursive: true });
     writeFileSync(join(store.root, "stray.zip"), "an archive");
+    writeFileSync(join(store.root, "active.json.1a2b.tmp"), "{");
     const removed = store.sweep();
-    expect(removed.length).toBe(3);
-    expect(readdirSync(store.root).sort()).toEqual(["playwright"]);
-    expect(readdirSync(join(store.root, "playwright"))).toEqual(["current"]);
+    expect(removed.length).toBe(4);
+    expect(readdirSync(store.root).sort()).toEqual(["active.json", "playwright"]);
+    expect(readdirSync(join(store.root, "playwright"))).toEqual([basename(store.dir("playwright"))]);
     expect(readFileSync(join(store.dir("playwright"), "marker.txt"), "utf8")).toBe("kept");
+  });
+
+  it("a list that cannot be read: nothing counts as installed, nothing is swept, nothing is switched", () => {
+    const store = new EngineStore(root());
+    one(store, "camoufox", "one", "156.0.1-beta.39");
+    const inUse = store.dir("camoufox");
+    writeFileSync(join(store.root, "active.json"), "{not json");
+    expect(store.installed("camoufox")).toBeNull();
+    expect(store.sweep()).toEqual([]);
+    expect(existsSync(inUse)).toBe(true);
+    expect(() => one(store, "camoufox", "two", "156.0.1-beta.40")).toThrow("清单");
+    expect(readdirSync(join(store.root, "camoufox"))).toEqual([basename(inUse)]);
+  });
+
+  it("a list naming a folder outside its part is not followed", () => {
+    const store = new EngineStore(root());
+    mkdirSync(store.root, { recursive: true });
+    writeFileSync(join(store.root, "active.json"), JSON.stringify({ camoufox: { folder: "..", installed: note("1") }, playwright: { folder: "../../x", installed: note("1") } }));
+    expect(store.installed("camoufox")).toBeNull();
+    expect(store.installed("playwright")).toBeNull();
+  });
+
+  it("reads a store from before the list, and gives it one at the first switch", () => {
+    const store = new EngineStore(root());
+    for (const [part, version] of [["camoufox", "156.0.1-beta.36"], ["playwright", "1.65.1"]] as const) {
+      mkdirSync(join(store.root, part, "current"), { recursive: true });
+      writeFileSync(join(store.root, part, "current", "installed.json"), JSON.stringify(note(version)));
+    }
+    expect(store.installed("camoufox")?.version).toBe("156.0.1-beta.36");
+    expect(store.dir("playwright")).toBe(join(store.root, "playwright", "current"));
+    one(store, "camoufox", "new", "156.0.1-beta.39");
+    expect(store.installed("camoufox")?.version).toBe("156.0.1-beta.39");
+    expect(readdirSync(join(store.root, "camoufox"))).toEqual([basename(store.dir("camoufox"))]);
+    expect(store.installed("playwright")?.version).toBe("1.65.1");
+    store.sweep();
+    expect(readdirSync(join(store.root, "playwright"))).toEqual(["current"]);
   });
 
   it("a copy that does not say what it is counts as not installed", () => {
@@ -61,12 +149,15 @@ describe("the engine's folder (docs/browser-v0.md §7: one copy on disk)", () =>
     expect(store.installed("camoufox")).toBeNull();
   });
 
-  it("removes a part outright (back to the bundled Playwright)", () => {
+  it("removes a part (back to the bundled Playwright): no longer in use at once, its files gone at the next start", () => {
     const store = new EngineStore(root());
-    store.switchTo("playwright", unpacked(store, "playwright", "x"), { version: "1.65.1", digest: "sha512-x", bytes: 1, installedAt: 1 });
+    one(store, "playwright", "x", "1.65.1");
+    const dir = store.dir("playwright");
     store.remove("playwright");
     expect(store.installed("playwright")).toBeNull();
-    expect(existsSync(join(store.root, "playwright"))).toBe(false);
+    expect(existsSync(dir)).toBe(true);
+    store.sweep();
+    expect(existsSync(dir)).toBe(false);
   });
 });
 
@@ -111,8 +202,8 @@ describe("updating the engine (docs/browser-v0.md §7.2 第 6 条)", () => {
     expect(log).toEqual(["download camoufox", "unpack camoufox", "download playwright", "unpack playwright", "check camoufox=new playwright=new"]);
     expect(store.installed("camoufox")).toEqual({ version: "156.0.1-beta.36", digest: a.digest, bytes: a.bytes, installedAt: 1000 });
     expect(store.installed("playwright")?.version).toBe("1.65.1");
-    expect(readdirSync(store.root).sort()).toEqual(["camoufox", "playwright"]);
-    expect(readdirSync(join(store.root, "camoufox"))).toEqual(["current"]);
+    expect(readdirSync(store.root).sort()).toEqual(["active.json", "camoufox", "playwright"]);
+    expect(readdirSync(join(store.root, "camoufox"))).toEqual([basename(store.dir("camoufox"))]);
     // The archive is not kept.
     expect(readdirSync(store.dir("camoufox")).sort()).toEqual(["installed.json", "marker.txt"]);
   });
@@ -140,7 +231,7 @@ describe("updating the engine (docs/browser-v0.md §7.2 第 6 条)", () => {
     expect(end).toMatchObject({ ok: false, phase: "check", error: "改尺寸时协议报错" });
     expect(store.installed("camoufox")?.version).toBe("156.0.1-beta.39");
     expect(readFileSync(join(store.dir("camoufox"), "marker.txt"), "utf8")).toBe("camoufox 34");
-    expect(readdirSync(store.root)).toEqual(["camoufox"]);
+    expect(readdirSync(store.root).sort()).toEqual(["active.json", "camoufox"]);
   });
 
   it("the check is given the new copies, and the copy in use for the part that is not changing", async () => {
@@ -674,7 +765,7 @@ describe("the version table (GET /browser/engine/versions)", () => {
 
   it("marks the one installed", async () => {
     const { kit: k, M } = table();
-    k.store.switchTo("camoufox", k.store.incoming("camoufox"), { version: `${M}.0.1-beta.39`, digest: "sha256:x", bytes: 1, installedAt: 1 });
+    k.store.switchTo([{ part: "camoufox", from: k.store.incoming("camoufox"), note: { version: `${M}.0.1-beta.39`, digest: "sha256:x", bytes: 1, installedAt: 1 } }]);
     const v = await k.versions();
     expect(v.rows.filter((r) => r.installed).map((r) => r.version)).toEqual([`${M}.0.1-beta.39`]);
   });

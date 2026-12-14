@@ -175,6 +175,14 @@ describe("the browser restarted (an engine switched to, another fingerprint)", (
     expect(driver.browsers[1]!.pages.map((p) => p.navigations)).toEqual([["https://example.com/mine/later"], ["https://example.com/theirs"]]);
   });
 
+  it("comes back with its tabs when what was to happen in between fails, and the failure is still told", async () => {
+    const { host, driver } = make(true);
+    await host.open(YOU, "https://example.com/mine");
+    await expect(host.restart(() => { throw new Error("the engine could not be switched to"); })).rejects.toThrow("could not be switched");
+    expect(driver.launches).toHaveLength(2);
+    expect(host.list().map((t) => t.url)).toEqual(["https://example.com/mine"]);
+  });
+
   it("with no tabs it only stops, to start afresh at the next tab", async () => {
     const { host, driver } = make(true);
     const tab = await host.open(YOU, "https://example.com/");

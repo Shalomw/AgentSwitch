@@ -370,17 +370,22 @@ export class BrowserHost {
   }
 
   /** The browser stopped and started again with its tabs (another engine switched to, another fingerprint): each tab
-   *  comes back as a new one of the same owner at the address it was at. `between` runs while the browser is down.
-   *  With no tabs open it only stops, and starts with the next tab. */
+   *  comes back as a new one of the same owner at the address it was at. `between` runs while the browser is down;
+   *  the tabs come back whether or not it throws. With no tabs open it only stops, and starts with the next tab. */
   async restart(between?: () => Promise<void> | void): Promise<void> {
     const open = this.list().map((t) => ({ owner: t.owner, url: t.url }));
     for (const id of [...this.states.keys()]) this.drop(id, "closed");
     await this.launching?.catch(() => undefined);
     await this.stopBrowser();
-    await between?.();
-    for (const tab of open) {
-      try { await this.open(tab.owner, tab.url); }
-      catch (err) { this.log(`browser: a tab did not come back after the restart (${firstLine(err)})`); }
+    // The tabs come back even when what runs between fails (an engine that could not be switched to: the old one
+    // stays, and its tabs with it); the failure is still the caller's to see.
+    try {
+      await between?.();
+    } finally {
+      for (const tab of open) {
+        try { await this.open(tab.owner, tab.url); }
+        catch (err) { this.log(`browser: a tab did not come back after the restart (${firstLine(err)})`); }
+      }
     }
   }
 
