@@ -116,31 +116,77 @@ dependencies {
 }
 
 // Settings › About › 开源许可 (OpenSourceLicenses.kt) lists every library a release carries, by its license, from
-// `assets/licenses/libraries.txt`. That list is checked against what the release build actually resolves — what `kit`
-// and `app` bring in, every library they bring in in turn, platforms (BOMs, which carry nothing) left out — so a
-// library added, removed or moved to another version fails the release build until the list says so.
+// `assets/licenses/libraries.txt`, and the files of others the app bundles from `bundled.txt`. Both are checked here, and
+// a release build runs this: the libraries against what the release build actually resolves — what `kit` and `app`
+// bring in, every library they bring in in turn, platforms (BOMs, which carry nothing) left out — so a library added,
+// removed or moved to another version fails it until the list says so; every font in `res/font` against `bundled.txt`;
+// and each line as the page reads it (no line it would skip): its columns, each library once, at least one license
+// and not only a notice, every text it names there and not empty, and no text in the folder that nothing names.
 abstract class CheckOpenSourceLicenses : DefaultTask() {
     @get:Input abstract val shipped: SetProperty<String>
-    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val listed: RegularFileProperty
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val licenses: DirectoryProperty
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val fonts: DirectoryProperty
     @get:OutputFile abstract val stamp: RegularFileProperty
 
     @TaskAction
     fun check() {
-        val lines = listed.get().asFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
-        val listedCoordinates = lines.map { it.split('\t').first() }.toSet()
-        val missing = shipped.get() - listedCoordinates
-        val extra = listedCoordinates - shipped.get()
-        if (missing.isNotEmpty() || extra.isNotEmpty()) throw GradleException(
-            "assets/licenses/libraries.txt is not what a release carries (Settings › About › 开源许可):\n" +
-                missing.sorted().joinToString("") { "  not listed: $it\n" } +
-                extra.sorted().joinToString("") { "  not carried: $it\n" },
+        val folder = licenses.get().asFile
+        val problems = mutableListOf<String>()
+        fun lines(name: String) = File(folder, name).readLines().withIndex()
+            .filter { (_, line) -> line.isNotBlank() && !line.trimStart().startsWith("#") }
+            .map { (i, line) -> "$name:${i + 1}" to line }
+        val named = mutableSetOf<String>()
+        fun texts(where: String, column: String) {
+            val texts = column.split(' ')
+            if (texts.any { it.isEmpty() }) problems += "$where: the texts are one space apart"
+            if (texts.none { it.isNotEmpty() && !it.startsWith("NOTICE") }) problems += "$where: no license, only a notice or nothing"
+            for (text in texts.filter { it.isNotEmpty() }) {
+                named += text
+                val file = File(folder, "$text.txt")
+                if (!file.isFile || file.readText().isBlank()) problems += "$where: $text.txt is not there or is empty"
+            }
+        }
+
+        val listed = mutableSetOf<String>()
+        for ((where, line) in lines("libraries.txt")) {
+            val columns = line.split('\t')
+            val coordinate = columns[0].split(':')
+            if (columns.size != 2 || coordinate.size != 3 || coordinate.any { it.isEmpty() || it != it.trim() }) {
+                problems += "$where: not `group:name:version<TAB>texts`"
+                continue
+            }
+            if (!listed.add(columns[0])) problems += "$where: ${columns[0]} is listed again"
+            texts(where, columns[1])
+        }
+        val bundled = mutableSetOf<String>()
+        for ((where, line) in lines("bundled.txt")) {
+            val columns = line.split('\t')
+            if (columns.size != 4 || columns.take(3).any { it.isEmpty() || it != it.trim() }) {
+                problems += "$where: not `path<TAB>name<TAB>version<TAB>texts`"
+                continue
+            }
+            if (!bundled.add(columns[0])) problems += "$where: ${columns[0]} is listed again"
+            if (!File(fonts.get().asFile.parentFile.parentFile, columns[0]).isFile) problems += "$where: app/src/main/${columns[0]} is not there"
+            texts(where, columns[3])
+        }
+        val fontFiles = fonts.get().asFile.listFiles().orEmpty().filter { it.isFile }.map { "res/font/${it.name}" }
+        for (font in fontFiles - bundled) problems += "bundled.txt: $font is not listed"
+        for (shippedOne in shipped.get() - listed) problems += "libraries.txt: not listed: $shippedOne"
+        for (extra in listed - shipped.get()) problems += "libraries.txt: not carried: $extra"
+        val unnamed = folder.listFiles().orEmpty().map { it.name }
+            .filter { it != "libraries.txt" && it != "bundled.txt" && (!it.endsWith(".txt") || it.removeSuffix(".txt") !in named) }
+        for (file in unnamed.sorted()) problems += "$file: no line names it"
+
+        if (problems.isNotEmpty()) throw GradleException(
+            "assets/licenses is not what a release carries (Settings › About › 开源许可):\n" + problems.joinToString("") { "  $it\n" },
         )
-        stamp.get().asFile.writeText(listedCoordinates.sorted().joinToString("\n"))
+        stamp.get().asFile.writeText((listed.sorted() + bundled.sorted()).joinToString("\n"))
     }
 }
 
 val checkOpenSourceLicenses = tasks.register<CheckOpenSourceLicenses>("checkOpenSourceLicenses") {
-    listed.set(layout.projectDirectory.file("src/main/assets/licenses/libraries.txt"))
+    licenses.set(layout.projectDirectory.dir("src/main/assets/licenses"))
+    fonts.set(layout.projectDirectory.dir("src/main/res/font"))
     stamp.set(layout.buildDirectory.file("licenses/checked.txt"))
     shipped.set(
         configurations.named("releaseRuntimeClasspath").flatMap { it.incoming.resolutionResult.rootComponent }.map { root ->

@@ -15,7 +15,7 @@ file.
 | `kit/` | the logic with no Android in it: a Kotlin port of the iPhone's `AgentSwitchKit`, one file per Swift file, same type and member names, packages `com.agentswitch.kit.<folder>`; its tests are the Swift tests ported, and run on the Mac |
 | `app/` | the Compose interface (`com.agentswitch.android`) and what only a phone has (the Keystore, the camera, service discovery, notifications) |
 | `scripts/e2e-service.sh` | a throw-away service to try the app against |
-| `app/licenses/` | the licences of what is bundled (the interface's monospace font) |
+| `app/src/main/assets/licenses/` | Settings › About › 开源许可: the libraries a release carries (`libraries.txt`) and the files of others it bundles (`bundled.txt`, the interface's monospace font), and their licences' texts; `./gradlew :app:checkOpenSourceLicenses`, which a release build runs, checks them against the build |
 
 `kit`, by folder — as `../ios-app/README.md` describes `AgentSwitchKit`, with these differences:
 
@@ -59,7 +59,7 @@ screens' data, the self-check).
   core to read the code — no Google Play services anywhere, so the app runs on a phone without them.
 - [Termux](https://github.com/termux/termux-app)'s `terminal-emulator` and `terminal-view` libraries (Apache 2.0),
   from JitPack, for a terminal's screen: `docs/terminal-v0.md` §0 says no terminal core of our own, on any platform.
-- JetBrains Mono (SIL Open Font License, `app/licenses/JetBrainsMono-OFL.txt`) as the interface's monospace. It has the
+- JetBrains Mono (SIL Open Font License, `app/src/main/assets/licenses/OFL-1.1-jetbrains-mono.txt`) as the interface's monospace. It has the
   box-drawing and block characters; it has no braille, so the busy spinner is drawn as the dots of a braille cell.
 
 ## Build and test

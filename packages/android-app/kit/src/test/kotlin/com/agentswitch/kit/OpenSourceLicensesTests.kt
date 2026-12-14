@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
 class OpenSourceLicensesTests {
     private val folder = File("../app/src/main/assets/licenses")
     private val libraries = OpenSourceLicenses.parse(File(folder, "libraries.txt").readText())
+    private val bundled = OpenSourceLicenses.parseBundled(File(folder, "bundled.txt").readText())
 
     @Test
     fun theListReadsAsTheBuildChecksIt() {
@@ -25,14 +26,14 @@ class OpenSourceLicensesTests {
 
     @Test
     fun everyTextNamedIsShippedAndTheApacheLicenseIsWhole() {
-        val named = libraries.flatMap { it.texts }.toSet()
+        val named = (libraries.flatMap { it.texts } + bundled.flatMap { it.texts }).toSet()
         for (text in named) assertTrue(File(folder, "$text.txt").isFile, "$text.txt")
         // The whole of the license (apache.org's LICENSE-2.0.txt), not its short header.
         val apache = File(folder, "Apache-2.0.txt").readText()
         assertEquals(11358, apache.length)
         assertTrue(apache.contains("TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION") && apache.contains("END OF TERMS AND CONDITIONS"))
         // And no file there that nothing names.
-        assertEquals(named + "libraries", folder.listFiles()!!.map { it.name.removeSuffix(".txt") }.toSet())
+        assertEquals(named + "libraries" + "bundled", folder.listFiles()!!.map { it.name.removeSuffix(".txt") }.toSet())
     }
 
     @Test
@@ -53,6 +54,21 @@ class OpenSourceLicensesTests {
         assertTrue("BSD 3-Clause · Protocol Buffers" in titles)
         assertTrue("MIT · Checker Framework" in titles)
         assertEquals(listOf("NOTICE-jakarta-inject"), sections[1].notices)
+    }
+
+    @Test
+    fun theMonospaceFontEndsThePageWithItsLicense() {
+        // review #1168 ①: the font in res/font is the app's own file, from JetBrains Mono, under the SIL OFL.
+        assertEquals(listOf("res/font/jetbrains_mono.ttf"), bundled.map { it.path })
+        assertTrue(File("../app/src/main/res/font/jetbrains_mono.ttf").isFile)
+        val last = OpenSourceLicenses.sections(libraries, bundled).last()
+        assertEquals("SIL Open Font License 1.1 · JetBrains Mono", last.title)
+        assertEquals(listOf("JetBrains Mono"), last.files.map { it.name })
+        assertTrue(last.packages.isEmpty())
+        val ofl = File(folder, "OFL-1.1-jetbrains-mono.txt").readText()
+        assertTrue(ofl.contains("Copyright 2020 The JetBrains Mono Project Authors") && ofl.contains("SIL OPEN FONT LICENSE Version 1.1"))
+        // A line of the wrong shape is left out by the page (the build refuses it first).
+        assertEquals(emptyList(), OpenSourceLicenses.parseBundled("a\tb\tc\nres/x\tX\t1\t\nres/y\tY\tOFL"))
     }
 
     @Test

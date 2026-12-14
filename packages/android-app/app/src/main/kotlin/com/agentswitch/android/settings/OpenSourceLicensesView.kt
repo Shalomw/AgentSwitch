@@ -21,16 +21,16 @@ private const val FOLDER = "licenses"
 
 /**
  * Settings › About › 开源许可 (#1124): the open-source libraries the app carries, by their licenses — the terminal's
- * (Termux's terminal-view and terminal-emulator) first — each group with its license's whole text and any notice
- * that goes with it, a row away.
+ * (Termux's terminal-view and terminal-emulator) first, the files of others it bundles (the monospace font) last —
+ * each group with its license's whole text and any notice that goes with it, a row away.
  */
 @Composable
 internal fun OpenSourceLicensesView() {
     val context = LocalContext.current
     val open = rememberOpen()
     val sections = remember {
-        val list = runCatching { context.assets.open("$FOLDER/libraries.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
-        OpenSourceLicenses.sections(OpenSourceLicenses.parse(list))
+        fun read(name: String) = runCatching { context.assets.open("$FOLDER/$name").bufferedReader().use { it.readText() } }.getOrDefault("")
+        OpenSourceLicenses.sections(OpenSourceLicenses.parse(read("libraries.txt")), OpenSourceLicenses.parseBundled(read("bundled.txt")))
     }
     SettingsPage("开源许可") {
         for (section in sections) {
@@ -40,6 +40,14 @@ internal fun OpenSourceLicensesView() {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(pkg.group, color = Theme.ink, style = plain(15))
                             Text(pkg.line, color = Theme.secondaryInk, style = mono(12))
+                        }
+                    }
+                }
+                section.files.forEachIndexed { i, file ->
+                    FormRow(first = i == 0 && section.packages.isEmpty()) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(file.name, color = Theme.ink, style = plain(15))
+                            Text("${file.path} · ${file.version}", color = Theme.secondaryInk, style = mono(12))
                         }
                     }
                 }

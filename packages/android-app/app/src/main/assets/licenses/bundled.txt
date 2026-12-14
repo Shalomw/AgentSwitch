@@ -1,0 +1,4 @@
+# The app's own files that come from others (Settings › About › 开源许可; OpenSourceLicenses.kt): the file's path under
+# `app/src/main`, a tab, its name, a tab, its version, a tab, then the files of this folder, without `.txt`, it is shown
+# with. `./gradlew :app:checkOpenSourceLicenses` (run by a release build) fails while a font in `res/font` is not here.
+res/font/jetbrains_mono.ttf	JetBrains Mono	2.211	OFL-1.1-jetbrains-mono
