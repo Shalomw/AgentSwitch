@@ -114,3 +114,54 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
+
+// Settings › About › 开源许可 (OpenSourceLicenses.kt) lists every library a release carries, by its license, from
+// `assets/licenses/libraries.txt`. That list is checked against what the release build actually resolves — what `kit`
+// and `app` bring in, every library they bring in in turn, platforms (BOMs, which carry nothing) left out — so a
+// library added, removed or moved to another version fails the release build until the list says so.
+abstract class CheckOpenSourceLicenses : DefaultTask() {
+    @get:Input abstract val shipped: SetProperty<String>
+    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val listed: RegularFileProperty
+    @get:OutputFile abstract val stamp: RegularFileProperty
+
+    @TaskAction
+    fun check() {
+        val lines = listed.get().asFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+        val listedCoordinates = lines.map { it.split('\t').first() }.toSet()
+        val missing = shipped.get() - listedCoordinates
+        val extra = listedCoordinates - shipped.get()
+        if (missing.isNotEmpty() || extra.isNotEmpty()) throw GradleException(
+            "assets/licenses/libraries.txt is not what a release carries (Settings › About › 开源许可):\n" +
+                missing.sorted().joinToString("") { "  not listed: $it\n" } +
+                extra.sorted().joinToString("") { "  not carried: $it\n" },
+        )
+        stamp.get().asFile.writeText(listedCoordinates.sorted().joinToString("\n"))
+    }
+}
+
+val checkOpenSourceLicenses = tasks.register<CheckOpenSourceLicenses>("checkOpenSourceLicenses") {
+    listed.set(layout.projectDirectory.file("src/main/assets/licenses/libraries.txt"))
+    stamp.set(layout.buildDirectory.file("licenses/checked.txt"))
+    shipped.set(
+        configurations.named("releaseRuntimeClasspath").flatMap { it.incoming.resolutionResult.rootComponent }.map { root ->
+            val seen = mutableSetOf<ResolvedComponentResult>()
+            val queue = ArrayDeque(listOf(root))
+            while (queue.isNotEmpty()) {
+                val component = queue.removeFirst()
+                if (!seen.add(component)) continue
+                component.dependencies.filterIsInstance<ResolvedDependencyResult>().forEach { queue.add(it.selected) }
+            }
+            seen.mapNotNull { component ->
+                val id = component.id as? ModuleComponentIdentifier ?: return@mapNotNull null
+                val platform = component.variants.isNotEmpty() && component.variants.all { variant ->
+                    variant.attributes.keySet().any { key ->
+                        key.name == Category.CATEGORY_ATTRIBUTE.name && variant.attributes.getAttribute(key).toString().let { it == Category.REGULAR_PLATFORM || it == Category.ENFORCED_PLATFORM }
+                    }
+                }
+                if (platform) null else "${id.group}:${id.module}:${id.version}"
+            }.toSet()
+        },
+    )
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkOpenSourceLicenses) }
+tasks.named("check") { dependsOn(checkOpenSourceLicenses) }

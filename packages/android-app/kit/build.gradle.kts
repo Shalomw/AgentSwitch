@@ -22,4 +22,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // OpenSourceLicensesTests reads the app's list of licenses (Settings › About › 开源许可).
+    inputs.dir(rootProject.file("app/src/main/assets/licenses")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("licenses")
 }

@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.agentswitch.android.BuildConfig
 import com.agentswitch.android.LocalAppModel
 import com.agentswitch.android.LocalSettings
 import com.agentswitch.android.demo.DemoData
@@ -30,6 +31,7 @@ import com.agentswitch.android.demo.LocalDemo
 import com.agentswitch.android.demo.LocalDemoScreen
 import com.agentswitch.android.design.FormRow
 import com.agentswitch.android.design.FormSection
+import com.agentswitch.android.design.LabeledRow
 import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PixelBoxEffect
 import com.agentswitch.android.design.PixelMarkView
@@ -50,7 +52,8 @@ import com.agentswitch.kit.design.PixelArt
 /**
  * Everything behind the gear (app-v0 §5, docs/ui-v0.md): the Mac and its connection on top; the look (Appearance,
  * docs/ui-v0.md §8); the proxies (Clash, the browser's, each profile's; docs/clash-v0.md §9); sounds and reading; the
- * Mac app's new version; the app lock; re-pairing. Rows carry no icons; footers are one sentence.
+ * Mac app's new version; the app lock; About (the version, the open-source licenses); re-pairing. Rows carry no icons;
+ * footers are one sentence.
  */
 @Composable
 fun SettingsTab() {
@@ -87,6 +90,9 @@ fun SettingsTab() {
             "passwords" -> { PasswordBook.keep(model.profile?.fingerprint, demoPasswords); proxyNav.openPasswords() }
             "password" -> { PasswordBook.keep(model.profile?.fingerprint, demoPasswords); proxyNav.openPasswords(); proxyNav.openPassword("d1") }
             "passwordedit" -> { PasswordBook.keep(model.profile?.fingerprint, demoPasswords); proxyNav.openPasswords(); proxyNav.openPassword("d1"); proxyNav.openPasswordForm("d1") }
+            // About › 开源许可, and the Apache License's text.
+            "licenses" -> open(SettingsRoute.Licenses)
+            "license" -> { open(SettingsRoute.Licenses); open(SettingsRoute.LicenseText("Apache-2.0")) }
         }
     }
 
@@ -132,6 +138,11 @@ fun SettingsTab() {
         FormSection("Security") {
             ToggleRow("Unlock with ${lock.biometryName}", lock.enabled, first = true) { lock.setEnabled(it, activity) }
             lock.lastError?.let { NoteRow(it, color = Theme.failed) }
+        }
+        // About (#1124): this build's version, and the open-source libraries it carries with their licenses.
+        FormSection("About") {
+            LabeledRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", first = true)
+            NavRow("开源许可", monoValue = false) { open(SettingsRoute.Licenses) }
         }
         if (current != null) {
             FormSection {

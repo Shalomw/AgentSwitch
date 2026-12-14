@@ -52,12 +52,14 @@ import com.agentswitch.android.terminals.LookSymbolIcon
 import com.agentswitch.kit.api.SessionSummary
 import kotlinx.coroutines.launch
 
-/** Where Settings can lead: the Mac's details, the Mac's coding sessions and one of them, and the pages of its groups. */
+/** Where Settings can lead: the Mac's details, the Mac's coding sessions and one of them, the pages of its groups, and About's open-source licenses and each one's text. */
 sealed class SettingsRoute(val key: String) {
     data object Mac : SettingsRoute("settings/mac")
     data object Sessions : SettingsRoute("settings/sessions")
     data class Session(val summary: SessionSummary) : SettingsRoute("settings/session/${summary.id}")
     data object Voice : SettingsRoute("settings/voice")
+    data object Licenses : SettingsRoute("settings/licenses")
+    data class LicenseText(val text: String) : SettingsRoute("settings/license/$text")
 }
 
 /** A page of Settings (or its tab): the bar, then grouped rows; `onRefresh` makes it a pull to refresh. */
@@ -176,5 +178,7 @@ internal fun RouteContent(route: SettingsRoute) {
         SettingsRoute.Sessions -> SessionsView()
         is SettingsRoute.Session -> com.agentswitch.android.terminals.SessionTranscriptView(route.summary)
         SettingsRoute.Voice -> SpeechVoiceView()
+        SettingsRoute.Licenses -> OpenSourceLicensesView()
+        is SettingsRoute.LicenseText -> LicenseTextView(route.text)
     }
 }
