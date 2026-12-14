@@ -4,7 +4,7 @@ import Foundation
 /// tap follows to it. Only a `#` standing alone: not after a letter, a digit, `/`, `&` or `_` (`C#`, an address's
 /// `/#123`, HTML's `&#123;`, `foo_#1`), the digits not followed by a letter or a digit — Latin ones: Chinese is written
 /// right against it (`见#12里说的`); at most 9 of them, not starting with 0 (`#0`, `#012`); not in code (`inline`, a ```
-/// block); only a number the room has (lead #1586).
+/// block); only a number the room has (lead #1586); not an agent's prompt's `[Image #4]` or `[Pasted text #1 +12 lines]`.
 public enum RoomRefs {
     /// The links' own scheme: the page's open-URL action takes them, nothing outside it does.
     public static let scheme = "roommsg"
@@ -42,7 +42,8 @@ public enum RoomRefs {
                 var j = digits
                 while j < text.endIndex, let d = text[j].wholeNumberValue, d < 10, text[j].isASCII { j = text.index(after: j) }
                 let after = j < text.endIndex ? text[j] : nil
-                if j > digits, text[digits] != "0", text.distance(from: digits, to: j) <= 9, !(after.map(latin) ?? false), let n = Int(text[digits..<j]) {
+                if j > digits, text[digits] != "0", text.distance(from: digits, to: j) <= 9, !(after.map(latin) ?? false), let n = Int(text[digits..<j]),
+                   !placeholder(text, hash: i, end: j) {
                     out.append((i..<j, n))
                     before = text[text.index(before: j)]
                     i = j
@@ -56,6 +57,16 @@ public enum RoomRefs {
     }
 
     private static func latin(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber) }
+
+    /// A number of what was pasted into an agent's prompt, not a message's (helper #1718, lead #1720): `[Image #4]`,
+    /// `[Pasted text #1 +12 lines]` — exactly so, case and all, both sides there.
+    private static func placeholder(_ text: String, hash: String.Index, end: String.Index) -> Bool {
+        let head = text[..<hash], tail = text[end...]
+        if head.hasSuffix("[Image "), tail.hasPrefix("]") { return true }
+        guard head.hasSuffix("[Pasted text "), tail.hasPrefix(" +") else { return false }
+        let count = tail.dropFirst(2).prefix { $0.isASCII && $0.isNumber }
+        return !count.isEmpty && tail.dropFirst(2 + count.count).hasPrefix(" lines]")
+    }
 
     /// `text` in stretches of whole lines, each in a ``` block or not; `fenced`: whether the first line is in one, and
     /// after, whether the next would be. The stretches together are `text` as it was.

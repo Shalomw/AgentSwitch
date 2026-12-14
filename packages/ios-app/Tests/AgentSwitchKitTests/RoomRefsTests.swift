@@ -73,4 +73,13 @@ final class RoomRefsTests: XCTestCase {
         XCTAssertTrue(open)
         XCTAssertEqual(RoomRefs.stretches("#4 c\n```\nd", fenced: &open).map(\.code), [true, false])
     }
+
+    /// What was pasted into an agent's prompt is not a message (helper #1718, lead #1720) — exactly so, both sides there.
+    func testPastedPlaceholdersAreNotMessages() {
+        func seqs(_ text: String) -> [Int] { RoomRefs.refs(in: text).map(\.seq) }
+        XCTAssertEqual(seqs("看 [Image #4] 和 [Pasted text #1 +12 lines]"), [])
+        XCTAssertEqual(seqs("Image #4] [Image #3 x [image #5] [Image #6"), [4, 3, 5, 6])
+        XCTAssertEqual(seqs("[Pasted text #2 +lines] [Pasted text #7 +3 line] [pasted text #8 +1 lines]"), [2, 7, 8])
+        XCTAssertEqual(seqs("[Image #4] 见 #12"), [12])
+    }
 }
