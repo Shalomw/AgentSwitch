@@ -26,6 +26,8 @@ const VAULT = Buffer.alloc(32, 7);
 const sealer: Sealer = { seal: (t) => sealValue(VAULT, t, "push-target"), open: (t) => openValue([VAULT], t, "push-target") };
 const RELAY = "https://push.example.com";
 const PHONE_KEY = Buffer.alloc(32, 9);
+/** A handle made with another permit than `handle`'s. */
+const ofNewPermit = (n: number) => `h1.2${"C".repeat(22)}.${String(n).padStart(2, "0")}${"B".repeat(60)}`;
 const handle = (n: number) => `h1.1${"A".repeat(22)}.${String(n).padStart(2, "0")}${"B".repeat(60)}`;
 
 const closers: (() => void)[] = [];
@@ -216,7 +218,25 @@ describe("a new permit", () => {
     expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true });
     targets.drop("p1", "alert", handle(1), { newPermit: true });
     expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, newPermit: true });
-    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: true });
+    // A handle of the permit refused (the refusal came between the two steps): told again (review #1653).
+    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, newPermit: true });
+    expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true });
+  });
+
+  it("kept with the handles: past a restart, and not let go by a registration that could not be written (review #1654)", () => {
+    let broken = false;
+    const failing: Sealer = { seal: (x) => { if (broken) throw new Error("disk full"); return sealer.seal(x); }, open: sealer.open };
+    const db = join(home(), "agentswitch.db");
+    const t = targetsAt(db, failing);
+    t.register("p1", { key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY }, relay: RELAY, alert: handle(1) });
+    t.drop("p1", "alert", handle(1), { newPermit: true });
+    expect(targetsAt(db, failing).get("p1")!.newPermit).toBe(true);
+    broken = true;
+    expect(() => t.register("p1", { relay: RELAY, alert: ofNewPermit(6) })).toThrow("disk full");
+    broken = false;
+    expect(t.register("p1", { look: { classic: true } }).newPermit).toBe(true);
+    // Another relay: its permit is another anyway.
+    expect(t.register("p1", { relay: "https://other.example.com" }).newPermit).toBe(false);
   });
 });
 

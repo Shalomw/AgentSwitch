@@ -20,6 +20,10 @@ type Secret = {
   readonly alert: string | null;
   readonly start: string | null;
   readonly activity: { readonly id: string; readonly handle: string } | null;
+  /** The permit (a handle's `<phone>`) whose handle the relay did not take at all (400 `bad-handle`: most likely one
+   *  from before the relay's keys changed, review #1615): the phone is to get a new one. Kept with the handles, in the
+   *  same write (#1654); let go when the phone registers a handle of another permit (#1653), or another relay. */
+  readonly refused: string | null;
 };
 
 export type PushTarget = Secret & {
@@ -32,8 +36,7 @@ export type PushTarget = Secret & {
   /** Its relay or key changed this many times (in memory): what was made for one is not for the next — not even when
    *  it comes back to the same relay and key (review #1643). New handles with the same relay and key are the same. */
   readonly generation: number;
-  /** The relay did not take a handle of this phone's (`bad-handle`: its permit from before the relay's keys changed,
-   *  review #1615): the phone is to get a new permit before it makes handles again. Until it registers a handle. */
+  /** `refused`: the phone is to get a new permit before it makes handles again. */
   readonly newPermit: boolean;
 };
 
@@ -56,7 +59,10 @@ CREATE TABLE IF NOT EXISTS push_targets (
   updated_at INTEGER NOT NULL, last_push_at INTEGER, last_error TEXT
 );`;
 
-const NONE: Secret = { key: null, relay: null, alert: null, start: null, activity: null };
+const NONE: Secret = { key: null, relay: null, alert: null, start: null, activity: null, refused: null };
+
+/** The permit a handle was made with: `h1.<phone>.<sealed>`. */
+const permitOf = (handle: string): string => handle.split(".")[1] ?? "";
 
 type Row = Record<string, unknown>;
 
@@ -65,8 +71,6 @@ export class PushTargets {
   private readonly listeners = new Set<() => void>();
   /** Without a vault: the secrets, here only. */
   private readonly held = new Map<string, Secret>();
-  /** The phones whose permit the relay did not take (in memory: a handle made with it again is refused again). */
-  private readonly newPermit = new Set<string>();
   private readonly generations = new Map<string, number>();
   private readonly sealer: Sealer | null;
   private readonly now: () => number;
@@ -88,21 +92,23 @@ export class PushTargets {
     // Handles for another relay than the ones kept are not for this one: those kept go.
     const sameRelay = r.relay === undefined || r.relay === old.relay;
     const keep = <T>(given: T | undefined, kept: T | null): T | null => given !== undefined ? given : sameRelay ? kept : null;
+    // The permit refused stays refused until a handle of another comes: one made with it again is refused again.
+    const given = [r.alert, r.start, r.activity?.handle].filter((h): h is string => !!h);
     const secret: Secret = {
       key: r.key !== undefined ? r.key : old.key,
       relay: r.relay ?? old.relay,
       alert: keep(r.alert, old.alert),
       start: keep(r.start, old.start),
       activity: keep(r.activity, old.activity),
+      refused: !sameRelay || given.some((h) => permitOf(h) !== old.refused) ? null : old.refused,
     };
     const look = r.look ?? old.look;
     const alerts = r.alerts ?? old.alerts;
     const sameKey = secret.key === old.key || (!!secret.key && !!old.key && secret.key.id === old.key.id && secret.key.secret.equals(old.key.secret));
-    if (!was || secret.relay !== old.relay || !sameKey) this.moved(deviceId);
-    if (r.alert || r.start || r.activity) this.newPermit.delete(deviceId);
     this.db.prepare(`INSERT INTO push_targets (device_id, sealed, look, alerts, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(device_id) DO UPDATE SET sealed = excluded.sealed, look = excluded.look, alerts = excluded.alerts, updated_at = excluded.updated_at`)
       .run(deviceId, this.sealed(deviceId, secret), JSON.stringify(look), JSON.stringify(alerts), this.now());
+    if (!was || secret.relay !== old.relay || !sameKey) this.moved(deviceId);
     this.changed();
     return this.get(deviceId)!;
   }
@@ -123,8 +129,7 @@ export class PushTargets {
     const t = this.get(deviceId);
     const kept = kind === "activity" ? t?.activity?.handle : t?.[kind];
     if (!t || kept !== sent) return false;
-    if (o.newPermit) this.newPermit.add(deviceId);
-    this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(deviceId, { ...pick(t), [kind]: null }), deviceId);
+    this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(deviceId, { ...pick(t), [kind]: null, ...(o.newPermit ? { refused: permitOf(sent) } : {}) }), deviceId);
     this.changed();
     return true;
   }
@@ -132,11 +137,10 @@ export class PushTargets {
   /** This Mac's relay changed: the handles made for another are of no use with it. */
   relayIs(relay: string | null): void {
     let any = false;
-    // A permit is the relay's: another relay's, the phone gets anyway.
-    this.newPermit.clear();
     for (const t of this.all()) {
-      if (t.relay === relay || (!t.alert && !t.start && !t.activity)) continue;
-      this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(t.deviceId, { ...pick(t), alert: null, start: null, activity: null }), t.deviceId);
+      // A permit refused is the relay's: another relay's the phone gets anyway.
+      if (t.relay === relay || (!t.alert && !t.start && !t.activity && !t.refused)) continue;
+      this.db.prepare("UPDATE push_targets SET sealed = ? WHERE device_id = ?").run(this.sealed(t.deviceId, { ...pick(t), alert: null, start: null, activity: null, refused: null }), t.deviceId);
       this.moved(t.deviceId);
       any = true;
     }
@@ -153,7 +157,6 @@ export class PushTargets {
   forget(deviceId: string): void {
     this.db.prepare("DELETE FROM push_targets WHERE device_id = ?").run(deviceId);
     this.held.delete(deviceId);
-    this.newPermit.delete(deviceId);
     this.changed();
   }
 
@@ -175,8 +178,8 @@ export class PushTargets {
     const id = String(r.device_id);
     if (!this.sealer || r.sealed === null || r.sealed === undefined) return this.held.get(id) ?? NONE;
     try {
-      const s = JSON.parse(this.sealer.open(String(r.sealed))) as Omit<Secret, "key"> & { key: { id: string; secret: string } | null };
-      return { ...s, key: s.key ? { id: s.key.id, secret: Buffer.from(s.key.secret, "base64") } : null };
+      const s = JSON.parse(this.sealer.open(String(r.sealed))) as Omit<Secret, "key" | "refused"> & { key: { id: string; secret: string } | null; refused?: string | null };
+      return { ...s, key: s.key ? { id: s.key.id, secret: Buffer.from(s.key.secret, "base64") } : null, refused: s.refused ?? null };
     } catch (err) {
       // Sealed with a vault key no longer there: as if never told; the phone tells again when it next connects.
       this.log(`push: what device ${id} told could not be opened (${(err as Error).message})`);
@@ -186,11 +189,12 @@ export class PushTargets {
 
   private target(r: Row): PushTarget {
     const json = <T>(v: unknown): T => { try { return JSON.parse(String(v ?? "{}")) as T; } catch { return {} as T; } };
+    const secret = this.secret(r);
     return {
-      ...this.secret(r), deviceId: String(r.device_id), look: json<PushLook>(r.look), alerts: json<PushAlerts>(r.alerts), updatedAt: Number(r.updated_at),
+      ...secret, deviceId: String(r.device_id), look: json<PushLook>(r.look), alerts: json<PushAlerts>(r.alerts), updatedAt: Number(r.updated_at),
       lastPushAt: r.last_push_at === null || r.last_push_at === undefined ? null : Number(r.last_push_at),
       lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
-      newPermit: this.newPermit.has(String(r.device_id)),
+      newPermit: secret.refused !== null,
       generation: this.generations.get(String(r.device_id)) ?? 0,
     };
   }
@@ -202,4 +206,4 @@ export class PushTargets {
   }
 }
 
-const pick = (t: PushTarget): Secret => ({ key: t.key, relay: t.relay, alert: t.alert, start: t.start, activity: t.activity });
+const pick = (t: PushTarget): Secret => ({ key: t.key, relay: t.relay, alert: t.alert, start: t.start, activity: t.activity, refused: t.refused });

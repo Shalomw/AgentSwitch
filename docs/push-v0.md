@@ -118,7 +118,9 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 - 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址}`（句柄只对领它的那个中转有效）。
   Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
 - 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"newPermit"?:true}`。
-  `newPermit`：中转不认这台手机做的句柄（400 `bad-handle`），手机要先领新许可、用它重做句柄再登记；登记了句柄就不再说。
+  `newPermit`：中转不认这台手机做的句柄（400 `bad-handle`），手机要先领新许可、用它重做句柄再登记。
+  Mac 记下被拒的许可（句柄里的 `<phone>`），和句柄一起加密存盘；登记了别的许可做的句柄、或换了中转才不再说。
+  拒绝若发生在两步登记之间，第二步的回答也会带 `newPermit`。
 - 手机的流程：先登记 key、look、alerts → 看回答里的 mode / relay → 是 relay 就确保有这个中转的许可 → 做句柄 → 再登记一次带句柄。
   App 启动、回到前台、令牌变了、换当前 Mac、look / alerts 变了时登记；至少一天一次。
   老版本 Mac 回 404：跳过，下次连上再试（这就是“已配对的设备自动交换钥匙”，不用重新配对）。
