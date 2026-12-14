@@ -778,7 +778,11 @@ final class RoomsModel {
                 // Its answers said in the room are in it too (user #724), a chain of them as well (user #1493).
                 if let n = openTopic {
                     let roots = answer.value.answerRoots()
-                    if max(answer.value.topics[n]?.last?.seq ?? n, answer.value.messages.last { roots[$0.seq] == n }?.seq ?? n) != topicThread.last?.seq { await loadTopic() }
+                    // Opened from one answering the chain's first, what is said at the first is its too (lead #1681).
+                    let heads: Set<Int> = [n, topicThread.first?.seq ?? n]
+                    let topicLast = heads.compactMap { answer.value.topics[$0]?.last?.seq }.max() ?? n
+                    let said = answer.value.messages.last { roots[$0.seq].map(heads.contains) == true }?.seq ?? n
+                    if max(topicLast, said) != topicThread.last?.seq { await loadTopic() }
                 }
             }
             if let room, room.room.id == id, room.room.lastSeq > room.room.readSeq {

@@ -152,6 +152,25 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(RoomThread.keep(page, of: 9).map(\.seq), [9])
     }
 
+    func testAChainOpenedFromOneOfItsAnswersKeepsWhatIsSaidAtItsFirst() throws {
+        // lead #1681: an old topic on #2 (it answers #1), opened from #2; the service gives #1's conversation, its first
+        // first — #5 said in #1's topic, #6 answering #5 are kept too, not only what leads up to #2.
+        let json = """
+        [{"seq":1,"from":"you","to":[],"text":"a","at":1},{"seq":2,"from":"web","to":[],"text":"b","at":2,"replyTo":1,"thread":1},
+         {"seq":3,"from":"web","to":[],"text":"c","at":3,"topic":2},{"seq":4,"from":"web","to":[],"text":"d","at":4,"replyTo":2,"thread":1},
+         {"seq":5,"from":"you","to":[],"text":"e","at":5,"topic":1},{"seq":6,"from":"web","to":[],"text":"f","at":6,"replyTo":5,"topic":1}]
+        """
+        let page = try JSONDecoder().decode([RoomMessage].self, from: Data(json.utf8))
+        XCTAssertEqual(RoomThread.keep(page, of: 2).map(\.seq), [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(RoomThread.keep(page, of: 1).map(\.seq), [1, 2, 3, 4, 5, 6])
+        // An older service's page that merely begins somewhere: #3 stands apart from #1, its first is no root of it.
+        let older = try JSONDecoder().decode([RoomMessage].self, from: Data("""
+        [{"seq":1,"from":"you","to":[],"text":"a","at":1},{"seq":2,"from":"web","to":[],"text":"b","at":2,"replyTo":1},
+         {"seq":3,"from":"web","to":[],"text":"c","at":3},{"seq":4,"from":"web","to":[],"text":"d","at":4,"replyTo":3}]
+        """.utf8))
+        XCTAssertEqual(RoomThread.keep(older, of: 3).map(\.seq), [3, 4])
+    }
+
     /// Audit #1069: the user's name is each node's own — two nodes read in turn say their own, and a node let go
     /// leaves nothing behind.
     func testTheUsersNameIsEachNodesOwn() throws {

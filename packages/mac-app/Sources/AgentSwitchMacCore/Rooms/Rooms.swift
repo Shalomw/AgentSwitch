@@ -1791,17 +1791,21 @@ public extension DaemonClient {
 public enum RoomThread {
     public static func keep(_ messages: [RoomMessage], of topic: Int) -> [RoomMessage] {
         let bySeq = Dictionary(messages.map { ($0.seq, $0) }, uniquingKeysWith: { first, _ in first })
-        func leads(_ m: RoomMessage) -> Bool {
+        func leads(_ m: RoomMessage, to roots: Set<Int>) -> Bool {
             var at: RoomMessage? = m
             var been: Set<Int> = []
             while let x = at, been.insert(x.seq).inserted {
-                if x.seq == topic || x.topic == topic || x.thread == topic { return true }
+                if roots.contains(x.seq) || x.topic.map(roots.contains) == true || x.thread.map(roots.contains) == true { return true }
                 guard let up = x.topic ?? x.thread ?? x.replyTo else { return false }
-                if up == topic { return true }
+                if roots.contains(up) { return true }
                 at = bySeq[up]
             }
             return false
         }
-        return messages.filter(leads)
+        // The service gives the conversation from its first (lead #1681): opened from #2 of #1's chain, what is said in
+        // #1's topic is this one's too. Only when the one opened leads up to it — an older service's page begins anywhere.
+        var roots: Set<Int> = [topic]
+        if let first = messages.first?.seq, first != topic, let opened = bySeq[topic], leads(opened, to: [first]) { roots.insert(first) }
+        return messages.filter { leads($0, to: roots) }
     }
 }
