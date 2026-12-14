@@ -266,31 +266,43 @@ final class RoomTopicModel {
             #endif
             return
         }
+        // Read for what was asked now: let go of where another `#n` is asked meanwhile (review #1726).
+        let ask = asked, at = around
         do {
-            var got = try await api.conversation(around ?? n, in: room)
-            if let at = around, !got.messages.contains(where: { $0.seq == at }) {
+            var got = try await api.conversation(at ?? n, in: room)
+            guard ask == asked else { return }
+            var missing: Int?
+            if let at, !got.messages.contains(where: { $0.seq == at }) {
                 // Not in this talk after all: its latest read, and said so.
-                around = nil
                 got = try await api.conversation(n, in: room)
-                self.error = "话题里找不到 #\(at)"
-            } else {
-                error = nil
+                guard ask == asked else { return }
+                around = nil
+                missing = at
             }
+            error = missing.map { "话题里找不到 #\($0)" }
             head = got.head
             thread = got.messages
             loaded = true
             if let last = got.messages.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(n, in: room, seen: last) }
         } catch {
+            guard ask == asked else { return }
             self.error = error.localizedDescription
         }
     }
 
+    /// The `#n` asked for here, counted (review #1726): a page read for one asked before another is let go of.
+    private(set) var asked = 0
+    /// A `#n` asked for now — on the page or not: its count, to be checked with `still`.
+    func ask() -> Int { asked += 1; return asked }
+    func still(_ ask: Int) -> Bool { ask == asked }
+
     /// Message `seq` of this talk, not on the page read, brought in: the page around it read (review #1695). False where
     /// it is of another talk (the page read stays), nil where it could not be read.
-    func bring(_ seq: Int, api: AgentSwitchAPI?) async -> Bool? {
+    /// Asked as `ask`: nothing written where another is asked since — the caller checks `still` before it acts.
+    func bring(_ seq: Int, api: AgentSwitchAPI?, ask: Int) async -> Bool? {
         guard let api else { return false }
         guard let got = try? await api.conversation(seq, in: room) else { return nil }
-        guard got.messages.contains(where: { $0.seq == seq }), got.head == head || got.head == n else { return false }
+        guard ask == asked, got.messages.contains(where: { $0.seq == seq }), got.head == head || got.head == n else { return false }
         around = seq
         head = got.head
         thread = got.messages
@@ -314,8 +326,9 @@ final class RoomTopicModel {
             _ = try await api.say(text, in: room, topic: n, alsoRoom: alsoRoom)
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
             error = nil
-            // What was said is at the talk's end: its latest read again.
+            // What was said is at the talk's end: its latest read again — what was asked before let go of.
             around = nil
+            asked += 1
         } catch {
             self.error = error.localizedDescription
         }
@@ -388,10 +401,14 @@ struct RoomTopicPage: View {
                            deleted: Set((model.thread + room.shown).lazy.filter(\.deleted).map(\.seq)))
         })
         .modifier(RoomRefTaps { seq in
+            // Counted on the page too: one asked before and read later does not go over it (review #1726).
+            let ask = model.ask()
             if model.thread.contains(where: { $0.seq == seq }) { focus = seq; return }
             // One of this talk not on the page read (a long one, review #1695): that page read; else the room's.
             Task {
-                switch await model.bring(seq, api: app.api) {
+                let brought = await model.bring(seq, api: app.api, ask: ask)
+                guard model.still(ask) else { return }
+                switch brought {
                 case true?: focus = seq
                 case false?: leave?(seq)
                 case nil: app.banner = "没能读到 #\(seq)，稍后再试"
@@ -482,6 +499,8 @@ struct RoomTopicPage: View {
             .onChange(of: FocusAt(seq: focus, loaded: model.thread.contains { $0.seq == focus }), initial: true) { _, now in
                 guard let seq = now.seq, now.loaded else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    // Another asked meanwhile: that one's.
+                    guard focus == seq else { return }
                     withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(seq, anchor: .center) }
                     flash = seq
                     focus = nil

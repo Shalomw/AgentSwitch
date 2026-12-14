@@ -302,23 +302,23 @@ struct RoomPage: View {
 
     /// A topic's page, opened at the message a `#n` followed into it named; a `#n` there not in it goes by the room's page.
     private func topicPage(_ n: Int) -> some View {
-        RoomTopicPage(room: model, n: n, focus: topicFocus) { seq in
-            openTopic = nil
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { go(to: seq) }
-        }
+        RoomTopicPage(room: model, n: n, focus: topicFocus) { seq in leave(to: seq) { openTopic = nil } }
         .followsLook()
     }
 
     /// The room's topics listed; a `#n` on a topic opened from there that is not in it goes by the room's page (review
     /// #1616), the list and the topic gone first.
     private var topicListPage: some View {
-        RoomTopicListPage(model: model) { seq in
-            topicList = false
-            // Counted now: a `#n` tapped meanwhile is the one gone to (review #1696).
-            let jump = model.jump()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if model.still(jump) { go(to: seq, jump: jump) } }
-        }
+        RoomTopicListPage(model: model) { seq in leave(to: seq) { topicList = false } }
         .followsLook()
+    }
+
+    /// A `#n` of a page over the room's not on it: that page gone (`close`), then the room's page goes to it — counted
+    /// now, so a `#n` tapped meanwhile is the one gone to (review #1696, #1727).
+    private func leave(to seq: Int, close: () -> Void) {
+        close()
+        let jump = model.jump()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if model.still(jump) { go(to: seq, jump: jump) } }
     }
 
     #if DEBUG
