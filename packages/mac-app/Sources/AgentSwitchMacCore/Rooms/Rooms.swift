@@ -1099,7 +1099,8 @@ public enum RoomText {
     /// The messages a text names by number (user 21:14, lead #1582: 消息里的编号找不到，要做成超链接): each `#n` standing
     /// alone — not after a letter, a digit, `/`, `_` or `&` (`C#`, an address's `/#123`, `&#123;`), not followed by a
     /// letter or a digit — as where it stands, counted in characters, and n. Latin letters: Chinese right against it is
-    /// words around it (`见#1572的`). Code is the caller's to leave out.
+    /// words around it (`见#1572的`). At most 9 digits, none leading 0 (`#0`, `#012`: lead #1586, as the iPhone's). Code is
+    /// the caller's to leave out.
     public static func numbers(_ text: String) -> [(range: Range<Int>, n: Int)] {
         let chars = Array(text)
         var out: [(Range<Int>, Int)] = []
@@ -1110,7 +1111,7 @@ public enum RoomText {
             guard chars[i] == "#", i == 0 || !joins(chars[i - 1]) else { i += 1; continue }
             var j = i + 1
             while j < chars.count, chars[j].isASCII, chars[j].isNumber { j += 1 }
-            if j > i + 1, j - i <= 10, j == chars.count || !word(chars[j]), let n = Int(String(chars[(i + 1)..<j])), n > 0 {
+            if j > i + 1, j - i <= 10, chars[i + 1] != "0", j == chars.count || !word(chars[j]), let n = Int(String(chars[(i + 1)..<j])), n > 0 {
                 out.append((i..<j, n))
             }
             i = max(j, i + 1)

@@ -137,7 +137,7 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(ns("#12a #0 #"), [])
         XCTAssertEqual(ns("见#1572的，回#3了"), [1572, 3], "Chinese right against it is the words around it")
         XCTAssertEqual(ns("##12"), [12])
-        XCTAssertEqual(ns("#12345678901"), [], "not a message's number")
+        XCTAssertEqual(ns("#123456789 #1234567890 #012 #0"), [123456789], "9 digits at most, none leading 0 (lead #1586)")
         let found = RoomText.numbers("回 #3")
         XCTAssertEqual(found.map(\.range), [2..<4])
     }
