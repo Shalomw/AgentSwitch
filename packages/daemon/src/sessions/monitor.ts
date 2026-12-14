@@ -331,9 +331,12 @@ export class SessionMonitor {
     return (this.sources.pictures?.keepIn(dir).failed ?? 0) === 0;
   }
 
-  /** Where the copies of those pictures are, if any are kept; and all of them gone (Settings › Storage). */
-  get picturesDir(): string | undefined { return this.sources.pictures?.dir; }
-  clearPictures(): { bytes: number; items: number } { return this.sources.pictures?.clear() ?? { bytes: 0, items: 0 }; }
+  /** The copies of those pictures, if any are kept (Settings › Storage): their folder as it really is (null when it is
+   *  not one of its own), and all of them gone. */
+  get keptPictures(): { folder(): string | null; clear(): { bytes: number; items: number } } | undefined {
+    const pictures = this.sources.pictures;
+    return pictures ? { folder: () => pictures.folder(), clear: () => pictures.clear() } : undefined;
+  }
 
   /** What a session changed, file by file: in one run of work, else in its last turn. Null when it is not listed, the
    *  run is not there, or the agent's record carries no changes (OpenCode, pi). */

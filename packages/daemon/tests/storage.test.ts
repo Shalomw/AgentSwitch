@@ -1,7 +1,7 @@
 /** Settings › Storage (files/storage.ts, api/storage.ts; user #1031, #1034): what is measured and what goes — only the
  *  fixed places and only when each is a folder of its own, links as themselves, what is in use or not yet known left. */
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -148,7 +148,7 @@ describe("what may go", () => {
     const dir = base();
     file(join(dir, "pictures", "a.png"), 9);
     let cleared = 0;
-    const { place } = setUp({ pictures: { dir: join(dir, "pictures"), clear: () => { cleared += 1; return { bytes: 9, items: 1 }; } } });
+    const { place } = setUp({ pictures: { folder: () => join(dir, "pictures"), clear: () => { cleared += 1; return { bytes: 9, items: 1 }; } } });
     expect(await place("kept-pictures").measure()).toEqual({ bytes: 9, items: 1 });
     expect(place("kept-pictures").clear()).toEqual({ bytes: 9, items: 1 });
     expect(cleared).toBe(1);
@@ -166,6 +166,42 @@ describe("what may go", () => {
     symlinkSync(join(dir, "elsewhere"), join(dir, "linked"));
     expect(new KeptPictures(join(dir, "linked")).clear()).toEqual({ bytes: 0, items: 0 });
     expect(existsSync(join(dir, "elsewhere", "c.png"))).toBe(true);
+  });
+
+  it("walks to the copies' folder from the home: a link above it is not followed to measure, clear, keep or show (review #1128)", async () => {
+    const dir = base();
+    const home = join(dir, "home");
+    file(join(dir, "elsewhere", "pictures", "c.png"), 4);
+    mkdirSync(home);
+    symlinkSync(join(dir, "elsewhere"), join(home, "sessions"));
+    const keeper = new KeptPictures(join(home, "sessions", "pictures"), { root: home });
+    expect(keeper.folder()).toBeNull();
+    expect(keeper.clear()).toEqual({ bytes: 0, items: 0 });
+    file(join(dir, "sent", "a.png"), 9);
+    expect(keeper.keepIn(join(dir, "sent"))).toEqual({ kept: 0, failed: 1 });
+    expect(readdirSync(join(dir, "elsewhere", "pictures"))).toEqual(["c.png"]);
+    const { place } = setUp({ pictures: { folder: () => keeper.folder(), clear: () => keeper.clear() } });
+    expect(await place("kept-pictures").measure()).toEqual({ bytes: 0, items: 0 });
+    // A folder of its own: made under the home as the first copy is kept, and found again.
+    const own = join(dir, "own");
+    mkdirSync(own);
+    const mine = new KeptPictures(join(own, "sessions", "pictures"), { root: own });
+    expect(mine.keepIn(join(dir, "sent"))).toEqual({ kept: 1, failed: 0 });
+    expect(mine.folder()).toBe(join(realpathSync(own), "sessions", "pictures"));
+    expect(mine.clear()).toEqual({ bytes: 9, items: 1 });
+  });
+
+  it("a picture there but not to be read now is one not kept; one gone is nothing to keep (review #1129)", () => {
+    const dir = base();
+    file(join(dir, "sent", "a.png"), 9);
+    chmodSync(join(dir, "sent"), 0o444);   // listed, but not looked into
+    try {
+      expect(new KeptPictures(join(dir, "pictures")).keepIn(join(dir, "sent"))).toEqual({ kept: 0, failed: 1 });
+    } finally {
+      chmodSync(join(dir, "sent"), 0o755);
+    }
+    symlinkSync(join(dir, "nowhere.png"), join(dir, "sent", "gone.png"));
+    expect(new KeptPictures(join(dir, "pictures")).keepIn(join(dir, "sent"))).toEqual({ kept: 1, failed: 0 });
   });
 
   it("tells a picture that could not be kept from one that is not to be", () => {
@@ -274,6 +310,25 @@ describe("a release downloaded and waiting", () => {
     expect(after).toMatchObject({ phase: "checked", available: "0.4.0" });
     expect(after.staged).toBeUndefined();
   });
+
+  it("a look that comes back after the download began does not take `downloading` away (review #1129)", async () => {
+    const home = base();
+    const updater = new ReleaseUpdater(home, "0.2.0", "/Applications/AgentSwitch.app");
+    const asset = "AgentSwitch-mac-arm64.zip";
+    const release = { tag_name: "v0.3.0", assets: [{ name: asset, browser_download_url: `https://github.com/l0tk3/AgentSwitch/releases/download/v0.3.0/${asset}`, digest: `sha256:${"a".repeat(64)}` }] };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(release))));
+    await updater.check();
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).includes("/releases/latest")
+      ? new Promise<Response>((resolve) => { answer = resolve; })
+      : new Promise<Response>(() => {})));   // the download: under way, for the length of the test
+    const late = updater.check();
+    updater.prepare("0.3.0");
+    expect(updater.snapshot().phase).toBe("downloading");
+    answer(new Response(JSON.stringify(release)));
+    expect(await late).toMatchObject({ phase: "downloading" });
+    expect(updater.snapshot().phase).toBe("downloading");
+  });
 });
 
 describe("over the API", () => {
@@ -296,5 +351,27 @@ describe("over the API", () => {
     expect(done.results).toEqual([{ key: "release-update", bytes: 100, items: 1 }, { key: "uploads", bytes: 0, items: 0 }]);
     const bad = await app.request("/storage/clear", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ keys: ["vault"] }) });
     expect(bad.status).toBe(400);
+  });
+
+  it("does not measure a room's folder that is a link, nor one under a shared-folders root that is (review #1128)", async () => {
+    const dir = base();
+    const home = join(dir, "home");
+    mkdirSync(home);
+    const store = new RoomStore(home, () => Date.now());
+    const made = store.create({ name: "linked" });
+    file(join(dir, "elsewhere", "big.bin"), 500);
+    rmSync(store.folderPath(made.id), { recursive: true, force: true });
+    mkdirSync(join(home, "room-files"), { recursive: true });
+    symlinkSync(join(dir, "elsewhere"), store.folderPath(made.id));
+    const app = new Hono();
+    mountStorage(app, { home, rooms: store } as unknown as ApiDeps, { releaseBusy: () => false });
+    const read = async () => ((await (await app.request("/storage")).json()) as { rooms: { id: string; bytes: number }[] }).rooms.find((r) => r.id === made.id)?.bytes;
+    expect(await read()).toBe(0);
+    rmSync(store.folderPath(made.id));
+    rmSync(join(home, "room-files"), { recursive: true });
+    mkdirSync(join(dir, "other", made.id), { recursive: true });
+    file(join(dir, "other", made.id, "big.bin"), 500);
+    symlinkSync(join(dir, "other"), join(home, "room-files"));
+    expect(await read()).toBe(0);
   });
 });

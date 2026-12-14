@@ -13,15 +13,15 @@ export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy
   if (!home) return;
   const rooms = deps.rooms;
   const sessions = deps.sessions;
-  const pictures = sessions?.picturesDir;
+  const pictures = sessions?.keptPictures;
   const places = storagePlaces({
     home,
     releaseBusy: o.releaseBusy,
     terminalIds: () => new Set((deps.terminals?.host.list() ?? []).map((t) => t.id)),
     terminalsSettled: () => deps.terminalsTaken?.done ?? true,
     attachRoot: deps.terminals?.attachDir ?? join(tmpdir(), "agentswitch-attach"),
-    keepPicturesIn: (folder) => sessions?.keepPicturesIn(folder) ?? true,
-    ...(sessions && pictures ? { pictures: { dir: pictures, clear: () => sessions.clearPictures() } } : {}),
+    ...(sessions ? { keepPicturesIn: (folder: string) => sessions.keepPicturesIn(folder) } : {}),
+    ...(pictures ? { pictures } : {}),
     ...(rooms ? { orphanRoomFolders: () => rooms.orphanFolders(), sweepRoomFolders: () => rooms.sweep() } : {}),
   });
   let clearing = false;
@@ -29,7 +29,9 @@ export function mountStorage(app: Hono, deps: ApiDeps, o: { readonly releaseBusy
   const report = async () => {
     const roomUsage = rooms
       ? await Promise.all(rooms.list().map(async (r) => {
-        const got = await sizeOf(rooms.folderPath(r.id));
+        // Only a folder of its own, as the files are removed from (review #1128).
+        const folder = rooms.ownFolder(r.id);
+        const got = folder ? await sizeOf(folder) : { bytes: 0, files: 0 };
         return { id: r.id, name: r.name, bytes: got.bytes, files: got.files };
       }))
       : [];

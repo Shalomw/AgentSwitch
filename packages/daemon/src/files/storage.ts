@@ -11,7 +11,7 @@
 import { lstatSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { TERMINAL_ID } from "../terminals/stateFiles.js";
+import { attachmentsMayGo, heldTerminal, TERMINAL_ID } from "../terminals/stateFiles.js";
 
 export type StorageKey = "release-update" | "kept-pictures" | "attachments" | "uploads" | "room-folders" | "terminal-files";
 /** Also the order they are cleared in, whatever order they are asked in: the attachments' pictures are copied before
@@ -123,8 +123,9 @@ export type StorageDeps = {
   /** Given each attachment folder before it goes (Codex's record names a picture by its place there): false when a
    *  picture there that should have been kept could not be — the folder then stays. */
   readonly keepPicturesIn?: (folder: string) => boolean;
-  /** The copies of the pictures records name (sessions/pictures.ts), when kept. */
-  readonly pictures?: { readonly dir: string; clear(): Measured };
+  /** The copies of the pictures records name (sessions/pictures.ts), when kept: their folder as it really is, walked
+   *  from the home (null when it is not one of its own), and all of them gone. */
+  readonly pictures?: { folder(): string | null; clear(): Measured };
   /** Shared folders no room has any more, and putting them in the Trash (rooms/store.ts `sweep`). */
   readonly orphanRoomFolders?: () => string[];
   readonly sweepRoomFolders?: () => void;
@@ -137,12 +138,11 @@ const UPLOAD_ID = /^[0-9a-f-]{12}$/;
 
 export function storagePlaces(d: StorageDeps): StoragePlace[] {
   const now = d.now ?? Date.now;
-  const isFile = (path: string): boolean => { try { return lstatSync(path).isFile(); } catch { return false; } };
   // The outcome of the last install is said from here: it stays.
   const releaseFiles = (): string[] => entries(realFolder(d.home, "release-update"), (name) => name !== "result.json");
   const terminalsDir = (): string | null => realFolder(d.home, "terminals");
   /** A terminal the last service left to be taken up again (stateFiles.ts): its folder has meta.json. */
-  const held = (id: string): boolean => { const dir = terminalsDir(); return dir !== null && isFile(join(dir, id, "meta.json")); };
+  const held = (id: string): boolean => { const dir = terminalsDir(); return dir !== null && heldTerminal(dir, id); };
   const attachments = (): string[] => {
     const live = d.terminalIds();
     return entries(realFolder(dirname(d.attachRoot), basename(d.attachRoot)), (name) => TERMINAL_ID.test(name) && !live.has(name) && !held(name));
@@ -177,9 +177,7 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
         const going: string[] = [];
         let unkept = 0;
         for (const folder of attachments()) {
-          let ok = true;
-          try { ok = d.keepPicturesIn?.(folder) ?? true; } catch { ok = false; }
-          if (ok) going.push(folder); else unkept += 1;
+          if (attachmentsMayGo(folder, d.keepPicturesIn)) going.push(folder); else unkept += 1;
         }
         const done = removeAll(going);
         return unkept ? { ...done, left: `${unkept} 个终端的附件里有图片没能留副本，先没删。` } : done;
@@ -217,8 +215,9 @@ export function storagePlaces(d: StorageDeps): StoragePlace[] {
     places.push({
       key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来。",
       measure: async () => {
-        if (!realFolder(dirname(pictures.dir), basename(pictures.dir))) return { bytes: 0, items: 0 };
-        const got = await sizeOf(pictures.dir);
+        const dir = pictures.folder();
+        if (!dir) return { bytes: 0, items: 0 };
+        const got = await sizeOf(dir);
         return { bytes: got.bytes, items: got.files };
       },
       clear: () => pictures.clear(),

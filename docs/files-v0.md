@@ -462,15 +462,15 @@
 
 服务端（`daemon/src/files/storage.ts`、`api/storage.ts`）只量、只删下面这些固定的地方。不碰密码库、模型网关、agent 的配置和记录、浏览器的登录状态，也不碰用户自己的文件夹。每个地方都从可信的根（数据目录、系统临时目录，先解析一次）一层层往下找，每一层必须是真文件夹、不是链接；自己是链接或在链接下面的，不量也不删（审计 #1097）。里面的链接一律按链接本身计算、删除，不跟进去。清理从最后一次查看到删完是同步的，中间不会插进别的事（开始下载更新、终端接回来）。
 
-- `GET /storage` → `{ rooms: [{ id, name, bytes, files }], places: [{ key, group, label, note, bytes, items, busy? }] }`。`rooms` 是每个群的共享文件夹（`room-files/<id>`），从大到小排列；`label`、`note` 是给界面直接显示的中文。
+- `GET /storage` → `{ rooms: [{ id, name, bytes, files }], places: [{ key, group, label, note, bytes, items, busy? }] }`。`rooms` 是每个群的共享文件夹（`room-files/<id>`），从大到小排列；共享文件夹的根或这个群的文件夹是链接的按 0 计，和删文件时同一个检查（审计 #1128）；`label`、`note` 是给界面直接显示的中文。
 - `POST /storage/clear { keys: [...] }` → `{ results: [{ key, bytes, items, left?, error? }], report }`。不管请求里的顺序，总按固定顺序清：更新包、附件、上传、终端设置、群文件夹，最后才是图片副本（附件里的图片先留了副本，再清副本）。`left` 说明有一部分为什么留下。同一时间只能有一个清理在跑，第二个返回 409。手机和另一个节点的 Mac 也能用这三条路由（app-v0 §2）。
 - `POST /rooms/:id/files/remove { paths: [...] }`（路径和 `GET /rooms/:id/files` 列出的一样，相对于共享文件夹）→ `{ results: [{ path, size? , error? }], freed }`。按列表的规则逐层走：共享文件夹的根和这个群的文件夹都得是真文件夹，路径每一层都得是文件夹、不是链接，最后一层是文件。只删文件本身：链接、文件夹、`_room` 里群自己的记录都不删（按名字不分大小写，也按文件夹本身认，防大小写不敏感的磁盘）。删完变空的子文件夹一起删掉。
 
 | key | 分组 | 是什么 | 什么时候不删 |
 | --- | --- | --- | --- |
-| `release-update` | 缓存 | 下载的更新包（`release-update/`，`result.json` 保留） | 更新正在下载、已下载待安装、正在安装（再查一次更新，只要还是同一个版本，「已下载待安装」不会丢） |
-| `kept-pictures` | 缓存 | 会话图片的副本（`sessions/pictures`）；删了以后，原图已经不在的旧会话里图片就显示不出来了 | — |
-| `attachments` | 已无主 | 已经没有的终端收到的附件（`$TMPDIR/agentswitch-attach/<终端>`）；删之前先让 Codex 记录里点名的图片留副本 | 服务里还有这个终端（不管什么状态）；等着接回的终端（`terminals/<id>/meta.json`）；服务刚启动、终端还没接回完；有图片该留副本却没留成的那个文件夹 |
+| `release-update` | 缓存 | 下载的更新包（`release-update/`，`result.json` 保留） | 更新正在下载、已下载待安装、正在安装（再查一次更新，只要还是同一个版本，「已下载待安装」不会丢；开始下载之后才回来的那次检查，结果丢掉，不会把「正在下载」改掉，审计 #1129） |
+| `kept-pictures` | 缓存 | 会话图片的副本（`sessions/pictures`）；删了以后，原图已经不在的旧会话里图片就显示不出来了。从数据目录一层层走到这里，`sessions` 或 `pictures` 是链接、不是文件夹的，不量、不删，也不往里写副本、不从里面读（审计 #1128） | — |
+| `attachments` | 已无主 | 已经没有的终端收到的附件（`$TMPDIR/agentswitch-attach/<终端>`）；删之前先让 Codex 记录里点名的图片留副本 | 服务里还有这个终端（不管什么状态）；等着接回的终端（`terminals/<id>/meta.json`）；服务刚启动、终端还没接回完；有图片该留副本却没留成的那个文件夹（原图在、只是暂时读不了，也算没留成）。删 Codex 终端、启动时的清扫和这里是同一条规则（`attachmentsMayGo`，审计 #1129）；服务不读会话（`AGENTSWITCH_SESSIONS=0`）时没有副本可留，照删 |
 | `uploads` | 已无主 | 一天内没有发出去的上传（`uploads/<id>`） | 一天以内的 |
 | `terminal-files` | 已无主 | 已结束终端的设置文件夹（`terminals/<id>`） | 还在的终端、等着接回去的（有 `meta.json`）；终端还没接回完 |
 | `room-folders` | 已无主 | 已删除的群留下的共享文件夹：**移到废纸篓**（和解散时一样），还能找回 | 废纸篓拿不走的留在原处；Linux 上先写好废纸篓的说明文件再移动，写不了就不移 |

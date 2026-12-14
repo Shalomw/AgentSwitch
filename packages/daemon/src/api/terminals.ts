@@ -40,6 +40,7 @@ import { parseBody, type ApiDeps } from "./shared.js";
 import { whereNow } from "../sessions/moved.js";
 import type { SessionMonitor } from "../sessions/monitor.js";
 import { fileRev, type RecordItem } from "../sessions/record.js";
+import { attachmentsMayGo } from "../terminals/stateFiles.js";
 
 export type Terminals = {
   readonly host: TerminalHost;
@@ -910,9 +911,10 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       if (own) await host.stopped(id);
       const info = host.remove(id);
       // Codex's record names a picture sent to it by its place in this folder: a copy outlives the folder
-      // (docs/simple-view-v0.md §4). Claude Code keeps the picture in its own record.
-      if (info.harness === "codex") deps.sessions?.keepPicturesIn(attachDir(id));
-      rmSync(attachDir(id), { recursive: true, force: true });
+      // (docs/simple-view-v0.md §4). Claude Code keeps the picture in its own record. A picture that could not be
+      // kept: the folder stays, for the sweep at the next start or Settings › Storage to try again (review #1129).
+      const sessions = deps.sessions;
+      if (info.harness !== "codex" || attachmentsMayGo(attachDir(id), sessions ? (folder) => sessions.keepPicturesIn(folder) : undefined)) rmSync(attachDir(id), { recursive: true, force: true });
       const removed = own ? deleteTranscript(info.harness, own) : [];
       audit.record({ terminal: id, action: "delete", via: via(c), detail: { transcript: removed.length } });
       return c.json({ ok: true, transcriptFiles: removed.length });

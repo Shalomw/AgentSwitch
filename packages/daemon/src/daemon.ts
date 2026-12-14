@@ -93,7 +93,7 @@ import { elsewhereCheck, type ElsewhereCheck } from "./terminals/elsewhere.js";
 import { readTerminalStyle, type TerminalStyle } from "./terminals/style.js";
 import { endLeftHeld, TERMINAL_HARNESSES } from "./terminals/host.js";
 import { Leftovers } from "./terminals/leftovers.js";
-import { forgetTerminalFiles, sweepAttachments, sweepTerminalFiles } from "./terminals/stateFiles.js";
+import { forgetTerminalFiles, heldTerminal, sweepAttachments, sweepTerminalFiles } from "./terminals/stateFiles.js";
 import { BRIDGE_SCRIPT, bridgeCommand, terminalOwner, type AgentEngine } from "./browser/agents.js";
 import type { BrowserDriver } from "./browser/driver.js";
 import { gateFill } from "./browser/fill.js";
@@ -753,7 +753,7 @@ export async function serve(cfg: DaemonConfig): Promise<{ daemon: Daemon; close:
   // (docs/simple-view-v0.md §4). Under the home; nothing from a folder no agent may read. Here and not in buildDaemon:
   // a daemon built by a test copies no one's pictures.
   const pictures = cfg.watchSessions
-    ? new KeptPictures(join(cfg.home, "sessions", "pictures"), { closed: defaultProtected({ ...process.env, AGENTSWITCH_HOME: cfg.home }).readDenied ?? [] })
+    ? new KeptPictures(join(cfg.home, "sessions", "pictures"), { root: cfg.home, closed: defaultProtected({ ...process.env, AGENTSWITCH_HOME: cfg.home }).readDenied ?? [] })
     : undefined;
   const daemon = buildDaemon(cfg, { targets, ...(modelOffers ? { modelOffers } : {}),
     ...(pictures ? { sessionSources: { ...defaultSessionSources(cfg.home), pictures } } : {}) });
@@ -806,7 +806,11 @@ export async function serve(cfg: DaemonConfig): Promise<{ daemon: Daemon; close:
         const live = new Set(daemon.terminals.list().map((t) => t.id));
         const swept = sweepTerminalFiles(join(cfg.home, "terminals"), live);
         if (swept) console.error(`terminals: removed ${swept} folders of terminals that ended`);
-        sweepAttachments(join(tmpdir(), "agentswitch-attach"), live, (folder) => daemon.sessions?.keepPicturesIn(folder));
+        const sessions = daemon.sessions;
+        sweepAttachments(join(tmpdir(), "agentswitch-attach"), live, {
+          held: (id) => heldTerminal(join(cfg.home, "terminals"), id),
+          ...(sessions ? { keep: (folder: string) => sessions.keepPicturesIn(folder) } : {}),
+        });
       }
     });
     console.error(`agentswitchd ${VERSION} listening on http://127.0.0.1:${info.port}  home=${cfg.home}`);

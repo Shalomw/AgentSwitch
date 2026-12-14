@@ -11,9 +11,9 @@
  *  at most `maxBytes`, none kept longer than `maxAgeMs`. */
 
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, constants, copyFileSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
+import { chmodSync, closeSync, constants, copyFileSync, createReadStream, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { canonicalPath, isWithin } from "../core/paths.js";
 import { obj } from "./jsonl.js";
 import { codexPictureFiles, IMAGE_BYTES, pictureFile, pictureType, type PictureReader, type RecordImage } from "./record.js";
@@ -35,9 +35,13 @@ export type KeptPicturesOptions = {
   readonly maxBytes?: number;
   readonly maxAgeMs?: number;
   readonly now?: () => number;
+  /** The service's home, which `dir` is under: from there on each folder must be one of its own, not a link, for a
+   *  copy to be written, read or cleared (review #1128). Absent: `dir` itself is looked at. */
+  readonly root?: string;
 };
 
-type Place = { readonly from: string; readonly to: string; readonly type: string };
+/** A picture to keep: its file, and its copy's name in the folder. */
+type Place = { readonly from: string; readonly name: string; readonly type: string };
 
 export class KeptPictures {
   private readonly closed: readonly string[];
@@ -45,6 +49,8 @@ export class KeptPictures {
   private readonly maxBytes: number;
   private readonly maxAgeMs: number;
   private readonly now: () => number;
+  /** Where `dir` is walked from, and the folders down to it. */
+  private readonly walk: { readonly from: string; readonly steps: readonly string[]; readonly rooted: boolean };
   /** How far each record has been read for the pictures it names. */
   private readonly looked = new Map<string, number>();
   private readonly waiting: string[] = [];
@@ -57,6 +63,29 @@ export class KeptPictures {
     this.maxBytes = o.maxBytes ?? KEPT_BYTES;
     this.maxAgeMs = o.maxAgeMs ?? KEPT_AGE_MS;
     this.now = o.now ?? Date.now;
+    const steps = o.root ? relative(o.root, dir).split(sep).filter(Boolean) : [];
+    this.walk = o.root && steps.length && !steps.includes("..") && !isAbsolute(relative(o.root, dir))
+      ? { from: o.root, steps, rooted: true }
+      : { from: dirname(dir), steps: [basename(dir)], rooted: false };
+  }
+
+  /** The copies' folder as it really is: from the home on, each folder one of its own and not a link; made when
+   *  `make` and not there yet. Null when it is not one of its own. */
+  folder(make = false): string | null {
+    // With no home to walk from, what is above the folder is made as it was before (tests, a keeper of its own).
+    if (make && !this.walk.rooted) try { mkdirSync(this.walk.from, { recursive: true, mode: 0o700 }); } catch { /* found below */ }
+    let at: string;
+    try { at = realpathSync(this.walk.from); } catch { return null; }
+    for (const step of this.walk.steps) {
+      at = join(at, step);
+      let st;
+      try { st = lstatSync(at); } catch (err) {
+        if (!make || (err as NodeJS.ErrnoException).code !== "ENOENT") return null;
+        try { mkdirSync(at, { mode: 0o700 }); st = lstatSync(at); } catch { return null; }
+      }
+      if (!st.isDirectory()) return null;
+    }
+    return at;
   }
 
   /** A picture sent with a message: the file while it is there (a copy is kept then), else the copy. */
@@ -107,13 +136,14 @@ export class KeptPictures {
   /** Every copy gone (Settings › Storage, user #1031): a record whose picture's file is gone too shows it no more.
    *  What was there and went. */
   clear(): { bytes: number; items: number } {
-    // Its own folder only: not when it is a link, or not a folder (review #1097).
-    try { if (!lstatSync(this.dir).isDirectory()) return { bytes: 0, items: 0 }; } catch { return { bytes: 0, items: 0 }; }
+    // Its own folder only: not when it, or a folder above it under the home, is a link or not a folder (#1097, #1128).
+    const dir = this.folder();
+    if (!dir) return { bytes: 0, items: 0 };
     let names: string[];
-    try { names = readdirSync(this.dir); } catch { return { bytes: 0, items: 0 }; }
+    try { names = readdirSync(dir); } catch { return { bytes: 0, items: 0 }; }
     let bytes = 0, items = 0;
     for (const name of names) {
-      const path = join(this.dir, name);
+      const path = join(dir, name);
       try {
         const st = lstatSync(path);
         rmSync(path, { recursive: true, force: true });
@@ -128,11 +158,13 @@ export class KeptPictures {
     const at = this.now();
     if (!now && at - this.tidied < TIDY_EVERY_MS) return;
     this.tidied = at;
+    const dir = this.folder();
+    if (!dir) return;
     let names: string[];
-    try { names = readdirSync(this.dir); } catch { return; }
+    try { names = readdirSync(dir); } catch { return; }
     const held: { path: string; size: number; at: number }[] = [];
     for (const name of names) {
-      const path = join(this.dir, name);
+      const path = join(dir, name);
       try {
         const st = lstatSync(path);
         // Only what this class wrote belongs here: a link or a folder someone put in goes.
@@ -168,7 +200,7 @@ export class KeptPictures {
     const from = canonicalPath(file);
     if (!pictureType(from) || this.closed.some((root) => isWithin(from, root))) return null;
     const name = createHash("sha256").update(from).digest("hex").slice(0, 40);
-    return { from, to: join(this.dir, `${name}.${from.split(".").pop()!.toLowerCase()}`), type };
+    return { from, name: `${name}.${from.split(".").pop()!.toLowerCase()}`, type };
   }
 
   private isTemporary(from: string): boolean {
@@ -176,22 +208,28 @@ export class KeptPictures {
   }
 
   /** `kept`: the copy is there; `skipped`: not one to keep (gone, not a file, empty, too large); `failed`: it should
-   *  have been and could not be. */
+   *  have been and could not be (its file there but not readable now, the copies' folder not one of its own). */
   private copy(at: Place): "kept" | "skipped" | "failed" {
     let st;
-    try { st = statSync(at.from); } catch { return "skipped"; }
+    try { st = statSync(at.from); } catch (err) {
+      // Gone is nothing to keep; there but not to be read now (review #1129) is a picture not kept.
+      const code = (err as NodeJS.ErrnoException).code;
+      return code === "ENOENT" || code === "ENOTDIR" ? "skipped" : "failed";
+    }
     if (!st.isFile() || st.size <= 0 || st.size > IMAGE_BYTES) return "skipped";
     try {
-      const have = regular(at.to);
+      const dir = this.folder(true);
+      if (!dir) return "failed";
+      const to = join(dir, at.name);
+      const have = regular(to);
       // The same file as when it was copied: nothing to do (the copy carries the file's own time).
       if (have && have.size === st.size && Math.abs(have.mtimeMs - st.mtimeMs) < 2) return "kept";
-      mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-      const tmp = `${at.to}.${process.pid}.tmp`;
+      const tmp = `${to}.${process.pid}.tmp`;
       copyFileSync(at.from, tmp);
       if (statSync(tmp).size > IMAGE_BYTES) { rmSync(tmp, { force: true }); return "skipped"; }   // it grew while it was copied
       chmodSync(tmp, 0o600);
       utimesSync(tmp, new Date(this.now()), st.mtime);
-      renameSync(tmp, at.to);
+      renameSync(tmp, to);
       this.tidy();
       return "kept";
     } catch {
@@ -200,8 +238,10 @@ export class KeptPictures {
   }
 
   private held(at: Place): RecordImage | null {
+    const dir = this.folder();
+    if (!dir) return null;
     let fd: number;
-    try { fd = openSync(at.to, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { return null; }
+    try { fd = openSync(join(dir, at.name), constants.O_RDONLY | constants.O_NOFOLLOW); } catch { return null; }
     try {
       const st = fstatSync(fd);
       if (!st.isFile() || st.size <= 0 || st.size > IMAGE_BYTES) return null;

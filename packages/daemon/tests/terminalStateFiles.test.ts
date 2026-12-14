@@ -35,7 +35,7 @@ it("forgets one terminal's folder when its program ended, and nothing a terminal
 it("sweeps what was sent to terminals that are no more, after its pictures are kept; a folder that could not be kept stays", () => {
   const dir = terminals();
   const kept: string[] = [];
-  expect(sweepAttachments(dir, new Set(["cccccccc"]), (folder) => { if (folder.endsWith("bbbbbbbb")) throw new Error("no"); kept.push(folder); })).toBe(1);
+  expect(sweepAttachments(dir, new Set(["cccccccc"]), { keep: (folder) => { if (folder.endsWith("bbbbbbbb")) throw new Error("no"); kept.push(folder); return true; } })).toBe(1);
   expect(kept).toEqual([join(dir, "aaaaaaaa")]);
   expect(existsSync(join(dir, "aaaaaaaa"))).toBe(false);
   for (const stays of ["bbbbbbbb", "cccccccc", "not-an-id"]) expect(existsSync(join(dir, stays))).toBe(true);
@@ -43,7 +43,15 @@ it("sweeps what was sent to terminals that are no more, after its pictures are k
 
 it("leaves an attachment folder whose pictures could not be kept, for the next time", () => {
   const dir = terminals();
-  expect(sweepAttachments(dir, new Set(["cccccccc"]), (folder) => !folder.endsWith("aaaaaaaa"))).toBe(1);
+  expect(sweepAttachments(dir, new Set(["cccccccc"]), { keep: (folder) => !folder.endsWith("aaaaaaaa") })).toBe(1);
   expect(existsSync(join(dir, "aaaaaaaa"))).toBe(true);
   expect(existsSync(join(dir, "bbbbbbbb"))).toBe(false);
+});
+
+it("leaves the attachments of a terminal held for a daemon to take up (review #1129)", () => {
+  const dir = terminals();
+  const kept: string[] = [];
+  expect(sweepAttachments(dir, new Set(), { held: (id) => id === "aaaaaaaa", keep: (folder) => { kept.push(folder); return true; } })).toBe(2);
+  expect(existsSync(join(dir, "aaaaaaaa"))).toBe(true);
+  expect(kept).not.toContain(join(dir, "aaaaaaaa"));
 });

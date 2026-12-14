@@ -330,6 +330,14 @@ export class RoomStore {
   /** Where a room's shared folder is or will be, made or not. */
   folderPath(id: string): string { return join(this.filesDir, id); }
 
+  /** A room's shared folder when it is one of its own: the shared folders' root and the room's folder each a folder and
+   *  not a link (review #1097, #1128). Null when either is not, or not there. */
+  ownFolder(id: string): string | null {
+    const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
+    const folder = join(this.filesDir, id);
+    return isFolder(this.filesDir) && isFolder(folder) ? folder : null;
+  }
+
   /** Where a member's handover note is, when it has written one. */
   handoffPath(id: string, handle: string): string | null {
     const file = join(this.recordDir(id), `handoff-${handle}.md`);
@@ -372,9 +380,8 @@ export class RoomStore {
    *  else why not. */
   removeFiles(id: string, paths: readonly string[]): { readonly path: string; readonly size?: number; readonly error?: string }[] {
     this.get(id);
-    const folder = join(this.filesDir, id);
-    const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
-    if (!isFolder(this.filesDir) || !isFolder(folder)) return paths.map((path) => ({ path, error: "这个房间还没有共享文件夹" }));
+    const folder = this.ownFolder(id);
+    if (!folder) return paths.map((path) => ({ path, error: "这个房间还没有共享文件夹" }));
     let record: { readonly dev: number; readonly ino: number } | null = null;
     try { const st = lstatSync(join(folder, RECORD_DIR)); record = { dev: st.dev, ino: st.ino }; } catch { /* none yet */ }
     const isRecord = (st: { readonly dev: number; readonly ino: number }): boolean => record !== null && st.dev === record.dev && st.ino === record.ino;

@@ -27,6 +27,9 @@ type State = { current: string; supported: boolean; reason?: string; phase: stri
 export class ReleaseUpdater {
   private offer: Offer | undefined;
   private state: State;
+  /** Counts what changes the state: a look that comes back after a newer one, or after a download began, is dropped
+   *  (review #1129: it took `downloading` away, and Settings › Storage then cleared the package being written). */
+  private op = 0;
   private readonly dir: string;
   private readonly runtime: string | undefined;
   private readonly asset = releaseAsset(process.platform, process.arch);
@@ -45,9 +48,11 @@ export class ReleaseUpdater {
   }
   async check(): Promise<State> {
     if (["downloading", "installing"].includes(this.state.phase)) return this.snapshot();
+    const op = ++this.op;
     const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "AgentSwitch" }, signal: AbortSignal.timeout(20_000) });
     if (!r.ok) throw new Error(`检查 GitHub 更新失败（HTTP ${r.status}）`);
     const v = await r.json() as { tag_name?: string; draft?: boolean; prerelease?: boolean; assets?: { name: string; browser_download_url: string; digest?: string }[] };
+    if (op !== this.op) return this.snapshot();
     const version = v.tag_name?.replace(/^v/, "") ?? "";
     if (v.draft || v.prerelease || !/^v\d+\.\d+\.\d+$/.test(v.tag_name ?? "")) throw new Error("发布版本格式无效");
     const file = v.assets?.find((a) => a.name === this.asset);
@@ -67,6 +72,7 @@ export class ReleaseUpdater {
     if (!this.state.supported || !this.offer || this.offer.version !== version) throw new Error("请先检查并选择本节点可用的新版本");
     if (["downloading", "installing"].includes(this.state.phase)) throw new Error("更新正在进行");
     const offer = this.offer;
+    this.op++;
     this.state = { ...this.state, phase: "downloading" };
     delete this.state.error;
     void this.download(offer).catch((e: unknown) => { this.state = { ...this.state, phase: "failed", error: e instanceof Error ? e.message : "下载失败" }; });
@@ -100,6 +106,7 @@ export class ReleaseUpdater {
   }
   async install(version: string): Promise<State> {
     if (this.state.phase !== "ready" || this.state.staged !== version) throw new Error("该版本尚未下载并校验完成");
+    this.op++;
     this.state = { ...this.state, phase: "installing" };
     try {
     if (this.app) {

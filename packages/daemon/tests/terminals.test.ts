@@ -3,7 +3,7 @@
  *  answered from the API, audit, delete. No model is called. */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -1623,6 +1623,32 @@ describe("terminals over HTTP", () => {
     expect(pictures.sent(await attach("codex"))).toEqual({ type: "image/png", data: Buffer.from(png) });
     // Claude Code keeps the picture in its own record: nothing of its terminal's is copied.
     expect(pictures.sent(await attach("claude-code"))).toBeNull();
+  });
+
+  // Review #1129: a picture that could not be kept, the folder stays (for the sweep at start, or Settings › Storage).
+  it("a Codex terminal's attachments stay when its pictures could not be kept", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-codex-pictures-")));
+    const home = mkdtempSync(join(tmpdir(), "agentswitch-terminals-"));
+    writeFileSync(join(home, "sessions"), "not a folder");   // the copies' folder cannot be made
+    const pictures = new KeptPictures(join(home, "sessions", "pictures"), { root: home });
+    const cfg: DaemonConfig = { home, targetsPath: TARGETS_PATH, port: 0, opencodeBinary: "", watchSessions: true };
+    const daemon = buildDaemon(cfg, {
+      terminalLauncher: fakeLauncher(() => "http://127.0.0.1:9", true),
+      sessionSources: { claudeProjects: join(root, "claude"), codexSessions: join(root, "codex"), opencodeDb: join(root, "none.db"), excluded: [], pictures },
+    });
+    closers.push(() => daemon.close());
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await daemon.api.request(path, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+      return { status: res.status, json: (await res.json().catch(() => ({}))) as Record<string, any> };
+    };
+    const id = (await call("POST", "/terminals", { harness: "codex", cwd: root })).json.terminal.id as string;
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2])], { type: "image/png" }), "shot.png");
+    const staged = (await (await daemon.api.request("/uploads", { method: "POST", body: form })).json()) as { files: { id: string }[] };
+    const file = (await call("POST", `/terminals/${id}/attach`, { uploads: [staged.files[0]!.id] })).json.files[0] as { path: string };
+    expect((await call("DELETE", `/terminals/${id}`)).status).toBe(200);
+    expect(existsSync(file.path)).toBe(true);
+    rmSync(join(tmpdir(), "agentswitch-attach", id), { recursive: true, force: true });
   });
 
   // 2026-09-30, user: 图片只能插入到消息开头，选了直接发送……要和 cc 一样，给占位符，发送时按我输入的预期发过去.
