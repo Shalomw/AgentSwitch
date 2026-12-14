@@ -160,24 +160,33 @@ struct FilePreviewPage: View {
         return [kind, size, d.lines.map { "\($0) Lines" }].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Read again each time the page shows (back from a file it links to): what it showed before goes with what it
+    /// is now, not left over from a read before (review #1835); a read the page has left behind writes nothing.
     private func load() async {
         guard let source = model.fileSource else { return }
+        // The file's details stand where they came and its preview did not (not text after all: shown as a document).
+        var told: MacFileDetails?
         do {
             let d = try await source.fileDetails(path)
-            details = d
+            told = d
+            var got: MacFilePreview?, text: String?, picture: UIImage?
             switch d.type {
             case .text:
-                let got = try await source.filePreview(path)
-                preview = got
+                let p = try await source.filePreview(path)
+                got = p
                 // Rendered only where every size told of it is within the limit, and what came is too (review #1821).
-                if MarkdownFile.isMarkdown(path), d.size <= MarkdownFile.renderedUpTo, got.size <= MarkdownFile.renderedUpTo {
-                    markdown = got.truncated ? await whole(source) : got.text
+                if MarkdownFile.isMarkdown(path), d.size <= MarkdownFile.renderedUpTo, p.size <= MarkdownFile.renderedUpTo {
+                    text = p.truncated ? await whole(source) : p.text
                 }
-            case .image: thumbnail = (try? await source.fileThumbnail(path)).flatMap(UIImage.init(data:))
+            case .image: picture = (try? await source.fileThumbnail(path)).flatMap(UIImage.init(data:))
             default: break
             }
+            guard !Task.isCancelled else { return }
+            details = d; preview = got; markdown = text; thumbnail = picture; refusal = nil; failure = nil
         } catch {
-            if let r = FileRefusal.of(error), r != .notText { refusal = r } else { failure = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            details = told; preview = nil; markdown = nil; thumbnail = nil
+            if let r = FileRefusal.of(error), r != .notText { refusal = r; failure = nil } else { refusal = nil; failure = error.localizedDescription }
         }
     }
 

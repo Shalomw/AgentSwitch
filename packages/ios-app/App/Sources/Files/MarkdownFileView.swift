@@ -142,14 +142,20 @@ private struct RoomMarkdownPage: View {
         .task { await load() }
     }
 
+    /// Read again each time the page shows (back from a file it links to): a read that fails leaves no text of the
+    /// one before (review #1835); one the page has left behind writes nothing.
     private func load() async {
         do {
             let url = try await RoomFileStore.shared.file(ref, api: app.api, files: app.fileSource)
             defer { RoomFileStore.forget(url) }
             let data = try Data(contentsOf: url)
+            guard !Task.isCancelled else { return }
             size = Int64(data.count)
             text = String(decoding: data, as: UTF8.self)
+            problem = nil
         } catch {
+            guard !Task.isCancelled else { return }
+            text = nil; size = 0
             problem = RoomFileStore.sentence(error, mac: app.profile?.name ?? "Mac")
         }
     }
