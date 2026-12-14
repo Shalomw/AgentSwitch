@@ -25,14 +25,15 @@ final class RoomsModel {
     /// The name the user goes by on this page's node (user #591), the same in every room of it: whichever room is read
     /// says it; gone with the node (`reset`). Each page its own (audit #1069).
     private(set) var you = Room.You()
+    /// Counts the nodes taken up (`reset`): a room's answer asked for before is let go.
+    @ObservationIgnored private var nodeRound = 0
     /// What the user is called on this page: the name, or "You" (`\.youWord` below the page).
     var youWord: String { you.word }
 
     private(set) var rooms: [RoomSummary] = []
-    private(set) var room: Room? {
-        // The name the user goes by (user #591) is the same in every room: whichever is read says it.
-        didSet { you.read(room) }
-    }
+    /// The name the user goes by (user #591) is read from it where it is set (`you.read`): a fresh answer, or a room
+    /// kept from before.
+    private(set) var room: Room?
     private(set) var rows: [RoomRow] = []
     /// The rooms were read at least once (an empty list is then "no rooms", not "not yet").
     private(set) var loaded = false
@@ -55,6 +56,7 @@ final class RoomsModel {
             // second and a half of an empty page later (user #532: 切换channel的时候会白屏加载一小段时间).
             let had = selected.flatMap { kept[$0] }
             room = had?.room
+            you.read(had?.room, fresh: false)
             rows = []
             roomVersion = had?.version
             replyTo = nil
@@ -549,6 +551,7 @@ final class RoomsModel {
     func reset() {
         kept = [:]
         you.forget()
+        nodeRound += 1
         rooms = []
         pictures = [:]
         asked = []
@@ -568,6 +571,7 @@ final class RoomsModel {
         loaded = true
         selected = room.room.id
         self.room = room
+        you.read(room, fresh: true)
         rows = RoomRow.rows(room, task: taskFilter, byLatestReply: byLatestReply)
         seen(room)
     }
@@ -616,12 +620,16 @@ final class RoomsModel {
     /// The channel chosen, alone: what changed in it since it was last answered.
     func loadRoom() async {
         guard !demo, let id = selected else { return }
+        // An answer from a node left meanwhile (even one come back to) is not kept, shown, nor said (review #1197).
+        let round = nodeRound
         do {
             if let answer = try await client().room(id, version: roomVersion) {
+                guard round == nodeRound else { return }
                 kept[id] = (answer.value, answer.version)
                 guard id == selected else { return }
                 roomVersion = answer.version
                 room = answer.value
+                you.read(answer.value, fresh: true)
                 rows = RoomRow.rows(answer.value, task: taskFilter, byLatestReply: byLatestReply)
                 seen(answer.value)
                 typed()
@@ -633,6 +641,7 @@ final class RoomsModel {
                 try? await client().markRead(room.room.lastSeq, in: id)
             }
         } catch {
+            guard round == nodeRound else { return }
             // A room deleted elsewhere: the list says so next time.
             self.error = Self.say(error)
         }

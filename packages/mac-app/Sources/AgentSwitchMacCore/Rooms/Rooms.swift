@@ -864,12 +864,18 @@ public struct Room: Decodable, Equatable, Sendable {
     /// rooms page alone — another node's never mixed in (audit #1069) — and let go with the node.
     public struct You: Equatable, Sendable {
         public private(set) var name: String?
+        /// The node's service has said it (a name, or none) since the node was taken up.
+        public private(set) var known = false
         public init() {}
-        /// A room read: the user's seat in it says the name (the same in every room of the node).
-        public mutating func read(_ room: Room?) {
-            if let seat = room?.seat(Room.you) { name = seat.name }
+        /// A room read: the user's seat in it says the name (the same in every room of the node). A `fresh` answer of
+        /// the node's says it outright — no name too; a room kept from before (shown at once on switching) only when
+        /// nothing fresher was said: an older room's name never covers a newer one (review #1197).
+        public mutating func read(_ room: Room?, fresh: Bool) {
+            guard let seat = room?.seat(Room.you), fresh || !known else { return }
+            name = seat.name
+            known = true
         }
-        public mutating func forget() { name = nil }
+        public mutating func forget() { name = nil; known = false }
         public var word: String { Room.youWord(name) }
     }
 
