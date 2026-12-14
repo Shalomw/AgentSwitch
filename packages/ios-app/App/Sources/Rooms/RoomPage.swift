@@ -844,13 +844,15 @@ struct RoomMessageRow: View {
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
     @State private var expanded = false
     /// Dragged to the left to answer it, as Telegram's (user #991) — back to nothing when the drag ends however it does
-    /// (review #1071: cut short by the system too).
+    /// (review #1071: cut short by the system too). This one before iOS 18, SwiftUI's drag; `panned` from iOS 18 on.
     @GestureState private var pull = ReplySwipe()
     /// The drag as last seen, for where it ends: its `@GestureState` is back to the start by then.
     @State private var pullSeen = PullSeen()
+    /// iOS 18 on (`RoomReplyPan`): put back by its end, or its being cut short.
+    @State private var panned = ReplySwipe()
     /// `-uiDemoScreen roomswipe`: held pulled.
     @State private var held: CGFloat = 0
-    private var swipe: CGFloat { pull.offset + held }
+    private var swipe: CGFloat { pull.offset + panned.offset + held }
     private static let swipeAnswers = ReplySwipe.answers
 
     private static let faceSide: CGFloat = 30
@@ -889,8 +891,13 @@ struct RoomMessageRow: View {
             .padding(.bottom, 2)
             .overlay(alignment: .trailing) { if swipe < 0 { swipeArrow } }
             // Following the finger as it is; let go, it springs back.
-            .animation(pull.sideways == true ? nil : reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.75), value: swipe)
-            .simultaneousGesture(swipeToAnswer, including: canSwipe ? .all : .subviews)
+            .animation(pull.sideways == true || panned.sideways == true ? nil : reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.75), value: swipe)
+            .replySwipe(swipeToAnswer, enabled: canSwipe, changed: { panned.follow($0) }) { at in
+                let answers = canSwipe && at.map { panned.answers(at: $0) } == true
+                if panned.sideways == true { pullSeen.endedAt = Date() }
+                panned = ReplySwipe()
+                if answers { reply?() }
+            }
             .sensoryFeedback(.impact(weight: .light), trigger: swipe <= -Self.swipeAnswers) { _, now in now }
             #if DEBUG
             // `-uiDemoScreen roomswipe`: the last message pulled past where it answers, held there.
@@ -918,6 +925,11 @@ struct RoomMessageRow: View {
         }
     }
 
+    /// Pulled sideways now, or let go a moment ago: the picture or file the drag began on does not open as it ends.
+    private var swiping: Bool {
+        pull.sideways == true || panned.sideways == true || pullSeen.endedAt.map { Date().timeIntervalSince($0) < 0.5 } == true
+    }
+
     /// Answered by a drag: not a deleted message, nor where there is no Reply.
     private var canSwipe: Bool { reply != nil && !row.message.deleted }
 
@@ -931,6 +943,7 @@ struct RoomMessageRow: View {
             }
             .onEnded { drag in
                 let answers = canSwipe && pullSeen.pull.answers(at: drag.translation)
+                if pullSeen.pull.sideways == true { pullSeen.endedAt = Date() }
                 pullSeen.pull = ReplySwipe()
                 if answers { reply?() }
             }
@@ -980,7 +993,7 @@ struct RoomMessageRow: View {
                     // With the files it came with, those its words name (a picture by its path, a Markdown link's file),
                     // read from where its writer works (§9.3, user #934).
                     let files = m.deleted ? [] : m.files + RoomTextFiles.paths(in: m.text, cwd: detail.seats.first { $0.handle == m.from }?.card?.cwd).filter { !m.files.contains($0) }
-                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, seq: m.seq, showInFiles: openFile, viewPicture: viewPicture.map { view in { view(m, $0) } }) }
+                    if !files.isEmpty { RoomMessageFiles(room: detail.room.id, folder: detail.folder, paths: files, seq: m.seq, showInFiles: openFile, viewPicture: viewPicture.map { view in { view(m, $0) } }, swiping: { swiping }) }
         }
         .padding(.horizontal, classic ? 11 : 10).padding(.vertical, classic ? 7 : 6)
         .background {
@@ -1307,6 +1320,8 @@ extension EnvironmentValues {
 /// A drag's state where its end can read it, drawing nothing when it changes.
 private final class PullSeen {
     var pull = ReplySwipe()
+    /// When a sideways one was last let go.
+    var endedAt: Date?
 }
 
 /// Calls `seen` once the view has been on the screen `seconds` running, the app in front (user #991, review #1064):

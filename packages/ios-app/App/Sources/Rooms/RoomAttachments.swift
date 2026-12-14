@@ -220,6 +220,8 @@ struct RoomMessageFiles: View {
     /// A picture tapped, by its path: opened in the room's viewer, to page through the others (user #813); nil, in
     /// the system's.
     var viewPicture: ((String) -> Void)? = nil
+    /// The message is being swiped to answer it: a tap that ends the swipe opens nothing.
+    var swiping: () -> Bool = { false }
     @State private var preview: URL?
     @State private var opening: String?
     @State private var problem: String?
@@ -244,6 +246,7 @@ struct RoomMessageFiles: View {
 
     /// `drawn`: it is on the page as a picture, so this phone can read it.
     private func open(_ ref: RoomFileRef, drawn: Bool) {
+        guard !swiping() else { return }
         if drawn, let viewPicture { viewPicture(ref.path); return }
         guard opening == nil else { return }
         opening = ref.path
