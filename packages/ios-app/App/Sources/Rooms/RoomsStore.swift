@@ -113,12 +113,14 @@ final class RoomsStore {
 
     /// The followed topics read again, unless unchanged; a Mac before them has none.
     private func refreshTopics(_ api: AgentSwitchAPI, asked: Int) async {
+        // The renames taken before the read (review #2388): a rename while it is on its way makes the name it says old.
+        let renames = YourName.renames(mac)
         guard let got = try? await api.followedTopics(etag: topicsEtag), turn.isNow(asked) else { return }
         topics = got.topics
         topicsEtag = got.etag
         // The name the user goes by, as the topics' faces say it (lead #2362): the page names the user by it before any
         // room of this Mac has been opened.
-        if let name = RoomFollowedTopic.yourName(in: got.topics) { YourName.note(name, mac: mac) }
+        if let name = RoomFollowedTopic.yourName(in: got.topics) { YourName.note(name, mac: mac, since: renames) }
     }
 
     /// The followed topics read again: the Topics page shown or pulled.

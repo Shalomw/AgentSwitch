@@ -54,4 +54,51 @@ final class RoomTopicFacesTests: XCTestCase {
         XCTAssertNil(RoomFollowedTopic.yourName(in: [plain]))
         XCTAssertNil(RoomFollowedTopic.yourName(in: []))
     }
+
+    /// Review #2388: a rename taken while a read of the topics is on its way — the name that read says is the old one,
+    /// and it is not written over the new.
+    func testANameReadBeforeARenameIsNotWrittenOverIt() {
+        let mac = "mac-rename-\(UUID().uuidString)"
+        XCTAssertEqual(YourName.renames(mac), 0)
+        XCTAssertEqual(YourName.renames(nil), 0)
+        let began = YourName.renames(mac)
+        YourName.note("小林", mac: mac, since: began)
+        XCTAssertEqual(YourName.of(mac), "小林", "no rename since: written")
+        let before = YourName.renames(mac)
+        YourName.renamed("阿木", mac: mac)
+        XCTAssertEqual(YourName.renames(mac), before + 1)
+        YourName.note("小林", mac: mac, since: before)
+        XCTAssertEqual(YourName.of(mac), "阿木", "read before the rename: not written")
+        YourName.note("阿木二号", mac: mac, since: YourName.renames(mac))
+        XCTAssertEqual(YourName.of(mac), "阿木二号", "read after it: written")
+        YourName.note("房间里的", mac: mac)
+        XCTAssertEqual(YourName.of(mac), "房间里的", "a room's read, as before")
+        YourName.renamed(nil, mac: mac)
+        XCTAssertNil(YourName.of(mac), "renamed to none")
+        XCTAssertEqual(YourName.renames("mac-other-\(UUID().uuidString)"), 0, "by Mac")
+    }
+
+    /// Review #2388: the topics are read alone — one begun after a rename does not take the answer of one begun before.
+    func testTheTopicsAreReadAlone() async throws {
+        let name = LockedBox("小林")
+        let transport = FakeTransport { req, _ in
+            let now = name.value
+            try await Task.sleep(for: .milliseconds(300))
+            let body = #"{"topics":[{"room":"r","n":1,"faces":[{"handle":"you","kind":"user","face":null,"avatar":null,"name":"\#(now)"}]}]}"#
+            return (Data(body.utf8), httpResponse(req.url))
+        }
+        var built = AgentSwitchAPI(endpoints: FixedEndpoint(APIEndpoint(host: "192.168.1.5", port: 4713, kind: .lan)), transport: transport, token: "tok")
+        built.coalescer = ReadCoalescer()
+        let api = built
+        async let before = api.followedTopics(etag: nil)
+        try await Task.sleep(for: .milliseconds(50))
+        name.withLock { $0 = "阿木" }
+        let after = try await api.followedTopics(etag: nil)
+        let first = try await before
+        let said: (String??) = after.flatMap { RoomFollowedTopic.yourName(in: $0.topics) }
+        let saidBefore: (String??) = first.flatMap { RoomFollowedTopic.yourName(in: $0.topics) }
+        XCTAssertEqual(said, .some("阿木"))
+        XCTAssertEqual(saidBefore, .some("小林"))
+        XCTAssertEqual(transport.requests.count, 2)
+    }
 }

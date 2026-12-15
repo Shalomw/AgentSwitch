@@ -299,10 +299,11 @@ extension AgentSwitchAPI {
     }
 
     /// The topics the user follows in every room (user #782), the unread first; nil: unchanged since `etag`. A service
-    /// before has none.
+    /// before has none. Read alone (review #2388): one begun after a rename never takes the answer of one begun before
+    /// it, whose user's name is the old one.
     public func followedTopics(etag: String?) async throws -> (topics: [RoomFollowedTopic], etag: String?)? {
         do {
-            guard let got: (folder: RoomFollowedTopics, etag: String?) = try await versioned(["rooms", "topics"], query: [], etag: etag) else { return nil }
+            guard let got: (folder: RoomFollowedTopics, etag: String?) = try await versioned(["rooms", "topics"], query: [], etag: etag, alone: true) else { return nil }
             return (got.folder.topics, got.etag)
         } catch APIError.http(let status, _) where status == 404 || status == 403 {
             return ([], nil)

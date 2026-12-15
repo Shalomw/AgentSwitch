@@ -244,7 +244,7 @@ struct RoomAvatarPicker: View {
         // The name first: what the service refuses there (too long, a character it does not take, a reserved word) it
         // says, and is shown as it says it, before any avatar is changed.
         let done = await model.run(app.api) { api in
-            if let rename { YourName.note(try await api.setYourName(rename, in: model.id).name, mac: model.mac) }
+            if let rename { YourName.renamed(try await api.setYourName(rename, in: model.id).name, mac: model.mac) }
             if pixelChoice != nil || classicChoice != nil { try await api.setAvatar(handle, in: model.id, pixel: pixelChoice, classic: classicChoice) }
         }
         if done { dismiss() } else { error = model.error ?? "没能保存。" }
