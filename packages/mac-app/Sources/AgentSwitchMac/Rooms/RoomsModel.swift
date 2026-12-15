@@ -1522,21 +1522,22 @@ final class RoomsModel {
     }
 
     /// One model on or off, for sessions a session starts under one profile: worked out from the profile as it stands on
-    /// the node when the change is sent, to the node shown when it was clicked.
+    /// the node when the change is sent, to the node shown when it was clicked; not written if the model is gone by
+    /// then (review #2768).
     func setAdminModel(_ model: String, on: Bool, agent: String, profile: RoomModels.Profile) {
         guard !demo else { return }
         let client = client()
-        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { _, now in
-            on ? now.off.filter { $0 != model } : now.off.contains(model) ? now.off : now.off + [model]
-        }, write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
-           read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
+        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { entry, now in try now.off(model, on: on, of: entry) },
+                  write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
+                  read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }
 
-    /// Every model of a profile on (`on`) or off at once: its models as they stand on the node when it is sent (review #2719).
+    /// Every model of a profile on (`on`) or off at once: its models as they stand on the node when it is sent (review
+    /// #2719), what was off kept off (review #2768).
     func setAllAdminModels(on: Bool, agent: String, profile: RoomModels.Profile) {
         guard !demo else { return }
         let client = client()
-        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { entry, now in on ? [] : now.models(entry).map(\.id) },
+        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { entry, now in try now.offAll(on: on, of: entry) },
                   write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
                   read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }

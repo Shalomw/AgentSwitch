@@ -57,10 +57,11 @@ public final class RoomModelsHolder {
 
     /// Change profile `profile` of agent `agent` on node `node`: `off` works out the models to have off from the agent
     /// and the profile as they stand on the node — as the change before this one left them, else read first (Turn All
-    /// Off the profile's models as they are then, not as they were clicked: review #2719). `write` sends them, `read`
-    /// reads the list. A profile no longer in the list is not written (the service would make it again with these
-    /// models alone): the list as it is is shown, and it is said (review #2627).
-    public func set(on node: String, agent: String, profile: String, off: @escaping @MainActor (RoomModels.Agent, RoomModels.Profile) -> [String],
+    /// Off the profile's models as they are then, not as they were clicked: review #2719) — or throws why it is not to
+    /// be written (`RoomModels.Profile.off(_:on:of:)`, `offAll(on:of:)`). `write` sends them, `read` reads the list. A
+    /// profile no longer in the list is not written (the service would make it again with these models alone): the list
+    /// as it is is shown, and it is said (review #2627); nor what `off` refuses, the same.
+    public func set(on node: String, agent: String, profile: String, off: @escaping @MainActor (RoomModels.Agent, RoomModels.Profile) throws -> [String],
                     write: @escaping @MainActor ([String]) async throws -> Void, read: @escaping @MainActor () async throws -> RoomModels,
                     failed: @escaping @MainActor (Error) -> Void = { _ in }) {
         guard shown == node else { return }
@@ -75,11 +76,16 @@ public final class RoomModelsHolder {
                 var from = left
                 if from == nil { from = try await read() }
                 guard let from else { return nil }
-                guard let entry = from.agents[agent], let now = entry.profiles.first(where: { $0.id == profile }) else {
-                    if here() { self.list = from; failed(Gone()) }
+                let models: [String]
+                do {
+                    guard let entry = from.agents[agent], let now = entry.profiles.first(where: { $0.id == profile }) else { throw Gone() }
+                    models = try off(entry, now)
+                } catch {
+                    // Nothing written: the list as it stands, and why.
+                    if here() { self.list = from; failed(error) }
                     return from
                 }
-                try await write(off(entry, now))
+                try await write(models)
                 let got = try await read()
                 // What the change left: taken while it is the node shown; a later change's or read's comes after it.
                 if here() { self.list = got }
@@ -99,5 +105,57 @@ public final class RoomModelsHolder {
     /// The profile a change was for is no longer on the node.
     public struct Gone: LocalizedError, Equatable {
         public var errorDescription: String? { "这个配置在节点上已经没有了，没有改动，列表已刷新" }
+    }
+}
+
+/// The models a change leaves off, worked out from a profile as it stands on the node (review #2768). The service keeps
+/// a profile's `off` whole as sent, so a change keeps what it does not name: Turn All On and Off change the models
+/// listed now and nothing else — a list cut short (the address could not be asked, `source` "profile": only the model
+/// the profile was given) must not turn on what it no longer lists. A model no longer listed is not written either way
+/// (its id would be kept though it is gone); nor more than the service keeps.
+extension RoomModels.Profile {
+    /// The most models a profile has off: the service keeps no more (rooms/policy.ts).
+    public static let mostOff = 200
+
+    /// Why a change is not written; the list as it stands is shown with it.
+    public enum Unchanged: LocalizedError, Equatable {
+        /// The model clicked is not in the profile's list now.
+        case modelGone
+        /// Turn All with no model listed now.
+        case noneListed
+        /// More than the service keeps.
+        case tooMany
+
+        public var errorDescription: String? {
+            switch self {
+            case .modelGone: "这个模型在节点上已经没有了，没有改动，列表已刷新"
+            case .noneListed: "节点现在列不出这个配置的模型，没有改动，列表已刷新"
+            case .tooMany: "要关的模型超过 \(RoomModels.Profile.mostOff) 个，节点存不下，没有改动"
+            }
+        }
+    }
+
+    /// Off with `model` turned on (`on`) or off.
+    public func off(_ model: String, on: Bool, of agent: RoomModels.Agent) throws -> [String] {
+        guard models(agent).contains(where: { $0.id == model }) else { throw Unchanged.modelGone }
+        let kept = Self.once(off).filter { $0 != model }
+        return try Self.kept(on ? kept : kept + [model])
+    }
+
+    /// Off with every model listed now turned on (`on`) or off; what is not listed now stays as it was.
+    public func offAll(on: Bool, of agent: RoomModels.Agent) throws -> [String] {
+        let listed = models(agent).map(\.id)
+        guard !listed.isEmpty else { throw Unchanged.noneListed }
+        return try Self.kept(on ? Self.once(off).filter { !listed.contains($0) } : Self.once(off + listed))
+    }
+
+    private static func kept(_ off: [String]) throws -> [String] {
+        guard off.count <= mostOff else { throw Unchanged.tooMany }
+        return off
+    }
+
+    private static func once(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
     }
 }

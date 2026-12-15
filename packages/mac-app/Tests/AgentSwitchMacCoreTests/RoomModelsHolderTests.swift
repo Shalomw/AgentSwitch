@@ -225,6 +225,92 @@ final class RoomModelsHolderTests: XCTestCase {
         XCTAssertEqual(mac.sent, [["opus", "sonnet", "haiku"]])
     }
 
+    /// One agent listing `agent`; profile `p` with its own list `own` (nil: the agent's) as `source` gave it, `off` off.
+    private func listed(_ agent: [String], own: [String]?, off: [String], source: String = "profile") -> RoomModels {
+        func ids(_ list: [String]) -> String { list.map { #"{"id":"\#($0)","name":"\#($0)"}"# }.joined(separator: ",") }
+        let mine = own.map { #","models":[\#(ids($0))],"source":"\#(source)""# } ?? ""
+        let json = """
+        {"agents":{"claude-code":{"models":[\(ids(agent))],"current":"p",
+        "profiles":[{"id":"p","name":"Default","off":[\(off.map { #""\#($0)""# }.joined(separator: ","))]\(mine)}]}}}
+        """
+        return try! JSONDecoder().decode(RoomModels.self, from: Data(json.utf8))
+    }
+
+    /// One change as the page makes it (`off` the page's), `shown` on screen, the node's list `now` by then: what is
+    /// written, what is said, what is shown after.
+    private func change(_ now: RoomModels, shown: RoomModels? = nil,
+                        _ off: @escaping @MainActor (RoomModels.Agent, RoomModels.Profile) throws -> [String]) async -> (sent: [[String]], said: [RoomModels.Profile.Unchanged], shown: RoomModels?) {
+        let holder = RoomModelsHolder()
+        await holder.load("") { shown ?? now }.value
+        var sent: [[String]] = [], said: [Error] = [], reads = 0
+        holder.set(on: "", agent: "claude-code", profile: "p", off: off, write: { sent.append($0) }, read: { reads += 1; return now }, failed: { said.append($0) })
+        await until(!said.isEmpty || reads == 2)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(said.count, said.compactMap { $0 as? RoomModels.Profile.Unchanged }.count, "\(said)")
+        return (sent, said.compactMap { $0 as? RoomModels.Profile.Unchanged }, holder.list)
+    }
+
+    /// The auditor's (#2768): the address could not be asked (source "profile": only opus, the model the profile was
+    /// given), sonnet off from before. Turn All Off keeps sonnet off with opus, Turn All On leaves it off too — neither
+    /// turns on what the list cut short no longer has; with no model listed at all nothing is written.
+    func testTurnAllChangesOnlyTheModelsListedNow() async {
+        let cut = listed(["opus", "sonnet"], own: ["opus"], off: ["sonnet"])
+        var got = await change(cut) { try $1.offAll(on: false, of: $0) }
+        XCTAssertEqual(got.sent, [["sonnet", "opus"]])
+        XCTAssertEqual(got.said, [])
+        got = await change(listed(["opus", "sonnet"], own: ["opus"], off: ["sonnet", "opus"])) { try $1.offAll(on: true, of: $0) }
+        XCTAssertEqual(got.sent, [["sonnet"]])
+
+        let none = listed(["opus", "sonnet"], own: [], off: ["sonnet"])
+        for on in [false, true] {
+            got = await change(none, shown: cut) { try $1.offAll(on: on, of: $0) }
+            XCTAssertEqual(got.sent, [])
+            XCTAssertEqual(got.said, [.noneListed])
+            XCTAssertEqual(got.shown, none, "the list as it stands")
+        }
+
+        // The agent's own list: all off, all on, as before.
+        let mac = listed(["opus", "sonnet"], own: nil, off: ["sonnet", "sonnet"])
+        got = await change(mac) { try $1.offAll(on: false, of: $0) }
+        XCTAssertEqual(got.sent, [["sonnet", "opus"]])
+        got = await change(mac) { try $1.offAll(on: true, of: $0) }
+        XCTAssertEqual(got.sent, [[]])
+    }
+
+    /// The auditor's (#2720 left over, #2768): opus clicked while the node lists vendor1 and vendor2 by then — neither
+    /// off nor on is written (the service would keep a gone id); the list as it stands is shown, and it is said.
+    func testAModelNoLongerListedIsNotWritten() async {
+        let shown = listed(["opus", "sonnet"], own: nil, off: [])
+        let now = listed(["opus"], own: ["vendor1", "vendor2"], off: ["vendor2"], source: "vendor")
+        for on in [false, true] {
+            let got = await change(now, shown: shown) { try $1.off("opus", on: on, of: $0) }
+            XCTAssertEqual(got.sent, [])
+            XCTAssertEqual(got.said, [.modelGone])
+            XCTAssertEqual(got.shown, now)
+        }
+        // One listed: off once, on taken out.
+        var got = await change(now) { try $1.off("vendor2", on: false, of: $0) }
+        XCTAssertEqual(got.sent, [["vendor2"]])
+        got = await change(now) { try $1.off("vendor1", on: false, of: $0) }
+        XCTAssertEqual(got.sent, [["vendor2", "vendor1"]])
+        got = await change(now) { try $1.off("vendor2", on: true, of: $0) }
+        XCTAssertEqual(got.sent, [[]])
+    }
+
+    /// More off than the service keeps (it would cut the rest, and they would stay on): not written, and said.
+    func testMoreOffThanTheServiceKeepsIsNotWritten() async {
+        let old = (0..<190).map { "old\($0)" }, now = (0..<20).map { "m\($0)" }
+        var got = await change(listed(now, own: nil, off: old)) { try $1.offAll(on: false, of: $0) }
+        XCTAssertEqual(got.sent, [])
+        XCTAssertEqual(got.said, [.tooMany])
+        got = await change(listed(now, own: nil, off: Array(old.prefix(180)))) { try $1.offAll(on: false, of: $0) }
+        XCTAssertEqual(got.sent.map(\.count), [200])
+        got = await change(listed(now, own: nil, off: Array(old.prefix(180)) + Array(now.prefix(19)))) { try $1.off("m19", on: false, of: $0) }
+        XCTAssertEqual(got.sent.map(\.count), [200])
+        got = await change(listed(now, own: nil, off: old + Array(now.prefix(10)))) { try $1.off("m19", on: false, of: $0) }
+        XCTAssertEqual(got.said, [.tooMany])
+    }
+
     /// The window opened again while a change is on its way: the list is read after it, and a read asked before a
     /// change answers too late to be shown.
     func testAReadWaitsForTheChangeOnItsWay() async {
