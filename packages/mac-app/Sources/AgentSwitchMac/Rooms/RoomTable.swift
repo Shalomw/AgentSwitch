@@ -335,9 +335,15 @@ struct RoomTable: NSViewRepresentable {
 
         // MARK: where the reader is
 
+        /// From where going to the end puts it (review #1995): the room kept under the last row is not nearness.
         func isAtEnd() -> Bool {
-            guard let table else { return true }
-            return table.visibleRect.maxY >= table.bounds.maxY - 24
+            guard let table, let scroll else { return true }
+            return RoomTimelineEnd.reached(offset: scroll.contentView.bounds.origin.y, end: endOffset(table, scroll))
+        }
+
+        /// Where going to the end scrolls: the last row and what is kept under it in view, or the top when all is.
+        private func endOffset(_ table: NSTableView, _ scroll: NSScrollView) -> CGFloat {
+            max(-scroll.contentInsets.top, table.bounds.maxY - scroll.contentView.bounds.height + scroll.contentInsets.bottom)
         }
 
         @objc func scrolled() {
@@ -361,7 +367,7 @@ struct RoomTable: NSViewRepresentable {
             guard let table, let scroll, !lines.isEmpty else { return }
             let go = {
                 table.layoutSubtreeIfNeeded()
-                let y = max(-scroll.contentInsets.top, table.bounds.maxY - scroll.contentView.bounds.height + scroll.contentInsets.bottom)
+                let y = self.endOffset(table, scroll)
                 if animated {
                     NSAnimationContext.runAnimationGroup { ctx in ctx.duration = 0.22; scroll.contentView.animator().setBoundsOrigin(NSPoint(x: 0, y: y)) }
                 } else {

@@ -1231,9 +1231,12 @@ private struct RoomView: View {
                             RoomTypingRows(seats: model.typing)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 }
                         }
-                        // The timeline's foot, with the room of the line of who is answering over it (user #1978): in what
-                        // is gone to as the end, not a padding under it, which going to the end leaves out of sight.
-                        Color.clear.frame(height: timelineFoot).id("end")
+                        // The timeline's foot, with the room of the line of who is answering over it (user #1978): over
+                        // what is gone to as the end, not a padding under it, which going to the end leaves out of sight.
+                        // The end itself a point high, as before: read back past it, the timeline is not at its end
+                        // (review #1995).
+                        Color.clear.frame(height: timelineFoot - 1)
+                        Color.clear.frame(height: 1).id("end")
                             .onAppear { atEnd = true; unseen = false }
                             .onDisappear { atEnd = false }
                     }
