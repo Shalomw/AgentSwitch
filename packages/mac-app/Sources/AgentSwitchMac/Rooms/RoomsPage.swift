@@ -1469,10 +1469,33 @@ struct RoomNamesList: View {
     let index: Int
     let take: (String) -> Void
     @Environment(\.interfaceLook) private var look
+    /// As many rows as are seen at once; more scroll, the one the keys are on kept in sight (review #2751: a room may
+    /// seat sixteen, and over a topic's reply box the first rows ran off the panel's top — Return took one not seen).
+    static let shownRows = 7
+    @State private var rowHeight: CGFloat = 30
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("只有 @ 到的成员会被唤醒").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 4)
+            if names.count > Self.shownRows {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) { rows }
+                        .frame(height: rowHeight * CGFloat(Self.shownRows))
+                        .onChange(of: index) { _, now in if names.indices.contains(now) { proxy.scrollTo(names[now]) } }
+                        .onChange(of: names) { _, now in if let first = now.first { proxy.scrollTo(first) } }
+                        .onAppear { if names.indices.contains(index) { proxy.scrollTo(names[index]) } }
+                }
+            } else {
+                rows
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(width: 300)
+        .roomFloat()
+    }
+
+    private var rows: some View {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(names.enumerated()), id: \.element) { index, handle in
                 let on = index == self.index
                 let seat = room.seat(handle)
@@ -1492,11 +1515,12 @@ struct RoomNamesList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .id(handle)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if index == 0, abs(height - rowHeight) > 0.5 { rowHeight = height }
+                }
             }
         }
-        .padding(.vertical, 4)
-        .frame(width: 300)
-        .roomFloat()
     }
 
     private func note(_ seat: RoomSeat?) -> String {
