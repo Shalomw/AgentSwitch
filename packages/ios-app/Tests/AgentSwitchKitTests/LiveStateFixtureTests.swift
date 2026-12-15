@@ -203,6 +203,11 @@ final class LiveStateFixtureTests: XCTestCase {
                     terminal("t-web", name: "web", status: "waiting", since: ago(100), permissions: ask, forRoom: "r-api"),
                  ].joined(separator: ",") + "]",
                  rooms: busyRooms, seats: seats, classic: true, drawn: .all),
+            Case(name: "for-room-ended", about: "Only a room's work at work (no row) and turns ended in the last minute: the ends listed, as with nothing at work (lead #2245).",
+                 terminals: "[" + terminal("t-api", harness: "codex", name: "api", status: "working", since: ago(200), activity: bash, forRoom: "r-api") + "]",
+                 rooms: busyRooms, seats: seats,
+                 ended: [end("t-a", title: "mine", line: "改好了，测试都过了", at: ago(20)), end("t-b", title: "web", line: "构建失败", ok: false, at: ago(40))],
+                 classic: true, drawn: .all),
             Case(name: "seat-off-the-island", about: "A terminal seated in a room with nothing going on: the room is not listed, the seat's face and tag are on its row.",
                  terminals: "[" + terminal("t-quiet", name: "weekly", status: "working", since: ago(70), activity: edit) + "]",
                  rooms: "[" + room("r-quiet", name: "周报", last: said(2, from: "you", text: "好", at: ago(7200))) + "]",
@@ -302,6 +307,8 @@ final class LiveStateFixtureTests: XCTestCase {
         XCTAssertEqual(byName["ended"]??.endedList.map(\.id), ["t-a", "t-b", "t-c"], "the latest three of this Mac's within the minute")
         XCTAssertEqual(byName["for-room"]??.rows.map(\.id), ["t-web", "t-mine"], "a room's at work: no row; waiting for you: a row")
         XCTAssertEqual(byName["for-room"]??.running, 1)
+        XCTAssertEqual(byName["for-room-ended"]??.rows, [])
+        XCTAssertEqual(byName["for-room-ended"]??.endedList.map(\.id), ["t-a", "t-b"], "ends listed under a room's work alone")
         XCTAssertEqual(byName["ended"]??.phase, .ended)
         XCTAssertEqual(byName["ended-edge"]??.endedList.map(\.id), ["t-d"], "59.999 s: on")
         XCTAssertNil(byName["ended-gone"] ?? nil, "60.001 s: the card ends")

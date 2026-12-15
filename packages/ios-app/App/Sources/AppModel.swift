@@ -445,7 +445,8 @@ final class AppModel {
         let classic = InterfaceLook.current.isClassic
         let wanted = LiveSummary.pictures(liveFeed, classic: classic)
         let kept = livePictures.keep(Set(wanted.keys), classic: classic)
-        let drawn = LivePictureDrawer.draw(wanted, classic: classic, kept: kept)
+        // Only those kept drawn (review #2242): past `most` wanted at once, the rest not written.
+        let drawn = LivePictureDrawer.draw(wanted.filter { kept.contains($0.key) }, classic: classic, kept: kept)
         let state = LiveSummary.state(terminals: terminals.terminals, feed: liveFeed, message: liveMessage, result: liveResult, classic: classic, drawn: drawn)
         // The Macs draw the card the same way when they push it (200 names at most, as they take).
         let look = PushRegister.Look(classic: classic, pictures: Array(drawn.sorted().prefix(200)))
