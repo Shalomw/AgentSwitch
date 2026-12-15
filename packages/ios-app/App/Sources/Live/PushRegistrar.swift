@@ -334,7 +334,9 @@ extension AppModel {
             let card = current && cards
             let tokens = PushRegister.Tokens(device: push.device, start: nil,
                                              activity: card ? push.activity.map { (id: $0.id, token: $0.token) } : nil)
-            let what = PushRegistrar.Told(kid: keys.kid, look: pushRegistrar.look, alerts: PushRegister.Alerts(), tokens: tokens, current: current, card: card)
+            // The silent sound said to have only to a Mac that said `quiet` in its last answer (lead #2160).
+            let quiet = pushRegistrar.answers[mac.fingerprint]?.quiet == true
+            let what = PushRegistrar.Told(kid: keys.kid, look: pushRegistrar.look, alerts: PushRegister.Alerts(quiet: quiet), tokens: tokens, current: current, card: card)
             guard pushRegistrar.needs(mac.fingerprint, what, now: now) else { continue }
             let asked = pushRegistrar.ask(mac.fingerprint)
             let key = keys.current, fp = mac.fingerprint
@@ -358,6 +360,8 @@ extension AppModel {
                     continue
                 }
                 let taken = pushRegistrar.record(fp, asked: asked, what, answer: answer, at: now)
+                // A Mac that says `quiet` and was not yet told of the silent sound: told once more, in the next pass.
+                if taken, answer?.quiet == true, !what.alerts.quiet { registerPush() }
                 PushRegistrar.log.notice("registered with a Mac: \(answer.map { "\($0.mode), pushing \($0.pushing)" } ?? "not supported", privacy: .public)\(taken ? "" : " (not taken: asked again since)", privacy: .public)")
             } catch is PushRegister.Stopped {
                 // Asked again or removed: nothing to undo; a relay still to be put aside: not counted on meanwhile.

@@ -436,9 +436,10 @@ final class AppModel {
         // The card the current Mac said it keeps it ends itself, a minute after the last turn ended (lead #2017): the
         // app does not end that one before — whatever is said of the notifications (review #2023, #2036).
         let kept = profile.flatMap { pushRegistrar.keepsCard($0.fingerprint) }
+        let behind = !inFront
         liveSync = Task {
             await previous?.value
-            await live.sync(state, macName: mac, alert: state?.message != nil ? alert : nil, keptByMac: kept)
+            await live.sync(state, macName: mac, alert: state?.message != nil ? alert : nil, keptByMac: kept, behind: behind)
         }
     }
 

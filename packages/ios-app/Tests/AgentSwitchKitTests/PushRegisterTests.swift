@@ -27,6 +27,14 @@ final class PushRegisterTests: XCTestCase {
         // second gives the alert's handle alone.
         let off = try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true, card: false))
         XCTAssertTrue(off.contains(#""activity":null"#) && off.contains(#""start":null"#))
+        // The silent sound said only where the Mac said `quiet` (lead #2160): left out otherwise, for a Mac before takes
+        // the alerts strictly.
+        XCTAssertFalse(try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true)).contains("quiet"))
+        XCTAssertTrue(try text(PushRegister.first(key: key, look: look, alerts: .init(quiet: true), current: true))
+            .contains(#""alerts":{"mentions":true,"needsYou":true,"quiet":true}"#))
+        let quiet = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).quiet }
+        XCTAssertTrue(try quiet(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null,"quiet":true}"#))
+        XCTAssertFalse(try quiet(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null}"#))
         // No start token given (lead #2145): its handle cleared in the first step already, the card's left to the second
         // (review #2149: a telling that stops after the first leaves no start handle on the Mac).
         let noStart = try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true, start: false))
