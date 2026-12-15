@@ -403,7 +403,12 @@ describe("what is pushed when", () => {
       const last = messages.get("r1")!.at(-1);
       return o.rooms && last ? [{ id: "r1", name: "开发组", unread: 1, forYou: true, questions: 0, working: 0, last: { seq: last.seq, from: last.from, text: last.text, at: last.at, toYou: true, face: null, avatar: null }, faces: [] }] : [];
     };
-    const snapshot = (): LiveSnapshot => ({ rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: live() });
+    let taken = 0, broken = false;
+    const snapshot = (): LiveSnapshot => {
+      taken += 1;
+      if (broken) throw new Error("snapshot broken");
+      return { rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: live() };
+    };
     const pusher = new Pusher({
       settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {}, ...(o.mac ? { mac: () => o.mac! } : {}),
       send: async (relay, request, pin) => { relays.push(relay); pins.push(pin); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
@@ -412,6 +417,9 @@ describe("what is pushed when", () => {
       pusher, targets, settings, sent, relays, pins,
       set: (r: LiveRow[]) => { rows = r; },
       later: (ms: number) => { now += ms; },
+      /** How often the snapshot was taken; `break`: it throws from now on (or not). */
+      taken: () => taken,
+      break: (b: boolean) => { broken = b; },
       say: (m: Partial<Message>) => { const all = messages.get("r1")!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
     };
   }
@@ -592,6 +600,27 @@ describe("what is pushed when", () => {
     expect(w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq)).toEqual([1, 2]);
     const card = w.sent.filter((r) => r.handle === handle(2)).at(-1)!;
     expect([card.priority, opened(card).waiting, opened(card).message, aps(card).alert]).toEqual([10, 1, undefined, undefined]);
+  });
+
+  it("the snapshot taken again only after a push went out; one that can not be taken keeps the message off the card and the card for the next look (review #1967)", async () => {
+    let w: ReturnType<typeof world> | null = null;
+    let once = true;
+    w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(1) && once) { once = false; w!.set([waiting("t1")]); w!.break(true); } return { status: 200, body: { sent: true } }; } });
+    await w.pusher.look();
+    await w.pusher.look();
+    await w.pusher.look();
+    // Idle: once a look.
+    expect(w.taken()).toBe(3);
+    w.say({ text: "一" });
+    w.say({ text: "二" });
+    const before = w.sent.length;
+    await w.pusher.look();
+    // The first a notification (not the room's last); the snapshot then not to be had: the second one too, no card.
+    expect(w.sent.slice(before).map((r) => [r.handle, opened(r).seq])).toEqual([[handle(1), 1], [handle(1), 2]]);
+    w.break(false);
+    await w.pusher.look();
+    const card = w.sent.filter((r) => r.handle === handle(2)).at(-1)!;
+    expect([card.handle, card.priority, opened(card).waiting, opened(card).message]).toEqual([handle(2), 10, 1, undefined]);
   });
 
   it("a message's while on show begins when the relay took it (review #1955)", async () => {

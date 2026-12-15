@@ -218,6 +218,10 @@ export class Pusher {
 
   private async pushTo(t: PushTarget, relay: string, snap: LiveSnapshot): Promise<void> {
     this.busy.add(t.deviceId);
+    // The look's snapshot until a push went out; after one, as things are then (review #1955) — none when it can not be
+    // taken (review #1967: the old one was taken for it).
+    let sent = false;
+    const current = (): LiveSnapshot | null => sent ? this.latest() : snap;
     try {
       for (let n = 0; n < ALERTS_AT_ONCE; n++) {
         // The phone and the choice looked at again before each push: what changed while the last was out holds.
@@ -240,7 +244,8 @@ export class Pusher {
         // are once the card's push is answered (review #1954: the old handle was pushed to, and a Retry-After not waited).
         if (a.kind === "mention" && !item.carded) {
           item.carded = true;
-          const shown = await this.onCard(now, relay, snap, a);
+          const shown = await this.onCard(now, relay, current(), a);
+          if (shown !== "skipped") sent = true;
           if (shown === "changed") return;
           if (shown === "sent") {
             const at = q.indexOf(item);
@@ -249,6 +254,7 @@ export class Pusher {
           continue;
         }
         const r = await this.deliver(now, relay, "alert", now.alert!, alertPush(now.key!.secret, a, a.kind === "needsYou" ? 10 : 5));
+        sent = true;
         if (r === "changed") return;
         // Put off: tried again after 2, 10 and 60 s, then given up, so that one the relay keeps refusing holds back
         // neither those after it nor the card (review #1610, docs/push-v0.md §2.6); its waits are its own (#1634).
@@ -262,8 +268,10 @@ export class Pusher {
         if (r === "gone") break;
       }
       const now = this.current(t, relay);
-      // The card as things are now, not as they were before the pushes above went out (review #1955).
-      if (now && !this.waits(this.held, now) && !this.waits(this.cardWaits, now)) await this.card(now, relay, this.latest(snap));
+      // The card as things are now, not as they were before the pushes above went out (review #1955); not known now, at
+      // the next look.
+      const latest = now && !this.waits(this.held, now) && !this.waits(this.cardWaits, now) ? current() : null;
+      if (now && latest) await this.card(now, relay, latest);
     } finally {
       this.busy.delete(t.deviceId);
     }
@@ -361,15 +369,16 @@ export class Pusher {
    *  phone told of (or the one this Mac ended), another message on show on it, a terminal waits for the user, the room
    *  has said something else since, or the card's pushes wait out the relay — the notification goes instead, as it does when this answers anything but
    *  `sent`. */
-  private async onCard(t: PushTarget, relay: string, was: LiveSnapshot, a: Alert): Promise<Delivered | "skipped"> {
+  private async onCard(t: PushTarget, relay: string, snap: LiveSnapshot | null, a: Alert): Promise<Delivered | "skipped"> {
     const activity = t.activity && t.activity.id !== this.ended.get(t.deviceId) ? t.activity : null;
     if (!activity || !a.room || this.waits(this.cardWaits, t)) return "skipped";
     const made = madeFor(t);
     // One on show already: this one is told as a notification, not over it — each has its while (review #1956).
     const show = this.showing.get(t.deviceId);
     if (show && show.made === made && show.activity === activity.id && this.now() < show.until) return "skipped";
-    // As things are now: a push before this one in the same look may have taken a while (review #1955).
-    const snap = this.latest(was);
+    // As things are now — a push before this one in the same look may have taken a while (review #1955); not known, the
+    // notification (review #1967).
+    if (!snap) return "skipped";
     const room = snap.rooms?.find((r) => r.id === a.room && !r.node);
     if (room?.last?.seq === undefined || room.last.seq !== a.seq) return "skipped";
     const fitted = fit(t.key!.secret, snap, t, this.now(), room.id);
@@ -388,9 +397,9 @@ export class Pusher {
     return sent;
   }
 
-  /** This node's snapshot now; the one given when it can not be taken. */
-  private latest(was: LiveSnapshot): LiveSnapshot {
-    try { return this.o.snapshot(); } catch { return was; }
+  /** This node's snapshot now; none when it can not be taken. */
+  private latest(): LiveSnapshot | null {
+    try { return this.o.snapshot(); } catch (err) { this.log(`push: the snapshot: ${(err as Error).message}`); return null; }
   }
 
   /** Handed to the relay: `sent`; `gone` — the handle is no more (dropped: the phone registers a new one); `changed` —
