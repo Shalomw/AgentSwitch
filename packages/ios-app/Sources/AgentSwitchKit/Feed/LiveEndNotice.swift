@@ -2,9 +2,10 @@ import AgentSwitchLive
 import Foundation
 
 /// Whether a turn's end (`GET /live`'s `ended`, new: `LiveResults`) is told as a notification (lead #2052, #2066, #2069,
-/// review #2064): never with the app in front — the app shows it; not where a card is on show (the app put it there);
-/// with none, only after `wait`, and not where a card the Mac pushed meanwhile carries it — on show by itself or listed.
-/// Rather twice now and then than not at all: a card that does not carry it does not stop the notification.
+/// review #2064, #2083): never with the app in front — the app shows it; not where a card on show carries it — on show
+/// by itself or listed, the app's update or the Mac's push; asked once the app has updated its card and again after
+/// `wait`, for a card the Mac pushes. Rather twice now and then than not at all: a card that does not carry it does not
+/// stop the notification.
 public enum LiveEndNotice {
     /// How long the app waits for a card the Mac pushes before it tells of the end itself.
     public static let wait: TimeInterval = 4

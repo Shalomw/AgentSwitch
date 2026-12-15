@@ -65,7 +65,9 @@ final class AppModel {
     /// The read of `GET /live` again once the last minute's ends are over: the card then ends (user #2012).
     @ObservationIgnored private var liveEndsOver: Task<Void, Never>?
     /// The app is in front (the scene is active).
-    var inFront = true
+    var inFront = true { didSet { if inFront && !oldValue { frontTimes += 1 } } }
+    /// Each time the app came to the front: a turn's end waited on behind is not told once the app was in front since.
+    @ObservationIgnored private var frontTimes = 0
     var sheet: HomeSheet?
     /// The app opens on the terminals (2026-10-07, user: 手机默认进入 terminal 页吧): what the phone is used for most.
     var tab: MainTab = .terminals
@@ -465,11 +467,15 @@ final class AppModel {
                 // few seconds (`LiveEndNotice`): in front the app shows it (user #2065).
                 let synced = liveSync, live = live
                 let name = terminals.terminals.first { $0.id == end.id }?.noticeName ?? end.title
+                // Both times by what the cards on show say (review #2083): a card that does not carry the end, there
+                // already, does not stop it.
+                let fronted = frontTimes
                 Task { [weak self] in
                     await synced?.value
-                    guard let self, asked == self.session, !self.inFront, !live.showing else { return }
+                    guard let self, asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states) else { return }
                     try? await Task.sleep(for: .seconds(LiveEndNotice.wait))
-                    guard asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states) else { return }
+                    guard asked == self.session, self.frontTimes == fronted,
+                          LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states) else { return }
                     self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了")
                 }
             }
@@ -584,7 +590,7 @@ final class AppModel {
         // well is not one. From a working terminal gone idle only where the Mac has no `/live`.
         let done = terminalDone.newlyDone(terminals.terminals)
         if liveUnsupported {
-            for terminal in done where terminal.id != seen { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了") }
+            for terminal in done where terminal.id != seen && !inFront { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了") }
         }
         await refreshLive()
         guard asked == session else { return }
