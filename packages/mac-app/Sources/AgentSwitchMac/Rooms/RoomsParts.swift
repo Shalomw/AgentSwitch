@@ -1038,7 +1038,7 @@ struct RoomMemberCard: View {
                                 Button(ProfileWords.line(profile)) { continueAs(profile) }
                             }
                         } label: { BracketLabel(word: "Continue As") }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                            .menuStyle(.button).menuIndicator(.hidden)
                             .buttonStyle(BracketButtonStyle(size: 12, fill: true))
                             .help("用另一个档案接着这个会话；在群里还是同一个成员。")
                     }
@@ -1047,7 +1047,7 @@ struct RoomMemberCard: View {
                             Button("Its Browser Tab") { stage(.tab) }
                             Button("Its Terminal") { stage(.terminal) }
                         } label: { BracketLabel(word: "Stage") }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                            .menuStyle(.button).menuIndicator(.hidden)
                             .buttonStyle(BracketButtonStyle(size: 12, fill: true))
                             .help("放到群里的舞台上，大家一起看：它最近用的浏览器标签页（实时画面），或者它的终端。")
                     }
