@@ -260,8 +260,21 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
   app.get("/rooms/avatars", (c) => c.json({ faces: FACES, art: PIXEL_ART, emoji: EMOJI.map((emoji, i) => ({ id: `e${i + 1}`, emoji })) }));
 
   // Everything in every room that waits on the user (等你处理), newest first.
-  // The topics the user follows, in every room (user #782: 左边栏加「话题」一组).
-  app.get("/rooms/topics", (c) => versionedJson(c, { topics: rooms.followedTopics() }));
+  // The topics the user follows, in every room (user #782: 左边栏加「话题」一组). Each with the faces of who wrote its
+  // last replies and of its owner, the user's with the name they go by (user #2355: with no room's seats at hand, the
+  // phones drew the user as the default YOU, named You, and everyone else by their initials).
+  app.get("/rooms/topics", (c) => {
+    const byId = new Map(rooms.list().map((r) => [r.id, r] as const));
+    const name = rooms.userName();
+    return versionedJson(c, { topics: rooms.followedTopics().map((t) => {
+      const handles = new Set([...t.recent.map((r) => r.from), t.last.from, ...(t.task?.owner ? [t.task.owner] : [])]);
+      // A handle's seat here now, else the one that left under it.
+      const seats = new Map<string, Seat>();
+      for (const s of byId.get(t.room)?.seats ?? []) if (handles.has(s.handle) && (!seats.has(s.handle) || s.left === undefined)) seats.set(s.handle, s);
+      const faces = [...seats.values()].map((s) => ({ handle: s.handle, kind: s.kind, face: s.face, avatar: rooms.avatarOf(s), ...(s.kind === "user" ? { name } : {}) }));
+      return { ...t, faces };
+    }) });
+  });
   app.get("/rooms/attention", (c) => c.json({ items: rooms.list().flatMap(attentionOf).sort((a, b) => b.at - a.at) }));
 
   // Which models a session may start a session on, per profile (rooms/policy.ts): every agent's models and profiles,

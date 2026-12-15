@@ -1246,5 +1246,18 @@ describe("topics for the screens (user #568)", () => {
     store.post(room.id, { from: "ui", text: "开始做了", topic: task.topic! });
     const listed = (await call("GET", "/rooms/topics")).body.topics.find((t: { n: number }) => t.n === task.topic);
     expect(listed).toMatchObject({ task: { n: task.n, title: "做登录页", state: "todo", owner: "ui" } });
+    // Who wrote its last replies and its owner, as the rooms draw them (user #2355): the user by the name they go by and
+    // their own avatar, a member by its avatar; nobody else.
+    store.setUserName("Ada");
+    store.setUserAvatar({ classic: { kind: "emoji", emoji: "🦊", bg: 3 } });
+    store.setAvatar("ui", { classic: { kind: "emoji", emoji: "🐙", bg: 1 } });
+    const drawn = (await call("GET", "/rooms/topics")).body.topics;
+    const faces = (n: number) => Object.fromEntries(drawn.find((t: { n: number }) => t.n === n).faces.map((f: { handle: string }) => [f.handle, f]));
+    expect(faces(1)).toEqual({
+      you: { handle: "you", kind: "user", face: null, avatar: { pixel: null, classic: { kind: "emoji", emoji: "🦊", bg: 3 } }, name: "Ada" },
+      api: { handle: "api", kind: "session", face: expect.anything(), avatar: null },
+    });
+    expect(Object.keys(faces(task.topic!)).sort()).toEqual(["ui"]);
+    expect(faces(task.topic!).ui.avatar).toEqual({ pixel: null, classic: { kind: "emoji", emoji: "🐙", bg: 1 } });
   });
 });
