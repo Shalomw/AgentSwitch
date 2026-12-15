@@ -484,6 +484,46 @@ class RoomOutboxTests {
         assertTrue(box.items.value.isEmpty())
     }
 
+    /**
+     * Review #2772: one taken off wakes only a wait for it — another room's message, or another in the same room, that
+     * waits for the connection goes on waiting.
+     */
+    @Test
+    fun takingOneOffWakesOnlyAWaitForIt() = runTest {
+        for (end in listOf<Exception>(APIError.Unreachable, refused)) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val sent = mutableListOf<String>()
+            val box = RoomOutbox(backgroundScope, send = { o ->
+                sent += o.cid
+                when (o.cid) {
+                    "aaaaaaaa1" -> throw timedOut
+                    "cccccccc3" -> { gate.await(); throw end }
+                    else -> RoomSaid(RoomMessage(seq = 9, from = RoomSeat.you, text = o.text, at = 1, cid = o.cid))
+                }
+            }, retry = RetrySchedule(jitter = 0.0))
+            box.submit(out("aaaaaaaa1", room = "one"))
+            runCurrent()
+            assertEquals(RoomOutgoing.State.NotSent, box.items.value.single().state)
+            // Another room's, on its way while A is taken off; it never left the phone.
+            box.submit(out("cccccccc3", room = "two"))
+            runCurrent()
+            box.remove("aaaaaaaa1")
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("aaaaaaaa1", "cccccccc3"), sent, "$end")
+            // The same room: B waits for the connection; A beside it, Not Sent, taken off.
+            box.submit(out("aaaaaaaa1", room = "two"))
+            runCurrent()
+            box.remove("aaaaaaaa1")
+            runCurrent()
+            assertEquals(1, sent.count { it == "cccccccc3" }, "$end: $sent")
+            // The connection back: it goes again.
+            box.connected()
+            runCurrent()
+            assertEquals(2, sent.count { it == "cccccccc3" }, "$end: $sent")
+        }
+    }
+
     /** Review #2690 ⑥: a send to the last Mac that ends after the switch (it did not stop when told) is nothing to this one. */
     @Test
     fun aSendToTheLastMacThatEndsAfterTheSwitchIsNothingToThisOne() = runTest {

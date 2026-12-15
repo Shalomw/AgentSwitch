@@ -109,9 +109,13 @@ class RoomOutbox(
 
     private val lock = Any()
     private val draining = HashMap<String, Job>()
-    private val wakes = HashMap<String, CompletableDeferred<Unit>>()
+    /** Each room's message waiting to go again, and what wakes its wait. */
+    private val wakes = HashMap<String, Pair<String, CompletableDeferred<Unit>>>()
 
-    /** Counts the wakings: one that comes while a send is out is not missed by the wait after it. */
+    /**
+     * Counts the connection coming back ([connected]): one that comes while a send is out is not missed by the wait
+     * after it. Only that wakes every line; one message taken off wakes only a wait for it (review #2772).
+     */
     private var wakings = 0L
 
     /** Counts the Macs ([reset]): a send to the last one that ends after says nothing to this one (review #2690). */
@@ -138,7 +142,7 @@ class RoomOutbox(
         all.update { list -> list.filterNot { it.cid == cid } }
         gone(item)
         stop(item)
-        wake(item.room)
+        wake(item)
     }
 
     /** It is still on the line: a send of it goes on (its pictures one by one, then the words) only while it is. */
@@ -149,7 +153,7 @@ class RoomOutbox(
         val rooms = all.value.filter { it.state == RoomOutgoing.State.Sending }.map { it.room }.toSet()
         synchronized(lock) {
             wakings += 1
-            for (wake in wakes.values) wake.complete(Unit)
+            for ((_, wake) in wakes.values) wake.complete(Unit)
         }
         for (room in rooms) drain(room)
     }
@@ -178,8 +182,8 @@ class RoomOutbox(
         for (item in there) {
             gone(item)
             stop(item)
+            wake(item)
         }
-        wake(room)
     }
 
     /** The sample screens' (no Mac): these stand as they are, nothing is sent. */
@@ -193,7 +197,7 @@ class RoomOutbox(
             era += 1
             for (job in draining.values) job.cancel()
             draining.clear()
-            for (wake in wakes.values) wake.complete(Unit)
+            for ((_, wake) in wakes.values) wake.complete(Unit)
             wakes.clear()
             onTheWay.clear()
             all.value = emptyList()
@@ -206,11 +210,9 @@ class RoomOutbox(
         synchronized(lock) { onTheWay[item.room]?.takeIf { it.first == item.cid }?.second }?.cancel()
     }
 
-    private fun wake(room: String) {
-        synchronized(lock) {
-            wakings += 1
-            wakes[room]?.complete(Unit)
-        }
+    /** [item] off the line: its room's wait, if it is [item]'s, ends — the next goes. Another's wait goes on. */
+    private fun wake(item: RoomOutgoing) {
+        synchronized(lock) { wakes[item.room]?.takeIf { it.first == item.cid }?.second }?.complete(Unit)
     }
 
     private fun drain(room: String) {
@@ -261,7 +263,7 @@ class RoomOutbox(
             if (unsent || (error is APIError && error.isNetworkFailure && dedupes == true)) {
                 // Kept, and sent again with its number: when the connection is back; while it stands, at the retries' pace.
                 failures += 1
-                wait(room, if (error == APIError.Unreachable) null else retry.delay(failures), woken)
+                wait(room, next.cid, if (error == APIError.Unreachable) null else retry.delay(failures), woken)
                 continue
             }
             // A Mac that may not know it again, and it may have it: sending it twice could say it twice. It waits for a tap.
@@ -274,12 +276,15 @@ class RoomOutbox(
         }
     }
 
-    /** Until [room]'s line is woken ([connected], [remove]) — or was since [woken] — or [pace] has gone by in front. */
-    private suspend fun wait(room: String, pace: kotlin.time.Duration?, woken: Long) {
+    /**
+     * [cid], [room]'s first, waits: until the connection is back ([connected]) — or was since [woken] — or it is taken
+     * off the line ([remove], [seen]), or [pace] has gone by in front.
+     */
+    private suspend fun wait(room: String, cid: String, pace: kotlin.time.Duration?, woken: Long) {
         val wake = CompletableDeferred<Unit>()
         synchronized(lock) {
-            if (wakings != woken) return
-            wakes[room] = wake
+            if (wakings != woken || all.value.none { it.cid == cid }) return
+            wakes[room] = cid to wake
         }
         try {
             if (pace == null || behind) {
@@ -288,7 +293,7 @@ class RoomOutbox(
                 wake.await()
             }
         } finally {
-            synchronized(lock) { if (wakes[room] === wake) wakes.remove(room) }
+            synchronized(lock) { if (wakes[room]?.second === wake) wakes.remove(room) }
         }
     }
 }
