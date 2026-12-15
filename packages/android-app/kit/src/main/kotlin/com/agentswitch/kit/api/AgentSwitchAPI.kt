@@ -234,7 +234,9 @@ class AgentSwitchAPI(
         }
         val coalescer = coalescer
         val answer = if (method == "GET" && body == null && coalescer != null) {
-            coalescer.run("${req.url}|${headers.toSortedMap()}", send)
+            // Only with a read sent on the same lending of the address (ConnectionManager: one instance per network and
+            // per choice; review #2558): one that went out on the network before is not this one's answer.
+            coalescer.run("${req.url}|${System.identityHashCode(endpoint)}|${headers.toSortedMap()}", send)
         } else {
             send()
         }

@@ -74,6 +74,25 @@ class SlowNetworkTests {
         assertEquals(2, transport.paths.count { it == "/terminals" }, "one that comes after goes out again")
     }
 
+    /** Review #2558: a read asked after the network changed (the address lent again) goes out itself, not joining the old one's. */
+    @Test
+    fun aReadIsNotSharedAcrossANetworkChange() = runTest {
+        val transport = FakeTransport({ req, _ -> delay(150); """{"terminals":[],"agents":[]}""".toByteArray() to httpResponse(req.url) })
+        var lent = lan.copy()
+        val endpoints = object : EndpointProviding {
+            override suspend fun endpoint() = lent
+            override suspend fun reportFailure(endpoint: APIEndpoint) {}
+        }
+        val api = AgentSwitchAPI(endpoints = endpoints, transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        val a = async { api.terminals() }
+        kotlinx.coroutines.yield()
+        lent = lan.copy()
+        val b = async { api.terminals() }
+        a.await(); b.await()
+        assertEquals(2, transport.paths.count { it == "/terminals" })
+    }
+
     @Test
     fun aRequestWaitsAsLongAsThePathNeeds() = runTest {
         val slowPath = object : EndpointProviding {

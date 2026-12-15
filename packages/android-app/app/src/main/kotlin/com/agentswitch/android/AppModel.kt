@@ -387,6 +387,8 @@ class AppModel(
         val profile = profile ?: return
         stopConnection()
         val manager = ConnectionManager(book = profile, token = token, discovery = services?.discovery(), prober = HTTPEndpointProber(transport))
+        // Whether there is a network at all is known before a page can read (review #2557): nothing goes out on none.
+        services?.paths()?.let { manager.startMonitoring(it) }
         this.manager = manager
         api = AgentSwitchAPI(endpoints = manager, transport = transport, token = token).also {
             // The pages' first reads kept for the next start and for no network; the same read asked twice shares one.
@@ -396,7 +398,6 @@ class AppModel(
         connectionSignals = LinkSignals()
         if (!inFront) manager.leave()
         watcher = scope.launch {
-            services?.paths()?.let { manager.startMonitoring(it) }
             launch { manager.states().collect { connectionChanged(manager, it) } }
             launch { manager.signals().collect { if (manager === this@AppModel.manager) signalsChanged(it) } }
             manager.reselect()
