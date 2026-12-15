@@ -405,7 +405,9 @@ export class RoomDelivery {
     const earlier = waiting.slice(0, -1);
     const line = (w: { room: Room; message: Message }): string => {
       const words = [...w.message.text.replace(/\s+/g, " ").trim()];
-      return `  #${w.message.seq} from @${w.message.from}${w.room.id === last.room.id ? "" : ` in "${w.room.name}"`}: ${words.slice(0, 60).join("")}${words.length > 60 ? "…" : ""}${w.message.files?.length ? ` [${w.message.files.length} file${w.message.files.length === 1 ? "" : "s"}]` : ""}`;
+      // One said in a topic is answered there, whatever the last one is (review #1962).
+      const topic = w.message.topic === undefined ? "" : ` [in topic #${w.message.topic}: answer there, room_post { topic: ${w.message.topic} }]`;
+      return `  #${w.message.seq} from @${w.message.from}${w.room.id === last.room.id ? "" : ` in "${w.room.name}"`}: ${words.slice(0, 60).join("")}${words.length > 60 ? "…" : ""}${w.message.files?.length ? ` [${w.message.files.length} file${w.message.files.length === 1 ? "" : "s"}]` : ""}${topic}`;
     };
     const named = earlier.slice(-NAMED);
     const before = earlier.length

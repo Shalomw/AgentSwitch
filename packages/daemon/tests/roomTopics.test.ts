@@ -82,6 +82,16 @@ describe("topics (user #568: 类似飞书的 topic 机制)", () => {
     expect(store.topicPeople(room.id, 1).has("you")).toBe(true);
   });
 
+  it("woken for one in a topic and one in the room at once: each is to be answered where it was said (review #1962)", async () => {
+    const { store, room, kit, delivery } = made();
+    store.post(room.id, { from: "you", text: "@web 登录后跳回首页了" });
+    await kit.call("t2", "room_post", { text: "@lead 回调地址谁管？", topic: 1 });
+    await kit.call("t2", "room_post", { text: "@lead 今晚谁值班？" });
+    const woken = delivery.atTurnEnd("t1")!;
+    expect(woken).toContain("回调地址谁管？ [in topic #1: answer there, room_post { topic: 1 }]");
+    expect(woken).toContain("Answer in the room, not the terminal");
+  });
+
   it("are read in their topic by a session, and the room's pages show their first message with how far they went", async () => {
     const { store, room, kit, delivery } = made();
     store.post(room.id, { from: "you", text: "@web 登录后跳回首页了" });
