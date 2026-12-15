@@ -2110,14 +2110,14 @@ export class TerminalHost {
     const s = this.sessions.get(id);
     if (!s || s.status !== "idle" || s.pending.size || s.attention) return false;
     // Given: a list its screen puts up next is its own, not one a command of the person's opened (`byPerson`).
-    if (s.companion?.say && await s.companion.say(text).catch(() => false)) { s.commandAt = 0; return true; }
-    if (s.acp) { s.commandAt = 0; this.write(id, replyBytes(text, true, true)); return true; }
+    if (s.companion?.say && await s.companion.say(text).catch(() => false)) { this.ownEnds(s); return true; }
+    if (s.acp) { this.ownEnds(s); this.write(id, replyBytes(text, true, true)); return true; }
     // Claude Code is woken by the program its turn's end left waiting (hookClient `wait`); typed in only when that
     // program is gone — ended by Claude Code, or lost while the service restarted (user #847: a member at rest across
     // an update was never woken, its messages said `idle: it gets the message now` and stayed `sent`).
     if (s.harness !== "codex" && s.harness !== "opencode" && s.harness !== "grok" && s.harness !== "agy" && s.harness !== "claude-code") return false;
     if (this.sessions.get(id) !== s || s.status !== "idle" || this.choicesNow(s) || !this.inputClear(s)) return false;
-    s.commandAt = 0;
+    this.ownEnds(s);
     this.write(id, replyBytes(text, this.bracketedPaste(id), true));
     return true;
   }
@@ -2815,19 +2815,36 @@ export class TerminalHost {
     if (!s) return;
     const now = this.o.now();
     if (input.command) s.commandAt = now;
-    if (input.plain) s.commandAt = 0;
-    if (input.took) s.commandAt = s.choices?.own ? now : 0;
+    if (input.plain) this.ownEnds(s);
+    if (input.took) { if (this.ownStands(s)) s.commandAt = now; else this.ownEnds(s); }
     if (input.data === undefined) return;
     // Its words, without what a key sends that is no character (the arrows, a paste's brackets, the mouse's reports).
     const text = input.data.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|[\s\S])/gu, "");
     for (const ch of text) {
       if (ch === "\r" || ch === "\n") {
-        s.commandAt = isAgentCommand(s.typedLine) || s.choices?.own ? now : 0;
+        if (isAgentCommand(s.typedLine) || this.ownStands(s)) s.commandAt = now;
+        else this.ownEnds(s);
         s.typedLine = "";
       } else if (ch === "\x7f" || ch === "\b") s.typedLine = s.typedLine.slice(0, -1);
       else if (ch === "\x15" || ch === "\x03") s.typedLine = "";
       else if (ch >= " ") s.typedLine = (s.typedLine + ch).slice(-MAX_TYPED_LINE);
     }
+  }
+
+  /** A list the person opened stands on its screen now — not only as last read: Enter there takes a row of it. */
+  private ownStands(s: Session): boolean {
+    return !!s.choices?.own && !!this.choicesNow(s);
+  }
+
+  /** Something else than a row of the person's list was sent — words, Enter on another line, a room's message: no
+   *  list that comes up next is theirs. One they opened that its screen no longer shows, though not yet read as gone
+   *  (a look is due a moment after a draw), is gone now: else the next list would be read as that one changing into
+   *  the next and stay theirs (review #2630, #2658). One still on its screen stays theirs: the words went into it. */
+  private ownEnds(s: Session): void {
+    s.commandAt = 0;
+    if (!s.choices?.own || this.choicesNow(s)) return;
+    s.choices = null;
+    s.emit({ type: "choices", choices: null });
   }
 
   /** A screen takes row `pick` (from 0) of the list on the agent's screen, which must still read `label` there: the

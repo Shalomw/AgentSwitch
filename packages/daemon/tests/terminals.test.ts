@@ -953,6 +953,50 @@ describe("terminal host", () => {
     expect(asksYesOrNo(list("Yesterday's session", "Today's session"))).toBe(false);
   });
 
+  it("words sent once a list the person opened has left its screen, before it is read as gone, end it: the list after them is the agent's (review #2658)", async () => {
+    // A look comes a while after a draw here, so that what is sent falls between the two.
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 400, ownListMs: 5000 });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "codex", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    const choices = () => host.get(info.id)!.choices;
+    const screen = () => host.screenTail(info.id, 30).join("\n");
+    // Its /model opened from the simple view and a model taken: its screen says so, the list is still read as up.
+    const taken = async () => {
+      host.byPerson(info.id, { command: true });
+      host.write(info.id, "/model\r");
+      await until(() => choices()?.own === true);
+      host.byPerson(info.id, { took: true });
+      host.choose(info.id, 0, choices()!.options[0]!.label);
+      await until(() => screen().includes("Model changed") && !screen().includes("Select Model and Effort"));
+      expect(choices()!.own).toBe(true);
+    };
+    for (const sent of [{ plain: true }, { data: "go on\r" }] as const) {
+      await taken();
+      events.length = 0;
+      host.byPerson(info.id, sent);
+      // Gone at once, and the screens told so.
+      expect(choices()).toBeNull();
+      expect(events).toContainEqual({ type: "choices", choices: null });
+      host.write(info.id, "menu\r");
+      await until(() => choices() !== null);
+      expect(choices()!.own).toBeUndefined();
+      expect(waitsForYou(host.get(info.id)!)).toBe(true);
+      host.choose(info.id, 0, choices()!.options[0]!.label);
+      await until(() => choices() === null);
+    }
+    // Nothing sent between: the list it changes into stays theirs (Codex's models, then how hard the one taken thinks).
+    await taken();
+    host.write(info.id, "menu\r");
+    await new Promise((r) => setTimeout(r, 600));
+    expect(choices()!.own).toBe(true);
+    // Words while their list still stands go into it: it stays theirs.
+    host.byPerson(info.id, { plain: true });
+    expect(choices()!.own).toBe(true);
+  });
+
   it("offers Claude Code's question about a folder — rows without numbers — and takes a row of it (2026-11-10)", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 30 });
     closers.push(() => host.closeAll());
