@@ -122,6 +122,16 @@ class ConnectionManager(
     /** Something answered on the address in use since it was chosen; until then the line says Updating. */
     private var answered = false
 
+    /**
+     * The address as handed out since the network or the choice last changed — one instance, told apart from an equal
+     * one by identity. What a request sent before then reports says nothing of the path now (review #2563): an answer
+     * that went out on the old network does not end Updating, its failures do not give the address up.
+     */
+    private var lent: APIEndpoint? = null
+
+    /** Counts the network changes seen (none, one again, another): a check begun before one is given up. */
+    private var network = 0
+
     /** After `stop()` nothing starts again (a selection that was running when it stopped schedules no retry). */
     private var stopped = false
     private val observers = LinkedHashMap<UUID, Channel<ConnectionState>>()
@@ -180,14 +190,13 @@ class ConnectionManager(
         synchronized(lock) {
             // No network on the phone: nothing reaches the Mac, so nothing is sent (review #2531). The address in use
             // is kept for when one comes; meanwhile nothing is looked for either.
-            if (!online) throw APIError.Unreachable
-            state.endpoint?.let { return it }
-            if (stopped) throw APIError.Unreachable
+            if (!online || stopped) throw APIError.Unreachable
+            state.endpoint?.let { return lend(it) }
             // The automatic retry owns the next attempt; a poll or a stream asking now would only pile selections up.
             if (state == ConnectionState.Unreachable && retryTask != null) throw APIError.Unreachable
         }
         return when (val result = reselect()) {
-            is ConnectionState.Connected -> result.value
+            is ConnectionState.Connected -> synchronized(lock) { if (state.endpoint == result.value) lend(result.value) else result.value }
             ConnectionState.Unauthorized -> throw APIError.Unauthorized
             is ConnectionState.PinMismatch -> throw APIError.PinMismatch(seen = result.seen)
             ConnectionState.Idle, ConnectionState.Selecting, ConnectionState.Unreachable -> throw APIError.Unreachable
@@ -206,7 +215,7 @@ class ConnectionManager(
      */
     override suspend fun reportFailure(endpoint: APIEndpoint) {
         synchronized(lock) {
-            if (state.endpoint != endpoint || !online) return
+            if (state.endpoint != endpoint || endpoint !== lent || !online) return
             val (next, drop) = health.failed(now())
             if (drop) {
                 health = LinkHealth()
@@ -221,7 +230,7 @@ class ConnectionManager(
 
     override suspend fun reportAnswer(endpoint: APIEndpoint, seconds: Double) {
         synchronized(lock) {
-            if (state.endpoint != endpoint) return
+            if (state.endpoint != endpoint || endpoint !== lent) return
             health = health.answered(seconds)
             answered = true
             tell()
@@ -274,7 +283,7 @@ class ConnectionManager(
                 }
                 // None answered: the one in use is let go only once it does not either.
                 val kept = current.endpoint
-                if (quiet && chosen == ConnectionState.Unreachable && kept != null && answers(kept)) ConnectionState.Connected(kept) else chosen
+                if (quiet && chosen == ConnectionState.Unreachable && kept != null && answers(kept) == true) ConnectionState.Connected(kept) else chosen
             } catch (e: CancellationException) {
                 // Stopped while selecting: what a cancelled selection finds is nothing.
                 finish(generation, ConnectionState.Unreachable)
@@ -310,6 +319,7 @@ class ConnectionManager(
             }
             // Another address, or one again: Updating until something answers on it.
             if (endpoint != null && endpoint != state.endpoint) answered = false
+            if (endpoint != null) lent = null
             set(result)
             tell()
             scheduleRetry(result)
@@ -323,29 +333,35 @@ class ConnectionManager(
      * count from nothing again (user #2488), and what the pages show is Updating until the Mac answers one of them.
      */
     suspend fun verify(): ConnectionState {
-        val before = synchronized(lock) {
+        val (before, seen) = synchronized(lock) {
             behind = false
             // Stopped (another Mac, unpaired): nothing more is sent for this one. No network: nothing to check on; the
             // Mac is looked for when one comes (review #2531, #2536).
             if (stopped || !online) return state
             restart()
-            state
+            state to network
         }
         if (before == ConnectionState.Unauthorized) return before
         val endpoint = before.endpoint ?: return reselect()
-        if (answers(endpoint)) {
-            synchronized(lock) {
-                if (state.endpoint == endpoint) {
-                    answered = false
-                    tell()
+        // The network changed while it was asked (review #2563): what it says is of the old one, and the path monitor
+        // looks on the new one — nothing more is sent for this check.
+        val still = { synchronized(lock) { !stopped && online && network == seen } }
+        when (answers(endpoint, still)) {
+            null -> return current
+            true -> {
+                synchronized(lock) {
+                    if (state.endpoint == endpoint) {
+                        answered = false
+                        lent = null
+                        tell()
+                    }
                 }
+                return current
             }
-            return current
-        }
-        synchronized(lock) {
-            // The network went while it was asked: that it did not answer says nothing of it.
-            if (stopped || !online) return state
-            if (state.endpoint == endpoint) set(ConnectionState.Idle)
+            false -> synchronized(lock) {
+                if (!still()) return state
+                if (state.endpoint == endpoint) set(ConnectionState.Idle)
+            }
         }
         // Another address was taken meanwhile (another network): it stays.
         if (current.endpoint != null) return current
@@ -366,13 +382,22 @@ class ConnectionManager(
         }
     }
 
-    /** `/healthz` on [endpoint], asked twice before it is given up: one probe lost on a slow path is not a gone Mac. */
-    private suspend fun answers(endpoint: APIEndpoint): Boolean {
+    /**
+     * `/healthz` on [endpoint], asked twice before it is given up: one probe lost on a slow path is not a gone Mac.
+     * Null: [still] said no before an ask or after it (the check is no longer wanted).
+     */
+    private suspend fun answers(endpoint: APIEndpoint, still: () -> Boolean = { true }): Boolean? {
         repeat(2) {
-            if (prober.probe(endpoint, token = null) == ProbeOutcome.Ok) return true
+            if (!still()) return null
+            val ok = prober.probe(endpoint, token = null) == ProbeOutcome.Ok
+            if (!still()) return null
+            if (ok) return true
         }
         return false
     }
+
+    /** The address as handed out now (see [lent]). Called with the lock held. */
+    private fun lend(endpoint: APIEndpoint): APIEndpoint = lent?.takeIf { it == endpoint } ?: endpoint.copy().also { lent = it }
 
     /** The retries count from nothing, the one due is dropped. Called with the lock held. */
     private fun restart() {
@@ -439,6 +464,10 @@ class ConnectionManager(
                     synchronized(lock) {
                         val wasOnline = online
                         online = snapshot.satisfied
+                        if (online != wasOnline || (previous != null && previous != snapshot)) {
+                            network += 1
+                            lent = null
+                        }
                         if (!online) {
                             retryTask?.cancel()
                             retryTask = null
@@ -494,6 +523,7 @@ class ConnectionManager(
     /** Called with the lock held. */
     private fun set(new: ConnectionState) {
         if (new == state) return
+        if (new.endpoint != state.endpoint) lent = null
         state = new
         for (channel in observers.values) channel.trySend(new)
     }

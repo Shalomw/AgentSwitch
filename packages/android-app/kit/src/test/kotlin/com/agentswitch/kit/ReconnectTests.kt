@@ -8,9 +8,11 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -34,10 +36,14 @@ class ReconnectTests {
         val checks = java.util.concurrent.ConcurrentHashMap<String, ProbeOutcome>()
         val times = java.util.Collections.synchronizedList(mutableListOf<Long>())
 
+        /** When each `/healthz` alone (no token: a check, not a selection) was asked. */
+        val healthz = java.util.Collections.synchronizedList(mutableListOf<Long>())
+
         /** How long each probe takes (virtual milliseconds). */
         @Volatile var takes = 0L
         override suspend fun probe(endpoint: APIEndpoint, token: String?): ProbeOutcome {
             times.add(scope.testScheduler.currentTime)
+            if (token == null) healthz.add(scope.testScheduler.currentTime)
             // What the Mac would say when asked, however long the answer takes to come.
             val outcome = (if (token == null) checks[endpoint.host] else null) ?: outcomes[endpoint.host] ?: ProbeOutcome.Unreachable("no route")
             if (takes > 0) kotlinx.coroutines.delay(takes)
@@ -147,8 +153,9 @@ class ReconnectTests {
         val paths = ScriptedPaths()
         manager.startMonitoring(paths)
         paths.emit(wifi)
-        assertEquals(lan, manager.endpoint())
-        manager.reportAnswer(lan, 0.05)
+        val sent = manager.endpoint()
+        assertEquals(lan, sent)
+        manager.reportAnswer(sent, 0.05)
         val signals = manager.signals().produceIn(backgroundScope)
         assertEquals(LinkSignals(), signals.receive())
 
@@ -157,17 +164,22 @@ class ReconnectTests {
         assertEquals(LinkSignals(offline = true), signals.receive())
         assertEquals(APIError.Unreachable, assertFailsWith<APIError> { manager.endpoint() }, "nothing is sent on no network")
         assertEquals(ConnectionState.Connected(lan), manager.current, "the address is kept")
-        // What fails meanwhile says nothing of the Mac: the address is not given up for it.
-        repeat(LinkHealth.strikesToDrop) { manager.reportFailure(lan) }
+        // What went out before and fails now says nothing of the Mac: the address is not given up for it.
+        repeat(LinkHealth.strikesToDrop) { manager.reportFailure(sent) }
         assertEquals(ConnectionState.Connected(lan), manager.current)
 
         val before = prober.times.size
         paths.emit(wifi)
         runCurrent()
-        assertEquals(lan, manager.endpoint(), "used again the moment a network comes, while it settles")
+        val again = manager.endpoint()
+        assertEquals(lan, again, "used again the moment a network comes, while it settles")
         assertEquals(before, prober.times.size)
         assertEquals(LinkSignals(updating = true), signals.receive(), "Updating until it answers again")
-        manager.reportAnswer(lan, 0.05)
+        // Review #2563 ③: an answer to what went out before the network went does not end it; one sent now does.
+        manager.reportAnswer(sent, 0.05)
+        runCurrent()
+        assertTrue(signals.tryReceive().isFailure)
+        manager.reportAnswer(again, 0.05)
         assertEquals(LinkSignals(), signals.receive())
         manager.stop()
     }
@@ -193,6 +205,7 @@ class ReconnectTests {
         val stopped = manager(prober)
         assertEquals(lan, stopped.endpoint())
         stopped.stop()
+        assertEquals(APIError.Unreachable, assertFailsWith<APIError> { stopped.endpoint() }, "review #2563 ①: not the address it had")
         val after = prober.times.size
         stopped.verify()
         stopped.reselect()
@@ -227,10 +240,10 @@ class ReconnectTests {
     fun anAddressGivenUpIsLookedForAtOnceThenAtThePace() = runTest {
         val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
         val manager = manager(prober)
-        assertEquals(lan, manager.endpoint())
+        val sent = manager.endpoint()
         advanceTimeBy(5_000)
         prober.outcomes.clear()
-        repeat(LinkHealth.strikesToDrop) { manager.reportFailure(lan) }
+        repeat(LinkHealth.strikesToDrop) { manager.reportFailure(sent) }
         runCurrent()
         advanceTimeBy(2_500)
         runCurrent()
@@ -295,6 +308,58 @@ class ReconnectTests {
         runCurrent()
         assertEquals(ConnectionState.Connected(lan), manager.current)
         assertEquals(listOf(0L, 300), prober.selections())
+        manager.stop()
+    }
+
+    /** Review #2563 ②: the network goes and comes back while the check in front waits for `/healthz` — nothing more is sent for it. */
+    @Test
+    fun aCheckBegunBeforeTheNetworkChangedSendsNothingMore() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        assertEquals(lan, manager.endpoint())
+        val start = currentTime
+        // The old path no longer answers /healthz, and slowly; a selection on the new one finds the Mac where it was.
+        prober.checks[lan.host] = ProbeOutcome.Unreachable("old path")
+        prober.takes = 300
+        val checked = backgroundScope.async { manager.verify() }
+        advanceTimeBy(50)
+        paths.emit(none)
+        runCurrent()
+        advanceTimeBy(10)
+        paths.emit(wifi)
+        runCurrent()
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), checked.await())
+        assertEquals(listOf(start), prober.healthz.toList(), "one /healthz, the one begun before")
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+        manager.stop()
+    }
+
+    /** Review #2563 ③: another network, the address kept and answering on it — what failed of the reads sent before gives nothing up. */
+    @Test
+    fun failuresOfReadsSentBeforeAnotherNetworkGiveNothingUp() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        val sent = manager.endpoint()
+        paths.emit(cellular)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+        manager.reportAnswer(manager.endpoint(), 0.05)
+        val before = prober.times.size
+        repeat(LinkHealth.strikesToDrop) { manager.reportFailure(sent) }
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+        assertEquals(before, prober.times.size, "no selection for them")
+        assertFalse(manager.health.slow)
         manager.stop()
     }
 
@@ -457,14 +522,17 @@ class ReconnectTests {
         val manager = manager(prober)
         val signals = manager.signals().produceIn(backgroundScope)
         assertEquals(LinkSignals(), signals.receive())
-        manager.endpoint()
+        val sent = manager.endpoint()
         assertEquals(LinkSignals(updating = true), signals.receive())
-        manager.reportAnswer(lan, 0.05)
+        manager.reportAnswer(sent, 0.05)
         assertEquals(LinkSignals(), signals.receive())
-        // Back in front, checked: Updating until the pages' reads answer again.
+        // Back in front, checked: Updating until the pages' reads answer again — those sent from now on.
         manager.verify()
         assertEquals(LinkSignals(updating = true), signals.receive())
-        manager.reportAnswer(lan, 0.05)
+        manager.reportAnswer(sent, 0.05)
+        runCurrent()
+        assertTrue(signals.tryReceive().isFailure, "an answer to a read sent before the check")
+        manager.reportAnswer(manager.endpoint(), 0.05)
         assertEquals(LinkSignals(), signals.receive())
         manager.stop()
     }
