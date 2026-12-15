@@ -20,6 +20,8 @@ enum SettingsRoute: Hashable {
     case storage
     /// A room's files on the Mac of `ticket` (`RoomsStore.turn`).
     case storageRoom(StorageReport.Room, ticket: Int)
+    /// When a member Claude's safeguard flagged goes back (user #2286), set on the Mac.
+    case safeguardRewind
 }
 
 /// The Settings tab (app-v0 §5, docs/ui-v0.md): the Mac and its connection on top; the look (Appearance, docs/ui-v0.md
@@ -35,6 +37,8 @@ struct SettingsView: View {
     @State private var path: [SettingsRoute] = SettingsView.initialPath
     /// What the Mac has of proxies; read again when coming back from one of their pages.
     @State private var proxies = ProxiesOverview()
+    /// The rooms' settings on the Mac (lead #2291).
+    @State private var roomSettings = RoomSettingsHolder()
 
     private static var initialPath: [SettingsRoute] {
         #if DEBUG
@@ -57,11 +61,11 @@ struct SettingsView: View {
                 Text(model.macs.servers.count > 1 ? "将切换到其他已配对的 Mac。" : "之后需要重新扫码配对。")
             }
             .sheet(isPresented: $addingMac) { AddMacSheet() }
-            .task(id: connected) { await loadProxies() }
-            .refreshable { await loadProxies() }
+            .task(id: connected) { await loadProxies(); await loadRoomSettings() }
+            .refreshable { await loadProxies(); await loadRoomSettings() }
             // Back from a proxy's page: what it changed is on its row.
             // Another Mac: none of this one's pages stay open (review #1149: Storage would clear the other's).
-            .onChange(of: model.profile?.fingerprint) { path = [] }
+            .onChange(of: model.profile?.fingerprint) { path = []; roomSettings.show(model.profile?.fingerprint) }
             .onChange(of: path) { old, new in
                 if new.isEmpty, !old.isEmpty { Task { await loadProxies() } }
             }
@@ -83,6 +87,7 @@ struct SettingsView: View {
             if connected, !proxies.isEmpty { ProxiesSection(overview: proxies).id("proxies") }
             FeedbackSection()
             TopicsSection().id("topics")
+            if connected { RoomsSettingsSection(holder: roomSettings).id("rooms") }
             Section { NavigationLink("Storage", value: SettingsRoute.storage) }
             if connected { MacAppSection() }
             Section {
@@ -100,6 +105,9 @@ struct SettingsView: View {
         .onAppear {
             if UserDefaults.standard.string(forKey: "uiDemoScreen") == "settingstopics" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { reader.scrollTo("topics", anchor: .center) }
+            }
+            if UserDefaults.standard.string(forKey: "uiDemoScreen") == "settingsrooms" {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { reader.scrollTo("rooms", anchor: .center) }
             }
         }
         .onChange(of: proxies) {
@@ -140,6 +148,7 @@ struct SettingsView: View {
         case .password(let entry): PasswordDetailView(entry: entry)
         case .storage: StorageView()
         case .storageRoom(let room, let ticket): RoomStorageView(room: room, ticket: ticket)
+        case .safeguardRewind: SafeguardRewindPage(holder: roomSettings)
         }
     }
 
@@ -152,6 +161,17 @@ struct SettingsView: View {
         }
         guard connected else { return }
         proxies = await ProxiesOverview.load(api, keeping: proxies)
+    }
+
+    private func loadRoomSettings() async {
+        guard let api = model.api, let mac = model.profile?.fingerprint else {
+            #if DEBUG
+            if roomSettings.settings == nil { roomSettings.demo(RoomSettings()) }
+            #endif
+            return
+        }
+        guard connected else { return }
+        await roomSettings.load(api, mac: mac)
     }
 
     private var connected: Bool {
