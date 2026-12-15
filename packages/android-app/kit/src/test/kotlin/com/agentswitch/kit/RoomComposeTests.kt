@@ -127,6 +127,39 @@ class RoomComposeTests {
         val bare = RoomMarkdown.message("看 https://example.org/@ios/doc 和 @ios", ios)
         assertEquals(listOf("https://example.org/@ios/doc"), links(bare).distinct())
         assertEquals(RoomRun.Mention("ios"), bare.last())
+        // Review #2614: wherever the Markdown links, a link goes to the same place whoever sits in the room.
+        val written = listOf(
+            "[docs](https://example.org/a(b)/@ios/doc)",
+            "[docs](https://example.org/a\\)/@ios/doc)",
+            "[docs](<https://example.org/a b/@ios/doc>)",
+            "[docs](https://example.org/@ios/doc \"@ios\")",
+            "[a [b] c](https://example.org/@ios/doc)",
+            "<https://example.org/@ios/doc>",
+            "www.example.org/@ios/doc",
+            "看 www.example.org/@ios/doc 吧",
+            "看https://example.org/@ios/doc",
+            "看https://example.org/@ios/doc。然后",
+            "(https://example.org/@ios/doc)",
+            "**https://example.org/@ios/doc**",
+            "`x` [docs](https://example.org/`@ios`/doc)",
+        )
+        for (text in written) {
+            val alone = links(RoomMarkdown.message(text, setOf("lead")))
+            assertTrue(alone.isNotEmpty(), text)
+            assertEquals(alone, links(RoomMarkdown.message(text, ios)), text)
+            assertEquals(alone, links(RoomMarkdown.message(text, null)), text)
+            assertTrue(alone.none { it.contains("%EE%80") }, "$text: $alone")
+        }
+        assertEquals(listOf("https://example.org/a(b)/@ios/doc"), links(RoomMarkdown.message(written[0], ios)))
+        assertEquals(listOf("https://example.org/@ios/doc"), links(RoomMarkdown.message(written[8], ios)).distinct())
+        // A name after an address (not in it) is still a name: `。` ends an address, a space ends `www.`.
+        assertEquals(RoomRun.Mention("ios"), RoomMarkdown.message("看https://example.org/a。@ios 看一下", ios).first { it is RoomRun.Mention })
+        assertEquals(RoomRun.Mention("ios"), RoomMarkdown.message("www.example.org/a @ios", ios).last())
+        assertEquals(RoomRun.Mention("ios"), RoomMarkdown.message("[docs](https://example.org/a) @ios", ios).last())
+        assertEquals(RoomRun.Mention("ios"), RoomMarkdown.message("看 ](https://x/) [a](b @ios", ios).first { it is RoomRun.Mention })
+        // Only what the Markdown makes a link: a `](…)` with no `[` before it, or one inside code, is not a target.
+        assertTrue(RoomMarkdown.message("改好了](@ios) 看", ios).contains(RoomRun.Mention("ios")))
+        assertTrue(RoomMarkdown.message("[见 `a\n](@ios) b`", ios).any { it is RoomRun.Mention })
         // A stand-in written as an entity: read stretch by stretch, nothing drawn twice.
         fun shown(runs: List<RoomRun>) = runs.joinToString("") {
             when (it) {

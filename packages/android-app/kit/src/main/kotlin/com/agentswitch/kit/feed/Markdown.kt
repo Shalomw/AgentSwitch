@@ -494,6 +494,73 @@ internal object InlineParser {
         return autolinked(InlineText.of(runs).runs)
     }
 
+    /**
+     * Where addresses stand in `s` as written, UTF-16 `first..last`: a link's or an image's target `(…)` after a `]`
+     * (nested and escaped brackets as [inlineLinkTail] reads them), a `<…>` autolink, and a bare address as
+     * [autolinked] and then [Markdown.relinked] link it. Code spans are passed over as [parse] passes over them. A room's
+     * `@name` and `code` are not read inside them (review #2614), so what a link goes to does not change with who sits
+     * in the room.
+     */
+    fun addresses(s: String): List<IntRange> {
+        val out = ArrayList<IntRange>()
+        // `[` and `![` still open: whether each is an image, whether it may still become a link
+        val brackets = ArrayList<BooleanArray>()
+        var bare = 0
+        fun bareIn(to: Int) {
+            if (to > bare) bareAddresses(s, bare, to, out)
+        }
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c == '\\' && i + 1 < s.length && isAsciiPunct(s[i + 1]) -> i += 2
+                c == '`' -> {
+                    var n = 0
+                    while (i + n < s.length && s[i + n] == '`') n++
+                    val close = closingTicks(s, n, i + n)
+                    if (close < 0) i += n else { bareIn(i); i = close + n; bare = i }
+                }
+                c == '[' || (c == '!' && i + 1 < s.length && s[i + 1] == '[') -> {
+                    brackets.add(booleanArrayOf(c == '!', true))
+                    i += if (c == '!') 2 else 1
+                }
+                c == ']' -> {
+                    val opener = brackets.removeLastOrNull()
+                    val tail = if (opener != null && opener[1]) inlineLinkTail(s, i + 1) else null
+                    if (opener == null || tail == null) { i += 1; continue }
+                    bareIn(i)
+                    out.add(i + 1 until tail.second)
+                    if (!opener[0]) for (b in brackets) if (!b[0]) b[1] = false
+                    i = tail.second
+                    bare = i
+                }
+                c == '<' -> {
+                    val auto = autolink(s, i)
+                    if (auto == null) i += 1 else { bareIn(i); out.add(i until auto.third); i = auto.third; bare = i }
+                }
+                else -> i += 1
+            }
+        }
+        bareIn(s.length)
+        return out
+    }
+
+    /** The bare addresses in `s` from `from` until `to`, as the phone links them; an http(s) one cut where [Markdown.relinked] cuts it. */
+    private fun bareAddresses(s: String, from: Int, to: Int, out: MutableList<IntRange>) {
+        val t = s.substring(from, to)
+        var at = 0
+        while (at < t.length) {
+            val m = bareAddress(t, at) ?: break
+            val text = t.substring(m.start, m.end)
+            if (LinkText.schemeStart(text) == 0 && !text.all { LinkText.inAddress(it) }) {
+                for (found in LinkText.webAddresses(text)) out.add(from + m.start + found.start until from + m.start + found.end)
+            } else {
+                out.add(from + m.start until from + m.end)
+            }
+            at = m.end
+        }
+    }
+
     // MARK: emphasis
 
     private fun processEmphasis(nodes: List<Node>, from: Int) {

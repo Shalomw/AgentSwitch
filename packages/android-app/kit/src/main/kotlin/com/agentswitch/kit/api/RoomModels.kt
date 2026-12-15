@@ -2,6 +2,7 @@ package com.agentswitch.kit.api
 
 import com.agentswitch.kit.design.ClassicWords
 import com.agentswitch.kit.design.InterfaceLook
+import com.agentswitch.kit.feed.InlineParser
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -805,15 +806,15 @@ object RoomText {
         return pieces
     }
 
-    /** A link's target (`](…)`) and a bare `http(s)://…`: where an `@` or a backtick is part of an address. */
-    private val addressPattern = Regex("""\]\(\s*(<[^>\n]*>|[^\s)]+)|(?i)\b(?:https?|ftp)://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+""")
-
-    /** For each code point of [text], whether it stands in an address. */
+    /**
+     * For each code point of [text], whether it stands in an address: a link's target, an autolink, a bare address, as
+     * the Markdown reads them (review #2614: a target with brackets in it, `www.`, an address right after a Chinese
+     * letter).
+     */
     private fun addresses(text: String, count: Int): BooleanArray {
         val inside = BooleanArray(count)
-        if (!text.contains("](") && !text.contains("://")) return inside
-        for (m in addressPattern.findAll(text)) {
-            val range = m.groups[1]?.range ?: m.range
+        if (!text.contains("](") && !text.contains("://") && !text.contains('<') && !text.contains("www.", ignoreCase = true)) return inside
+        for (range in InlineParser.addresses(text)) {
             val from = text.codePointCount(0, range.first)
             val to = from + text.codePointCount(range.first, range.last + 1)
             for (k in from until minOf(to, count)) inside[k] = true
