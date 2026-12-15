@@ -441,8 +441,11 @@ class AppModel(
         val manager = manager ?: return
         if (connection == ConnectionState.Unauthorized) return
         val before = connection.endpoint
+        val asked = ++resumes
         scope.launch {
             val state = manager.verify()
+            // Behind again, or back once more since (review #2587): that check's refresh is not this one's.
+            if (asked != resumes || !inFront || manager !== this@AppModel.manager) return@launch
             val endpoint = state.endpoint
             if (endpoint != null && endpoint == before) {
                 refreshAll()
@@ -451,8 +454,12 @@ class AppModel(
         }
     }
 
+    /** Counts the times the app came to the front: a check's refresh is made only for the last. */
+    private var resumes = 0
+
     /** Off the screen: the connection makes no retries of its own (Follow in Background's reads look for the Mac themselves). */
     fun stopped() {
+        resumes += 1
         manager?.leave()
     }
 

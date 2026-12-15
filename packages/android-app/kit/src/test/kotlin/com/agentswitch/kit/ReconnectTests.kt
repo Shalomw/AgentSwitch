@@ -339,6 +339,54 @@ class ReconnectTests {
         manager.stop()
     }
 
+    /** Review #2587: the app goes behind while the check in front waits — nothing more is sent for it, nothing is looked for. */
+    @Test
+    fun aCheckIsGivenUpWhenTheAppLeaves() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        assertEquals(lan, manager.endpoint())
+        val before = prober.times.size
+        prober.checks[lan.host] = ProbeOutcome.Unreachable("asleep")
+        prober.takes = 300
+        val start = currentTime
+        val checked = backgroundScope.async { manager.verify() }
+        advanceTimeBy(50)
+        manager.leave()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), checked.await())
+        assertEquals(listOf(start), prober.healthz.toList())
+        assertEquals(before + 1, prober.times.size, "no selection after it either")
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+        manager.stop()
+    }
+
+    /** Review #2587: back in front again while the last check waits — the new one's word stands, the old one's is not written. */
+    @Test
+    fun aCheckIsGivenUpForTheNextOne() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        manager.reportAnswer(manager.endpoint(), 0.05)
+        val signals = manager.signals().produceIn(backgroundScope)
+        assertEquals(LinkSignals(), signals.receive())
+        prober.takes = 300
+        backgroundScope.launch { manager.verify() }
+        advanceTimeBy(100)
+        prober.takes = 50
+        val second = backgroundScope.async { manager.verify() }
+        advanceTimeBy(60)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), second.await())
+        assertEquals(LinkSignals(updating = true), signals.receive())
+        manager.reportAnswer(manager.endpoint(), 0.05)
+        assertEquals(LinkSignals(), signals.receive())
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(signals.tryReceive().isFailure, "the first check's late answer does not say Updating again")
+        assertEquals(2, prober.healthz.size)
+        manager.stop()
+    }
+
     /** Review #2563 ③: another network, the address kept and answering on it — what failed of the reads sent before gives nothing up. */
     @Test
     fun failuresOfReadsSentBeforeAnotherNetworkGiveNothingUp() = runTest {

@@ -132,6 +132,9 @@ class ConnectionManager(
     /** Counts the network changes seen (none, one again, another): a check begun before one is given up. */
     private var network = 0
 
+    /** Counts the foreground checks begun and the times the app went behind: a check is given up once either comes (review #2587). */
+    private var checks = 0
+
     /** After `stop()` nothing starts again (a selection that was running when it stopped schedules no retry). */
     private var stopped = false
     private val observers = LinkedHashMap<UUID, Channel<ConnectionState>>()
@@ -333,24 +336,26 @@ class ConnectionManager(
      * count from nothing again (user #2488), and what the pages show is Updating until the Mac answers one of them.
      */
     suspend fun verify(): ConnectionState {
-        val (before, seen) = synchronized(lock) {
+        val (before, mine, seen) = synchronized(lock) {
             behind = false
             // Stopped (another Mac, unpaired): nothing more is sent for this one. No network: nothing to check on; the
             // Mac is looked for when one comes (review #2531, #2536).
             if (stopped || !online) return state
             restart()
-            state to network
+            checks += 1
+            Triple(state, checks, network)
         }
         if (before == ConnectionState.Unauthorized) return before
         val endpoint = before.endpoint ?: return reselect()
         // The network changed while it was asked (review #2563): what it says is of the old one, and the path monitor
-        // looks on the new one — nothing more is sent for this check.
-        val still = { synchronized(lock) { !stopped && online && network == seen } }
+        // looks on the new one. The app went behind, or came back and began another check (review #2587). Either way
+        // nothing more is sent for this one, and what it found is not written.
+        val still = { synchronized(lock) { !stopped && online && network == seen && checks == mine } }
         when (answers(endpoint, still)) {
             null -> return current
             true -> {
                 synchronized(lock) {
-                    if (state.endpoint == endpoint) {
+                    if (still() && state.endpoint == endpoint) {
                         answered = false
                         lent = null
                         tell()
@@ -375,6 +380,7 @@ class ConnectionManager(
     fun leave() {
         synchronized(lock) {
             behind = true
+            checks += 1
             retryTask?.cancel()
             retryTask = null
             looking?.cancel()
