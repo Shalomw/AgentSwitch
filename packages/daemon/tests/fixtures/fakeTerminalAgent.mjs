@@ -105,6 +105,10 @@ async function handle(line) {
   if (line === "agy-loading-spin") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\n⣾  Loading...\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
   if (line === "agy-retry") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\n⣿  Model unavailable (attempt 1/9), retrying in 2s...\r\n└ Tip: Use /diff to view uncommitted changes in your workspace.\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
   if (line === "agy-answer") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\npong\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
+  // Codex error block + OSC 7501 state=error (immediate or slightly after OSC), and a delayed list popup (user #2753).
+  if (line.startsWith("codex-err ")) { process.stdout.write(`\x1b[2J\x1b[H■ ${line.slice(10)}\r\n› \r\n\x1b]7501;state=error:app=codex\x1b\\`); return; }
+  if (line.startsWith("codex-err-late ")) { const msg = line.slice(15); process.stdout.write("\x1b]7501;state=error:app=codex\x1b\\"); setTimeout(() => process.stdout.write(`\x1b[2J\x1b[H■ ${msg}\r\n› \r\n`), 30); return; }
+  if (line.startsWith("menu-in ")) { setTimeout(() => { menu = 0; drawMenu(); }, Number(line.slice(8)) || 40); return; }
   // Any agent: its window's title set to what follows (Grok says in its title what it does and that it waits).
   if (line.startsWith("title ")) { process.stdout.write(`\x1b]0;${line.slice(6)}\x07titled\r\n`); return; }
   // Claude Code's /btw: its question echoed over the bottom, the answer under it, the keys named once it is whole; Esc

@@ -133,7 +133,7 @@ export function seatView(seat: Seat, host: TerminalHost | undefined, kit?: (term
   const was = info ? wasOf(info) : seat.was ?? null;
   const from = seat.imported?.node || null;
   const turn = info && seat.terminal ? host?.lastTurn?.(seat.terminal) ?? null : null;
-  const failed = info && info.status !== "working" && info.status !== "exited" && turn && !turn.ok && turn.at >= info.statusSince - 5_000 ? { at: turn.at, line: turn.line.slice(0, 300) } : null;
+  const failed = info && info.status !== "working" && info.status !== "exited" && turn && !turn.ok && !turn.retrying && turn.at >= info.statusSince - 5_000 ? { at: turn.at, line: turn.line.slice(0, 300) } : null;
   return { ...base, from, compacting: info?.status === "working" && info.activity?.tool === "Compact", failed, retrying: info?.retry ?? null, state: seatState(info), card: was ? { ...was, mode: info ? info.modeNow ?? info.mode : null, node: info ? null : from } : null, kit: seat.terminal && info && kit ? kit(seat.terminal) : false, stats: stats ?? { wakes: 0, chars: 0, posts: 0, calls: 0 }, unread,
     asks: info?.choices && info.status !== "exited" ? { title: info.choices.title, options: info.choices.options.map((o) => o.label), selected: info.choices.selected, trust: trustYes(info) !== null } : null };
 }

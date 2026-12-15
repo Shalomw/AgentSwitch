@@ -398,7 +398,7 @@ function terminalEnds(terminals: TerminalHost | undefined, now: number, byRoom: 
   const out: LiveEnd[] = [];
   for (const t of terminals?.list() ?? []) {
     const turn = terminals?.lastTurn(t.id);
-    if (!turn || turn.at < now - ENDED_MS) continue;
+    if (!turn || turn.at < now - ENDED_MS || turn.retrying) continue;
     const roomTurn = turn.byRoom ?? byRoom(t.id);
     if (turn.ok && roomTurn) continue;
     const said = turn.line ? (turn.ok ? speakable(readable(turn.line)) : readable(turn.line)) : "";
