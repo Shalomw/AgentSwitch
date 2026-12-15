@@ -380,12 +380,18 @@ extension AppModel {
         guard let id = LiveCardKeeping.pick(live.cardIDs, keptByMac: pushRegistrar.keepsCard(mac)), pushRegistrar.keepsCard(mac) != id else { return }
         let hold = BackgroundHold(name: "card token")
         PushRegistrar.log.notice("kept awake behind till the Mac keeps the card")
+        // Its token here already but not taken (a telling that failed, review #2150): told again now, and once more
+        // halfway — a pass at a time, only what the Mac does not hold (`begin`, `needs`).
+        let tellAgain = { [weak self] in if let self, self.push.activity?.id == id, self.pushRegistrar.keepsCard(mac) != id { self.registerPush() } }
+        tellAgain()
         cardHold = Task { [weak self] in
             let until = Date().addingTimeInterval(Self.cardHoldFor)
+            var toldAgain = false
             // Asked again each time (review #2149): still the current Mac, still one that may keep the card, the card
             // still there, the app still behind.
             while Date() < until, !Task.isCancelled, let self, !self.inFront, self.profile?.fingerprint == mac,
                   self.pushRegistrar.mayKeepCard(mac), self.live.cardIDs.contains(id), self.pushRegistrar.keepsCard(mac) != id {
+                if !toldAgain, until.timeIntervalSinceNow < Self.cardHoldFor / 2 { toldAgain = true; tellAgain() }
                 try? await Task.sleep(for: .milliseconds(250))
             }
             PushRegistrar.log.notice("awake behind no more: \(self?.pushRegistrar.keepsCard(mac) == id ? "the Mac keeps the card" : "not kept", privacy: .public)")
