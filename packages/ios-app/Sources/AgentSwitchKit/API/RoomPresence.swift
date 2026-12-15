@@ -45,6 +45,10 @@ public enum RoomTyping {
         default: return handles.prefix(2).map { "@\($0)" }.joined(separator: "、") + " 等 \(handles.count) 人都在输入…"
         }
     }
+
+    /// One face at the timeline's end as it is read aloud: who is answering, and that it opens the member's card
+    /// (lead #2443, review #2444; the Mac's words). Each its own, so two answering at once can each be opened.
+    public static func face(_ handle: String) -> String { "@\(handle) 正在输入，查看成员详情" }
 }
 
 /// A member's turn, read on its card (#1045, as the Mac's thinking sheet, user #350): what it was last asked and all it

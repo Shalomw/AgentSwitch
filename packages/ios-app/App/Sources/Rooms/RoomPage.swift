@@ -654,7 +654,7 @@ struct RoomPage: View {
                                        quoted: row.message.replyTo.flatMap { model.message($0) },
                                        forMe: row.message.to.contains(RoomSeat.you) && row.message.seq > (model.seenAtOpen ?? .max) && !seenForMe.contains(m.seq),
                                        flashing: flash == row.id,
-                                       openCard: { if $0 == RoomSeat.you { ownAvatar = true } else { members = MembersRequest(card: $0) } },
+                                       openCard: { openCard($0) },
                                        reply: { model.replyTo = row.message.seq; writing = true },
                                        mention: { mention($0) },
                                        openFile: { showFile($0) },
@@ -677,7 +677,7 @@ struct RoomPage: View {
                         }
                     }
                     // Those answering now (#1045, the Mac's #543).
-                    RoomTypingRows(seats: detail.typing)
+                    RoomTypingRows(seats: detail.typing) { openCard($0) }
                     Color.clear.frame(height: 8).id("end").reportsListEnd(in: "roomTimeline")
                         .onAppear {
                             OpenClock.mark("timeline laid out")
@@ -844,6 +844,12 @@ struct RoomPage: View {
     /// A file by where it is on the Mac — one a message came with from outside the shared folder, or any `Show in
     /// Files`: the folder it is in, on the Files page.
     private func showFile(_ path: String) { app.showInFiles(MacPath.parent(path) ?? path) }
+
+    /// A face or a name tapped, in a message or answering now: the user's own opens the choice of their avatar (user
+    /// #495), a member's its card.
+    private func openCard(_ handle: String) {
+        if handle == RoomSeat.you { ownAvatar = true } else { members = MembersRequest(card: handle) }
+    }
 
     /// The sample screen asked for; nil with a real Mac.
     private static var sampleScreen: String? {

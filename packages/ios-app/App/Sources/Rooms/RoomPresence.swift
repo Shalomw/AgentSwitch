@@ -126,8 +126,10 @@ struct RoomSeatDot: View {
 }
 
 /// The members answering now at the timeline's end, laid as a message is: each one's face and a bubble of hopping dots.
+/// A face opens its member's card as a message's does (lead #2443); with VoiceOver each row is that face's button.
 struct RoomTypingRows: View {
     let seats: [RoomSeat]
+    let openCard: (String) -> Void
     @Environment(\.interfaceLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -136,12 +138,15 @@ struct RoomTypingRows: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(seats) { seat in
                 HStack(alignment: .center, spacing: 10) {
-                    RoomFaceView(seat: seat, handle: seat.handle, side: 30)
+                    Button { openCard(seat.handle) } label: { RoomFaceView(seat: seat, handle: seat.handle, side: 30) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(RoomTyping.face(seat.handle))
                     TypingDots()
                         .padding(.horizontal, 12).padding(.vertical, 10)
                         .background {
                             if classic { RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.panel) } else { Rectangle().fill(Theme.panel) }
                         }
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 14)
                 .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity.combined(with: .scale(scale: 0.9, anchor: .leading))))
@@ -149,8 +154,6 @@ struct RoomTypingRows: View {
         }
         .padding(.top, seats.isEmpty ? 0 : 8)
         .animation(.easeOut(duration: 0.25), value: seats.map(\.handle))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(RoomTyping.line(seats.map(\.handle)) ?? "")
     }
 }
 

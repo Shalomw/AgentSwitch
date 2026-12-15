@@ -48,6 +48,17 @@ final class RoomPresenceTests: XCTestCase {
         XCTAssertEqual(RoomTyping.line(["a", "b", "c", "d"]), "@a、@b 等 4 人都在输入…")
     }
 
+    /// Each face answering now is a button of its own, read as its member and what a tap does (lead #2443, review
+    /// #2444) — not the line of all of them, as when the row was one element.
+    func testEachFaceSaysWhoAndThatItOpensTheCard() {
+        XCTAssertEqual(RoomTyping.face("alpha"), "@alpha 正在输入，查看成员详情")
+        let faces = ["alpha", "beta"].map(RoomTyping.face)
+        XCTAssertEqual(Set(faces).count, 2)
+        XCTAssertTrue(faces[1].hasPrefix("@beta "))
+        XCTAssertFalse(faces.contains(RoomTyping.line(["alpha", "beta"])!))
+        XCTAssertFalse(faces[0].contains("。"))
+    }
+
     func testATurnIsFromWhatItWasLastAsked() {
         let items = [RecordItem(id: "1", kind: .user, text: "first"), RecordItem(id: "2", kind: .answer, text: "a"),
                      RecordItem(id: "3", kind: .user, text: "second"), RecordItem(id: "4", kind: .work), RecordItem(id: "5", kind: .answer, text: "b")]
