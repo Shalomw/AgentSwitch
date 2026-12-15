@@ -508,7 +508,8 @@ async function main(): Promise<void> {
     if (error && !said.includes(error)) line(`${RED}${plain(error, 600)}${OFF}`);
     else if (stop === "cancelled") line(`${DIM}stopped${OFF}`);
     else if (stop && stop !== "end_turn") line(`${DIM}${plain(stop, 40)}${OFF}`);
-    await tell("AcpTurnEnd", { ...(error ? { error } : {}), ...(stop === "cancelled" ? { cancelled: true } : {}), text: said.slice(-4000) });
+    const inputClear = !typed && queue.length === 0 && early.length === 0;
+    await tell("AcpTurnEnd", { ...(error ? { error } : {}), ...(stop === "cancelled" ? { cancelled: true } : {}), inputClear, text: said.slice(-4000) });
     running = false;
     const more = queue.shift();
     if (more !== undefined && !exiting) { line(`${BOLD}›${OFF} ${plain(more, 2000)}`); void turn(more); } else prompt();
@@ -526,6 +527,17 @@ async function main(): Promise<void> {
     let c: Json;
     try { c = JSON.parse(body) as Json; } catch { return; }
     try {
+      if (typeof c.autoRetry === "string") {
+        // Only auto-retry when resting with no typed draft and no queued user messages (review #2805); otherwise tell
+        // the host it was skipped so normal failure reporting is restored.
+        if (!running && !exiting && !typed && queue.length === 0 && early.length === 0 && c.autoRetry.trim()) {
+          line(`${BOLD}›${OFF} ${plain(c.autoRetry, 2000)}`);
+          void turn(c.autoRetry);
+        } else {
+          void tell("AcpAutoRetrySkipped", {});
+        }
+        return;
+      }
       if (typeof c.model === "string") await setOption("model", c.model);
       if (typeof c.effort === "string") await setOption("effort", c.effort);
       // (How it asks is set when the terminal is opened and not here: what can be written into a terminal must not

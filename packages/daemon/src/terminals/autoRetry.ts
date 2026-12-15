@@ -19,24 +19,23 @@ export const AUTO_RETRY_HARNESSES: ReadonlySet<TerminalHarness> = new Set(["clau
 /** Non-transient errors that must NEVER be auto-retried, even if their message also mentions words like "timeout" or
  *  "connection": 4xx client/auth/permission/refusal errors, quota/rate limits, context-too-long, user interrupts. */
 const NON_TRANSIENT: readonly RegExp[] = [
-  // HTTP 4xx client/auth/billing/validation errors (word-bounded; ignore `400ms` durations, floats like `400.5`, or identifier suffixes).
-  /(?<![a-zA-Z0-9_]|\d\.)(?:400|401|402|403|404|405|409|413|422)(?![a-zA-Z0-9_]|\.\d|\s*ms\b)/,
+  // All HTTP 4xx status codes (400-499, including 408, 429, 451, 499; ignore durations like `400ms`, floats like `400.5`, or identifier suffixes like `id_400`).
+  /(?<![a-zA-Z0-9_]|\d\.)4\d\d(?![a-zA-Z0-9_]|\.\d|\s*ms\b)/,
   // Auth, credentials, bad request, billing, permissions, policy/safeguard refusal.
-  /\b(?:unauthori[sz]ed|authentication(?:[_\s-]?(?:error|failed))?|invalid[_\s-]?api[_\s-]?key|missing[_\s-]?api[_\s-]?key|expired[_\s-]?api[_\s-]?key|api[_\s-]?key\s+(?:is\s+)?(?:invalid|expired|missing|not\s+valid|not\s+found|revoked|required|disabled)|forbidden|permission[_\s-]?denied|access[_\s-]?denied|not[_\s-]?allowed|refused\s+permission|invalid[_\s-]?request(?:_error)?|invalid[_\s-]?argument|bad[_\s-]?request|billing(?:_error)?|payment[_\s-]?required|insufficient[_\s-]?credits?|credit\s+balance|content[_\s-]?filter|safeguard|policy[_\s-]?violation|the\s+model\s+refused|request\s+refused)\b/i,
+  /\b(?:unauthori[sz]ed|authentication(?:[_\s-]?(?:error|failed))?|invalid[_\s-]?api[_\s-]?key|missing[_\s-]?api[_\s-]?key|expired[_\s-]?api[_\s-]?key|api[_\s-]?key\s+(?:is\s+)?(?:invalid|expired|missing|not\s+valid|not\s+found|revoked|required|disabled)|forbidden|permission[_\s-]?denied|access[_\s-]?denied|not[_\s-]?allowed|refused\s+permission|invalid[_\s-]?request(?:[_\s-]?error)?|invalid[_\s-]?argument|bad[_\s-]?request|billing(?:[_\s-]?error)?|payment[_\s-]?required|insufficient[_\s-]?credits?|credit\s+balance|content[_\s-]?filter|safeguard|policy[_\s-]?violation|the\s+model\s+refused|request\s+refused|unavailable\s+for\s+legal\s+reasons)\b/i,
   /被拒绝|权限|未授权|余额不足|无权|限流|配额|额度不足|上下文(?:过长|太长|超限)/,
   // Quota / rate limits (especially ones naming a reset window or Gemini RESOURCE_EXHAUSTED).
-  /(?<![a-zA-Z0-9_]|\d\.)429(?![a-zA-Z0-9_]|\.\d|\s*ms\b)/,
-  /\b(?:rate[_\s-]?limit(?:ed|_error)?|usage[_\s-]?limit|quota[_\s-]?exceeded|insufficient[_\s-]?quota|resource[_\s-]?exhausted|hit\s+your\s+limit|limit\s+reached|too\s+many\s+requests|resets?\s+(?:at|in))\b/i,
+  /\b(?:rate[_\s-]?limit(?:ed|[_\s-]?(?:error|exceeded))?|usage[_\s-]?limit|quota[_\s-]?exceeded|insufficient[_\s-]?quota|resource[_\s-]?exhausted|hit\s+your\s+limit|limit\s+reached|too\s+many\s+requests|resets?\s+(?:at|in))\b/i,
   // Context length / token / payload limits.
-  /\b(?:context[_\s-]?(?:length|window|limit|too\s+long)|prompt\s+is\s+too\s+long|maximum\s+context|too\s+many\s+tokens?|token\s+limit|max[_\s-]?output[_\s-]?tokens?|request\s+too\s+large|payload\s+too\s+large|input\s+is\s+too\s+long)\b/i,
-  // User interrupts / cancellations (Esc, Ctrl-C, aborted turn).
-  /\b(?:interrupted|aborted|context\s+cancel(?:led|ed)|cancel(?:led|ed)\s+by\s+user|user\s+cancel(?:led|ed)|operation\s+(?:was\s+)?cancel(?:led|ed)|step\s+interrupted|turn[_\s-]?aborted|stopped\s+by\s+user)\b/i,
+  /\b(?:context[_\s-]?(?:length(?:[_\s-]?exceeded)?|window(?:[_\s-]?exceeded)?|limit(?:[_\s-]?exceeded)?|too\s+long)|prompt\s+is\s+too\s+long|maximum\s+context|too\s+many\s+tokens?|token[_\s-]?limit(?:[_\s-]?exceeded)?|max[_\s-]?output[_\s-]?tokens?|request\s+too\s+large|payload\s+too\s+large|input\s+is\s+too\s+long)\b/i,
+  // User interrupts / cancellations (Esc, Ctrl-C, aborted turn — distinguish from network `connection/socket/stream aborted`).
+  /\b(?:interrupted|(?<!\b(?:connection|socket|stream)\s+)aborted|context\s+cancel(?:led|ed)|cancel(?:led|ed)\s+by\s+(?:the\s+)?user|user[_\s-]cancel(?:led|ed)|operation\s+(?:was\s+)?cancel(?:led|ed)|step\s+interrupted|turn[_\s-]?aborted|stopped\s+by\s+(?:the\s+)?user|client\s+closed\s+request)\b/i,
 ];
 
 /** Transient API connection/network/server-overload failures eligible for a single automatic retry. */
 const TRANSIENT: readonly RegExp[] = [
   // Connection drops, resets, sockets, streams, DNS/TLS/network errors.
-  /\b(?:connection\s+(?:error|reset|refused|closed|dropped|lost|aborted|terminated|failed)|api\s+connection\s+error|econnreset|econnrefused|econnaborted|epipe|ehostunreach|enetunreach|enotfound|etimedout|err_socket|socket\s+hang\s+up|socket\s+closed|unexpected\s+eof|premature\s+close|stream\s+(?:disconnected|closed|ended\s+unexpectedly|error|reset)|fetch\s+failed|network\s+(?:error|timeout|unreachable|changed|disconnected|failure)|client\s+network\s+socket\s+disconnected|tls\s+(?:handshake|socket)\s+(?:timeout|disconnected|error)|broken\s+pipe|disconnected\s+before\s+completion)\b/i,
+  /\b(?:connection\s+(?:error|reset|refused|closed|dropped|lost|aborted|terminated|failed)|api\s+connection\s+error|econnreset|econnrefused|econnaborted|epipe|ehostunreach|enetunreach|enotfound|etimedout|err_socket|socket\s+(?:hang\s+up|closed|aborted)|unexpected\s+eof|premature\s+close|stream\s+(?:disconnected|closed|ended\s+unexpectedly|error|reset|aborted)|fetch\s+failed|network\s+(?:error|timeout|unreachable|changed|disconnected|failure)|client\s+network\s+socket\s+disconnected|tls\s+(?:handshake|socket)\s+(?:timeout|disconnected|error)|broken\s+pipe|disconnected\s+before\s+completion)\b/i,
   // Timeouts / deadlines.
   /\b(?:timed?\s*out|request\s+timeout|gateway\s+timeout|read\s+timeout|connect\s+timeout|context\s+deadline\s+exceeded|deadline\s+exceeded|upstream\s+timeout)\b/i,
   // HTTP 5xx & 529 (and Cloudflare 520/522/524) server/gateway/overload status codes.

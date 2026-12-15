@@ -17,6 +17,7 @@ const update = (u) => send({ method: "session/update", params: { sessionId: SESS
 const say = (text) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
 async function prompt(text) {
   cancelled = false;
+  if (text.startsWith("fail503")) { await sleep(80); throw { code: -32000, message: "503 Service Unavailable" }; }
   if (text.startsWith("fail")) throw { code: -32000, message: "Internal error", data: { message: "400 request refused (E400)" } };
   if (text.startsWith("softfail")) { say("⚠ agent executor error: Error 400 refused"); return "end_turn"; }
   if (text.startsWith("empty")) return "end_turn";

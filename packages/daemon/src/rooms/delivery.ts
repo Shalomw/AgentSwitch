@@ -357,10 +357,6 @@ export class RoomDelivery {
   }
 
   private given(terminal: string, waiting: readonly { room: Room; seat: Seat; message: Message }[], taken = true): string {
-    this.startedBy.set(terminal, "room");
-    const newest = waiting[waiting.length - 1]!;
-    this.turnRoom.set(terminal, newest.room.id);
-    this.lastGiven.set(terminal, { room: newest.room.id, seat: newest.seat.handle, message: newest.message, upTo: new Map(this.o.store.roomsOf(terminal).map(({ room }) => [room.id, room.lastSeq])) });
     let text = this.textOf(waiting);
     if (!this.told.has(terminal)) {
       text += ` New here or taking over? The room's record: ${this.o.store.recordDir(waiting[waiting.length - 1]!.room.id)}/README.md.`;
@@ -380,11 +376,15 @@ export class RoomDelivery {
     return text;
   }
 
-  /** A text was really given: counted, and the once-only sentence is said. (A text that could not be put in front of
-   *  its session is tried again every little while: counted then, a seat nobody reached read "woken 67 times".) */
+  /** A text was really given: turn attribution updated, counted, and the once-only sentence is said. (A text that could
+   *  not be put in front of its session is tried again every little while: counted then, a seat nobody reached read
+   *  "woken 67 times", and a failed push/poke must not overwrite the previous room turn's attribution — review #2802.) */
   private counted(terminal: string, waiting: readonly { room: Room; seat: Seat; message: Message }[], text: string): void {
-    this.told.add(terminal);
+    this.startedBy.set(terminal, "room");
     const last = waiting[waiting.length - 1]!;
+    this.turnRoom.set(terminal, last.room.id);
+    this.lastGiven.set(terminal, { room: last.room.id, seat: last.seat.handle, message: last.message, upTo: new Map(this.o.store.roomsOf(terminal).map(({ room }) => [room.id, room.lastSeq])) });
+    this.told.add(terminal);
     this.o.store.count(last.room.id, last.seat.handle, { wakes: 1, chars: text.length, ...(text.includes(TIP) ? { tips: 1 } : {}) }, last.message.task);
     // Read: the one it was given whole. The earlier ones it saw a line of are read when it reads the room.
     this.o.store.markRead(last.room.id, last.seat.handle, [last.message.seq]);

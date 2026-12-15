@@ -3,17 +3,23 @@
  *  and TerminalHost + Live Activity + Room Seat integration across Claude Code, Codex, Antigravity, OpenCode, Grok,
  *  ACP, and native pi. Uses fakeTerminalAgent and synthetic hooks only; never calls a real model. */
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { liveSnapshot } from "../src/api/live.js";
-import { seatView } from "../src/api/rooms.js";
-import type { Seat } from "../src/rooms/store.js";
+import { seatLive, seatView } from "../src/api/rooms.js";
+import { RoomDelivery } from "../src/rooms/delivery.js";
+import { RoomStore, type Seat } from "../src/rooms/store.js";
+import type { AcpSpec } from "../src/terminals/acpDriver.js";
 import { AUTO_RETRY_NOTICE_ID, AUTO_RETRY_NOTICE_TEXT, AUTO_RETRY_TEXT, codexErrorOnScreen, isTransientTurnError, isUserTyping } from "../src/terminals/autoRetry.js";
 import { TerminalHost, type Companion, type CompanionLink, type Launcher, type TerminalEvent } from "../src/terminals/host.js";
-import { HOOK_SCRIPT } from "../src/terminals/launch.js";
+import { ACP_DRIVER, HOOK_SCRIPT } from "../src/terminals/launch.js";
 
 const FAKE = resolve(import.meta.dirname, "fixtures", "fakeTerminalAgent.mjs");
+const FAKE_ACP = resolve(import.meta.dirname, "fixtures", "fakeAcpAgent.mjs");
 const A = "a351c1cc-b89b-4864-b864-b3cdb46bafa8";
 const closers: (() => void)[] = [];
 afterEach(() => { for (const c of closers.splice(0)) c(); });
@@ -66,6 +72,11 @@ describe("auto-retry error classifier, Codex screen error parser, and user typin
       "Error: 503.",
       "stream disconnected before completion: error decoding response body",
       "Error: 500 upstream failed after 400ms",
+      "Error: 500 upstream failed after 408ms",
+      "Error: 503 on req_404",
+      "Error: connection aborted",
+      "Error: read ECONNABORTED (connection aborted)",
+      "Error: socket aborted",
     ];
     for (const msg of transient) expect(isTransientTurnError(msg), msg).toBe(true);
   });
@@ -80,6 +91,9 @@ describe("auto-retry error classifier, Codex screen error parser, and user typin
       "Error: 400 Bad Request: connection timeout",
       "API Error: 401 Unauthorized",
       "API Error: 403 Forbidden",
+      "API Error: 408 Request Timeout",
+      "451 Unavailable For Legal Reasons: connection closed",
+      "API Error: 499 Client Closed Request — connection error",
       "Error: authentication_failed",
       "Error: invalid_api_key",
       "Error: 429 Too Many Requests",
@@ -88,9 +102,12 @@ describe("auto-retry error classifier, Codex screen error parser, and user typin
       "Error: usage limit reached, resets in 2h (connection closed)",
       "Error: insufficient_quota",
       "Error: context_length_exceeded",
+      "context_length_exceeded: stream disconnected",
       "Error: prompt is too long: 210000 tokens > 200000 maximum",
       "Interrupted",
       "API error (attempt 1): context canceled by user",
+      "Turn cancelled by the user: stream disconnected",
+      "Error: Turn aborted: stream disconnected",
       "Error: Step interrupted",
       "Error: turn_aborted",
       "Error: permission denied on Bash",
@@ -491,7 +508,7 @@ describe("TerminalHost automatic one-shot retry", () => {
     await grokHost.hook(grok.id, gTok, { event: "StopFailure", payload: { error: "connection_error", error_details: "socket hang up" } });
     await until(() => outText(grokEvents).includes(`got: ${AUTO_RETRY_TEXT}`));
 
-    // 3. ACP terminal (including pi over ACP) retries on transient AcpTurnEnd, skips `start: true` and `cancelled: true`.
+    // 3. Fake ACP terminal: skips `start: true`, `cancelled: true`, AND unconfirmed input (missing `inputClear: true`, review #2805).
     const acpHost = new TerminalHost({ launcher: fakeLauncher({ acp: true }), autoRetryDelayMs: 60 });
     closers.push(() => acpHost.closeAll());
     const acp = await acpHost.spawn({ harness: "pi", cwd: tmpdir() });
@@ -500,15 +517,16 @@ describe("TerminalHost automatic one-shot retry", () => {
     await until(() => outText(acpEvents).includes("fake agent ready"));
     const aTok = hookTokenOf(acpHost, acp.id);
     await acpHost.hook(acp.id, aTok, { event: "AcpTurnStart", payload: {} });
-    await acpHost.hook(acp.id, aTok, { event: "AcpTurnEnd", payload: { error: "503 Service Unavailable", start: true } });
+    await acpHost.hook(acp.id, aTok, { event: "AcpTurnEnd", payload: { error: "503 Service Unavailable", start: true, inputClear: true } });
     await acpHost.hook(acp.id, aTok, { event: "AcpTurnStart", payload: {} });
-    await acpHost.hook(acp.id, aTok, { event: "AcpTurnEnd", payload: { error: "503 Service Unavailable", cancelled: true } });
+    await acpHost.hook(acp.id, aTok, { event: "AcpTurnEnd", payload: { error: "503 Service Unavailable", cancelled: true, inputClear: true } });
+    await acpHost.hook(acp.id, aTok, { event: "AcpTurnStart", payload: {} });
+    acpHost.write(acp.id, "unfinished-draft");
+    await acpHost.hook(acp.id, aTok, { event: "AcpTurnEnd", payload: { error: "503 Service Unavailable" } });
     await sleep(120);
     expect(outText(acpEvents)).not.toContain(AUTO_RETRY_TEXT);
-    await acpHost.hook(acp.id, aTok, { event: "AcpTurnStart", payload: {} });
-    await acpHost.hook(acp.id, aTok, { event: "AcpTurnEnd", payload: { error: "503 Service Unavailable" } });
-    await until(() => outText(acpEvents).includes(AUTO_RETRY_TEXT));
-    expect(acpHost.get(acp.id)!.notices.find((n) => n.id === AUTO_RETRY_NOTICE_ID)?.text).toBe(AUTO_RETRY_NOTICE_TEXT);
+    expect(acpHost.lastTurn(acp.id)).toMatchObject({ ok: false });
+    expect(acpHost.lastTurn(acp.id)?.retrying).toBeUndefined();
 
     // 4. Native pi (non-ACP) is skipped for now.
     const piHost = new TerminalHost({ launcher: fakeLauncher(), autoRetryDelayMs: 60 });
@@ -522,5 +540,371 @@ describe("TerminalHost automatic one-shot retry", () => {
     await piHost.hook(pi.id, pTok, { event: "PiAgentEnd", payload: { error: "503 Service Unavailable" } });
     await sleep(140);
     expect(outText(piEvents)).not.toContain(`got: ${AUTO_RETRY_TEXT}`);
+  });
+
+  it("preserves room turn attribution, blocks host.say before the working hook arrives, and still treats a hand-typed 继续 as user speech (review #2802, user #2070)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "as-autoretry-room-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = new RoomStore(dir);
+    let host!: TerminalHost;
+    const delivery = new RoomDelivery({
+      store,
+      seat: (id) => seatLive(host.get(id)),
+      push: (id, text) => host.say(id, text),
+    });
+    host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 60,
+      autoRetryStartMs: 200,
+      prompted: (id, prompt) => delivery.userTyped(id, prompt),
+      turnByRoom: (id) => delivery.turnByRoom(id),
+      turnSaid: (id, said) => { delivery.turnSaid(id, said); },
+      mail: (id, takes) => delivery.atTurnEnd(id, takes),
+    });
+    closers.push(() => host.closeAll());
+
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+
+    const room1 = store.create({ name: "开发群" });
+    const room2 = store.create({ name: "二号群" });
+    const seat1 = store.seat(room1.id, { terminal: info.id, was: seatLive(host.get(info.id))!.card });
+    const seat2 = store.seat(room2.id, { terminal: info.id, was: seatLive(host.get(info.id))!.card });
+
+    // 1. Room 1 wakes the terminal; delivery marks startedBy=room, turnRoom=room1, lastGiven=room1 #1.
+    store.post(room1.id, { from: "you", text: `@${seat1.handle} 修一下登录`, expects: "answer" });
+    delivery.look();
+    await until(() => outText(events).includes("[Room 开发群"));
+    expect(delivery.turnByRoom(info.id)).toBe(true);
+    expect(delivery.turnRoomOf(info.id)).toBe(room1.id);
+
+    // Redraw empty `❯ ` prompt (the long room envelope scrolled row 0 off the 24-row fake terminal).
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+
+    await hook("UserPromptSubmit", { prompt: `[Room 开发群 · #1]\n@${seat1.handle} 修一下登录` });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+
+    // During settle delay: room2 delivery is blocked and must NOT clobber room1's attribution.
+    expect(await host.say(info.id, "room2")).toBe(false);
+    store.post(room2.id, { from: "you", text: `@${seat2.handle} 顺便看下这里`, expects: "answer" });
+    delivery.look();
+    await sleep(15);
+    expect(delivery.turnRoomOf(info.id)).toBe(room1.id);
+
+    // 2. Auto-retry submits `继续`: BEFORE UserPromptSubmit arrives, host.say("room2") and room2 delivery stay blocked.
+    await until(() => outText(events).includes(`got: ${AUTO_RETRY_TEXT}`));
+    expect(host.get(info.id)!.status).toBe("idle");
+    expect(await host.say(info.id, "room2")).toBe(false);
+    delivery.look();
+    await sleep(15);
+    expect(delivery.turnRoomOf(info.id)).toBe(room1.id);
+    expect(store.get(room2.id).receipts[1]?.[seat2.handle]).toBe("sent");
+
+    // 3. Auto-retry's own `UserPromptSubmit("继续")` is claimed: byRoom stays true, room1 stays intact, NO "用户直接跟它说了话".
+    const submitReply = await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    expect(submitReply).toBeNull();
+    expect(delivery.turnByRoom(info.id)).toBe(true);
+    expect(delivery.turnRoomOf(info.id)).toBe(room1.id);
+    expect(store.messages(room1.id).some((m) => m.text.includes("直接跟我说了话"))).toBe(false);
+
+    // 4. Retried turn succeeds -> byRoom is still true (not listed standalone in /live), and turnSaid relays to room1!
+    await hook("Stop", { last_assistant_message: "登录问题已修好" });
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true, byRoom: true });
+    expect(liveSnapshot(host, Date.now(), store, (t) => delivery.turnByRoom(t), (t, r) => delivery.workingFor(t, r), (t) => delivery.turnRoomOf(t)).ended).toEqual([]);
+    expect(store.messages(room1.id).some((m) => m.from === seat1.handle && m.text.includes("登录问题已修好"))).toBe(true);
+    // And Stop's mail handoff delivered room2's waiting message now that room1's turn completed.
+    expect(store.get(room2.id).receipts[1]?.[seat2.handle]).toBe("delivered");
+
+    // 5. A hand-typed `继续` from the user on a later turn MUST NOT be ignored: treated as user speech in terminal.
+    await hook("Stop", { last_assistant_message: "二号群也好了" });
+    const handSubmit = await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    expect(handSubmit).not.toBeNull();
+    expect(delivery.turnByRoom(info.id)).toBe(false);
+    expect(delivery.turnRoomOf(info.id)).toBeNull();
+    expect(store.messages(room1.id).some((m) => m.text.includes("直接跟我说了话"))).toBe(true);
+    await hook("Stop", { last_assistant_message: "终端里直接回复" });
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true, byRoom: false });
+    expect(liveSnapshot(host, Date.now(), store, (t) => delivery.turnByRoom(t)).ended.some((e) => e.id === info.id && e.ok)).toBe(true);
+
+    // 6. If the agent never fires a working hook after auto-retry, both the say guard and the prompt claim expire after autoRetryStartMs.
+    store.post(room1.id, { from: "you", text: `@${seat1.handle} 再看一条`, expects: "answer" });
+    delivery.look();
+    await until(() => outText(events).includes("再看一条"));
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: `[Room 开发群 · #4]\n@${seat1.handle} 再看一条` });
+    await hook("StopFailure", { last_assistant_message: "API Error: 502 Bad Gateway" });
+    await until(() => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length === 2);
+    expect(await host.say(info.id, "room2")).toBe(false);
+    await sleep(240);
+    // Prompt claim expired without any host.write: hand-typed `继续` is still treated as user speech.
+    const lateHand = await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    expect(lateHand).not.toBeNull();
+    expect(delivery.turnByRoom(info.id)).toBe(false);
+    await hook("Stop", { last_assistant_message: "好了" });
+
+    // And `host.say` itself unblocks once autoRetryStartMs expires even with no hooks at all.
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: "x" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length === 3);
+    expect(await host.say(info.id, "still-blocked")).toBe(false);
+    await sleep(240);
+    expect(await host.say(info.id, "after-expiry")).toBe(true);
+  });
+
+  it("ACP driver confirms empty input and no queued message before auto-retry; skips and leaves unfinished drafts untouched (review #2805)", async () => {
+    let host!: TerminalHost;
+    // Minimal local hook endpoint forwarding `acpDriver.ts` hooks into `host.hook`.
+    const server = createServer((req, res) => {
+      if (req.url === "/terminals/room") { res.writeHead(403).end(); return; }
+      if (req.url !== "/terminals/hook") { res.writeHead(404).end(); return; }
+      const id = String(req.headers["x-agentswitch-terminal"] ?? "");
+      const auth = String(req.headers.authorization ?? "");
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { event: string; payload?: Record<string, unknown> };
+        void host.hook(id, token, { event: body.event, payload: body.payload ?? {} }).then((output) => {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ output }));
+        }, () => res.writeHead(500).end());
+      });
+    });
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    closers.push(() => { server.closeAllConnections(); server.close(); });
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const spec: AcpSpec = { command: [process.execPath, FAKE_ACP], auth: "key" };
+    host = new TerminalHost({
+      launcher: (req) => ({
+        file: process.execPath,
+        args: [ACP_DRIVER],
+        hooks: true,
+        acp: true,
+        env: { ...(process.env as Record<string, string>), TERM: "xterm-256color", AGENTSWITCH_TERMINAL_ID: req.id, AGENTSWITCH_TERMINAL_URL: base, AGENTSWITCH_TERMINAL_HOOK_TOKEN: req.hookToken, AGENTSWITCH_ACP_SPEC: JSON.stringify(spec) },
+      }),
+      autoRetryDelayMs: 60,
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "pi", cwd: tmpdir() });
+    const screen = () => host.screenTail(info.id, 60).join("\n");
+    await until(() => host.get(info.id)!.agentSessionId === "acp-session-1", 8000);
+
+    // 1. Draft typed during a failing 503 turn (no Enter): driver reports inputClear=false -> NO auto-retry, draft NOT submitted with `继续`!
+    host.write(info.id, "fail503\r");
+    await until(() => host.get(info.id)!.status === "working");
+    host.write(info.id, "unfinished-draft");
+    await until(() => host.get(info.id)!.status === "idle" && host.lastTurn(info.id)?.ok === false);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    await sleep(140);
+    expect(screen()).not.toContain(`Hello: unfinished-draft`);
+    expect(screen()).not.toContain(`Hello: ${AUTO_RETRY_TEXT}`);
+    expect(host.get(info.id)!.notices.find((n) => n.id === AUTO_RETRY_NOTICE_ID)).toBeUndefined();
+
+    // Clear the draft with ^C, then test queued user message during a failing 503 turn: no auto-retry, queued message runs.
+    host.write(info.id, "\x03");
+    host.write(info.id, "fail503\r");
+    await until(() => host.get(info.id)!.status === "working");
+    host.write(info.id, "queued-next\r");
+    await until(() => screen().includes("Hello: queued-next") && host.get(info.id)!.status === "idle");
+    expect(screen()).not.toContain(`Hello: ${AUTO_RETRY_TEXT}`);
+
+    // 2. Clean 503 failure (empty input, no queue): driver reports inputClear=true -> auto-retries once via control OSC!
+    host.write(info.id, "fail503\r");
+    await until(() => screen().includes(`Hello: ${AUTO_RETRY_TEXT}`) && host.get(info.id)!.status === "idle", 8000);
+    expect(host.get(info.id)!.notices.find((n) => n.id === AUTO_RETRY_NOTICE_ID)?.text).toBe(AUTO_RETRY_NOTICE_TEXT);
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true });
+  }, 15_000);
+
+  it("holds liveSnapshot.ended and mail across delayed Codex/agy look windows, and rejects agy retry after Esc or arrow key across duplicate idle (review #2803, #2808)", async () => {
+    // 1. Codex delayed look: while OSC error waits for screen row, liveSnapshot.ended must NOT prematurely report failure.
+    const cHost = new TerminalHost({ launcher: fakeLauncher(), choiceLookMs: 20, autoRetryDelayMs: 80, codexErrorLookMs: 90 });
+    closers.push(() => cHost.closeAll());
+    const codex = await cHost.spawn({ harness: "codex", cwd: tmpdir() });
+    const cEvents: TerminalEvent[] = [];
+    cHost.subscribe(codex.id, null, (e) => cEvents.push(e));
+    await until(() => cHost.get(codex.id)!.title === "fake agent");
+    const cTok = hookTokenOf(cHost, codex.id);
+    await cHost.hook(codex.id, cTok, { event: "UserPromptSubmit", payload: {} });
+    cHost.write(codex.id, "codex-err-late 503 Service Unavailable\r");
+    await until(() => cHost.get(codex.id)!.status === "idle");
+    expect(liveSnapshot(cHost, Date.now()).ended).toEqual([]);
+    await until(() => outText(cEvents).includes(`got: ${AUTO_RETRY_TEXT}`));
+
+    // Bare Codex error (no screen error ever draws): once codexErrorLookMs finishes, liveSnapshot.ended surfaces failure.
+    await cHost.hook(codex.id, cTok, { event: "UserPromptSubmit", payload: {} });
+    await cHost.hook(codex.id, cTok, { event: "Stop", payload: { last_assistant_message: "ok" } });
+    await cHost.hook(codex.id, cTok, { event: "UserPromptSubmit", payload: {} });
+    cHost.write(codex.id, "setup-done\r");
+    await until(() => !cHost.screen(codex.id).rows.some((r) => r.includes("503")));
+    cHost.write(codex.id, "state error\r");
+    await until(() => cHost.get(codex.id)!.status === "idle");
+    expect(liveSnapshot(cHost, Date.now()).ended).toEqual([]);
+    await until(() => liveSnapshot(cHost, Date.now()).ended.some((e) => e.id === codex.id && !e.ok));
+
+    // 2. Antigravity delayed look on both `error` and `idle`: no premature liveSnapshot.ended or mail; normal idle still reports once confirmed.
+    let agyErr: { at: number; text: string } | null = null;
+    const agyFailedCalls: string[] = [];
+    const agyMailCalls: string[] = [];
+    const aHost = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 60,
+      agyErrorLookMs: 70,
+      agyError: () => agyErr,
+      failed: (id) => agyFailedCalls.push(id),
+      mail: (id) => { agyMailCalls.push(id); return null; },
+    });
+    closers.push(() => aHost.closeAll());
+    const agy = await aHost.spawn({ harness: "agy", cwd: tmpdir() });
+    const aEvents: TerminalEvent[] = [];
+    aHost.subscribe(agy.id, null, (e) => aEvents.push(e));
+    await until(() => aHost.get(agy.id)!.title === "fake agent");
+    aHost.write(agy.id, "agy-answer\r");
+    await until(() => aHost.screen(agy.id).rows.some((r) => r.trim() === ">"));
+    const aTok = hookTokenOf(aHost, agy.id);
+    let seq = 1;
+    const status = (state: string) => aHost.hook(agy.id, aTok, { event: "AgyStatus", payload: { at: ++seq, agent_state: state, session_id: A } });
+    const agyRetries = () => (outText(aEvents).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 2a. working -> idle (late error arrives on second look): no premature success in /live and no premature mail.
+    await status("working");
+    await status("idle");
+    expect(liveSnapshot(aHost, Date.now()).ended).toEqual([]);
+    expect(agyMailCalls).toEqual([]);
+    agyErr = { at: Date.now() + 50, text: "Error: 500 Internal error encountered" };
+    await until(() => agyRetries() === 1);
+    expect(agyMailCalls).toEqual([]);
+
+    // 2b. Normal clean turn (working -> idle, NO error step ever arrives): once look finishes, /live reports ok and mail runs.
+    await status("working");
+    await status("idle");
+    expect(liveSnapshot(aHost, Date.now()).ended).toEqual([]);
+    await until(() => liveSnapshot(aHost, Date.now()).ended.some((e) => e.id === agy.id && e.ok));
+    expect(agyMailCalls).toHaveLength(1);
+
+    // 2c. working -> error (late transient step arrives on second look): no premature failure in /live, no premature mail, retries once.
+    await status("working");
+    await status("error");
+    expect(liveSnapshot(aHost, Date.now()).ended).toEqual([]);
+    expect(agyFailedCalls).toHaveLength(0);
+    expect(agyMailCalls).toHaveLength(1);
+    agyErr = { at: Date.now() + 120, text: "Error: 500 Internal error encountered" };
+    await until(() => agyRetries() === 2);
+    expect(agyFailedCalls).toHaveLength(0);
+    expect(agyMailCalls).toHaveLength(1);
+    // Reset with a clean turn before the Esc / arrow-key checks.
+    await status("working");
+    await status("idle");
+    await until(() => agyMailCalls.length === 2);
+
+    // 2d. working -> error (no step yet) -> user presses Esc -> step lands -> duplicate idle arrives: NO retry, opts.failed once.
+    await status("working");
+    await status("error");
+    expect(liveSnapshot(aHost, Date.now()).ended).toEqual([]);
+    expect(agyFailedCalls).toHaveLength(0);
+    aHost.write(agy.id, "\x1b");
+    expect(agyFailedCalls).toHaveLength(1);
+    agyErr = { at: Date.now() + 250, text: "Error: 500 Internal error encountered" };
+    await status("idle");
+    await sleep(150);
+    expect(agyRetries()).toBe(2);
+    expect(agyFailedCalls).toHaveLength(1);
+
+    // 2e. Same with arrow key (\x1b[A]) AND step landing AFTER duplicate idle (#2808): NO retry, opts.failed once.
+    await status("working");
+    await status("error");
+    aHost.write(agy.id, "\x1b[A");
+    expect(agyFailedCalls).toHaveLength(2);
+    await status("idle");
+    agyErr = { at: Date.now() + 400, text: "Error: 500 Internal error encountered" };
+    await sleep(160);
+    expect(agyRetries()).toBe(2);
+    expect(agyFailedCalls).toHaveLength(2);
+  });
+
+  it("ignores stale Codex error from a previous turn when a new turn draws a late 400 or no new error (review #2806)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(), choiceLookMs: 20, autoRetryDelayMs: 60, codexErrorLookMs: 70 });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "codex", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+
+    // Turn 1: `codex-err 503 Service Unavailable` displayed, user intervenes to cancel retry (503 remains on screen).
+    await hook("UserPromptSubmit", { prompt: "first" });
+    host.write(info.id, "codex-err 503 Service Unavailable\r");
+    await until(() => host.get(info.id)!.status === "idle" && host.lastTurn(info.id)?.retrying === true);
+    host.write(info.id, "\x1b");
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+
+    // Turn 2: UserPromptSubmit -> codex-err-late 400 Bad Request (OSC arrives while Turn 1's 503 is still on screen!).
+    await hook("UserPromptSubmit", { prompt: "second" });
+    host.write(info.id, "\x15codex-err-late 400 Bad Request\r");
+    await until(() => host.get(info.id)!.status === "idle");
+    await sleep(180);
+    expect(outText(events)).not.toContain(`got: ${AUTO_RETRY_TEXT}`);
+    expect(host.lastTurn(info.id)?.line).toContain("400 Bad Request");
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+
+    // Turn 3: stale 503 still on screen, bare `state error` (no new error drawn) -> unattributable, must NOT retry.
+    await hook("UserPromptSubmit", { prompt: "reset-stale" });
+    host.write(info.id, "codex-err 503 Service Unavailable\r");
+    await until(() => host.get(info.id)!.status === "idle" && host.lastTurn(info.id)?.retrying === true);
+    host.write(info.id, "\x1b");
+    await hook("UserPromptSubmit", { prompt: "third" });
+    host.write(info.id, "\x15state error\r");
+    await until(() => host.get(info.id)!.status === "idle");
+    await sleep(180);
+    expect(outText(events)).not.toContain(`got: ${AUTO_RETRY_TEXT}`);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+  });
+
+  it("cancels pending auto-retry and settles deferred opts.failed exactly once on Grok StopCancelled (review #2808)", async () => {
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({ launcher: fakeLauncher(), choiceLookMs: 20, autoRetryDelayMs: 80, failed: (id) => failedCalls.push(id) });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "grok", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. StopFailure(503) -> StopCancelled while pending (no keyboard bytes): stops timer, calls opts.failed once.
+    await hook("UserPromptSubmit", { prompt: "a" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(failedCalls).toHaveLength(0);
+    await hook("StopCancelled");
+    await hook("StopCancelled");   // duplicate cancel must not double-report
+    expect(failedCalls).toHaveLength(1);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    await sleep(140);
+    expect(retries()).toBe(0);
+
+    // 2. StopFailure(503) -> auto-retry fires -> StopCancelled during retried turn: settles deferred opts.failed once.
+    await hook("UserPromptSubmit", { prompt: "b" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 1);
+    expect(failedCalls).toHaveLength(1);
+    await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    await hook("StopCancelled");
+    await hook("StopCancelled");
+    expect(failedCalls).toHaveLength(2);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
   });
 });
