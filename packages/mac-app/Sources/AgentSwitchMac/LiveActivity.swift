@@ -40,6 +40,11 @@ final class LiveActivity {
     @ObservationIgnored private var poller: Task<Void, Never>?
     /// What `GET /live` answered last (nil: nothing), for how soon to ask again (LivePace).
     @ObservationIgnored private var latest: LiveSnapshot?
+    /// The asks of `GET /live` numbered, and the latest whose answer was taken: the timer's and an answer's asks overlap,
+    /// and an answer older than one taken is dropped whole, a failure too (review #2264: an old one told a room's
+    /// message for you again).
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var taken = 0
     @ObservationIgnored private var drawn: String?
     /// The phone's tones: something needs you, a result, a failure (assistant-v0 §4).
     @ObservationIgnored private let tones: [LivePresenter.Cue: NSSound] = [
@@ -136,10 +141,14 @@ final class LiveActivity {
     private var enabled: Bool { UserDefaults.standard.bool(forKey: Self.enabledKey) }
 
     private func poll() async {
+        asked += 1
+        let ask = asked
         var next: LiveSnapshot?
         if ready {
             do { next = try await client.live() } catch { liveLog.debug("live: \(error.localizedDescription, privacy: .public)") }
         }
+        guard ask > taken else { return }
+        taken = ask
         latest = next
         // Work under way, a phone connected or a terminal open: the Mac stays awake (SleepGuard), whether the capsule
         // shows or not.
