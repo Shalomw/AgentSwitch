@@ -190,10 +190,11 @@ public actor ConnectionManager: EndpointProviding {
     }
 
     /// A request made on a connection before this one — the network gone and back to the same address — says nothing
-    /// of this one (review #2558).
-    public func reportFailure(_ lease: EndpointLease) {
+    /// of this one (review #2558). Async as the protocol's: asked of the manager itself with `await`, a plain one lost
+    /// to the protocol's own async default, which does not look at the connection (review #2700).
+    public func reportFailure(_ lease: EndpointLease) async {
         guard lease.connection == connection else { return }
-        reportFailure(lease.endpoint)
+        await reportFailure(lease.endpoint)
     }
 
     public func reportAnswer(_ lease: EndpointLease, seconds: TimeInterval) async {
@@ -212,7 +213,7 @@ public actor ConnectionManager: EndpointProviding {
 
     /// A request to `endpoint` got no answer. The address is kept — the next request tries it again — until
     /// LinkHealth gives it up (three in a row, or 45 s of them); meanwhile it is Slow (settings › Mac).
-    public func reportFailure(_ endpoint: APIEndpoint) {
+    public func reportFailure(_ endpoint: APIEndpoint) async {
         guard state.endpoint == endpoint else { return }
         let drop = health.failed()
         if drop {

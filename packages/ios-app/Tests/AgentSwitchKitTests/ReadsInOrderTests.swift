@@ -81,17 +81,29 @@ final class ReadsInOrderTests: XCTestCase {
         XCTAssertEqual(kept(api), "second")
     }
 
-    /// Review #2622 ②: a 304 holds only for its asker's copy.
+    /// Review #2622 ②: a 304 holds only for its asker's copy — the read with none gets words, never the unchanged.
+    /// Its own words were of another copy, sent before the 304 for A (review #2699 ②): read again whole.
     func testA304IsNotGivenToAnotherAsker() async throws {
-        let (api, _) = api([Scripted(wait: .milliseconds(150), body: "v1", etag: "\"B\""), Scripted(status: 304, etag: "\"A\"")])
+        let (api, transport) = api([Scripted(wait: .milliseconds(150), body: "v1", etag: "\"B\""), Scripted(status: 304, etag: "\"A\""),
+                                    Scripted(body: "v2", etag: "\"A\"")])
         let whole = Task { try await Self.read(api, ["rooms"]) }
         try await Task.sleep(for: .milliseconds(30))
         let same = try await Self.read(api, ["rooms"], etag: "\"A\"")
         XCTAssertEqual(same.1, 304)
         let got = try await whole.value
-        XCTAssertEqual(got.1, 200)
-        XCTAssertEqual(got.0, "v1", "its own words, not an unchanged it had no copy for")
-        XCTAssertEqual(kept(api, ["rooms"]), "v1")
+        XCTAssertEqual(got.1, 200, "words, not an unchanged it had no copy for")
+        XCTAssertEqual(got.0, "v2")
+        XCTAssertEqual(kept(api, ["rooms"]), "v2")
+        XCTAssertEqual(transport.requests.count, 3)
+
+        // Its own words of the copy the 304 said holds: they stand.
+        let (again, more) = self.api([Scripted(wait: .milliseconds(150), body: "v1", etag: "\"A\""), Scripted(status: 304, etag: "\"A\"")])
+        let first = Task { try await Self.read(again, ["rooms"]) }
+        try await Task.sleep(for: .milliseconds(30))
+        _ = try await Self.read(again, ["rooms"], etag: "\"A\"")
+        let own = try await first.value
+        XCTAssertEqual(own.0, "v1")
+        XCTAssertEqual(more.requests.count, 2)
     }
 
     /// Review #2655: two reads sent with copy A; the older comes back first with B, the later says A is unchanged —
@@ -120,6 +132,69 @@ final class ReadsInOrderTests: XCTestCase {
         _ = try await first.value
         XCTAssertEqual(second.1, 304)
         XCTAssertEqual(more.requests.count, 2)
+    }
+
+    /// Review #2699 ②: the other way round — the later read says copy A holds, then the earlier one comes back with B:
+    /// which is newer is not known, so read whole again.
+    func testAnAnswerSentBeforeA304ForAnotherCopyIsReadAgain() async throws {
+        let (api, transport) = api([Scripted(wait: .milliseconds(150), body: "B", etag: "\"B\""),
+                                    Scripted(status: 304, etag: "\"A\""),
+                                    Scripted(body: "A", etag: "\"A\"")])
+        let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+        try await Task.sleep(for: .milliseconds(20))
+        let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+        XCTAssertEqual(new.1, 304)
+        let late = try await old.value
+        XCTAssertEqual(late.0, "A", "read again whole, not B over the A said to hold")
+        XCTAssertEqual(kept(api, ["rooms"]), "A")
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertNil(transport.requests[2].value(forHTTPHeaderField: "If-None-Match"))
+        let things = await api.order?.kept
+        XCTAssertEqual(things, 0)
+
+        // The reading again fails: nothing of B kept meanwhile.
+        let (failing, _) = self.api([Scripted(wait: .milliseconds(150), body: "B", etag: "\"B\""), Scripted(status: 304, etag: "\"A\""),
+                                     Scripted(fails: true)])
+        failing.cache?.clear()
+        let first = Task { try await Self.read(failing, ["rooms"], etag: "\"A\"") }
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await Self.read(failing, ["rooms"], etag: "\"A\"")
+        do { _ = try await first.value; XCTFail("read again and failed: no B") } catch {}
+        XCTAssertNil(kept(failing, ["rooms"]), "B not written while it was read again")
+    }
+
+    /// Review #2699 ①: read again on the connection there is now — another address, or none (stopped): nothing goes.
+    func testReadAgainOnTheConnectionThereIsNow() async throws {
+        let tailscale = APIEndpoint(host: "100.64.0.1", port: 4713, kind: .tailnet)
+        for stopped in [false, true] {
+            let endpoints = SwitchingEndpoints(lan)
+            let script = [Scripted(wait: .milliseconds(40), body: "B", etag: "\"B\""), Scripted(wait: .milliseconds(150), status: 304, etag: "\"A\""),
+                          Scripted(body: "A", etag: "\"A\"")]
+            let transport = FakeTransport { req, n in
+                let s = script[min(n, script.count - 1)]
+                await uncancelledSleep(s.wait)
+                if n == 1 { endpoints.now.withLock { $0 = stopped ? nil : tailscale } }
+                var fields = ["Content-Type": "application/json"]
+                if let etag = s.etag { fields["ETag"] = etag }
+                return (Data(s.body.utf8), HTTPURLResponse(url: req.url!, statusCode: s.status, httpVersion: "HTTP/1.1", headerFields: fields)!)
+            }
+            var built = AgentSwitchAPI(endpoints: endpoints, transport: transport, token: "t")
+            built.cache = ResponseCache(folder: folder)
+            built.coalescer = nil
+            let api = built
+            let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+            try await Task.sleep(for: .milliseconds(10))
+            do {
+                let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+                XCTAssertFalse(stopped, "stopped: no answer")
+                XCTAssertEqual(new.0, "A")
+                XCTAssertEqual(transport.requests.last?.url?.host, "100.64.0.1", "to the address there is now")
+            } catch {
+                XCTAssertTrue(stopped, "\(error)")
+                XCTAssertEqual(transport.requests.count, 2, "nothing more sent")
+            }
+            _ = try? await old.value
+        }
     }
 
     /// Review #2622 ①: numbered where the read goes out; one shared takes what it comes to.
@@ -163,6 +238,17 @@ final class ReadsInOrderTests: XCTestCase {
         let one = try await first.value
         XCTAssertEqual(second.0, "docs")
         XCTAssertEqual(one.0, "with the ampersand")
+    }
+
+    /// An address as the test says, or none (stopped).
+    final class SwitchingEndpoints: EndpointProviding, @unchecked Sendable {
+        let now: LockedBox<APIEndpoint?>
+        init(_ endpoint: APIEndpoint) { now = LockedBox(endpoint) }
+        func endpoint() async throws -> APIEndpoint {
+            guard let endpoint = now.value else { throw APIError.offline }
+            return endpoint
+        }
+        func reportFailure(_ endpoint: APIEndpoint) async {}
     }
 
     func testAnErrorOfTheMacMomentIsNoAnswerToGiveAnother() async throws {

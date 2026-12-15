@@ -149,8 +149,10 @@ public struct AgentSwitchAPI: Sendable {
         let (order, cache) = (read ? self.order : nil, self.cache)
         let thing = Self.thing(req)
         let kept = read && cache != nil && ResponseCache.keeps(path, query: query) ? "cache " + path.joined(separator: "/") : nil
+        let api = self
         let send: @Sendable () async throws -> ReadCoalescer.Answer = { [req] in
-            var req = req
+            var (lease, req) = (lease, req)
+            var again = 0
             while true {
                 let n = await order?.begin([thing] + (kept.map { [$0] } ?? []))
                 let clock = ContinuousClock()
@@ -171,8 +173,15 @@ public struct AgentSwitchAPI: Sendable {
                 let sent = req.value(forHTTPHeaderField: "If-None-Match")
                 switch await order.end(n, key: thing, cacheKey: kept, sent: sent, result, save: { cache?.save($0, for: path) }) {
                 case .use(let outcome): return try outcome.get()
-                // A 304 for a copy no longer the one taken: read whole, once (it has no If-None-Match to be 304 again).
-                case .again: req.setValue(nil, forHTTPHeaderField: "If-None-Match")
+                // Read again and again, each time overtaken: its own answer, at the third.
+                case .again where again == 2: return try result.get()
+                // Read whole, with no If-None-Match, on the connection there is now (review #2699 ①): another address
+                // or none, stopped — then nothing goes.
+                case .again:
+                    again += 1
+                    lease = try await endpoints.lease()
+                    req = api.request(method, lease.endpoint, path, query: query, body: body, timeout: await endpoints.timeout(base), contentType: contentType)
+                    for (name, value) in headers where name.lowercased() != "if-none-match" { req.setValue(value, forHTTPHeaderField: name) }
                 }
             }
         }

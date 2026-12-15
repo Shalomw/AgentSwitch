@@ -15,6 +15,9 @@ public actor ReadsInOrder {
     private struct Thing {
         var waiting: Set<Int> = []
         var taken: (n: Int, answer: ReadCoalescer.Answer)?
+        /// The copy a 304 said held, and the read it answered (review #2699): an answer to a read sent before it
+        /// that is another copy is not taken over it.
+        var confirmed: (n: Int, etag: String)?
     }
     private var things: [String: Thing] = [:]
 
@@ -29,7 +32,8 @@ public actor ReadsInOrder {
     enum Outcome {
         /// Its own result, or the answer to one sent after it.
         case use(Result<ReadCoalescer.Answer, Error>)
-        /// A 304 for a copy that is no longer the one taken: to be read again whole.
+        /// A 304 for a copy that is no longer the one taken, or an answer sent before a 304 for another copy: to be read
+        /// again whole, on the connection there is now.
         case again
     }
 
@@ -41,10 +45,21 @@ public actor ReadsInOrder {
     func end(_ n: Int, key: String, cacheKey: String?, sent: String?, _ result: Result<ReadCoalescer.Answer, Error>,
              save: (Data) -> Void) -> Outcome {
         let outcome = settle(n, key, sent: sent, result)
-        if let cacheKey, settle(n, cacheKey, sent: nil, result).took, case .success(let answer) = result, answer.response.statusCode == 200 {
-            save(answer.data)
+        if let cacheKey {
+            // One read again takes nothing here either: the one it reads takes its place.
+            if outcome.again {
+                release(n, cacheKey)
+            } else if settle(n, cacheKey, sent: nil, result).took, case .success(let answer) = result, answer.response.statusCode == 200 {
+                save(answer.data)
+            }
         }
         return outcome.again ? .again : .use(outcome.result)
+    }
+
+    private func release(_ n: Int, _ key: String) {
+        guard var thing = things[key] else { return }
+        thing.waiting.remove(n)
+        things[key] = thing.waiting.isEmpty ? nil : thing
     }
 
     private func settle(_ n: Int, _ key: String, sent: String?, _ result: Result<ReadCoalescer.Answer, Error>)
@@ -53,13 +68,19 @@ public actor ReadsInOrder {
         thing.waiting.remove(n)
         defer { things[key] = thing.waiting.isEmpty ? nil : thing }
         let later = thing.taken.flatMap { $0.n > n ? $0.answer : nil }
-        if case .success(let answer) = result, answer.response.statusCode == 304, later == nil, let sent, let taken = thing.taken,
-           taken.answer.response.value(forHTTPHeaderField: "ETag") != sent {
-            return (result, false, true)
+        if case .success(let answer) = result, answer.response.statusCode == 304, later == nil, let sent {
+            if let taken = thing.taken, taken.answer.response.value(forHTTPHeaderField: "ETag") != sent { return (result, false, true) }
+            // It holds for the copy sent: the newest such word kept while reads before it are on their way.
+            if (thing.confirmed?.n ?? 0) < n { thing.confirmed = (n, sent) }
         }
         switch result {
         case .success(let answer) where Self.says(answer):
             if let later { return (.success(later), false, false) }
+            // Sent before a 304 that said another copy holds (review #2699 ②): which is the newer is not known — read
+            // again whole.
+            if let confirmed = thing.confirmed, confirmed.n > n, answer.response.value(forHTTPHeaderField: "ETag") != confirmed.etag {
+                return (result, false, true)
+            }
             thing.taken = (n, answer)
             return (result, true, false)
         case .failure(let error) where error is CancellationError || (error as? URLError)?.code == .cancelled:

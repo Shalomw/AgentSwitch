@@ -482,6 +482,8 @@ final class ConnectionPaceTests: XCTestCase {
         oldNetwork.withLock { $0 = false }
         _ = try await api.terminals()   // its own, not the three on their way
         let seen = Seen(await manager.states())
+        // Asked of the manager itself, too (review #2700: a plain method lost to the protocol's async default).
+        for _ in 0..<3 { await manager.reportFailure(before) }
         for task in old { _ = await task.value }
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(seen.states, [.connected(lan)], "three failures of the network before: not this one's")
