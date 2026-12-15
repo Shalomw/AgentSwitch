@@ -28,18 +28,21 @@ OUT="build/testflight"
 ARCHIVE="$OUT/AgentSwitch.xcarchive"
 LOG="$OUT/xcodebuild.log"
 UPLOAD="${UPLOAD:-YES}"
+# The API key, checked before what an earlier run left is cleared (review #2106): one of the two IDs without the
+# other, or no key file, stops here.
+auth=()
+if [ -n "${ASC_KEY_ID:-}${ASC_ISSUER_ID:-}${ASC_KEY_PATH:-}" ]; then
+  : "${ASC_KEY_ID:?set ASC_KEY_ID with ASC_ISSUER_ID (App Store Connect › Users and Access › Integrations)}"
+  : "${ASC_ISSUER_ID:?set ASC_ISSUER_ID with ASC_KEY_ID (App Store Connect › Users and Access › Integrations)}"
+  key="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8}"
+  [ -f "$key" ] && [ -r "$key" ] || { echo "no readable API key at $key" >&2; exit 1; }
+  auth=(-authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+fi
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
 extra=()
 [ -z "${BUILD:-}" ] || extra+=(CURRENT_PROJECT_VERSION="$BUILD")
-auth=()
-if [ -n "${ASC_KEY_ID:-}" ]; then
-  : "${ASC_ISSUER_ID:?set ASC_ISSUER_ID with ASC_KEY_ID (App Store Connect › Users and Access › Integrations)}"
-  key="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8}"
-  [ -f "$key" ] || { echo "no API key at $key" >&2; exit 1; }
-  auth=(-authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-fi
 
 hints() {
   grep -q "No Account for Team\|No accounts" "$LOG" && echo "→ add the team's Apple ID in Xcode › Settings › Accounts first" >&2
