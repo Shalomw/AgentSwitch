@@ -706,12 +706,22 @@ final class RoomsModel {
     var sheet: Sheet?
     /// Which models admins may use under which profile, read when its sheet opens.
     private(set) var adminModels: RoomModels?
-    /// The rooms' own settings (user #2286), read when the Models sheet opens; nil: not read yet, or a service from
-    /// before them (the sheet leaves them out).
+    /// The rooms' own settings (user #2286), read when the Models sheet opens; nil: not read yet, not to be had
+    /// (`settingsProblem` says why), or a service from before them (404: the sheet leaves them out).
     private(set) var roomSettings: RoomSettings?
+    /// Why the settings could not be read or set, said in their own section (review #2304); a read or set that comes
+    /// through clears it.
+    private(set) var settingsProblem: String?
+    /// A set on its way: the choices wait for its answer, one set at a time (review #2304: two crossed on the way and
+    /// the service kept the other).
+    private(set) var settingsSaving = false
     /// The settings' reads and sets numbered: only the latest one's answer is taken, and only on the node it was asked
-    /// of (review #2302: a late answer, or another node's, written over the one on screen).
+    /// of and before a reset (review #2302, #2303: a late answer, or another node's, written over the one on screen).
     @ObservationIgnored private var settingsRound = 0
+    /// The set on its way, which a read waits for (review #2304: the sheet closed and opened again read before it), and
+    /// its number.
+    @ObservationIgnored private var settingsSave: Task<Void, Never>?
+    @ObservationIgnored private var settingsSaveId = 0
     /// What is in the room's shared folder, read when its sheet opens; nil: not read yet.
     private(set) var shared: RoomFiles?
     /// The sessions running on the node, for a sheet's list.
@@ -771,6 +781,13 @@ final class RoomsModel {
         selected = nil
         error = nil
         problem = nil
+        // The rooms' settings are the node's: a read or set on its way to the one left is not waited for nor taken.
+        roomSettings = nil
+        settingsProblem = nil
+        settingsRound += 1
+        settingsSaveId += 1
+        settingsSaving = false
+        settingsSave = nil
         draft = ""
         drafts = [:]
         sheet = nil
@@ -1504,34 +1521,64 @@ final class RoomsModel {
         Task { do { adminModels = try await client().roomModels() } catch { problem = Self.say(error) } }
     }
 
-    /// A service from before the rooms' settings answers 404: nothing to say, the sheet leaves them out.
+    /// The rooms' settings read, after any set on its way. A service from before them answers 404: nothing to say, the
+    /// sheet leaves them out; another failure is said in their section.
     func loadRoomSettings() {
         guard !demo else { return }
         settingsRound += 1
-        let round = settingsRound, node = nodeId, client = client()
+        let round = settingsRound, node = nodeId, reset = resets, client = client(), saving = settingsSave
         Task {
-            let got = try? await client.roomSettings()
-            guard settingsRound == round, nodeId == node else { return }
-            roomSettings = got
+            await saving?.value
+            let here = { self.settingsRound == round && self.nodeId == node && self.resets == reset }
+            do {
+                let got = try await client.roomSettings()
+                guard here() else { return }
+                roomSettings = got
+                settingsProblem = nil
+            } catch {
+                guard here() else { return }
+                roomSettings = nil
+                settingsProblem = Self.predates(error) ? nil : Self.say(error)
+            }
         }
     }
 
-    /// When a member Claude's safeguard flagged goes back (user #2286): shown at once, put back if the service says no.
+    /// A service from before a route: 404, whether a route that took the path for another thing said why or not.
+    private static func predates(_ error: Error) -> Bool {
+        switch error as? DaemonError {
+        case .notSupported?: true
+        case .http(let status, _)?: status == 404
+        default: false
+        }
+    }
+
+    /// When a member Claude's safeguard flagged goes back (user #2286): shown at once, put back if the service says no;
+    /// one at a time. The node's client is taken as it is clicked (review #2303).
     func setSafeguardRewind(_ value: RoomSettings.SafeguardRewind) {
-        guard let was = roomSettings, was.safeguardRewind != value else { return }
+        guard !settingsSaving, let was = roomSettings, was.safeguardRewind != value else { return }
         roomSettings?.safeguardRewind = value
         guard !demo else { return }
         settingsRound += 1
-        let round = settingsRound, node = nodeId, client = client()
-        Task {
+        settingsSaveId += 1
+        settingsSaving = true
+        let round = settingsRound, id = settingsSaveId, node = nodeId, reset = resets, client = client()
+        settingsSave = Task {
+            let here = { self.settingsRound == round && self.nodeId == node && self.resets == reset }
             do {
                 let now = try await client.setRoomSettings(safeguardRewind: value)
-                guard settingsRound == round, nodeId == node else { return }
-                roomSettings = now
+                if here() {
+                    roomSettings = now
+                    settingsProblem = nil
+                }
             } catch {
-                guard settingsRound == round, nodeId == node else { return }
-                roomSettings = was
-                problem = Self.say(error)
+                if here() {
+                    roomSettings = was
+                    settingsProblem = Self.say(error)
+                }
+            }
+            if settingsSaveId == id {
+                settingsSaving = false
+                settingsSave = nil
             }
         }
     }
@@ -1747,6 +1794,7 @@ final class RoomsModel {
         if sheet == .models {
             if demo { adminModels = RoomsDemo.models }
             roomSettings = demo ? RoomSettings() : nil
+            settingsProblem = nil
             loadAdminModels()
             loadRoomSettings()
         }

@@ -259,8 +259,8 @@ struct RoomModelsSheet: View {
             HairRule(color: Look.line)
             // Beside the models (lead #2291): when a member the safeguard flagged goes back; left out by a service
             // from before it.
-            if let settings = model.roomSettings {
-                RoomSafeguardRewind(model: model, picked: settings.safeguardRewind)
+            if model.roomSettings != nil || model.settingsProblem != nil {
+                RoomSafeguardRewind(model: model)
                     .padding(.horizontal, 16).padding(.vertical, 12)
                 HairRule(color: Look.line)
             }
@@ -306,7 +306,6 @@ struct RoomModelsSheet: View {
 /// (`<x>` in the pixel look, ui-v0 §7.2), what it does said under them.
 private struct RoomSafeguardRewind: View {
     @Bindable var model: RoomsModel
-    let picked: RoomSettings.SafeguardRewind
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
@@ -314,8 +313,15 @@ private struct RoomSafeguardRewind: View {
             Text("Safeguard Rewind").mono(12, weight: .semibold).foregroundStyle(Look.ink).padding(.top, 3)
                 .frame(width: 190, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) { ForEach(RoomSettings.SafeguardRewind.allCases, id: \.self) { one in choice(one) } }
-                Text(Self.says(picked)).font(.system(size: 12)).foregroundStyle(Look.faint).fixedSize(horizontal: false, vertical: true)
+                // Not read (the problem said under it): nothing to pick. A set on its way: the choices wait.
+                if let picked = model.roomSettings?.safeguardRewind {
+                    HStack(spacing: 6) { ForEach(RoomSettings.SafeguardRewind.allCases, id: \.self) { one in choice(one, picked: picked) } }
+                        .disabled(model.settingsSaving)
+                    Text(Self.says(picked)).font(.system(size: 12)).foregroundStyle(Look.faint).fixedSize(horizontal: false, vertical: true)
+                }
+                if let problem = model.settingsProblem {
+                    Text(problem).font(.system(size: 12)).foregroundStyle(Color.failed).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -334,7 +340,7 @@ private struct RoomSafeguardRewind: View {
         }
     }
 
-    private func choice(_ one: RoomSettings.SafeguardRewind) -> some View {
+    private func choice(_ one: RoomSettings.SafeguardRewind, picked: RoomSettings.SafeguardRewind) -> some View {
         let on = picked == one
         return Button { model.setSafeguardRewind(one) } label: {
             HStack(spacing: 0) {
