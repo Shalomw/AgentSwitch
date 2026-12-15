@@ -46,6 +46,45 @@ final class PushKeyCopyTests: XCTestCase {
         XCTAssertEqual(PushKeyCopy.read(in: folder), rotated, "a new key: written")
     }
 
+    /// Review #2412: a write cut short after the bytes, before the copy was settled — the same keys written again are
+    /// settled, not taken as written as they are; what a cut write left aside is cleared.
+    func testACopyNotSettledIsSettledByTheNextWrite() throws {
+        let keys = PushKeys(current: key)
+        let url = try XCTUnwrap(PushKeyCopy.url(in: folder))
+        try JSONEncoder().encode(keys).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        let aside = folder.appendingPathComponent(PushKeyCopy.asidePrefix + "left")
+        try Data("x".utf8).write(to: aside)
+        XCTAssertEqual(PushKeyCopy.read(in: folder), keys)
+        XCTAssertFalse(PushKeyCopy.settled(url))
+        XCTAssertTrue(PushKeyCopy.write(keys, in: folder))
+        XCTAssertTrue(PushKeyCopy.settled(url))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int, 0o600)
+        XCTAssertEqual(try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertEqual(PushKeyCopy.read(in: folder), keys)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: aside.path), "a cut write's leftover cleared")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [PushKeyCopy.file], "nothing else left")
+    }
+
+    /// Review #2413: new keys only where the keychain says none are kept — a read refused for now, or an item that
+    /// does not read, makes none over the ones the Macs seal with.
+    func testNewKeysOnlyWhereNoneAreKept() {
+        var made = 0
+        var copied: [PushKeys] = []
+        let make = { () -> PushKeys? in made += 1; return PushKeys(current: self.other) }
+        let kept = PushKeys(current: key)
+        XCTAssertEqual(PushKeyStore.settle(.found(kept), copy: { copied.append($0) }, make: make), kept)
+        XCTAssertEqual(copied, [kept], "kept keys: their copy written")
+        XCTAssertEqual(made, 0)
+        XCTAssertEqual(PushKeyStore.settle(.missing(errSecItemNotFound), copy: { copied.append($0) }, make: make), PushKeys(current: other))
+        XCTAssertEqual(made, 1, "none kept: made")
+        for found: PushKeyStore.Lookup in [.missing(errSecInteractionNotAllowed), .missing(-34018), .unreadable, .noGroup] {
+            XCTAssertNil(PushKeyStore.settle(found, copy: { copied.append($0) }, make: make), found.summary)
+        }
+        XCTAssertEqual(made, 1, "none made over keys that could not be read now")
+        XCTAssertEqual(copied.count, 1)
+    }
+
     func testAnOldKeyInTheCopyIsLeftOutAfterSevenDays() throws {
         var keys = PushKeys(current: key)
         keys.rotate(now: Date(timeIntervalSinceNow: -8 * 24 * 3600), to: other)

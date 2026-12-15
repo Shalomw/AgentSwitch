@@ -124,12 +124,26 @@ public enum PushKeyStore {
     /// have their copy written where it is missing or not the same (review #2408: a phone that had its keys before the
     /// copy was made). The app's alone: the widget only reads.
     public static func ensure(group: String? = group, copyIn folder: URL? = ChannelsShelf.folder) -> PushKeys? {
-        if let keys = load(group: group) {
-            PushKeyCopy.write(keys, in: folder)
-            return keys
+        settle(lookup(group: group), copy: { _ = PushKeyCopy.write($0, in: folder) }) {
+            let keys = PushKeys(current: PushKeys.fresh())
+            return save(keys, group: group, copyIn: folder) ? keys : nil
         }
-        let keys = PushKeys(current: PushKeys.fresh())
-        return save(keys, group: group, copyIn: folder) ? keys : nil
+    }
+
+    /// What `ensure` does with what reading the keys came to (review #2413): kept keys are taken, their copy written;
+    /// new ones are made only where the keychain says none are kept. A read refused for now (the phone not unlocked
+    /// since it started, say) or an item that does not read gives none this time — never new keys over the ones the
+    /// Macs seal with, nor over a copy that opens what they push.
+    static func settle(_ found: Lookup, copy: (PushKeys) -> Void, make: () -> PushKeys?) -> PushKeys? {
+        switch found {
+        case .found(let keys):
+            copy(keys)
+            return keys
+        case .missing(errSecItemNotFound):
+            return make()
+        case .noGroup, .missing, .unreadable:
+            return nil
+        }
     }
 }
 
@@ -147,24 +161,61 @@ public enum PushKeyCopy {
         return try? JSONDecoder().decode(PushKeys.self, from: data)
     }
 
-    /// Written where it is not already the same; false where there is no group or it could not be.
+    /// Written where it is not already the same and settled (`settled`); false where there is no group or it could
+    /// not be. Made whole aside — mode 600, protected until the first unlock, kept from backups before a byte of it is
+    /// written — and only then put in the copy's place (review #2412): a write cut short leaves no copy that others
+    /// could read or a backup take, and one already there with the same keys is settled before it is taken as written.
     @discardableResult
     public static func write(_ keys: PushKeys, in folder: URL? = ChannelsShelf.folder) -> Bool {
-        guard var url = url(in: folder) else { return false }
-        if read(in: folder) == keys { return true }
+        guard let folder, let url = url(in: folder) else { return false }
+        if read(in: folder) == keys, settled(url) { return true }
         guard let data = try? JSONEncoder().encode(keys) else { return false }
+        let fm = FileManager.default
+        // What a write cut short left aside.
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(asidePrefix) {
+            try? fm.removeItem(at: folder.appendingPathComponent(name))
+        }
+        var aside = folder.appendingPathComponent(asidePrefix + UUID().uuidString)
         do {
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            // Set again after each write: an atomic write is a new file.
+            guard fm.createFile(atPath: aside.path, contents: nil, attributes: attributes) else { throw CocoaError(.fileWriteUnknown) }
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
-            try url.setResourceValues(values)
+            try aside.setResourceValues(values)
+            let handle = try FileHandle(forWritingTo: aside)
+            defer { try? handle.close() }
+            try handle.write(contentsOf: data)
+            try handle.synchronize()
+            guard rename(aside.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
             return true
         } catch {
-            // None rather than one that could be backed up or read by others: the keychain still has them.
-            try? FileManager.default.removeItem(at: url)
+            try? fm.removeItem(at: aside)
+            // None rather than one that is not settled: the keychain still has them.
+            if !settled(url) { try? fm.removeItem(at: url) }
             return false
         }
+    }
+
+    static let asidePrefix = ".push-keys.aside."
+
+    private static var attributes: [FileAttributeKey: Any] {
+        var a: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+        #if os(iOS)
+        a[.protectionKey] = FileProtectionType.completeUntilFirstUserAuthentication
+        #endif
+        return a
+    }
+
+    /// Mode 600, kept from backups, protected until the first unlock (where files are protected).
+    static func settled(_ url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attrs[.posixPermissions] as? Int).map({ $0 & 0o777 }) == 0o600,
+              (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true else { return false }
+        #if os(iOS)
+        // None said where files are not protected (the simulator).
+        let protection = attrs[.protectionKey] as? FileProtectionType
+        return protection == nil || protection == .completeUntilFirstUserAuthentication
+        #else
+        return true
+        #endif
     }
 }
