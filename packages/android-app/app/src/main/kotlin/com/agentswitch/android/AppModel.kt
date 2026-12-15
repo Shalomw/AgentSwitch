@@ -443,6 +443,8 @@ class AppModel(
         val before = connection.endpoint
         val asked = ++resumes
         scope.launch {
+            // Behind again before this began (review #2600): no check at all, it would send a /healthz off the screen.
+            if (asked != resumes || !inFront || manager !== this@AppModel.manager) return@launch
             val state = manager.verify()
             // Behind again, or back once more since (review #2587): that check's refresh is not this one's.
             if (asked != resumes || !inFront || manager !== this@AppModel.manager) return@launch
