@@ -77,9 +77,13 @@ class EndpointSelectorTests {
 }
 
 /** Path changes on demand. */
-class ScriptedPaths : PathMonitoring {
+class ScriptedPaths(
+    /** What the monitor says there is the moment it is asked (null: it does not know before its first change). */
+    var now: NetworkPathSnapshot? = null,
+) : PathMonitoring {
     private val channel = Channel<NetworkPathSnapshot>(Channel.UNLIMITED)
     override fun changes(): Flow<NetworkPathSnapshot> = channel.receiveAsFlow()
+    override fun current(): NetworkPathSnapshot? = now
     fun emit(s: NetworkPathSnapshot) { channel.trySend(s) }
 }
 

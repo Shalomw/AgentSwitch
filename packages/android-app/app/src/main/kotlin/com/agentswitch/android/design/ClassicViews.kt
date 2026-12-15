@@ -256,6 +256,17 @@ private fun DrawScope.drawSymbol(name: String, frame: Rect, color: Color) {
             }
             drawPath(arrow, color, style = stroke)
         }
+        // No network on the phone (the connection line's Waiting for Network, user #2488): Wi-Fi's three arcs and its
+        // dot, struck through. Still, not turning: nothing is being tried (lead #2527).
+        "wifi.slash" -> {
+            val c = p(0.5f, 0.8f)
+            for (r in listOf(0.2f, 0.4f, 0.6f)) {
+                val radius = box * r
+                drawArc(color, 225f, 90f, false, Offset(c.x - radius, c.y - radius), Size(radius * 2, radius * 2), style = stroke)
+            }
+            drawCircle(color, box * 0.07f, c)
+            drawLine(color, p(0.1f, 0.1f), p(0.9f, 0.9f), line, cap = StrokeCap.Round)
+        }
         else -> drawCircle(color, box * 0.3f, frame.center)
     }
 }

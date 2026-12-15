@@ -21,6 +21,30 @@ import kotlinx.coroutines.flow.conflate
 class AndroidPathMonitor(context: Context) : PathMonitoring {
     private val connectivity: ConnectivityManager? = context.applicationContext.getSystemService(ConnectivityManager::class.java)
 
+    private fun describe(connectivity: ConnectivityManager, network: Network): String? {
+        val caps = connectivity.getNetworkCapabilities(network) ?: return null
+        val type = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "other"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wired"
+            else -> "other"
+        }
+        val name = connectivity.getLinkProperties(network)?.interfaceName ?: "?"
+        return "$type:$name"
+    }
+
+    /** The default network now (none: Waiting for Network), so the first selection is not sent out on none (review #2536). */
+    override fun current(): NetworkPathSnapshot? {
+        val connectivity = connectivity ?: return null
+        return try {
+            val network = connectivity.activeNetwork
+            NetworkPathSnapshot(satisfied = network != null, interfaces = listOfNotNull(network?.let { describe(connectivity, it) }))
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
     override fun changes(): Flow<NetworkPathSnapshot> = callbackFlow {
         val connectivity = connectivity
         if (connectivity == null) {
@@ -29,18 +53,7 @@ class AndroidPathMonitor(context: Context) : PathMonitoring {
             return@callbackFlow
         }
         val up = HashMap<Network, String>()
-        fun describe(network: Network): String? {
-            val caps = connectivity.getNetworkCapabilities(network) ?: return null
-            val type = when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "other"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wired"
-                else -> "other"
-            }
-            val name = connectivity.getLinkProperties(network)?.interfaceName ?: "?"
-            return "$type:$name"
-        }
+        fun describe(network: Network): String? = describe(connectivity, network)
         fun tell() {
             val interfaces = synchronized(up) { up.values.sorted() }
             trySend(NetworkPathSnapshot(satisfied = interfaces.isNotEmpty(), interfaces = interfaces))

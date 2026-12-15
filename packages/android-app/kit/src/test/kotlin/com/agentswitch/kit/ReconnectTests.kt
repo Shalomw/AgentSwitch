@@ -8,6 +8,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.produceIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -32,10 +33,15 @@ class ReconnectTests {
         val outcomes = java.util.concurrent.ConcurrentHashMap(outcomes)
         val checks = java.util.concurrent.ConcurrentHashMap<String, ProbeOutcome>()
         val times = java.util.Collections.synchronizedList(mutableListOf<Long>())
+
+        /** How long each probe takes (virtual milliseconds). */
+        @Volatile var takes = 0L
         override suspend fun probe(endpoint: APIEndpoint, token: String?): ProbeOutcome {
             times.add(scope.testScheduler.currentTime)
-            if (token == null) checks[endpoint.host]?.let { return it }
-            return outcomes[endpoint.host] ?: ProbeOutcome.Unreachable("no route")
+            // What the Mac would say when asked, however long the answer takes to come.
+            val outcome = (if (token == null) checks[endpoint.host] else null) ?: outcomes[endpoint.host] ?: ProbeOutcome.Unreachable("no route")
+            if (takes > 0) kotlinx.coroutines.delay(takes)
+            return outcome
         }
 
         /** When each selection began: probes closer together than 100 ms are one selection's. */
@@ -45,9 +51,17 @@ class ReconnectTests {
         }
     }
 
-    private fun TestScope.manager(prober: EndpointProber, random: Double = 0.5): ConnectionManager =
-        ConnectionManager(book = book, token = "t", discovery = null, prober = prober, settleDelay = 10.milliseconds,
+    private fun TestScope.manager(prober: EndpointProber, random: Double = 0.5, discovery: ServiceDiscovery? = null): ConnectionManager =
+        ConnectionManager(book = book, token = "t", discovery = discovery, prober = prober, settleDelay = 10.milliseconds,
             scope = backgroundScope, random = { random })
+
+    /** Bonjour that listens its full time whatever happens meanwhile (as a platform browse that does not stop at once may). */
+    private class SlowDiscovery(val takes: Long) : ServiceDiscovery {
+        override suspend fun discover(timeout: kotlin.time.Duration): List<DiscoveredService> {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.delay(takes) }
+            return emptyList()
+        }
+    }
 
     // MARK: - the pace
 
@@ -122,6 +136,227 @@ class ReconnectTests {
         runCurrent()
         // At once when it comes, then 1 s after: counted from nothing, not 8 s on.
         assertEquals(listOf(38_500L, 39_500), prober.selections().drop(5))
+        manager.stop()
+    }
+
+    /** Review #2531 ①: no network, and the address in use is not handed out — but kept, and used again when one comes. */
+    @Test
+    fun withoutANetworkTheAddressInUseIsNotUsedButKeptForWhenOneComes() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        assertEquals(lan, manager.endpoint())
+        manager.reportAnswer(lan, 0.05)
+        val signals = manager.signals().produceIn(backgroundScope)
+        assertEquals(LinkSignals(), signals.receive())
+
+        paths.emit(none)
+        runCurrent()
+        assertEquals(LinkSignals(offline = true), signals.receive())
+        assertEquals(APIError.Unreachable, assertFailsWith<APIError> { manager.endpoint() }, "nothing is sent on no network")
+        assertEquals(ConnectionState.Connected(lan), manager.current, "the address is kept")
+        // What fails meanwhile says nothing of the Mac: the address is not given up for it.
+        repeat(LinkHealth.strikesToDrop) { manager.reportFailure(lan) }
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+
+        val before = prober.times.size
+        paths.emit(wifi)
+        runCurrent()
+        assertEquals(lan, manager.endpoint(), "used again the moment a network comes, while it settles")
+        assertEquals(before, prober.times.size)
+        assertEquals(LinkSignals(updating = true), signals.receive(), "Updating until it answers again")
+        manager.reportAnswer(lan, 0.05)
+        assertEquals(LinkSignals(), signals.receive())
+        manager.stop()
+    }
+
+    /** Review #2531 ②, #2536 ④: no network, or stopped — a check or a selection asked for sends nothing. */
+    @Test
+    fun withoutANetworkOrOnceStoppedACheckOrASelectionSendsNothing() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        assertEquals(lan, manager.endpoint())
+        paths.emit(none)
+        runCurrent()
+        val before = prober.times.size
+        assertEquals(ConnectionState.Connected(lan), manager.verify())
+        assertEquals(ConnectionState.Connected(lan), manager.reselect())
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(before, prober.times.size, "no network: ${prober.times}")
+
+        val stopped = manager(prober)
+        assertEquals(lan, stopped.endpoint())
+        stopped.stop()
+        val after = prober.times.size
+        stopped.verify()
+        stopped.reselect()
+        advanceTimeBy(30_000)
+        runCurrent()
+        assertEquals(after, prober.times.size, "stopped: ${prober.times}")
+    }
+
+    /** Review #2531 ③: another network, then none before it settled — nothing is looked for. */
+    @Test
+    fun aNetworkGoneBeforeTheNewOneSettledLooksForNothing() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        assertEquals(lan, manager.endpoint())
+        val before = prober.times.size
+        paths.emit(cellular)
+        runCurrent()
+        advanceTimeBy(5)    // it settles in 10 ms
+        paths.emit(none)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(before, prober.times.size, "${prober.times}")
+        manager.stop()
+    }
+
+    /** Review #2532 ①: in front, the address given up after three failures — the Mac is looked for at once, then at the pace. */
+    @Test
+    fun anAddressGivenUpIsLookedForAtOnceThenAtThePace() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        assertEquals(lan, manager.endpoint())
+        advanceTimeBy(5_000)
+        prober.outcomes.clear()
+        repeat(LinkHealth.strikesToDrop) { manager.reportFailure(lan) }
+        runCurrent()
+        advanceTimeBy(2_500)
+        runCurrent()
+        assertEquals(listOf(0L, 5_000, 6_000, 7_000), prober.selections(), "nobody asked again, and it still looked")
+        manager.stop()
+    }
+
+    /** Review #2532 ②: a slow selection on Wi-Fi, no network, then cellular — the new network's own selection, not the old one's wait. */
+    @Test
+    fun aSelectionUnderwayIsGivenUpForTheNewNetworksOwn() = runTest {
+        val prober = TimedProber(this, emptyMap())
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        runCurrent()
+        prober.takes = 6_000
+        backgroundScope.launch { runCatching { manager.endpoint() } }
+        runCurrent()
+        advanceTimeBy(100)
+        paths.emit(none)
+        runCurrent()
+        assertNotEquals(ConnectionState.Selecting, manager.current, "no network: nobody is looking")
+        advanceTimeBy(200)
+        prober.takes = 0
+        prober.outcomes[lan.host] = ProbeOutcome.Ok
+        paths.emit(cellular)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current, "looked for at 300 ms, not after the old one's 6 s")
+        assertEquals(listOf(0L, 300), prober.selections())
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current, "what the old one found later is not used")
+        manager.stop()
+    }
+
+    /** Review #2532 ②: Wi-Fi to cellular while a slow selection runs — the new network's starts at once, and the old one's end changes nothing. */
+    @Test
+    fun anotherNetworkStartsItsOwnSelectionAndTheOldOnesEndIsDropped() = runTest {
+        val prober = TimedProber(this, emptyMap())
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        runCurrent()
+        prober.takes = 6_000
+        backgroundScope.launch { runCatching { manager.endpoint() } }
+        runCurrent()
+        advanceTimeBy(300)
+        prober.takes = 1_000
+        prober.outcomes[lan.host] = ProbeOutcome.Ok
+        paths.emit(cellular)
+        runCurrent()
+        advanceTimeBy(50)
+        runCurrent()
+        assertEquals(listOf(0L, 300), prober.selections(), "the new network's own, at once")
+        assertEquals(ConnectionState.Selecting, manager.current, "the old one given up says nothing of the new one's")
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+        assertEquals(listOf(0L, 300), prober.selections())
+        manager.stop()
+    }
+
+    /** Review #2536 ①: the monitor knows there is no network before it says so — the app's first selection sends nothing. */
+    @Test
+    fun theFirstSelectionSendsNothingWhenTheMonitorKnowsThereIsNoNetwork() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober)
+        val paths = ScriptedPaths(now = none)
+        // As AppModel.connect does: the monitor, then a selection at once — before the monitor's first word comes.
+        manager.startMonitoring(paths)
+        manager.reselect()
+        runCurrent()
+        assertTrue(prober.times.isEmpty(), "${prober.times}")
+        paths.emit(none)
+        runCurrent()
+        paths.emit(wifi)
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current, "at once when one comes")
+        manager.stop()
+    }
+
+    /** Review #2536 ②: the network goes while Bonjour is listened to — nothing is tried when it is done. */
+    @Test
+    fun aNetworkGoneWhileBonjourListensTriesNothing() = runTest {
+        val prober = TimedProber(this, mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(prober, discovery = SlowDiscovery(1_500))
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        runCurrent()
+        backgroundScope.launch { runCatching { manager.endpoint() } }
+        advanceTimeBy(300)
+        paths.emit(none)
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertTrue(prober.times.isEmpty(), "${prober.times}")
+        manager.stop()
+    }
+
+    /** Review #2536 ③: behind, a network back (or another) looks for nothing — only a read made there does. */
+    @Test
+    fun behindANetworkBackLooksForNothingTillAReadAsks() = runTest {
+        val prober = TimedProber(this, emptyMap())
+        val manager = manager(prober)
+        val paths = ScriptedPaths()
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        runCatching { manager.endpoint() }
+        manager.leave()
+        val before = prober.times.size
+        paths.emit(none)
+        runCurrent()
+        paths.emit(cellular)
+        runCurrent()
+        paths.emit(wifi)
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(before, prober.times.size, "${prober.times}")
+        prober.outcomes[lan.host] = ProbeOutcome.Ok
+        assertEquals(lan, manager.endpoint(), "a read made behind looks")
         manager.stop()
     }
 

@@ -257,7 +257,11 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
   - 连接行：还在自己处理的只剩三种：`Waiting for Network`（手机自己没网；`AndroidPathMonitor` 一个网络都没有时也报一次“没网”）、`Connecting`（原来的 Connecting、Reconnecting、`Unreachable · Try N` 合成一种，不报次数）、`Updating`（刚选定地址、或回前台确认过，还没有普通请求拿到回答）。三种都从离开正常那一刻起满 1 秒才出，中间换成另一种不重新计时，恢复立刻收（`ConnectionLine`）。`Mac Not Found`（带 Retry）、`Unpaired`、`Certificate Changed` 照旧立刻出。`Slow` 不再上连接行，Settings › Mac 顶上照旧写。列表页在顶上，房间页、终端页在标题下面
   - 重试（`RetrySchedule`）：出事那一刻立刻试，之后失败 1 次等 1 秒、2 次 1 秒、3 次 2 秒、4 次 4 秒、5 次起每次 8 秒，各乘 0.8 到 1.2 的随机数。没网不试，请求立刻失败；网一回来计数清零、立刻试。回前台清零。离开屏幕后不排定时重试（开着 Follow in Background 时，后台轮询的请求自己会去找）
   - 网络变化：有地址时不先清掉，等 0.5 秒后安静地选一次，选出别的才换；一个都没选出，就对旧地址问两次 `/healthz`，通就留着，不通才变成 Connecting
-  - 测试 `ReconnectTests`（11 个）；把每条规则改回旧样子，对应的测试都会失败。演示屏幕可以加 `--es uiDemoLink nonetwork|connecting|updating|lost`
+  - 没网（审计 #2531、#2532、#2536 后补齐）：请求立刻失败，有地址也不用，但留着；这期间的失败不算这个地址的。正在跑的选址作废，等 settle 的那次也取消，`verify`、`reselect` 都不发探测。网回来先接着用旧地址，连接行写 Updating，直到有请求答上；同时安静地选一次。监视器起来时先同步问一次系统有没有网（`PathMonitoring.current()`，安卓读 `activeNetwork`），所以 App 起来后的第一次选址不会在没网时发出去
+  - 换网时正在跑的选址作废，新网络自己从头选；作废的那次后来的结果按代次丢掉，不会清掉新的、也不会盖掉新地址。地址因连续失败被放弃后，前台有网时立刻自己选一次，再按上面的间隔试
+  - 在后台时换网、网回来都不主动探，只有后台的业务读取自己去找；`stop()` 之后旧的 `verify`、`reselect` 不再发探测
+  - `Waiting for Network` 前面是不转的灰色斜杠 Wi‑Fi 图标（这时并没有在试，lead #2527，和 iPhone 的 `wifi.slash` 对齐）；`Connecting`、`Updating` 照旧转圈
+  - 测试 `ReconnectTests`（20 个）；把每条规则改回旧样子，对应的测试都会失败（断网时取消 settle 的那一步除外：它到点时 `reselect` 入口也挡无网，两道是重复保护）。演示屏幕可以加 `--es uiDemoLink nonetwork|connecting|updating|lost`
   - **没验证**：没在真机上切过网络、开关过飞行模式
 - **桌面小组件 Channels**（2026-11-27，用户 #763：安卓小组件也做一下；对照 iPhone 的同名小组件，§5）：
   - 显示与 iPhone 相同：每个频道一行——频道名（调度台前面一个 `◆`，像素外观普通频道前 `#`，暂停的后面 `‖`）、最后一句是谁说的和它的第一行、多久以前、没看的条数（点名你的琥珀色）、等你处理的件数；头上是等你的总数。点某一行打开那个房间（`agentswitch://room/<id>`），点别处打开 Rooms 列表（`agentswitch://rooms`）。

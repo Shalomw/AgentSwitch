@@ -33,6 +33,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agentswitch.android.LocalAppModel
+import com.agentswitch.android.design.ClassicIcon
+import com.agentswitch.android.design.ClassicIconKind
 import com.agentswitch.android.design.ClassicWaitingDot
 import com.agentswitch.android.design.BrailleSpinner
 import com.agentswitch.android.design.Fonts
@@ -137,7 +139,12 @@ fun ConnectionBanner(modifier: Modifier = Modifier) {
             // As wide as the page, like the other lines: alone in a scroll view this one line made the whole list as
             // narrow as itself (2026-11-11, user: 这是个啥玩意).
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                BrailleSpinner(color = Theme.secondaryInk)
+                // No network: nothing is being tried, so nothing turns (lead #2527; the iPhone's wifi.slash, #2534).
+                if (phase == ConnectionPhase.WaitingForNetwork) {
+                    ClassicIcon(ClassicIconKind.Symbol("wifi.slash"), 13.dp, 13.dp, Theme.secondaryInk)
+                } else {
+                    BrailleSpinner(color = Theme.secondaryInk)
+                }
                 Text(lookWord(phase.text) + said.removePrefix(phase.text), color = Theme.secondaryInk, style = mono(12), maxLines = 1)
             }
         ConnectionPhase.Lost ->

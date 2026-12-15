@@ -35,6 +35,12 @@ data class NetworkPathSnapshot(
 /** Network path changes (the app's ConnectivityManager callback, a scripted flow in tests). */
 interface PathMonitoring {
     fun changes(): Flow<NetworkPathSnapshot>
+
+    /**
+     * Whether the phone has a network now, read at once (null: not known until [changes] says). A selection asked right
+     * after the monitor starts — the app's first — is then not sent out on none (review #2536).
+     */
+    fun current(): NetworkPathSnapshot? = null
 }
 
 sealed class ConnectionState {
@@ -64,9 +70,11 @@ data class LinkSignals(val slow: Boolean = false, val offline: Boolean = false, 
  * whenever the network path changes; concurrent callers share one selection. When no address answers it tries again
  * on its own, as [RetrySchedule] says and never giving up (control-v0 §5: a Mac that sleeps for an hour must be
  * found again without the user doing anything); meanwhile callers fail at once instead of each starting a selection
- * of their own. Not while the phone has no network (nothing to try on: it tries the moment one comes), nor behind
- * (the reads made there start one themselves). Another network keeps the address in use while one is looked for
- * (user #2488): it is let go only for a better one, or once it no longer answers either.
+ * of their own. Not while the phone has no network (nothing to try on: it tries the moment one comes; the address in
+ * use is kept for then, and nothing is sent on it meanwhile), nor behind (only the reads made there start one), nor
+ * after [stop]. Another network keeps the address in use while one is looked for (user #2488): it is let go only for a
+ * better one, or once it no longer answers either; a selection that was running is given up for the new network's,
+ * and what it finds after is dropped (review #2532).
  *
  * Swift's is an actor. Here the state is guarded by one lock held only for short, non-suspending steps (as an actor
  * is reentrant at its suspension points); the selection, the retries and the path monitor run in [scope], which the
@@ -93,7 +101,13 @@ class ConnectionManager(
     private var book: ServerAddressBook = book
     private var state: ConnectionState = ConnectionState.Idle
     private var inflight: Deferred<ConnectionState>? = null
+
+    /** Counts the selections given up (another network, none at all): what one of them finds later is not used. */
+    private var generation = 0
     private var monitor: Job? = null
+
+    /** Another network's selection, due once it settles. */
+    private var looking: Job? = null
 
     /** The next automatic selection while unreachable; `failures` drives its delay. */
     private var retryTask: Job? = null
@@ -164,9 +178,11 @@ class ConnectionManager(
 
     override suspend fun endpoint(): APIEndpoint {
         synchronized(lock) {
-            state.endpoint?.let { return it }
-            // No network on the phone: nothing to look on (it is looked for the moment one comes).
+            // No network on the phone: nothing reaches the Mac, so nothing is sent (review #2531). The address in use
+            // is kept for when one comes; meanwhile nothing is looked for either.
             if (!online) throw APIError.Unreachable
+            state.endpoint?.let { return it }
+            if (stopped) throw APIError.Unreachable
             // The automatic retry owns the next attempt; a poll or a stream asking now would only pile selections up.
             if (state == ConnectionState.Unreachable && retryTask != null) throw APIError.Unreachable
         }
@@ -185,15 +201,17 @@ class ConnectionManager(
 
     /**
      * A request to [endpoint] got no answer. The address is kept — the next request tries it again — until LinkHealth
-     * gives it up (three in a row, or 45 s of them); meanwhile the line says Slow.
+     * gives it up (three in a row, or 45 s of them); meanwhile the line says Slow. Given up, another is looked for at
+     * once (review #2532), then as [RetrySchedule] says. What fails without a network says nothing of the address.
      */
     override suspend fun reportFailure(endpoint: APIEndpoint) {
         synchronized(lock) {
-            if (state.endpoint != endpoint) return
+            if (state.endpoint != endpoint || !online) return
             val (next, drop) = health.failed(now())
             if (drop) {
                 health = LinkHealth()
                 set(ConnectionState.Idle)
+                selectSoon()
             } else {
                 health = next
             }
@@ -215,48 +233,74 @@ class ConnectionManager(
     /**
      * Runs a selection (or joins the one in progress). `quiet` (another network, user #2488): the address in use is
      * kept while it runs, and kept after when none answered but it still does — the line never says Connecting for a
-     * Mac that never went away.
+     * Mac that never went away. Without a network, or once stopped, nothing is tried: the state stays as it is.
      */
     suspend fun reselect(quiet: Boolean = false): ConnectionState {
-        val task = synchronized(lock) {
-            inflight ?: run {
-                if (!quiet || state.endpoint == null) set(ConnectionState.Selecting)
-                val book = this.book
-                scope.async {
-                    val result = try {
-                        val found = discovery?.discover(discoveryTimeout) ?: emptyList()
-                        val candidates = EndpointSelector.candidates(book, found)
-                        val (selection, reports) = EndpointSelector.selectReporting(candidates, token, prober)
-                        synchronized(lock) { lastReport = LastReport(now(), reports) }
-                        val chosen = when (selection) {
-                            is SelectionResult.Selected -> ConnectionState.Connected(selection.endpoint)
-                            SelectionResult.Unauthorized -> ConnectionState.Unauthorized
-                            is SelectionResult.PinMismatch -> ConnectionState.PinMismatch(seen = selection.seen)
-                            SelectionResult.Unreachable -> ConnectionState.Unreachable
-                        }
-                        // None answered: the one in use is let go only once it does not either.
-                        val kept = current.endpoint
-                        if (quiet && chosen == ConnectionState.Unreachable && kept != null && answers(kept)) ConnectionState.Connected(kept) else chosen
-                    } catch (e: CancellationException) {
-                        // Stopped while selecting: what a cancelled selection finds is nothing.
-                        finish(ConnectionState.Unreachable)
-                        throw e
-                    }
-                    finish(result)
-                    result
-                }.also { inflight = it }
-            }
+        var task = synchronized(lock) {
+            if (!online || stopped) return state
+            inflight ?: start(quiet)
         }
-        return try {
-            task.await()
-        } catch (e: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            ConnectionState.Unreachable
+        while (true) {
+            try {
+                return task.await()
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                // Given up for another network's (or for none): that one's answer is this one's too.
+                task = synchronized(lock) { inflight?.takeIf { it !== task } } ?: return current
+            }
         }
     }
 
-    private fun finish(result: ConnectionState) {
+    /** A selection of its own. Called with the lock held, with none running. */
+    private fun start(quiet: Boolean): Deferred<ConnectionState> {
+        if (!quiet || state.endpoint == null) set(ConnectionState.Selecting)
+        val book = this.book
+        val generation = this.generation
+        return scope.async {
+            val result = try {
+                val found = discovery?.discover(discoveryTimeout) ?: emptyList()
+                // The network went while Bonjour was listened to (review #2536): nothing is tried on none.
+                synchronized(lock) {
+                    if (generation != this@ConnectionManager.generation || !online || stopped) throw CancellationException("no network")
+                }
+                val candidates = EndpointSelector.candidates(book, found)
+                val (selection, reports) = EndpointSelector.selectReporting(candidates, token, prober)
+                synchronized(lock) { if (generation == this@ConnectionManager.generation) lastReport = LastReport(now(), reports) }
+                val chosen = when (selection) {
+                    is SelectionResult.Selected -> ConnectionState.Connected(selection.endpoint)
+                    SelectionResult.Unauthorized -> ConnectionState.Unauthorized
+                    is SelectionResult.PinMismatch -> ConnectionState.PinMismatch(seen = selection.seen)
+                    SelectionResult.Unreachable -> ConnectionState.Unreachable
+                }
+                // None answered: the one in use is let go only once it does not either.
+                val kept = current.endpoint
+                if (quiet && chosen == ConnectionState.Unreachable && kept != null && answers(kept)) ConnectionState.Connected(kept) else chosen
+            } catch (e: CancellationException) {
+                // Stopped while selecting: what a cancelled selection finds is nothing.
+                finish(generation, ConnectionState.Unreachable)
+                throw e
+            }
+            finish(generation, result)
+            result
+        }.also { inflight = it }
+    }
+
+    /**
+     * The selection running is given up (another network, none at all): what it finds is not used, and the state does
+     * not say Selecting for it any more. Called with the lock held.
+     */
+    private fun dropSelection() {
+        val running = inflight ?: return
+        generation += 1
+        inflight = null
+        running.cancel()
+        if (state == ConnectionState.Selecting) set(ConnectionState.Idle)
+    }
+
+    private fun finish(generation: Int, result: ConnectionState) {
         synchronized(lock) {
+            // Given up for another (review #2532): it neither ends the one running now nor takes its place.
+            if (generation != this.generation) return
             inflight = null
             val endpoint = result.endpoint
             if (endpoint != null && (endpoint != state.endpoint || health.strikes > 0)) {
@@ -279,11 +323,14 @@ class ConnectionManager(
      * count from nothing again (user #2488), and what the pages show is Updating until the Mac answers one of them.
      */
     suspend fun verify(): ConnectionState {
-        synchronized(lock) {
+        val before = synchronized(lock) {
             behind = false
+            // Stopped (another Mac, unpaired): nothing more is sent for this one. No network: nothing to check on; the
+            // Mac is looked for when one comes (review #2531, #2536).
+            if (stopped || !online) return state
             restart()
+            state
         }
-        val before = current
         if (before == ConnectionState.Unauthorized) return before
         val endpoint = before.endpoint ?: return reselect()
         if (answers(endpoint)) {
@@ -295,18 +342,27 @@ class ConnectionManager(
             }
             return current
         }
-        synchronized(lock) { if (state.endpoint == endpoint) set(ConnectionState.Idle) }
+        synchronized(lock) {
+            // The network went while it was asked: that it did not answer says nothing of it.
+            if (stopped || !online) return state
+            if (state.endpoint == endpoint) set(ConnectionState.Idle)
+        }
         // Another address was taken meanwhile (another network): it stays.
         if (current.endpoint != null) return current
         return reselect()
     }
 
-    /** The app went behind: no retries of its own until `verify()` (the reads made behind start one themselves). */
+    /**
+     * The app went behind: nothing looked for on its own until `verify()` — no retries, nothing when the network
+     * changes (review #2536) — only the reads made there look for the Mac.
+     */
     fun leave() {
         synchronized(lock) {
             behind = true
             retryTask?.cancel()
             retryTask = null
+            looking?.cancel()
+            looking = null
         }
     }
 
@@ -323,6 +379,13 @@ class ConnectionManager(
         failures = 0
         retryTask?.cancel()
         retryTask = null
+    }
+
+    /** No address, none being looked for: one now, in front and with a network (review #2532). Called with the lock held. */
+    private fun selectSoon() {
+        if (!online || behind || stopped || inflight != null) return
+        retryTask?.cancel()
+        retryTask = scope.launch { retryNow() }
     }
 
     /** Called with the lock held. */
@@ -344,49 +407,64 @@ class ConnectionManager(
     }
 
     private suspend fun retryNow() {
+        val me = currentCoroutineContext()[Job]
         synchronized(lock) {
-            retryTask = null
-            if (state != ConnectionState.Unreachable) return
+            if (retryTask === me) retryTask = null
+            if (state != ConnectionState.Unreachable && state != ConnectionState.Idle) return
         }
         reselect()
     }
 
     /**
-     * Follows the phone's networks (the first snapshot is the starting point, not a change). None: the line says
-     * Waiting for Network and nothing is tried. Another one, or one again (user #2488): the retries count from nothing
-     * and the Mac is looked for at once — quietly, keeping the address in use, when there is one.
+     * Follows the phone's networks (the first snapshot is the starting point, not a change; whether there is one at
+     * all is read at once). None: the line says Waiting for Network, nothing is tried and a selection running is given
+     * up. Another one, or one again (user #2488): the retries count from nothing and the Mac is looked for at once —
+     * quietly, keeping the address in use, when there is one; a selection running is given up for this one's. Behind,
+     * nothing is looked for: the reads made there do it.
      */
     fun startMonitoring(paths: PathMonitoring) {
         synchronized(lock) {
+            if (stopped) return
             monitor?.cancel()
+            paths.current()?.let {
+                online = it.satisfied
+                tell()
+            }
             val delay = settleDelay
             monitor = scope.launch {
                 var last: NetworkPathSnapshot? = null
-                var looking: Job? = null
                 paths.changes().collect { snapshot ->
                     val previous = last
                     last = snapshot
                     synchronized(lock) {
+                        val wasOnline = online
                         online = snapshot.satisfied
                         if (!online) {
                             retryTask?.cancel()
                             retryTask = null
+                            looking?.cancel()
+                            looking = null
+                            dropSelection()
+                        } else if (!wasOnline && state.endpoint != null) {
+                            // The address kept through no network: Updating until it answers again.
+                            answered = false
                         }
                         tell()
-                    }
-                    if (previous == null || previous == snapshot || !snapshot.satisfied) return@collect
-                    looking?.cancel()
-                    looking = launch {
-                        val connected = synchronized(lock) {
-                            restart()
-                            state.endpoint != null
-                        }
-                        if (connected) {
-                            // Let the new network settle; meanwhile the old address goes on being used.
-                            delay(delay)
-                            reselect(quiet = true)
+                        val another = previous != null && previous != snapshot
+                        if (!online || !(another || !wasOnline)) return@collect
+                        restart()
+                        looking?.cancel()
+                        looking = null
+                        dropSelection()
+                        if (behind || stopped) return@collect
+                        if (state.endpoint == null) {
+                            start(quiet = false)
                         } else {
-                            reselect()
+                            looking = launch {
+                                // Let the new network settle; meanwhile the old address goes on being used.
+                                delay(delay)
+                                reselect(quiet = true)
+                            }
                         }
                     }
                 }
@@ -400,6 +478,8 @@ class ConnectionManager(
             stopped = true
             monitor?.cancel()
             monitor = null
+            looking?.cancel()
+            looking = null
             retryTask?.cancel()
             retryTask = null
             running = inflight
