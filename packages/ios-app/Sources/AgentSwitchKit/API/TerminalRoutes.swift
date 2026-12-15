@@ -82,12 +82,13 @@ extension AgentSwitchAPI {
     public func resumeTerminal(_ body: ResumeTerminalRequest) async throws -> ResumeOutcome {
         let data: Data
         do { data = try JSONEncoder().encode(body) } catch { throw APIError.decoding("request body: \(error)") }
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         let (reply, response): (Data, HTTPURLResponse)
         do {
             (reply, response) = try await transport.send(request("POST", endpoint, ["terminals", "resume"], query: [], body: data))
         } catch let error as APIError {
-            if error.isNetworkFailure { await endpoints.reportFailure(endpoint) }
+            if error.isNetworkFailure { await endpoints.reportFailure(lease) }
             throw error
         }
         if response.statusCode == 409, let place = (try? JSONDecoder().decode(ElsewhereReply.self, from: reply))?.elsewhere {
@@ -268,7 +269,8 @@ extension AgentSwitchAPI {
     /// One connection: (removed, last seq delivered, anything delivered).
     private func followTerminalOnce(_ id: String, after: Int64?, screen: String?, record: Bool, policy: ReconnectPolicy,
                                     deliver: (TerminalEvent) -> Void) async throws -> (Bool, Int64?, Bool) {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         // `view=record`: the stream of a screen that shows the session's record, not the terminal — no screen content, and
         // what the agent is doing and when its record changed instead. It draws nothing, so it names no screen (the
         // size is never its own). A Mac from before this still sends the screen: its frames are skipped here.
@@ -299,7 +301,7 @@ extension AgentSwitchAPI {
                 }
             }
         } catch let error as APIError where error.isNetworkFailure {
-            await endpoints.reportFailure(endpoint)
+            await endpoints.reportFailure(lease)
             if delivered { return (false, last, true) }
             throw error
         }

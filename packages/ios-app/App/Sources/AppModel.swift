@@ -363,8 +363,9 @@ final class AppModel {
     private func connect(token: String, transport: PinnedSessionTransport) {
         guard let profile else { return }
         stopConnection()
+        // The network followed from the start: nothing asks the Mac before its first reading is in (review #2557).
         let manager = ConnectionManager(book: profile, token: token, discovery: BonjourDiscovery(),
-                                        prober: HTTPEndpointProber(transport: transport))
+                                        prober: HTTPEndpointProber(transport: transport), paths: NetworkPathMonitor())
         self.manager = manager
         var api = AgentSwitchAPI(endpoints: manager, transport: transport, token: token)
         // The pages' first reads kept for the next start and for no network; the same read asked twice shares one.
@@ -379,11 +380,7 @@ final class AppModel {
                 self?.connectionChanged(status)
             }
         }
-        // The network as it is first (review #2536): with none, nothing is tried till it comes.
-        Task {
-            await manager.startMonitoring(NetworkPathMonitor())
-            await manager.reselect()
-        }
+        Task { await manager.reselect() }
     }
 
     private func stopConnection() {

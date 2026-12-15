@@ -89,6 +89,12 @@ public actor ConnectionManager: EndpointProviding {
     /// A change between two networks, waiting out `settleDelay`; `settleToken` says which one may still act.
     private var settling: Task<Void, Never>?
     private var settleToken = 0
+    /// Each connection made, counted: a request's outcome is told with the one it was made on (`EndpointLease`).
+    private var connection = 0
+    /// The network as it is first, on its way (`paths` given at init, or `startMonitoring`): everything that would
+    /// probe waits for it, so a phone with no network probes nothing (review #2536, #2557).
+    private var firstReading: Task<NetworkPathSnapshot?, Never>?
+    private var paths: (any PathMonitoring)?
     /// The next automatic selection while unreachable; `failures` drives its delay.
     private var retryTask: Task<Void, Never>?
     private var failures = 0
@@ -111,11 +117,15 @@ public actor ConnectionManager: EndpointProviding {
     /// The last selection: when it ended and how each address fared (settings › Mac shows it).
     public private(set) var lastReport: (at: Date, reports: [ProbeReport])?
 
-    /// `random` draws each wait's share of `retry.jitter`; `wait` sleeps (a test's own, to see the waits asked for).
+    /// `paths`: the network followed from the start (NWPathMonitor in the app). `random` draws each wait's share of
+    /// `retry.jitter`; `wait` sleeps (a test's own, to see the waits asked for).
     public init(book: any ServerAddressBook, token: String?, discovery: (any ServiceDiscovery)?, prober: any EndpointProber,
+                paths: (any PathMonitoring)? = nil,
                 discoveryTimeout: Duration = .milliseconds(1500), settleDelay: Duration = .milliseconds(500),
                 retry: RetrySchedule = .standard, random: @escaping @Sendable () -> Double = { Double.random(in: 0...1) },
                 wait: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+        self.paths = paths
+        self.firstReading = paths.map { p in Task { await p.current() } }
         self.book = book
         self.token = token
         self.discovery = discovery
@@ -155,8 +165,10 @@ public actor ConnectionManager: EndpointProviding {
     }
 
     public func endpoint() async throws -> APIEndpoint {
-        if let endpoint = state.endpoint { return endpoint }
+        // Stopped (another Mac now): the old API asks nothing more of this one (review #2557).
         if stopped { throw APIError.unreachable }
+        await readFirst()
+        if let endpoint = state.endpoint { return endpoint }
         // No network: nothing to try until it is back.
         if state == .waitingForNetwork { throw APIError.offline }
         // The automatic retry owns the next attempt; a poll or a stream asking now would only pile selections up.
@@ -168,6 +180,23 @@ public actor ConnectionManager: EndpointProviding {
         case .waitingForNetwork: throw APIError.offline
         case .idle, .selecting, .unreachable: throw APIError.unreachable
         }
+    }
+
+    public func lease() async throws -> EndpointLease {
+        let endpoint = try await self.endpoint()
+        return EndpointLease(endpoint: endpoint, connection: connection)
+    }
+
+    /// A request made on a connection before this one — the network gone and back to the same address — says nothing
+    /// of this one (review #2558).
+    public func reportFailure(_ lease: EndpointLease) {
+        guard lease.connection == connection else { return }
+        reportFailure(lease.endpoint)
+    }
+
+    public func reportAnswer(_ lease: EndpointLease, seconds: TimeInterval) async {
+        guard lease.connection == connection else { return }
+        await reportAnswer(lease.endpoint, seconds: seconds)
     }
 
     private func record(_ reports: [ProbeReport]) {
@@ -218,6 +247,7 @@ public actor ConnectionManager: EndpointProviding {
     /// meanwhile, and after it too unless another one is chosen or it does not answer two `/healthz` either (plan 2:
     /// a network change leaves what works alone till something better is found). With no network, stopped, nothing.
     private func select(quietly: Bool) async -> ConnectionState {
+        await readFirst()
         guard online, !stopped else { return state }
         if let inflight { return await inflight.task.value }
         let keep = quietly ? state.endpoint : nil
@@ -252,7 +282,7 @@ public actor ConnectionManager: EndpointProviding {
         record(reports)
         var result = found
         var chosen = true
-        if let keep, result == .unreachable, state.endpoint == keep, await answers(keep) {
+        if let keep, result == .unreachable, state.endpoint == keep, await answers(keep, round: round) {
             result = .connected(keep)
             chosen = false
         }
@@ -276,9 +306,10 @@ public actor ConnectionManager: EndpointProviding {
         inflight = nil
     }
 
-    /// Asked twice before it is given up: one probe lost on a slow path is not a gone Mac.
-    private func answers(_ endpoint: APIEndpoint) async -> Bool {
-        for _ in 0..<2 where state.endpoint == endpoint {
+    /// Asked twice before it is given up: one probe lost on a slow path is not a gone Mac. Not again once the round
+    /// is over (the network changed, stopped).
+    private func answers(_ endpoint: APIEndpoint, round: Int) async -> Bool {
+        for _ in 0..<2 where state.endpoint == endpoint && isCurrent(round) {
             if await prober.probe(endpoint, token: nil) == .ok { return true }
         }
         return false
@@ -293,16 +324,20 @@ public actor ConnectionManager: EndpointProviding {
         behind = false
         failures = 0
         cancelRetry()
+        await readFirst()
         if stopped || !online || state == .unauthorized { return state }
         guard let endpoint = state.endpoint else { return await reselect() }
-        if await answers(endpoint) {
-            if state.endpoint == endpoint {
-                unanswered = true
-                publish()
-            }
+        // The check is of this round: the network changing meanwhile starts another, and what this one finds after
+        // is let go — an answer already had on the new one is not undone, nor the address it chose (review #2557).
+        let round = generation
+        let ok = await answers(endpoint, round: round)
+        guard isCurrent(round), state.endpoint == endpoint else { return state }
+        if ok {
+            unanswered = true
+            publish()
             return state
         }
-        if state.endpoint == endpoint { set(.idle) }
+        set(.idle)
         return await reselect()
     }
 
@@ -345,8 +380,25 @@ public actor ConnectionManager: EndpointProviding {
     /// that has no network tries nothing (review #2536); the first snapshot after is a change only if it differs.
     public func startMonitoring(_ paths: any PathMonitoring) async {
         monitor?.cancel()
-        let start = await paths.current()
+        monitor = nil
+        self.paths = paths
+        firstReading = Task { await paths.current() }
+        await readFirst()
+    }
+
+    /// The first reading of the network taken in, once, and the network followed from there. Whoever is woken first
+    /// does it, the others find it done.
+    private func readFirst() async {
+        guard let reading = firstReading else { return }
+        let start = await reading.value
+        guard firstReading == reading, let paths, !stopped else { return }
+        firstReading = nil
         if let start, !start.satisfied { networkGone() }
+        follow(paths, from: start)
+    }
+
+    private func follow(_ paths: any PathMonitoring, from start: NetworkPathSnapshot?) {
+        monitor?.cancel()
         monitor = Task { [weak self] in
             var last = start
             for await snapshot in paths.changes() {
@@ -433,6 +485,8 @@ public actor ConnectionManager: EndpointProviding {
 
     public func stop() {
         stopped = true
+        firstReading?.cancel()
+        firstReading = nil
         monitor?.cancel()
         monitor = nil
         settling?.cancel()
@@ -450,7 +504,10 @@ public actor ConnectionManager: EndpointProviding {
         guard new != state else { return }
         let before = state.endpoint
         state = new
-        if let endpoint = new.endpoint, endpoint != before { unanswered = true }
+        if let endpoint = new.endpoint, endpoint != before {
+            connection += 1
+            unanswered = true
+        }
         if new.endpoint == nil { unanswered = false }
         for continuation in observers.values { continuation.yield(new) }
         publish()

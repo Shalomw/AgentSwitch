@@ -60,9 +60,17 @@ final class ScriptedPaths: PathMonitoring, @unchecked Sendable {
     private let pair = AsyncStream<NetworkPathSnapshot>.makeStream()
     /// What `current()` says: where the network starts, or nil (the first one emitted is).
     let now: NetworkPathSnapshot?
-    init(now: NetworkPathSnapshot? = nil) { self.now = now }
+    /// How long `current()` takes to say it.
+    let after: Duration
+    init(now: NetworkPathSnapshot? = nil, after: Duration = .zero) {
+        self.now = now
+        self.after = after
+    }
     func changes() -> AsyncStream<NetworkPathSnapshot> { pair.stream }
-    func current() async -> NetworkPathSnapshot? { now }
+    func current() async -> NetworkPathSnapshot? {
+        if after > .zero { try? await Task.sleep(for: after) }
+        return now
+    }
     func emit(_ s: NetworkPathSnapshot) { pair.continuation.yield(s) }
 }
 

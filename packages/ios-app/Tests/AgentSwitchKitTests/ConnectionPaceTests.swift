@@ -309,6 +309,149 @@ final class ConnectionPaceTests: XCTestCase {
         XCTAssertEqual(prober.probed.count, before)
     }
 
+    // MARK: - review #2557, #2558
+
+    func testARequestBeforeTheFirstReadingWaitsForIt() async throws {
+        let prober = FakeProber(["192.168.1.5": .ok])
+        // As AppModel makes it: the API out at once, the network said 180 ms later.
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober,
+                                        paths: ScriptedPaths(now: none, after: .milliseconds(180)))
+        try await Task.sleep(for: .milliseconds(30))
+        do { _ = try await manager.endpoint(); XCTFail("no network") } catch { XCTAssertEqual(error as? APIError, .offline) }
+        XCTAssertEqual(prober.probed, [], "waited for the reading, then tried nothing")
+        let state = await manager.current
+        XCTAssertEqual(state, .waitingForNetwork)
+        await manager.stop()
+    }
+
+    func testAFrontCheckOverTakenByANetworkChangeUndoesNothing() async throws {
+        for checkAnswers in [false, true] {
+            // The /healthz of the check comes back late (failing or not); a selection's probes answer at once.
+            let prober = CheckingProber(check: checkAnswers ? .ok : .unreachable("old network"), after: .milliseconds(200))
+            let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober, settleDelay: .milliseconds(10))
+            let first = try await manager.lease()
+            await manager.reportAnswer(first, seconds: 0.01)
+            let paths = ScriptedPaths()
+            await manager.startMonitoring(paths)
+            paths.emit(wifi)
+            let seen = Seen(await manager.states())
+            let check = Task { await manager.verify() }
+            try await Task.sleep(for: .milliseconds(30))
+            paths.emit(cellular)
+            try await Task.sleep(for: .milliseconds(60))
+            let now = try await manager.lease()
+            await manager.reportAnswer(now, seconds: 0.01)   // the new network's first answer
+            _ = await check.value
+            try await seen.until { $0 == [.connected(lan)] }
+            try await Task.sleep(for: .milliseconds(50))
+            XCTAssertEqual(seen.states, [.connected(lan)], "the old check \(checkAnswers ? "answered" : "failed"): nothing undone")
+            let status = await manager.status
+            XCTAssertFalse(status.updating, "the answer had on the new network stands")
+            await manager.stop()
+        }
+    }
+
+    func testStoppedTheOldAPIAsksNothingAndACheckOnItsWayEnds() async throws {
+        let prober = CheckingProber(check: .unreachable("gone"), after: .milliseconds(100))
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober)
+        _ = try await manager.endpoint()
+        let check = Task { await manager.verify() }
+        try await Task.sleep(for: .milliseconds(20))
+        await manager.stop()
+        do { _ = try await manager.endpoint(); XCTFail("stopped: not the address it had") } catch {}
+        _ = await check.value
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(prober.checks, 1, "the /healthz on its way, no second one")
+    }
+
+    func testARequestFromBeforeTheNetworkWentIsNotThisConnections() async throws {
+        let prober = FakeProber(["192.168.1.5": .ok])
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober, settleDelay: .milliseconds(10))
+        let slow = LockedBox(true)
+        let transport = FakeTransport { req, _ in
+            if slow.value {
+                await uncancelledSleep(.milliseconds(240))
+                return (Data(#"{"terminals":[],"agents":[]}"#.utf8), httpResponse(req.url))
+            }
+            return (Data(#"{"terminals":[],"agents":[]}"#.utf8), httpResponse(req.url))
+        }
+        var built = AgentSwitchAPI(endpoints: manager, transport: transport, token: "t")
+        built.coalescer = ReadCoalescer()
+        let api = built
+        _ = try await manager.endpoint()
+        let paths = ScriptedPaths()
+        await manager.startMonitoring(paths)
+        paths.emit(wifi)
+        let old = Task { try await api.terminals() }   // on its way when the network goes
+        try await Task.sleep(for: .milliseconds(30))
+        paths.emit(none)
+        paths.emit(wifi)
+        _ = await awaitState(manager) { $0.endpoint != nil }
+        _ = try await old.value
+        let status = await manager.status
+        XCTAssertTrue(status.updating, "an answer on the connection before is not this one's first")
+        await manager.stop()
+    }
+
+    func testTheSameReadIsNotSharedAcrossConnections() async throws {
+        let prober = FakeProber(["192.168.1.5": .ok])
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober, settleDelay: .milliseconds(10))
+        let slow = LockedBox(true)
+        let transport = FakeTransport { req, _ in
+            if slow.value { await uncancelledSleep(.milliseconds(300)) }
+            return (Data(#"{"terminals":[],"agents":[]}"#.utf8), httpResponse(req.url))
+        }
+        var built = AgentSwitchAPI(endpoints: manager, transport: transport, token: "t")
+        built.coalescer = ReadCoalescer()
+        let api = built
+        _ = try await manager.endpoint()
+        let paths = ScriptedPaths()
+        await manager.startMonitoring(paths)
+        paths.emit(wifi)
+        let old = Task { try await api.terminals() }
+        try await Task.sleep(for: .milliseconds(30))
+        paths.emit(none)
+        paths.emit(wifi)
+        _ = await awaitState(manager) { $0.endpoint != nil }
+        slow.withLock { $0 = false }
+        _ = try await api.terminals()   // the old one still on its way
+        let status = await manager.status
+        XCTAssertFalse(status.updating, "its own request, answered on this connection")
+        XCTAssertEqual(transport.paths.filter { $0 == "/terminals" }.count, 2)
+        _ = try await old.value
+        await manager.stop()
+    }
+
+    func testFailuresFromBeforeTheNetworkWentDoNotGiveTheAddressUp() async throws {
+        let prober = FakeProber(["192.168.1.5": .ok])
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober, settleDelay: .milliseconds(10))
+        let oldNetwork = LockedBox(true)
+        let transport = FakeTransport { req, _ in
+            if oldNetwork.value {
+                await uncancelledSleep(.milliseconds(280))
+                throw APIError.transport("the network went")
+            }
+            return (Data(#"{"terminals":[],"agents":[]}"#.utf8), httpResponse(req.url))
+        }
+        let api = AgentSwitchAPI(endpoints: manager, transport: transport, token: "t")
+        _ = try await manager.endpoint()
+        let paths = ScriptedPaths()
+        await manager.startMonitoring(paths)
+        paths.emit(wifi)
+        let old = (0..<3).map { _ in Task { try? await api.terminals() } }
+        try await Task.sleep(for: .milliseconds(30))
+        paths.emit(none)
+        paths.emit(wifi)
+        _ = await awaitState(manager) { $0.endpoint != nil }
+        oldNetwork.withLock { $0 = false }
+        _ = try await api.terminals()
+        let seen = Seen(await manager.states())
+        for task in old { _ = await task.value }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(seen.states, [.connected(lan)], "three failures of the connection before: not this one's")
+        await manager.stop()
+    }
+
     // MARK: - in front, behind
 
     func testInFrontAgainTheCountStartsAgainAndBehindNothingWaits() async throws {
@@ -536,6 +679,28 @@ final class LateFirstProber: EndpointProber, @unchecked Sendable {
         guard n == 1 else { return .unreachable("this network has no LAN") }
         await uncancelledSleep(after)
         return .ok
+    }
+}
+
+/// A selection's probes (with the token) answer at once; a front check's `/healthz` (without) says `check` after
+/// `after`, cancelled or not.
+final class CheckingProber: EndpointProber, @unchecked Sendable {
+    let check: ProbeOutcome
+    let after: Duration
+    private let count = LockedBox(0)
+
+    init(check: ProbeOutcome, after: Duration) {
+        self.check = check
+        self.after = after
+    }
+
+    var checks: Int { count.value }
+
+    func probe(_ endpoint: APIEndpoint, token: String?) async -> ProbeOutcome {
+        guard token == nil else { return endpoint.host == "192.168.1.5" ? .ok : .unreachable("no route") }
+        count.withLock { $0 += 1 }
+        await uncancelledSleep(after)
+        return check
     }
 }
 

@@ -26,7 +26,8 @@ extension AgentSwitchAPI: MacFileSource {
     public func fileThumbnail(_ path: String) async throws -> Data { try await bytes(["files", "thumbnail"], query: Self.pathQuery(path)) }
 
     public func downloadFile(_ path: String, to file: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         let req = request("GET", endpoint, ["files", "content"], query: Self.pathQuery(path), body: nil, accept: "*/*", timeout: Self.uploadTimeout)
         do {
             let (response, body) = try await transport.stream(req)
@@ -49,7 +50,7 @@ extension AgentSwitchAPI: MacFileSource {
             }
             progress(1)
         } catch let error as APIError {
-            if error.isNetworkFailure { await endpoints.reportFailure(endpoint) }
+            if error.isNetworkFailure { await endpoints.reportFailure(lease) }
             try? FileManager.default.removeItem(at: file)
             throw error
         } catch {
@@ -68,13 +69,14 @@ extension AgentSwitchAPI: MacFileSource {
 
     /// A file's bytes as they are, with a query.
     func bytes(_ segments: [String], query: [URLQueryItem]) async throws -> Data {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         do {
             let (data, response) = try await transport.send(request("GET", endpoint, segments, query: query, body: nil, accept: "*/*", timeout: Self.uploadTimeout))
             try Self.check(data, response)
             return data
         } catch let error as APIError {
-            if error.isNetworkFailure { await endpoints.reportFailure(endpoint) }
+            if error.isNetworkFailure { await endpoints.reportFailure(lease) }
             throw error
         }
     }

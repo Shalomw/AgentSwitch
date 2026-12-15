@@ -236,7 +236,8 @@ extension AgentSwitchAPI {
     /// One connection: (closed, anything delivered).
     private func followBrowserOnce(_ id: String, options: BrowserStreamOptions, policy: ReconnectPolicy,
                                    deliver: (BrowserEvent) -> Void) async throws -> (Bool, Bool) {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         let req = request("GET", endpoint, browserPath + ["tabs", id, "stream"], query: options.query, body: nil, accept: "text/event-stream",
                           timeout: policy.idleTimeout)
         var delivered = false
@@ -257,7 +258,7 @@ extension AgentSwitchAPI {
                 }
             }
         } catch let error as APIError where error.isNetworkFailure {
-            await endpoints.reportFailure(endpoint)
+            await endpoints.reportFailure(lease)
             if delivered { return (false, true) }
             throw error
         }

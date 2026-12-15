@@ -65,13 +65,14 @@ public struct AgentSwitchAPI: Sendable {
 
     /// A file's bytes as they are.
     func bytes(_ segments: [String]) async throws -> Data {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         do {
             let (data, response) = try await transport.send(request("GET", endpoint, segments, query: [], body: nil, accept: "*/*", timeout: Self.uploadTimeout))
             try Self.check(data, response)
             return data
         } catch let error as APIError {
-            if error.isNetworkFailure { await endpoints.reportFailure(endpoint) }
+            if error.isNetworkFailure { await endpoints.reportFailure(lease) }
             throw error
         }
     }
@@ -132,7 +133,8 @@ public struct AgentSwitchAPI: Sendable {
     /// after a change, not what was before it (review #2333).
     func exchange(_ method: String, _ path: [String], query: [URLQueryItem], body: Data?, headers: [String: String] = [:],
                   timeout: TimeInterval? = nil, contentType: String = "application/json", alone: Bool = false) async throws -> (Data, HTTPURLResponse) {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         let base = timeout ?? requestTimeout
         let wait = await endpoints.timeout(base)
         var req = request(method, endpoint, path, query: query, body: body, timeout: wait, contentType: contentType)
@@ -145,17 +147,18 @@ public struct AgentSwitchAPI: Sendable {
                 let (data, response) = try await transport.send(req)
                 if ordinary {
                     let took = clock.now - start
-                    await endpoints.reportAnswer(endpoint, seconds: Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18)
+                    await endpoints.reportAnswer(lease, seconds: Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18)
                 }
                 return ReadCoalescer.Answer(data: data, response: response)
             } catch let error as APIError {
-                if error.isNetworkFailure { await endpoints.reportFailure(endpoint) }
+                if error.isNetworkFailure { await endpoints.reportFailure(lease) }
                 throw error
             }
         }
         let answer: ReadCoalescer.Answer
         if method == "GET", body == nil, !alone, let coalescer {
-            answer = try await coalescer.run("\(req.url?.absoluteString ?? "")|\(headers.sorted { $0.key < $1.key })", send)
+            // Shared within one connection only: a read on its way from before the network went is not this one's.
+            answer = try await coalescer.run("\(lease.connection)|\(req.url?.absoluteString ?? "")|\(headers.sorted { $0.key < $1.key })", send)
         } else {
             answer = try await send()
         }

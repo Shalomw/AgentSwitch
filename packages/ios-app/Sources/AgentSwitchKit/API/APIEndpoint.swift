@@ -62,15 +62,36 @@ public struct APIEndpoint: Codable, Sendable, Hashable {
 /// app; a fixed endpoint in tests.
 public protocol EndpointProviding: Sendable {
     func endpoint() async throws -> APIEndpoint
+    /// The endpoint with the connection it is handed out for: what comes of the request is told with it (`EndpointLease`).
+    func lease() async throws -> EndpointLease
     func reportFailure(_ endpoint: APIEndpoint) async
+    /// A request made on `lease` got no answer: counted only while that connection is the one in use.
+    func reportFailure(_ lease: EndpointLease) async
     /// An answer from `endpoint` that took `seconds` (a request of the ordinary kind; LinkHealth).
     func reportAnswer(_ endpoint: APIEndpoint, seconds: TimeInterval) async
+    func reportAnswer(_ lease: EndpointLease, seconds: TimeInterval) async
     /// How long to wait for a request whose own limit is `base`, on the path as it fares now.
     func timeout(_ base: TimeInterval) async -> TimeInterval
 }
 
+/// An address as handed out for one connection to it. A request on its way when the network went and came back to
+/// the same address is of the connection before: its answer is not this one's first, nor its failure this one's
+/// (review #2558).
+public struct EndpointLease: Sendable, Hashable {
+    public let endpoint: APIEndpoint
+    public let connection: Int
+
+    public init(endpoint: APIEndpoint, connection: Int) {
+        self.endpoint = endpoint
+        self.connection = connection
+    }
+}
+
 extension EndpointProviding {
+    public func lease() async throws -> EndpointLease { EndpointLease(endpoint: try await endpoint(), connection: 0) }
+    public func reportFailure(_ lease: EndpointLease) async { await reportFailure(lease.endpoint) }
     public func reportAnswer(_ endpoint: APIEndpoint, seconds: TimeInterval) async {}
+    public func reportAnswer(_ lease: EndpointLease, seconds: TimeInterval) async { await reportAnswer(lease.endpoint, seconds: seconds) }
     public func timeout(_ base: TimeInterval) async -> TimeInterval { base }
 }
 

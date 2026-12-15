@@ -144,7 +144,8 @@ extension AgentSwitchAPI {
     }
 
     public func upload(_ file: URL, to path: String, conflict: UploadConflict, progress: @escaping @Sendable (Double) -> Void) async throws -> MacUploaded {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         let query = [URLQueryItem(name: "path", value: path), URLQueryItem(name: "conflict", value: conflict.rawValue)]
         var req = request("PUT", endpoint, ["files", "content"], query: query, body: nil, timeout: Self.fileSendTimeout)
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -153,7 +154,7 @@ extension AgentSwitchAPI {
             try Self.checkChange(data, response)
             do { return try JSONDecoder().decode(MacUploaded.self, from: data) } catch { throw APIError.decoding(String(describing: error)) }
         } catch let error as APIError {
-            if error.isNetworkFailure { await endpoints.reportFailure(endpoint) }
+            if error.isNetworkFailure { await endpoints.reportFailure(lease) }
             throw error
         }
     }
@@ -163,14 +164,15 @@ extension AgentSwitchAPI {
 
     /// A JSON change, sent once; a refusal with what it named.
     private func change<T: Decodable, B: Encodable>(_ path: [String], _ body: B) async throws -> T {
-        let endpoint = try await endpoints.endpoint()
+        let lease = try await endpoints.lease()
+        let endpoint = lease.endpoint
         let data: Data
         do { data = try JSONEncoder().encode(body) } catch { throw APIError.decoding("request body: \(error)") }
         let (reply, response): (Data, HTTPURLResponse)
         do {
             (reply, response) = try await transport.send(request("POST", endpoint, path, query: [], body: data))
         } catch let error as APIError {
-            if error.isNetworkFailure { await endpoints.reportFailure(endpoint) }
+            if error.isNetworkFailure { await endpoints.reportFailure(lease) }
             throw error
         }
         try Self.checkChange(reply, response)
