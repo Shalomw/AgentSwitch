@@ -80,6 +80,17 @@ final class LiveChatTests: XCTestCase {
             + #"{"id":"t9","kind":"terminal","title":"b","line":"","ok":false,"at":\#(ms - 2_000)}]}"#
         XCTAssertEqual(results.receive(try JSONDecoder().decode(LiveFeed.self, from: Data(mixed.utf8)), watching: nil)?.id, "t9")
         XCTAssertNil(results.receive(try JSONDecoder().decode(LiveFeed.self, from: Data(mixed.utf8)), watching: nil), "once")
+        // A room's gone wrong and the user's own gone well, at once (review #2254): the user's own, the one told.
+        let ours = #"{"rows":[],"rooms":[],"now":\#(ms),"ended":[{"id":"t10","kind":"terminal","title":"a","line":"","ok":true,"at":\#(ms - 1_000)},"#
+            + #"{"id":"t11","kind":"terminal","title":"b","line":"","ok":false,"at":\#(ms - 900),"byRoom":true}]}"#
+        let shown = try XCTUnwrap(results.receive(try JSONDecoder().decode(LiveFeed.self, from: Data(ours.utf8)), watching: nil))
+        XCTAssertEqual(shown.id, "t10")
+        XCTAssertTrue(LiveEndNotice.tells(shown, inFront: false, cards: []))
+        // A room's alone: shown all the same (on the card, not told).
+        let theirs = #"{"rows":[],"rooms":[],"now":\#(ms),"ended":[{"id":"t12","kind":"terminal","title":"c","line":"","ok":false,"at":\#(ms - 500),"byRoom":true}]}"#
+        let room = try XCTUnwrap(results.receive(try JSONDecoder().decode(LiveFeed.self, from: Data(theirs.utf8)), watching: nil))
+        XCTAssertEqual(room.id, "t12")
+        XCTAssertFalse(LiveEndNotice.tells(room, inFront: false, cards: []))
     }
 
     func testTheStateCarriesRoomsAndTheMessage() throws {

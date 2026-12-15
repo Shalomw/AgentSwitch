@@ -249,8 +249,10 @@ public struct LiveResults: Sendable {
     /// The terminal whose turn's end is to be shown, if any. `watching`: the terminal on screen.
     public mutating func receive(_ feed: LiveFeed, watching: String?) -> LiveFeed.End? {
         var shown: LiveFeed.End?
-        // Several new at once: one that went wrong first, then the latest (docs/push-v0.md §5).
-        for end in feed.ended.sorted(by: { ($0.ok ? 1 : 0, $1.at) < ($1.ok ? 1 : 0, $0.at) }) {
+        // Several new at once: the user's own first — a room's is shown, not told (user #2235), and one of the user's
+        // own ended with it is not passed over for it (review #2254) — then one that went wrong, then the latest
+        // (docs/push-v0.md §5).
+        for end in feed.ended.sorted(by: { ($0.byRoom ? 1 : 0, $0.ok ? 1 : 0, $1.at) < ($1.byRoom ? 1 : 0, $1.ok ? 1 : 0, $0.at) }) {
             let was = seen[end.id]
             seen[end.id] = max(end.at, was ?? end.at)
             guard started, shown == nil, end.at > (was ?? .distantPast), end.id != watching,
