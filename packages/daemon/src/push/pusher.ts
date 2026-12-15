@@ -83,7 +83,8 @@ export type PusherOptions = {
 
 /** A notification as the phone's extension reads it once opened. */
 type Alert = {
-  readonly kind: "needsYou" | "mention";
+  /** `result`: the user's own terminal's turn ended with no card to show it on (review #2260). */
+  readonly kind: "needsYou" | "mention" | "result";
   readonly title: string;
   readonly subtitle?: string;
   readonly body: string;
@@ -220,14 +221,20 @@ export class Pusher {
     // A phone no longer paired: nothing kept for it.
     const paired = new Set(targets.map((t) => t.deviceId));
     for (const m of [this.queued, this.cards, this.cardWaits, this.held, this.ended, this.showing, this.pops, this.allowance]) for (const id of m.keys()) if (!paired.has(id)) m.delete(id);
+    const mac = this.o.mac?.() ?? null;
+    const answers = ended.filter((e) => !e.byRoom);
     for (const t of targets) {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
+      // The user's own terminal's answer with no card to show it on (none the app opened and told of, or the one this
+      // Mac ended — the app opens the next) and the app behind: its notification, as the island would have alerted for
+      // it (review #2260, user #2235). With the app in front, the app shows it.
+      if (answers.length && !this.cardOf(t) && !this.o.targets.inFront(t.deviceId)) this.queue(t, answers.map((e) => resultAlert(e, mac)));
       // Turns' ends new since: one on show at the next push of the card, chosen then among those come before it (review
       // #2168, #2182, #2185: two in one look, the one chosen then closed, and the other was never on show) — those still
       // among the ended, as many as `/live` has (#2186: cut to a number, one gone wrong left out was never on show).
       const made = madeFor(t);
-      const pops = [...(this.pops.get(t.deviceId) ?? []), ...ended.map((e) => ({ made, ...e }))].filter((p) => p.made === made && stillEnded.has(`${p.id}.${p.at}`));
+      const pops = [...(this.pops.get(t.deviceId) ?? []), ...ended.map((e): Pop => ({ made, id: e.id, at: e.at, ok: e.ok, byRoom: e.byRoom }))].filter((p) => p.made === made && stillEnded.has(`${p.id}.${p.at}`));
       if (pops.length) this.pops.set(t.deviceId, pops.sort((a, b) => a.at - b.at)); else this.pops.delete(t.deviceId);
       // One push at a time a phone; none while the relay said to come back later (what is new stays queued).
       if (this.busy.has(t.deviceId) || this.waits(this.held, t)) continue;
@@ -262,12 +269,12 @@ export class Pusher {
 
   /** The terminals' turns' ends come since the last look; none on the first look. A turn a room's message started and
    *  that went well is not among them: the room's reply tells of it. */
-  private newEnds(snap: LiveSnapshot): readonly { readonly id: string; readonly at: number; readonly ok: boolean; readonly byRoom: boolean }[] {
+  private newEnds(snap: LiveSnapshot): readonly { readonly id: string; readonly at: number; readonly ok: boolean; readonly byRoom: boolean; readonly title: string; readonly line: string }[] {
     const ends = terminalEnds(snap);
     const seen = this.endsSeen;
     this.endsSeen = new Set(ends.map((e) => `${e.id}.${e.at}`));
     if (seen === null) return [];
-    return ends.filter((e) => !seen.has(`${e.id}.${e.at}`)).map((e) => ({ id: e.id, at: e.at, ok: e.ok, byRoom: e.byRoom === true }));
+    return ends.filter((e) => !seen.has(`${e.id}.${e.at}`)).map((e) => ({ id: e.id, at: e.at, ok: e.ok, byRoom: e.byRoom === true, title: e.title, line: e.line }));
   }
 
   /** What is new for this phone, after what waits to be told already (the oldest let go past QUEUED). */
@@ -390,9 +397,7 @@ export class Pusher {
    *  eight minutes. A turn's end new on show by itself for a while — the island alerting for one of the user's own
    *  terminals; ended when there is nothing (a minute after the last turn ended). */
   private async card(t: PushTarget, relay: string, snap: LiveSnapshot): Promise<void> {
-    // A Live Activity this Mac ended is not pushed to again (review #1610: update, end, then update again to the one
-    // ended): the next is the one the app starts.
-    const activity = t.activity && t.activity.id !== this.ended.get(t.deviceId) ? t.activity : null;
+    const activity = this.cardOf(t);
     if (!activity) { this.cards.delete(t.deviceId); this.pops.delete(t.deviceId); return; }
     const key = t.key!.secret;
     const now = this.now();
@@ -416,11 +421,14 @@ export class Pusher {
       this.showing.delete(t.deviceId);
     }
     // A turn's end new since: by itself (not over a terminal waiting) — tried once; with
-    // nothing left of what Apple allows, among the ended only. Of those come since one was last on show, the latest
+    // nothing left of what Apple allows, among the ended only. Of those come since one was last on show, the user's own
+    // first (review #2254: a room's gone wrong chosen over the user's own, and the user was told nothing), the latest
     // gone wrong, else the latest — of those still among the ended (review #2182: one closed since is not there).
     const ends = endsIn(snap);
     // (Kept by when each ended: the last is the latest.)
-    const pops = (this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made && ends.has(`${p.id}.${p.at}`));
+    const all = (this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made && ends.has(`${p.id}.${p.at}`));
+    const own = all.filter((p) => !p.byRoom);
+    const pops = own.length ? own : all;
     const pop = pops.filter((p) => !p.ok).at(-1) ?? pops.at(-1);
     const told = pop && snap.waiting === 0 && this.allowed(t) >= 1 ? fit(key, snap, t, now, null, pop.id) : null;
     const result = told?.state.result ? told : null;
@@ -465,6 +473,12 @@ export class Pusher {
     keep({ json, at: now, marks: on, owed: false, lit: was.lit });
   }
 
+  /** The phone's card this Mac pushes to: the one the app opened and told of — not one this Mac ended (review #1610:
+   *  update, end, then update again to the one ended): the next is the one the app opens. */
+  private cardOf(t: PushTarget): PushTarget["activity"] {
+    return t.activity && t.activity.id !== this.ended.get(t.deviceId) ? t.activity : null;
+  }
+
   /** Whether a push to the phone's card may alert now: not with its app in front (its island shows nothing of it), nor
    *  within `ALERT_GAP_MS` of the last one the relay took (`lit`, of the card as last pushed). */
   private mayAlert(t: PushTarget, card: Pick<Card, "lit"> | undefined): boolean {
@@ -485,7 +499,7 @@ export class Pusher {
    *  something else since, the card's pushes wait out the relay, or Apple allows none now — the notification goes
    *  instead, as it does when this answers anything but `sent`. */
   private async onCard(t: PushTarget, relay: string, snap: LiveSnapshot | null, a: Alert): Promise<Delivered | "skipped"> {
-    const activity = t.activity && t.activity.id !== this.ended.get(t.deviceId) ? t.activity : null;
+    const activity = this.cardOf(t);
     if (!activity || !a.room || this.waits(this.cardWaits, t) || this.allowed(t) < 1 || this.o.targets.inFront(t.deviceId)) return "skipped";
     const made = madeFor(t);
     // As things are now — a push before this one in the same look may have taken a while (review #1955); not known, the
@@ -566,12 +580,21 @@ export class Pusher {
 
 type Delivered = "sent" | "gone" | "changed" | "refused" | "again";
 
-const wants = (t: PushTarget, a: Alert): boolean => a.kind === "needsYou" ? t.alerts.needsYou !== false : t.alerts.mentions !== false;
+/** A terminal's answer goes by the terminals' switch, as what waits for the user. */
+const wants = (t: PushTarget, a: Alert): boolean => a.kind === "mention" ? t.alerts.mentions !== false : t.alerts.needsYou !== false;
 
 function needsAlert(r: LiveRow, key: string, mac: string | null): Alert {
   return {
     kind: "needsYou", title: clip(r.title, TITLE), ...(r.model ? { subtitle: clip(r.model, TITLE) } : {}), body: clip(r.step, BODY),
     terminal: r.id, ...(mac ? { mac } : {}), at: r.startedAt, thread: `thread.${r.id}`, collapse: `needs.${key}`,
+  };
+}
+
+/** The user's own terminal's turn ended: its name, gone well or wrong, what it said last. */
+function resultAlert(e: { readonly id: string; readonly at: number; readonly ok: boolean; readonly title: string; readonly line: string }, mac: string | null): Alert {
+  return {
+    kind: "result", title: clip(e.title, TITLE), subtitle: e.ok ? "完成了" : "出错了", body: clip(e.line, BODY),
+    terminal: e.id, ...(mac ? { mac } : {}), at: e.at, thread: `thread.${e.id}`, collapse: `result.${e.id}.${e.at}`,
   };
 }
 

@@ -815,11 +815,12 @@ describe("what is pushed when", () => {
     await w.pusher.look();
     w.later(11 * 60_000);
     await w.pusher.look();
-    expect(w.sent.map((r) => [r.handle, opened(r).kind])).toEqual([[handle(1), "needsYou"], [handle(1), "mention"]]);
+    // The user's own terminal's answer, with no card to show it on: its notification (review #2260).
+    expect(w.sent.map((r) => [r.handle, opened(r).kind])).toEqual([[handle(1), "needsYou"], [handle(1), "result"], [handle(1), "mention"]]);
     // The app starts its card and tells of it: the state goes to it at once.
     w.card();
     await w.pusher.look();
-    expect([w.sent.length, w.sent[2]!.handle, aps(w.sent[2]!).event, opened(w.sent[2]!).waiting]).toEqual([3, handle(2), "update", 1]);
+    expect([w.sent.length, w.sent[3]!.handle, aps(w.sent[3]!).event, opened(w.sent[3]!).waiting]).toEqual([4, handle(2), "update", 1]);
   });
 
   it("this Mac started again: the card it pushed to is told the state at once, or ended when there is nothing — not left as it was (user #2144)", async () => {
@@ -889,6 +890,107 @@ describe("what is pushed when", () => {
     w.end("t3", false);
     await w.pusher.look();
     expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "t3", ok: false }), ALERT]);
+  });
+
+  it("turns' ends in one look: the user's own is on show and alerts before a room's gone wrong, the latest of them gone wrong first; a room's alone, without one (review #2254)", async () => {
+    const w = world({ handles: { activity: true } });
+    const ALERT = { title: "AgentSwitch", body: "有新结果", sound: "default" };
+    w.set([row("t1"), row("t2"), row("t3"), row("t4")]);
+    await w.pusher.look();
+    w.set([row("t3"), row("t4")]);
+    w.end("t1", false, true);
+    w.later(100);
+    w.end("t2");
+    await w.pusher.look();
+    expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "t2", ok: true }), ALERT]);
+    // Taken with it: the room's is not on show after it.
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!).result).toBeUndefined();
+    // Two of the user's own and a room's: the user's gone wrong; then a room's alone, on show without an alert.
+    w.later(ALERT_GAP_MS);
+    w.set([row("t4")]);
+    w.end("t3", false);
+    w.later(100);
+    w.end("t1", false, true);
+    w.later(100);
+    w.end("t2");
+    await w.pusher.look();
+    expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "t3", ok: false }), ALERT]);
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    w.later(ALERT_GAP_MS);
+    w.set([]);
+    w.end("t4", false, true);
+    await w.pusher.look();
+    expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "t4", ok: false }), undefined]);
+  });
+
+  it("the user's own terminal's answer with no card to show it on is its notification: none for a room's, with the app in front, the terminals' switch off, or a card on the phone (review #2260)", async () => {
+    const w = world({ handles: { alert: true } });
+    w.set([row("t1"), row("t2"), row("t3")]);
+    await w.pusher.look();
+    w.set([row("t3")]);
+    w.end("t1");
+    w.later(100);
+    w.end("t2", false, true);
+    await w.pusher.look();
+    expect(w.sent.map((r) => [r.handle, opened(r)])).toEqual([[handle(1), { kind: "result", title: "term t1", subtitle: "完成了", body: "改好了，测试都过了", terminal: "t1", at: expect.any(Number) }]]);
+    expect([aps(w.sent[0]!)["interruption-level"], aps(w.sent[0]!).sound]).toEqual(["active", "default"]);
+    // Gone wrong: said so. The app in front: none (the app shows it); the terminals' switch off: none.
+    w.set([row("t1"), row("t3")]);
+    await w.pusher.look();
+    w.set([row("t3")]);
+    w.end("t1", false);
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!)).toMatchObject({ kind: "result", subtitle: "出错了", body: "出错了" });
+    const before = w.sent.length;
+    w.front(true);
+    w.set([row("t1"), row("t3")]);
+    await w.pusher.look();
+    w.set([row("t3")]);
+    w.end("t1");
+    await w.pusher.look();
+    w.front(false);
+    w.targets.register("p1", { alerts: { needsYou: false } });
+    w.set([row("t1"), row("t3")]);
+    await w.pusher.look();
+    w.set([row("t3")]);
+    w.end("t1");
+    await w.pusher.look();
+    expect(w.sent.length).toBe(before);
+    // A card on the phone: on it, not a notification as well.
+    w.targets.register("p1", { alerts: { needsYou: true } });
+    w.card();
+    await w.pusher.look();
+    w.later(ALERT_GAP_MS);
+    w.set([row("t1"), row("t3")]);
+    await w.pusher.look();
+    w.set([row("t3")]);
+    w.end("t1");
+    await w.pusher.look();
+    expect(w.sent.slice(before).every((r) => r.handle === handle(2))).toBe(true);
+    expect(opened(w.sent.at(-1)!).result).toMatchObject({ id: "t1" });
+  });
+
+  it("the user's own terminal's answer after this Mac ended the card is its notification, until the app opens the next (review #2260)", async () => {
+    const w = world({ handles: { alert: true, activity: true } });
+    w.set([row("t1")]);
+    await w.pusher.look();
+    w.set([]);
+    w.end("t1");
+    await w.pusher.look();
+    // A minute on, the card ended.
+    w.later(61_000);
+    await w.pusher.look();
+    expect(aps(w.sent.at(-1)!).event).toBe("end");
+    const before = w.sent.length;
+    w.set([row("t1")]);
+    await w.pusher.look();
+    w.set([]);
+    w.end("t1", false);
+    await w.pusher.look();
+    expect(w.sent.slice(before).map((r) => [r.handle, opened(r).kind])).toEqual([[handle(1), "result"]]);
   });
 
   it("the island alerts once in 15 s: an answer or a message to the user within that is on the card without one, and no notification (user #2236)", async () => {
