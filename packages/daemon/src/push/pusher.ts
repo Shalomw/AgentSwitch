@@ -34,8 +34,6 @@ export const RESERVE = 5;
 export const QUIET_MS = 30_000;
 /** The island lights for rooms' messages from others once in so long at most: those in between, with the next. */
 export const LIGHT_MS = 15_000;
-/** The turns' ends kept to choose among for the card's next push (the newest). */
-const POPS = 8;
 const TITLE = 40, BODY = 180;
 /** What a card not yet pushed to shows, as far as this Mac knows: not any state, nor the end. */
 const UNKNOWN = "?";
@@ -131,6 +129,10 @@ type Card = {
 /** A turn's end to be on show by itself: the terminal, when it ended (as `/live` has it), whether it went well. */
 type Pop = { readonly made: string; readonly id: string; readonly at: number; readonly ok: boolean };
 
+/** This node's terminals' turns' ends in a snapshot, and each by terminal and when (`id.at`). */
+const terminalEnds = (snap: LiveSnapshot) => (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal");
+const endsIn = (snap: LiveSnapshot): ReadonlySet<string> => new Set(terminalEnds(snap).map((e) => `${e.id}.${e.at}`));
+
 const madeFor = (t: PushTarget): string => `${t.generation} ${t.relay ?? ""} ${t.key?.id ?? ""}`;
 
 export class Pusher {
@@ -211,6 +213,7 @@ export class Pusher {
     try { snap = this.o.snapshot(); } catch (err) { this.log(`push: the snapshot: ${(err as Error).message}`); return; }
     const { alerts: fresh, said } = this.fresh(snap);
     const ended = this.newEnds(snap);
+    const stillEnded = endsIn(snap);
     const sends: Promise<void>[] = [];
     const targets = this.o.targets.all();
     // A phone no longer paired: nothing kept for it.
@@ -220,12 +223,11 @@ export class Pusher {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
       // Turns' ends new since: one on show at the next push of the card, chosen then among those come before it (review
-      // #2168, #2182, #2185: two in one look, the one chosen then closed, and the other was never on show).
-      if (ended.length) {
-        const made = madeFor(t);
-        const pops = [...(this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made), ...ended.map((e) => ({ made, ...e }))];
-        this.pops.set(t.deviceId, pops.sort((a, b) => a.at - b.at).slice(-POPS));
-      }
+      // #2168, #2182, #2185: two in one look, the one chosen then closed, and the other was never on show) — those still
+      // among the ended, as many as `/live` has (#2186: cut to a number, one gone wrong left out was never on show).
+      const made = madeFor(t);
+      const pops = [...(this.pops.get(t.deviceId) ?? []), ...ended.map((e) => ({ made, ...e }))].filter((p) => p.made === made && stillEnded.has(`${p.id}.${p.at}`));
+      if (pops.length) this.pops.set(t.deviceId, pops.sort((a, b) => a.at - b.at)); else this.pops.delete(t.deviceId);
       // A room's message from others not told this phone as a notification: the island lights for it (user #2144, A) —
       // without a sound, on a phone that has the silent one only (`QUIET_SOUND`).
       const lit = t.alerts.quiet !== true ? [] : said.filter((s) => !s.forYou || !t.alert || t.alerts.mentions === false).map((s) => s.room);
@@ -270,7 +272,7 @@ export class Pusher {
   /** The terminals' turns' ends come since the last look; none on the first look. A turn a room's message started and
    *  that went well is not among them: the room's reply tells of it. */
   private newEnds(snap: LiveSnapshot): readonly { readonly id: string; readonly at: number; readonly ok: boolean }[] {
-    const ends = (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal");
+    const ends = terminalEnds(snap);
     const seen = this.endsSeen;
     this.endsSeen = new Set(ends.map((e) => `${e.id}.${e.at}`));
     if (seen === null) return [];
@@ -432,7 +434,7 @@ export class Pusher {
     // A turn's end new since: by itself, the island expanding for it (not over a terminal waiting) — tried once; with
     // nothing left of what Apple allows, among the ended only. Of those come since one was last on show, the latest
     // gone wrong, else the latest — of those still among the ended (review #2182: one closed since is not there).
-    const ends = new Set((snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal").map((e) => `${e.id}.${e.at}`));
+    const ends = endsIn(snap);
     // (Kept by when each ended: the last is the latest.)
     const pops = (this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made && ends.has(`${p.id}.${p.at}`));
     const pop = pops.filter((p) => !p.ok).at(-1) ?? pops.at(-1);
@@ -447,7 +449,7 @@ export class Pusher {
       // Gone well: the island lit without a sound, where the phone has the silent one; else not lit — the card shows it.
       const alert = !result.state.result!.ok ? FAILED_ALERT : t.alerts.quiet === true ? RESULT_ALERT : undefined;
       const sent = await this.cardPush(t, relay, "activity", activity.handle, result.push(10, alert));
-      if (sent === "again" && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].sort((a, b) => a.at - b.at).slice(-POPS));
+      if (sent === "again" && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].sort((a, b) => a.at - b.at));
       if (sent === "sent" && this.still(t)) {
         // Its while from when the relay took it, as a message's (review #1955); the card as it is goes after it.
         const at = this.now();

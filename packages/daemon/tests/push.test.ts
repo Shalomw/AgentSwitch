@@ -1149,6 +1149,30 @@ describe("what is pushed when", () => {
     expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "tB", ok: false }), { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
   });
 
+  it("turns' ends to choose from are as many as are still ended: one gone wrong put off by the relay 20 s, eight gone well after it, is on show then (review #2186)", async () => {
+    let first = true;
+    const w = world({ handles: { activity: true }, answer: (q) => { if (aps(q).alert && first) { first = false; return { status: 503, body: {}, retryAfterMs: 20_000 }; } return { status: 200, body: { sent: true } }; } });
+    const ids = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"];
+    w.set([row("tw"), ...ids.map((id) => row(id))]);
+    await w.pusher.look();
+    w.later(2_000);
+    w.set([row("tw"), ...ids.slice(1).map((id) => row(id))]);
+    w.end("t0", false);
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!).result).toMatchObject({ id: "t0", ok: false });
+    for (let i = 1; i < ids.length; i++) {
+      w.later(2_000);
+      w.set([row("tw"), ...ids.slice(i + 1).map((id) => row(id))]);
+      w.end(ids[i]!);
+      await w.pusher.look();
+    }
+    const before = w.sent.length;
+    w.later(4_000);
+    await w.pusher.look();
+    expect(w.sent.length).toBe(before + 1);
+    expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "t0", ok: false }), { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
+  });
+
   it("the rooms a light is for are taken out as it goes: one that came meanwhile and was read is not lit for, nor the one lit for again; put back when the light did not go (review #2175)", async () => {
     let hold: ((a: RelayAnswer) => void) | null = null, next: "hold" | "503" | "ok" = "hold";
     const w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => {
