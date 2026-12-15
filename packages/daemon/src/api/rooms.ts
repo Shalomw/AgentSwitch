@@ -24,6 +24,7 @@ import type { SeatCard, SeatLive, SeatState } from "../rooms/state.js";
 
 export type { SeatCard, SeatState } from "../rooms/state.js";
 import { goesOnWith, type TerminalHost, type TerminalInfo } from "../terminals/host.js";
+import { asksTrust } from "../terminals/screenChoices.js";
 import { KIT_BROWSER_HARNESSES } from "../terminals/launch.js";
 import { profileModelLists } from "./profileModels.js";
 import { rangeOf } from "./browse.js";
@@ -100,7 +101,7 @@ export function wasOf(info: TerminalInfo): SeatWas {
  *  something else, or nothing. Only this one question is ever answered for several sessions at once. */
 export function trustYes(info: TerminalInfo): { readonly pick: number; readonly label: string } | null {
   const asked = info.choices;
-  if (!asked || !/\btrust\b/i.test(`${asked.title} ${asked.text ?? ""}`)) return null;
+  if (!asked || !asksTrust(asked)) return null;
   const pick = asked.options.findIndex((o) => /^yes\b/i.test(o.label.trim()));
   return pick < 0 ? null : { pick, label: asked.options[pick]!.label };
 }

@@ -855,35 +855,45 @@ describe("terminal host", () => {
     const info = await host.spawn({ harness: "codex", cwd: tmpdir() });
     await until(() => host.get(info.id)!.title === "fake agent");
     const choices = () => host.get(info.id)!.choices;
-    // Of itself (what the service types is no person's): it waits for the user.
+    const theirs = () => { expect(choices()!.own).toBe(true); expect(waitsForYou(host.get(info.id)!)).toBe(false); expect(seatState(host.get(info.id)!)).toBe("idle"); };
+    const forYou = () => { expect(choices()!.own).toBeUndefined(); expect(waitsForYou(host.get(info.id)!)).toBe(true); expect(seatState(host.get(info.id)!)).toBe("waiting"); };
+    // (The fake reads whole lines: ^D hands over a key without one.)
+    const press = async (key: string) => { const before = choices()!.selected; host.byPerson(info.id, { data: key }); host.write(info.id, `${key}\x04`); await until(() => choices()?.selected !== before); };
+    // Of itself (what the service types is no person's): it waits for the user, and an arrow key pressed on it does not
+    // make it theirs (review #2604 ①).
     host.write(info.id, "trust\r");
     await until(() => choices() !== null);
-    expect(choices()!.own).toBeUndefined();
-    expect(waitsForYou(host.get(info.id)!)).toBe(true);
-    expect(seatState(host.get(info.id)!)).toBe("waiting");
-    host.choose(info.id, 1, "Yes, I trust this folder");
+    forYou();
+    await press("\x1b[B");
+    forYou();
+    host.choose(info.id, 0, "No, exit");
     await until(() => choices() === null);
-    // Typed by the person, and the list came up right after: theirs.
-    host.byPerson(info.id);
+    // Plain words typed, and a list right after: not theirs (review #2606).
+    host.byPerson(info.id, { data: "hello\r" });
     host.write(info.id, "menu\r");
     await until(() => choices() !== null);
-    expect(choices()!.own).toBe(true);
-    expect(waitsForYou(host.get(info.id)!)).toBe(false);
-    expect(seatState(host.get(info.id)!)).toBe("idle");
-    // Still theirs as it changes, however long after they typed (the selection moved, the next list of it).
+    forYou();
+    host.choose(info.id, 0, choices()!.options[0]!.label);
+    await until(() => choices() === null);
+    // One of its commands typed, corrected on the way (`/mo`, a wrong letter rubbed out, `del`), then the list: theirs —
+    // and still theirs as its selection moves, however long after.
     await new Promise((r) => setTimeout(r, 500));
-    const before = choices()!.selected;
-    // (The fake reads whole lines: ^D hands over the key without one.)
-    host.write(info.id, "\x1b[B\x04");
-    await until(() => choices()?.selected !== before);
-    expect(choices()!.own).toBe(true);
+    host.byPerson(info.id, { data: "/mo" });
+    host.byPerson(info.id, { data: "x\x7fdel\r" });
+    host.write(info.id, "menu\r");
+    await until(() => choices() !== null);
+    theirs();
+    await new Promise((r) => setTimeout(r, 500));
+    await press("\x1b[B");
+    theirs();
+    // A row of it taken, and at once the agent asks of itself whether to trust the folder: that is for the user
+    // (review #2604 ②).
+    host.byPerson(info.id, { took: true });
     host.write(info.id, "\r");
     await until(() => choices() === null);
-    // Long after the person typed, one it puts up of itself is not theirs.
     host.write(info.id, "trust\r");
     await until(() => choices() !== null);
-    expect(choices()!.own).toBeUndefined();
-    expect(waitsForYou(host.get(info.id)!)).toBe(true);
+    forYou();
   });
 
   it("offers Claude Code's question about a folder — rows without numbers — and takes a row of it (2026-11-10)", async () => {
@@ -1889,24 +1899,33 @@ describe("terminals over HTTP", () => {
     expect((await call("POST", `/terminals/${id}/input`, { text: "hello" })).status).toBe(200);
   });
 
-  it("keys typed on a screen make the list that comes up the person's; the mouse's reports and focus do not (user #2547)", async () => {
-    const { call, cwd, daemon } = await start();
+  it("a command of the agent's own entered on a screen makes the list that comes up the person's; words, the mouse's reports and focus do not (user #2547)", async () => {
+    const { call, cwd } = await start();
     const id = (await call("POST", "/terminals", { harness: "codex", cwd })).json.terminal.id as string;
     const info = async () => (await call("GET", `/terminals/${id}`)).json.terminal;
     await untilAsked(async () => (await info()).title === "fake agent");
-    // Moved over and clicked into, nothing typed: the list the service then has it put up is not the person's.
+    const taken = async () => {
+      const now = (await info()).choices;
+      expect((await call("POST", `/terminals/${id}/choices`, { pick: 0, label: now.options[0].label })).status).toBe(200);
+      await untilAsked(async () => (await info()).choices === null);
+    };
+    // Moved over and clicked into, then words: the list that comes up is not the person's.
     expect((await call("POST", `/terminals/${id}/write`, { data: "\x1b[I\x1b[<35;4;2M\x1b[<0;4;2M\x1b[<0;4;2m" })).status).toBe(200);
-    // (The fake reads whole lines: ^U drops the reports from the one being typed.)
-    daemon.terminals!.write(id, "\x15trust\r");
+    expect((await call("POST", `/terminals/${id}/write`, { data: "\x15menu\r" })).status).toBe(200);
     await untilAsked(async () => (await info()).choices !== null);
     expect((await info()).choices.own).toBeUndefined();
-    expect((await call("POST", `/terminals/${id}/choices`, { pick: 1, label: "Yes, I trust this folder" })).status).toBe(200);
-    await untilAsked(async () => (await info()).choices === null);
-    // Typed: theirs, and no call for their hand on the Live Activity's rows.
-    expect((await call("POST", `/terminals/${id}/write`, { data: "menu\r" })).status).toBe(200);
+    expect(waitsForYou(await info())).toBe(true);
+    await taken();
+    // `/model` and Enter from a full keyboard: theirs, and no call for their hand on the Live Activity's rows.
+    expect((await call("POST", `/terminals/${id}/write`, { data: "/model\r" })).status).toBe(200);
     await untilAsked(async () => (await info()).choices !== null);
     expect((await info()).choices.own).toBe(true);
     expect(waitsForYou(await info())).toBe(false);
+    await taken();
+    // The same sent from the simple view.
+    expect((await call("POST", `/terminals/${id}/input`, { text: "/model" })).status).toBe(200);
+    await untilAsked(async () => (await info()).choices !== null);
+    expect((await info()).choices.own).toBe(true);
   });
 
   it("a terminal opens in any folder, the home folder too, and reads the local token; tasks keep their rules (2026-09-30)", async () => {

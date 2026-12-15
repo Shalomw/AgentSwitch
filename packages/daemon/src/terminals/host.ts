@@ -19,7 +19,7 @@ import { grokCall, grokTitle } from "./grokHooks.js";
 import { AGY_STATUS_EVENT, agyInputEmpty, agyStatus } from "./agy.js";
 import { attachHeld, endHeld, HoldError, startHeld, type HoldPlace, type Holding } from "./held.js";
 import { keySequence, replyBytes, type KeyContext } from "./keys.js";
-import { choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
+import { asksTrust, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
 import { retryOnScreen, type ScreenRetry } from "./screenTrouble.js";
 import { setupOnScreen } from "./screenSetup.js";
 import { screenView } from "./screenView.js";
@@ -329,7 +329,8 @@ export type TerminalHostOptions = {
   readonly progressLookMs?: number;
   /** How long after its screen drew it is read for a list to choose from. */
   readonly choiceLookMs?: number;
-  /** How soon after a person typed into it a list that comes up is theirs (`ScreenChoices.own`; default 3 s). */
+  /** How soon after a person entered one of its commands a list that comes up is theirs (`ScreenChoices.own`; default
+   *  3 s). */
   readonly ownListMs?: number;
   /** How long a reply its record never took is still shown once the terminal is at rest. */
   readonly sentRestMs?: number;
@@ -726,8 +727,11 @@ const TROUBLE_NOTICE = "trouble";
 /** The one notice that says the agent is setting itself up on its screen — Claude Code, Antigravity, Codex (`setupLooks`). */
 const SETUP_NOTICE = "setup";
 const NOTICE_LOOKS_MS = [500, 1500];
-/** A list that comes up this soon after a person typed into the terminal is one they opened (`ScreenChoices.own`). */
+/** A list that comes up this soon after a person entered one of the agent's commands is one they opened
+ *  (`ScreenChoices.own`). */
 const OWN_LIST_MS = 3000;
+/** How much of a person's input line is kept to tell a command (`byPerson`). */
+const MAX_TYPED_LINE = 200;
 
 /** The lines `after` has that `before` had not, above the agent's input line: what a command printed. Each without
  *  its bullet; rules, the echo of what was typed and blank lines left out. */
@@ -1079,8 +1083,11 @@ class Session {
   learning = false;
   /** The list its screen shows to choose from (`choiceLooks`). */
   choices: ScreenChoices | null = null;
-  /** When a person last typed into it from a screen (`byPerson`): a list that comes up right after is theirs. */
-  personAt = 0;
+  /** When a person last entered one of its commands from a screen, or took a row of a list they opened (`byPerson`):
+   *  a list that comes up right after is theirs. */
+  commandAt = 0;
+  /** What a person has typed on its input line so far, from a full keyboard (`byPerson`). */
+  typedLine = "";
   /** What its screen says of trying to reach its service again (`troubleOnScreen`); "" when it says nothing. */
   trouble = "";
   /** The same line read for what it waits for (`retryOnScreen`); null when its screen says nothing of it. */
@@ -2647,9 +2654,12 @@ export class TerminalHost {
       this.troubleLooks(s);
       this.setupLooks(s);
       const read = this.choicesNow(s);
-      // Opened by the person at its screen: it came up right after they typed, while it was not at work — or it follows
-      // one they opened (Codex's `/model`: its models, then how hard the one taken thinks).
-      const own = !!read && (!!s.choices?.own || (s.status !== "working" && this.o.now() - s.personAt <= this.o.ownListMs));
+      // Opened by the person at its screen: where none stood, it came up right after they entered one of its commands
+      // (`/model`) while it was not at work, or took a row of one they opened (Codex's models, then how hard the one
+      // taken thinks). One that stands keeps whose it is as its selection moves or it changes into the next. Its
+      // question whether to trust a folder is never theirs (review #2604, #2606).
+      const own = !!read && !asksTrust(read)
+        && (s.choices ? !!s.choices.own : s.status !== "working" && this.o.now() - s.commandAt <= this.o.ownListMs);
       const now: ScreenChoices | null = read && own ? { ...read, own: true } : read;
       if (JSON.stringify(now) === JSON.stringify(s.choices)) return;
       s.choices = now;
@@ -2688,12 +2698,28 @@ export class TerminalHost {
     s.emit({ type: "notices", notices: [...s.notices] });
   }
 
-  /** A person typed into terminal `id` from a screen — keys, a reply, a row taken (the API's input routes): a list
-   *  its screen puts up right after is theirs (`ScreenChoices.own`). The service's own typing (a room's message, a
-   *  level asked for) is not theirs. */
-  byPerson(id: string): void {
+  /** A person typed into terminal `id` from a screen (the API's input routes): `command`, a reply that is one of the
+   *  agent's own commands; `took`, a row taken or Enter pressed; `data`, keystrokes from a full keyboard, read for a
+   *  command entered (`/model` then Enter) and for Enter. A list its screen puts up right after a command, or after a
+   *  row of a list the person opened is taken, is theirs (`ScreenChoices.own`). Plain words sent, the mouse, the
+   *  arrow keys and the service's own typing (a room's message, a level asked for) open none. */
+  byPerson(id: string, input: { readonly command?: boolean; readonly took?: boolean; readonly data?: string }): void {
     const s = this.sessions.get(id);
-    if (s) s.personAt = this.o.now();
+    if (!s) return;
+    const now = this.o.now();
+    if (input.command) s.commandAt = now;
+    if (input.took && s.choices?.own) s.commandAt = now;
+    if (input.data === undefined) return;
+    // Its words, without what a key sends that is no character (the arrows, a paste's brackets, the mouse's reports).
+    const text = input.data.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|[\s\S])/gu, "");
+    for (const ch of text) {
+      if (ch === "\r" || ch === "\n") {
+        if (isAgentCommand(s.typedLine) || s.choices?.own) s.commandAt = now;
+        s.typedLine = "";
+      } else if (ch === "\x7f" || ch === "\b") s.typedLine = s.typedLine.slice(0, -1);
+      else if (ch === "\x15" || ch === "\x03") s.typedLine = "";
+      else if (ch >= " ") s.typedLine = (s.typedLine + ch).slice(-MAX_TYPED_LINE);
+    }
   }
 
   /** A screen takes row `pick` (from 0) of the list on the agent's screen, which must still read `label` there: the

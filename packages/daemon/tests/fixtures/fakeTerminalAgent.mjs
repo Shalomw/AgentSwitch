@@ -89,7 +89,7 @@ async function handle(line) {
   }
   // A list of its own to choose from (Codex's `/model`): numbered rows, the selection's mark on one; the keys it gets
   // while the list is up move the mark and enter it.
-  if (line === "menu") { menu = 0; drawMenu(); return; }
+  if (line === "menu" || line === "/model") { menu = 0; drawMenu(); return; }
   // Claude Code's question about a folder it has not seen (2.1.299): rows without numbers, the mark on "No".
   if (line === "trust") { trust = 0; drawTrust(); return; }
   // Its service not reached: it says it tries again, counts, then the line is gone (`retry`).

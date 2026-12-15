@@ -47,6 +47,12 @@ export type ScreenChoices = {
   readonly own?: true;
 };
 
+/** The list asks whether to trust a folder (Claude Code's, Codex's, Antigravity's, Grok's question at a folder's start):
+ *  the agent's own question, never one the person opened. */
+export function asksTrust(asked: ScreenChoices): boolean {
+  return /\btrust\b/i.test(`${asked.title} ${asked.text ?? ""}`);
+}
+
 const CHOICE_ROW = /^\s*(?:[│|]\s*)?(?:([›❯>▶])\s+)?(\d{1,2})[.)]\s+(\S.*?)\s*(?:[│|]\s*)?$/u;
 /** A row of a list without numbers: its mark, or the room of one, then its words. */
 const PLAIN_ROW = /^(\s*(?:[│|]\s*)?)(?:([›❯>▶])(\s+)|(\s+))(\S.*?)\s*(?:[│|]\s*)?$/u;
