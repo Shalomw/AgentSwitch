@@ -143,6 +143,83 @@ object RoomMarkdown {
         if (space == 0) return null
         return indent to rest.substring(space)
     }
+
+    /**
+     * A whole message as it is drawn: its Markdown read across the seats' `@names` and its `code` (lead #2553: a
+     * `**` before a `code` and its pair after it, or round an `@name`, stood as typed when each stretch between them
+     * was read alone). Each name and each code stands in the Markdown as one character of its own, then comes back as
+     * itself with the looks of the words round it. Text that holds such characters itself is read stretch by stretch,
+     * as before.
+     */
+    fun message(text: String, handles: Set<String>?): List<RoomRun> {
+        val pieces = RoomText.pieces(text, handles)
+        if (pieces.none { it !is RoomText.Piece.Text }) return runs(text, lineStart = true).runs.map { RoomRun.Words(it) }
+        if (text.any { it.code in standIn until standIn + standIns }) return piecewise(pieces)
+        val held = ArrayList<RoomText.Piece>()
+        val source = StringBuilder()
+        for (piece in pieces) {
+            if (piece is RoomText.Piece.Text) {
+                source.append(piece.text)
+            } else if (held.size < standIns) {
+                source.append((standIn + held.size).toChar())
+                held += piece
+            } else {
+                return piecewise(pieces)
+            }
+        }
+        val out = ArrayList<RoomRun>()
+        for (run in runs(source.toString(), lineStart = true).runs) {
+            var from = 0
+            for ((i, c) in run.text.withIndex()) {
+                val at = c.code - standIn
+                if (at !in held.indices) continue
+                if (i > from) out += RoomRun.Words(run.copy(text = run.text.substring(from, i)))
+                out += when (val piece = held[at]) {
+                    is RoomText.Piece.Mention -> RoomRun.Mention(piece.name, bold = run.bold, italic = run.italic)
+                    is RoomText.Piece.Code -> RoomRun.Code(piece.text, bold = run.bold, italic = run.italic, strikethrough = run.strikethrough)
+                    is RoomText.Piece.Text -> RoomRun.Words(run.copy(text = piece.text))
+                }
+                from = i + 1
+            }
+            if (from < run.text.length) out += RoomRun.Words(run.copy(text = run.text.substring(from)))
+        }
+        return out
+    }
+
+    /** Each stretch between the names and the code read alone (what [message] did before #2553). */
+    private fun piecewise(pieces: List<RoomText.Piece>): List<RoomRun> {
+        val out = ArrayList<RoomRun>()
+        var lineStart = true
+        for (piece in pieces) {
+            when (piece) {
+                is RoomText.Piece.Text -> runs(piece.text, lineStart).runs.mapTo(out) { RoomRun.Words(it) }
+                is RoomText.Piece.Code -> out += RoomRun.Code(piece.text)
+                is RoomText.Piece.Mention -> out += RoomRun.Mention(piece.name)
+            }
+            lineStart = when (piece) {
+                is RoomText.Piece.Text -> piece.text.endsWith("\n")
+                is RoomText.Piece.Code -> piece.text.endsWith("\n")
+                is RoomText.Piece.Mention -> false
+            }
+        }
+        return out
+    }
+
+    /** Private-use characters (U+E000…): what stands in the Markdown for a name or a code, one each. */
+    private const val standIn = 0xE000
+    private const val standIns = 0x1900
+}
+
+/** A piece of a message as it is drawn (RoomMarkdown.message). */
+sealed class RoomRun {
+    /** Words with their Markdown looks. */
+    data class Words(val run: InlineRun) : RoomRun()
+
+    /** A seat's `@name` (lower case, without the `@`), bold or italic as the words round it. */
+    data class Mention(val name: String, val bold: Boolean = false, val italic: Boolean = false) : RoomRun()
+
+    /** A `code`, as typed between its backticks. */
+    data class Code(val text: String, val bold: Boolean = false, val italic: Boolean = false, val strikethrough: Boolean = false) : RoomRun()
 }
 
 /**

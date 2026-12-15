@@ -2,6 +2,7 @@ package com.agentswitch.kit
 
 import com.agentswitch.kit.api.RoomAttachTokens
 import com.agentswitch.kit.api.RoomMarkdown
+import com.agentswitch.kit.api.RoomRun
 import com.agentswitch.kit.api.RoomSessionSearch
 import com.agentswitch.kit.api.TerminalInfo
 import com.agentswitch.kit.api.TerminalProfile
@@ -66,5 +67,41 @@ class RoomComposeTests {
         assertEquals(" 你好 ", RoomMarkdown.runs(" 你好 ", lineStart = false).text)
         // An attachment token stays as typed.
         assertEquals("看 [Image #1] ", RoomMarkdown.runs("看 [Image #1] ", lineStart = true).text)
+    }
+
+    /** Lead #2553: a `**` before a `code` or an @name, its pair after it — bold all through, not stars as typed. */
+    @Test
+    fun boldAroundCodeOrAMentionCloses() {
+        fun shown(runs: List<RoomRun>) = runs.joinToString("") {
+            when (it) {
+                is RoomRun.Words -> it.run.text
+                is RoomRun.Code -> "`${it.text}`"
+                is RoomRun.Mention -> "@${it.name}"
+            }
+        }
+        val code = RoomMarkdown.message("**2. `env_start_failed` (abc)：「x 未收到启动请求」。**", handles = null)
+        assertEquals("2. `env_start_failed` (abc)：「x 未收到启动请求」。", shown(code))
+        assertTrue(code.all { (it as? RoomRun.Words)?.run?.bold ?: (it as? RoomRun.Code)?.bold ?: false }, "$code")
+        assertEquals(RoomRun.Code("env_start_failed", bold = true), code[1])
+
+        val mention = RoomMarkdown.message("**@ios 看一下**", handles = setOf("ios"))
+        assertEquals(listOf(RoomRun.Mention("ios", bold = true), RoomRun.Words(com.agentswitch.kit.feed.InlineRun(" 看一下", bold = true))), mention)
+        // Not a seat of the room: just words, bold too.
+        assertEquals(listOf(RoomRun.Words(com.agentswitch.kit.feed.InlineRun("@ios 看一下", bold = true))), RoomMarkdown.message("**@ios 看一下**", handles = setOf("lead")))
+
+        // Chinese punctuation before the closing `**` and a letter after it (the agents' answers' fix, in rooms too).
+        val cjk = RoomMarkdown.message("**未解决。**本次 `x` 再看", handles = null)
+        assertEquals("未解决。本次 `x` 再看", shown(cjk))
+        assertEquals(listOf("未解决。"), cjk.mapNotNull { (it as? RoomRun.Words)?.run?.takeIf { r -> r.bold }?.text })
+        assertEquals(RoomRun.Code("x"), cjk.first { it is RoomRun.Code })
+
+        // Lines, bullets and a heading as before, with names and code among them.
+        val lines = RoomMarkdown.message("# 给 @lead\n- `a` 和 *@ios*\n@ios 你看", handles = setOf("lead", "ios"))
+        assertEquals("给 @lead\n• `a` 和 @ios\n@ios 你看", shown(lines))
+        assertEquals(RoomRun.Mention("lead", bold = true), lines[1])
+        assertTrue(lines.contains(RoomRun.Mention("ios", italic = true)))
+        assertEquals(RoomRun.Mention("ios"), lines.last { it is RoomRun.Mention })
+        // Stars inside the code stay in the code.
+        assertEquals(listOf(RoomRun.Words(com.agentswitch.kit.feed.InlineRun("看 ")), RoomRun.Code("**x**")), RoomMarkdown.message("看 `**x**`", handles = null))
     }
 }

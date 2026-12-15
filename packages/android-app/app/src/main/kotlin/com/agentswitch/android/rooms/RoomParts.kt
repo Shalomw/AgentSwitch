@@ -68,6 +68,11 @@ import java.time.ZoneId
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextDecoration
+import com.agentswitch.kit.api.RoomRun
+import com.agentswitch.kit.feed.InlineRun
+import com.agentswitch.kit.feed.InlineText
 
 // The pieces a room is drawn with (docs/chatroom-v0.md §1 头像, §6.1, §10): a seat's face, its state's mark and word,
 // a message's text with its `@names`, and the pictures Chat Room adds. The iPhone's `RoomParts.swift`.
@@ -303,27 +308,39 @@ object RoomWords {
      * ground, `code` in the code font; the plain words' Markdown as it reads (RoomMarkdown), a link tapped to `onLink`.
      */
     fun text(text: String, handles: Set<String>, classic: Boolean, ink: Color, base: Color, signal: Color, code: Color, onLink: (String) -> Unit = {}): AnnotatedString = buildAnnotatedString {
-        var lineStart = true
-        for (piece in RoomText.pieces(text, handles)) {
-            when (piece) {
-                is RoomText.Piece.Text -> append(inlineAnnotated(RoomMarkdown.runs(piece.text, lineStart), onLink, signal, code))
-                is RoomText.Piece.Code -> withStyle(SpanStyle(fontFamily = Fonts.mono, fontSize = 14.sp, background = code)) { append(piece.text) }
-                is RoomText.Piece.Mention -> {
-                    val me = piece.name == RoomSeat.you
+        val words = ArrayList<InlineRun>()
+        fun flush() {
+            if (words.isEmpty()) return
+            append(inlineAnnotated(InlineText.of(words), onLink, signal, code))
+            words.clear()
+        }
+        // Read whole (lead #2553): a `**` before a `code` or an @name closes after it.
+        for (run in RoomMarkdown.message(text, handles)) {
+            when (run) {
+                is RoomRun.Words -> words += run.run
+                is RoomRun.Code -> {
+                    flush()
+                    val style = SpanStyle(
+                        fontFamily = Fonts.mono, fontSize = 14.sp, background = code,
+                        fontWeight = if (run.bold) FontWeight.Bold else null,
+                        fontStyle = if (run.italic) FontStyle.Italic else null,
+                        textDecoration = if (run.strikethrough) TextDecoration.LineThrough else null,
+                    )
+                    withStyle(style) { append(run.text) }
+                }
+                is RoomRun.Mention -> {
+                    flush()
+                    val me = run.name == RoomSeat.you
                     val style = if (classic) {
-                        SpanStyle(fontWeight = FontWeight.Medium, color = if (me) Color.White else signal, background = if (me) signal else Color.Unspecified)
+                        SpanStyle(fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Medium, color = if (me) Color.White else signal, background = if (me) signal else Color.Unspecified)
                     } else {
-                        SpanStyle(fontFamily = Fonts.mono, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (me) base else ink, background = if (me) ink else Color.Unspecified)
+                        SpanStyle(fontFamily = Fonts.mono, fontSize = 14.sp, fontWeight = if (run.bold) FontWeight.Bold else FontWeight.SemiBold, color = if (me) base else ink, background = if (me) ink else Color.Unspecified)
                     }
-                    withStyle(style) { append(if (me) " @${piece.name} " else "@${piece.name}") }
+                    withStyle(style.copy(fontStyle = if (run.italic) FontStyle.Italic else null)) { append(if (me) " @${run.name} " else "@${run.name}") }
                 }
             }
-            lineStart = when (piece) {
-                is RoomText.Piece.Text -> piece.text.endsWith("\n")
-                is RoomText.Piece.Code -> piece.text.endsWith("\n")
-                is RoomText.Piece.Mention -> false
-            }
         }
+        flush()
     }
 }
 
