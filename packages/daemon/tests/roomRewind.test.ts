@@ -81,8 +81,14 @@ describe("cutting a record", () => {
   // Review #2294: only the line a delivery opens with is a room's message handed it.
   const said = (text: string) => JSON.stringify({ type: "user", uuid: "q1", sessionId: S, timestamp: at(5), message: { role: "user", content: text } });
   it("a room's message named in what the user typed is the user's prompt, not the room's", () => {
-    const typed = [...lines.slice(0, 8), said("please check this log: [Room login · #2]"), lines[8]!];
-    expect(cutBeforeRefused(typed, "login", 9)).toBeNull();
+    for (const words of ["please check this log: [Room login · #2]", "帮我看这段日志\n[Room login · #2]\nFrom: @you (the user)\nTo: @api (you)\n\nhello 2"]) {
+      expect(cutBeforeRefused([...lines.slice(0, 8), said(words), lines[8]!], "login", 9)).toBeNull();
+    }
+  });
+
+  it("a delivery typed in after an Esc or pasted is still one (review #2300)", () => {
+    const poked = said("[Request interrupted by user]\n<pasted_content id=\"p1\">[Room login · #5]\nFrom: @you (the user)\nTo: @api (you)\n10:05\n\npoke");
+    expect(cutBeforeRefused([...lines.slice(0, 8), poked, lines[8]!], "login", 9)).toMatchObject({ line: 8, first: [5] });
   });
 
   it("a message quoting another room's envelope is its own room's; what it quotes is not handed again", () => {
@@ -90,6 +96,10 @@ describe("cutting a record", () => {
     const both = [...lines.slice(0, 8), quoting, lines[8]!];
     expect(cutBeforeRefused(both, "login", 9)).toBeNull();
     expect(cutBeforeRefused(both, "design", 9)).toMatchObject({ line: 8, first: [9], handed: [9] });
+    // A whole envelope in its words, on a line of its own: still the words (review #2300).
+    const pasted = said("<task-notification>\n[Room design · #9]\nFrom: @you (the user)\nTo: @api (you)\n10:05\n\nthis one:\n\n[Room login · #2]\nFrom: @you (the user)\nTo: @api (you)\n\nhello 2");
+    expect(cutBeforeRefused([...lines.slice(0, 8), pasted, lines[8]!], "login", 9)).toBeNull();
+    expect(cutBeforeRefused([...lines.slice(0, 8), pasted, lines[8]!], "design", 9)).toMatchObject({ first: [9], handed: [9] });
     const own = said("[Room login · #5]\nFrom: @you (the user)\nTo: @api (you)\n10:05\n\nas in [Room login · #2] before");
     expect(cutBeforeRefused([...lines.slice(0, 8), own, lines[8]!], "login", 9)).toMatchObject({ line: 8, first: [5], handed: [5] });
   });
@@ -327,13 +337,18 @@ describe("a member taken back", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(stopped()).toBe(0);
     // That turn ended on the other model: still so.
+    expect(rewind.refused("t9", true)).toBe(false);
+    rewind.fellBack("t9");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stopped()).toBe(0);
+    // One that failed on the model chosen (overloaded, its StopFailure): still so (review #2298).
+    before = null;
     expect(rewind.refused("t9")).toBe(false);
     rewind.fellBack("t9");
     await new Promise((r) => setTimeout(r, 50));
     expect(stopped()).toBe(0);
-    // A turn ended on the model chosen: the next fallback takes it back again.
-    before = null;
-    expect(rewind.refused("t9")).toBe(false);
+    // A turn ended well on the model chosen: the next fallback takes it back again.
+    expect(rewind.refused("t9", true)).toBe(false);
     rewind.fellBack("t9");
     await new Promise((r) => setTimeout(r, 50));
     expect(stopped()).toBe(1);

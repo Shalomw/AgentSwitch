@@ -23,12 +23,23 @@ const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const envelopes = (room: string): RegExp => new RegExp(`\\[Room ${escape(room)} · #(\\d+)\\]`, "g");
 
 /** The room's message a line hands: the one its delivery opens with (delivery.ts `envelope`: `[Room <name> · #<seq>]`
- *  at a line's start — or a hook's answer's, inside its JSON — with its sender on the next line). One quoted further
- *  on, in a message's words or in what the user typed, is not (review #2294). */
-const HEADER = /(?:^|\n|\\n|")\[Room (.+?) · #(\d+)\](?:\n|\\n)From: @/;
+ *  first, with its sender on the next line), once what it may come wrapped in is put aside — the agent's own words for
+ *  an Esc (戳一下 types it in after one), a paste's wrapper, a notification's tag (delivery.ts `userTyped`). One
+ *  anywhere further on, in a message's words or under what the user typed, is not (review #2294, #2300). */
+const WRAPPED = /^\s*(?:\[Request interrupted[^\]\n]*\]\s*|<pasted_content[^>]*>\s*|<task-notification>\s*)*/;
+const HEADER = /^\[Room (.+?) · #(\d+)\]\nFrom: @/;
 export function delivered(text: string): { readonly room: string; readonly seq: number } | null {
-  const m = HEADER.exec(text);
+  const m = HEADER.exec(text.replace(WRAPPED, ""));
   return m ? { room: m[1]!, seq: Number(m[2]) } : null;
+}
+
+/** What a hook said, as Claude Code keeps its output: the words it added (`additionalContext`, Codex's `reason`) out of
+ *  its JSON, else as it printed it. */
+function hookSaid(stdout: string): string {
+  const v = parse(stdout.trim());
+  if (!v) return stdout;
+  const out = obj(v.hookSpecificOutput);
+  return str(out.additionalContext) || str(v.reason) || stdout;
 }
 const deliveredOf = (text: string | null, room: string): number | null => { const d = text === null ? null : delivered(text); return d && d.room === room ? d.seq : null; };
 
@@ -46,7 +57,7 @@ function handed(e: Json): string | null {
   if (e.type === "attachment") {
     const a = obj(e.attachment);
     if (a.type === "hook_additional_context") return Array.isArray(a.content) ? a.content.map(str).join("\n") : str(a.content);
-    if (a.type === "hook_success") return `${str(a.stdout)}\n${str(a.content)}`;
+    if (a.type === "hook_success") return [hookSaid(str(a.stdout)), str(a.content)].filter(Boolean).join("\n");
     return null;
   }
   if (e.type === "queue-operation") return str(e.content);

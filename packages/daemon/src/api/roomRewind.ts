@@ -202,14 +202,16 @@ export class SeatRewind {
   /** A turn of `terminal`'s ended: if Claude's safeguard refused its last reply, and that reply answered a room's
    *  message, it goes back to before that message (once per refusal). True when it was refused (nothing is to be
    *  handed it now). */
-  refused(terminal: string): boolean {
+  refused(terminal: string, ok = false): boolean {
     if (this.falling.has(terminal)) return true;
-    if (this.cameBack.has(terminal) && !this.d.host()?.get(terminal)?.modelBeforeFallback) this.cameBack.delete(terminal);
     const path = this.d.host()?.recordFileOf(terminal);
     if (!path || !existsSync(path)) return false;
     let tail: string[];
     try { tail = tailLines(path, 256 * 1024).map((l) => JSON.stringify(l)); } catch { return false; }
     const r = refusedLast(tail);
+    // `ok`: the turn ended well (its Stop, not an error's). Back from a fallback, one that ended so on the model chosen
+    // lets a fallback take it back again (review #2298: not one that failed, say overloaded).
+    if (!r && ok && this.cameBack.has(terminal) && !this.d.host()?.get(terminal)?.modelBeforeFallback) this.cameBack.delete(terminal);
     if (!r || this.refusals.has(r.uuid)) return false;
     this.refusals.add(r.uuid);
     if (!this.d.rooms.roomsOf(terminal).length) return false;
