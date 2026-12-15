@@ -444,6 +444,8 @@ describe("what is pushed when", () => {
       end: (id: string, ok = true) => { ended = [{ kind: "terminal", id, title: `term ${id}`, line: ok ? "改好了，测试都过了" : "出错了", ok, at: now }, ...ended.filter((e) => e.id !== id)]; },
       /** No turn ended lately (as a terminal closed takes its own away). */
       forget: () => { ended = []; },
+      /** Terminal `id` closed: its turn's end gone from `/live`. */
+      close: (id: string) => { ended = ended.filter((e) => e.id !== id); },
       later: (ms: number) => { now += ms; },
       /** How often the snapshot was taken; `break`: it throws from now on (or not). */
       taken: () => taken,
@@ -1120,6 +1122,31 @@ describe("what is pushed when", () => {
     w.later(2_000);
     await w.pusher.look();
     expect(opened(w.sent.at(-1)!).result).toMatchObject({ id: "tE", ok: true });
+  });
+
+  it("turns' ends seen in one look are all kept to choose from: the one that would have been chosen closed since, the other is on show (review #2185)", async () => {
+    const w = world({ handles: { alert: true, activity: true }, rooms: true });
+    w.set([row("tA"), row("tB"), row("tC")]);
+    w.say({ from: "ios", to: ["lead"], text: "早先的" });
+    await w.pusher.look();
+    w.later(2_000);
+    w.say({ text: "看一下" });
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!).message).toBeDefined();
+    // tB goes wrong, a second on tA too: one look sees both, while the message is on show.
+    w.later(1_000);
+    w.set([row("tA"), row("tC")]);
+    w.end("tB", false);
+    w.later(1_000);
+    w.set([row("tC")]);
+    w.end("tA", false);
+    await w.pusher.look();
+    w.later(2_000);
+    w.close("tA");
+    await w.pusher.look();
+    w.later(2_000);
+    await w.pusher.look();
+    expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "tB", ok: false }), { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
   });
 
   it("the rooms a light is for are taken out as it goes: one that came meanwhile and was read is not lit for, nor the one lit for again; put back when the light did not go (review #2175)", async () => {

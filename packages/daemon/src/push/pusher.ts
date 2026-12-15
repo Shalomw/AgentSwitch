@@ -210,7 +210,7 @@ export class Pusher {
     let snap: LiveSnapshot;
     try { snap = this.o.snapshot(); } catch (err) { this.log(`push: the snapshot: ${(err as Error).message}`); return; }
     const { alerts: fresh, said } = this.fresh(snap);
-    const ended = this.newEnd(snap);
+    const ended = this.newEnds(snap);
     const sends: Promise<void>[] = [];
     const targets = this.o.targets.all();
     // A phone no longer paired: nothing kept for it.
@@ -219,11 +219,12 @@ export class Pusher {
     for (const t of targets) {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
-      // A turn's end new since: on show at the next push of the card, chosen then among those come before it (review
-      // #2168, #2182).
-      if (ended) {
+      // Turns' ends new since: one on show at the next push of the card, chosen then among those come before it (review
+      // #2168, #2182, #2185: two in one look, the one chosen then closed, and the other was never on show).
+      if (ended.length) {
         const made = madeFor(t);
-        this.pops.set(t.deviceId, [...(this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made), { made, ...ended }].slice(-POPS));
+        const pops = [...(this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made), ...ended.map((e) => ({ made, ...e }))];
+        this.pops.set(t.deviceId, pops.sort((a, b) => a.at - b.at).slice(-POPS));
       }
       // A room's message from others not told this phone as a notification: the island lights for it (user #2144, A) —
       // without a sound, on a phone that has the silent one only (`QUIET_SOUND`).
@@ -266,17 +267,14 @@ export class Pusher {
     return { alerts: out, said };
   }
 
-  /** The terminal whose turn's end came since the last look: the latest that went wrong, else the latest (`/live` lists
-   *  them so; review #2030); none on the first look. A turn a room's message started and that went well is not among
-   *  them: the room's reply tells of it. */
-  private newEnd(snap: LiveSnapshot): { readonly id: string; readonly at: number; readonly ok: boolean } | null {
+  /** The terminals' turns' ends come since the last look; none on the first look. A turn a room's message started and
+   *  that went well is not among them: the room's reply tells of it. */
+  private newEnds(snap: LiveSnapshot): readonly { readonly id: string; readonly at: number; readonly ok: boolean }[] {
     const ends = (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal");
     const seen = this.endsSeen;
     this.endsSeen = new Set(ends.map((e) => `${e.id}.${e.at}`));
-    if (seen === null) return null;
-    const fresh = ends.filter((e) => !seen.has(`${e.id}.${e.at}`));
-    const end = fresh.find((e) => !e.ok) ?? fresh[0];
-    return end ? { id: end.id, at: end.at, ok: end.ok } : null;
+    if (seen === null) return [];
+    return ends.filter((e) => !seen.has(`${e.id}.${e.at}`)).map((e) => ({ id: e.id, at: e.at, ok: e.ok }));
   }
 
   /** What is new for this phone, after what waits to be told already (the oldest let go past QUEUED). */
@@ -435,6 +433,7 @@ export class Pusher {
     // nothing left of what Apple allows, among the ended only. Of those come since one was last on show, the latest
     // gone wrong, else the latest — of those still among the ended (review #2182: one closed since is not there).
     const ends = new Set((snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal").map((e) => `${e.id}.${e.at}`));
+    // (Kept by when each ended: the last is the latest.)
     const pops = (this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made && ends.has(`${p.id}.${p.at}`));
     const pop = pops.filter((p) => !p.ok).at(-1) ?? pops.at(-1);
     const told = pop && snap.waiting === 0 && this.allowed(t) >= 1 ? fit(key, snap, t, now, null, pop.id) : null;
@@ -448,7 +447,7 @@ export class Pusher {
       // Gone well: the island lit without a sound, where the phone has the silent one; else not lit — the card shows it.
       const alert = !result.state.result!.ok ? FAILED_ALERT : t.alerts.quiet === true ? RESULT_ALERT : undefined;
       const sent = await this.cardPush(t, relay, "activity", activity.handle, result.push(10, alert));
-      if (sent === "again" && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].slice(-POPS));
+      if (sent === "again" && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].sort((a, b) => a.at - b.at).slice(-POPS));
       if (sent === "sent" && this.still(t)) {
         // Its while from when the relay took it, as a message's (review #1955); the card as it is goes after it.
         const at = this.now();
