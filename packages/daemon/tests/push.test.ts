@@ -1014,6 +1014,27 @@ describe("what is pushed when", () => {
     expect(w.sent.slice(before).filter((r) => r.handle === handle(1))).toEqual([]);
   });
 
+  it("a terminal's answer on its way to a card the phone takes away meanwhile is its notification once, the relay saying the handle is gone or to come back later (review #2279)", async () => {
+    for (const answer of [{ status: 200, body: { sent: false, gone: true } }, { status: 503, body: {} }] as RelayAnswer[]) {
+      let w: ReturnType<typeof world> | null = null;
+      let once = true;
+      w = world({ handles: { alert: true, activity: true }, answer: (q) => {
+        if (q.handle === handle(2) && once && opened(q).result) { once = false; w!.targets.register("p1", { activity: null }); return answer; }
+        return { status: 200, body: { sent: true } };
+      } });
+      w.set([row("t1"), row("t2"), row("t3")]);
+      await w.pusher.look();
+      w.set([row("t2"), row("t3")]);
+      w.end("t1");
+      w.later(100);
+      w.end("t2", false, true);
+      await w.pusher.look();
+      for (let i = 0; i < 4; i++) { w.later(5_000); await w.pusher.look(); }
+      const told = w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r));
+      expect(told).toEqual([expect.objectContaining({ kind: "result", terminal: "t1" })]);
+    }
+  });
+
   it("a terminal's answer put off by the relay is not told once the app came to the front meanwhile (review #2271)", async () => {
     let first = true;
     const w = world({ handles: { alert: true }, answer: (q) => { if (q.handle === handle(1) && first) { first = false; w.front(true); return { status: 503, body: {} }; } return { status: 200, body: { sent: true } }; } });

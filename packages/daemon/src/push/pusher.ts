@@ -402,7 +402,16 @@ export class Pusher {
    *  terminals; ended when there is nothing (a minute after the last turn ended). */
   private async card(t: PushTarget, relay: string, snap: LiveSnapshot): Promise<void> {
     const activity = this.cardOf(t);
-    if (!activity) { this.cards.delete(t.deviceId); this.pops.delete(t.deviceId); return; }
+    if (!activity) {
+      // Turns' ends that waited for a card no more there (taken away while one went out, review #2279): the user's own,
+      // still among the ended, are its notifications instead — once, as the phone wants them told.
+      const ends = endsIn(snap), made = madeFor(t);
+      const left = (this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made && !p.byRoom && ends.has(`${p.id}.${p.at}`));
+      if (left.length && !this.o.targets.inFront(t.deviceId)) this.queue(t, left.map((p) => resultAlert(p, this.o.mac?.() ?? null)));
+      this.cards.delete(t.deviceId);
+      this.pops.delete(t.deviceId);
+      return;
+    }
     const key = t.key!.secret;
     const now = this.now();
     const made = madeFor(t);
