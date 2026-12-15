@@ -254,8 +254,8 @@ private struct MacHeader: View {
         switch model.connectionPhase {
         case .connected: return Theme.done
         case .slow: return Theme.waiting
-        case .connecting, .reconnecting: return .secondary
-        case .failing, .lost: return Theme.waiting
+        case .updating, .waitingForNetwork, .connecting: return .secondary
+        case .lost: return Theme.waiting
         case .unpaired, .certificateChanged: return Theme.failed
         }
     }

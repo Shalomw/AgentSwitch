@@ -24,10 +24,15 @@ struct MacDetailsView: View {
                 case .connected(let endpoint):
                     LabeledContent("Route", value: endpoint.kind.title)
                     LabeledContent("Address") { Text(endpoint.authority).mono(13) }
-                case .idle, .selecting:
-                    HStack { Text(model.connectionPhase.text).mono(13); Spacer(); BrailleSpinner(color: .secondary) }
-                case .unreachable:
-                    Text(model.connectionPhase.text).foregroundStyle(Theme.waiting)
+                case .idle, .selecting, .unreachable:
+                    // Connecting, every try again in a row; minutes of it, Mac Not Found.
+                    if model.connectionPhase == .lost {
+                        Text(model.connectionPhase.text).foregroundStyle(Theme.waiting)
+                    } else {
+                        HStack { Text(model.connectionPhase.text).mono(13); Spacer(); BrailleSpinner(color: .secondary) }
+                    }
+                case .waitingForNetwork:
+                    Text(model.connectionPhase.text).mono(13).foregroundStyle(.secondary)
                 case .unauthorized:
                     Text("配对已失效，请重新配对。").foregroundStyle(Theme.failed)
                 case .pinMismatch(let seen):

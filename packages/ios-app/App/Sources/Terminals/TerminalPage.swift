@@ -127,6 +127,15 @@ struct TerminalPage: View {
             }
         }
         .background { (simple ? Theme.base : Color.black).ignoresSafeArea() }
+        // The connection, under the terminal's title as on the lists (lead #2490): once it has not been well for a second.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.showsConnectionLine {
+                ConnectionBanner()
+                    .padding(.horizontal, Theme.Space.l).padding(.vertical, Theme.Space.xs)
+                    .background(simple ? Theme.base : Color.black)
+                    .modifier(DarkBlock(on: !simple))
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { controls }
         // The whole height for the screen; back returns to the tabs.
         .hidesTabBarWhenPushed()

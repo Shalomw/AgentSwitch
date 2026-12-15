@@ -2,9 +2,11 @@ import AgentSwitchKit
 import SwiftUI
 import UIKit
 
-/// The connection line shown on top of the lists (control-v0 §5): 连接中 → 重连中 → 无法连接（第 N 次）→ 未找到 Mac →
-/// 配对已失效, so a blip and a Mac that is gone read differently. The phone keeps retrying on its own; 重试 only does
-/// it now.
+/// The connection line, on top of the lists and under the room's and the terminal's title (lead #2490, plan 1; the
+/// same words on Android): Waiting for Network, Connecting, Updating — each only once the trouble has lasted a second,
+/// gone the moment it is over (ConnectionLine) — and Mac Not Found, Unpaired, a certificate changed, at once. Normal
+/// and Slow say nothing here (Settings › Mac says how it goes). The phone keeps trying by itself; Retry only does it
+/// now.
 struct ConnectionBanner: View {
     @Environment(AppModel.self) private var model
     /// The page shows what was kept from an earlier run, from then (ResponseCache): said after the state.
@@ -16,17 +18,24 @@ struct ConnectionBanner: View {
     }
 
     var body: some View {
-        let phase = model.connectionPhase
+        if let phase = model.connectionLine { line(phase) }
+    }
+
+    @ViewBuilder
+    private func line(_ phase: ConnectionPhase) -> some View {
         switch phase {
-        case .connected:
+        case .connected, .slow:
             EmptyView()
-        case .slow:
+        case .waitingForNetwork:
+            // Nothing is being tried: a still mark that says no network, not a spinner (lead #2527; Android's is the same
+            // mark, Material's WifiOff). The system's in both looks: a slashed fan drawn in pixels this small reads as noise.
             HStack(spacing: 6) {
-                PixelSprite(rows: PixelArt.square, pixel: 2, color: Theme.waiting)
-                Text(said(phase)).mono(12).foregroundStyle(Theme.waiting)
+                Image(systemName: "wifi.slash").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(said(phase)).mono(12).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        case .connecting, .reconnecting:
+        case .connecting, .updating:
             HStack(spacing: 6) {
                 BrailleSpinner(color: .secondary)
                 Text(said(phase)).mono(12).foregroundStyle(.secondary)
@@ -34,7 +43,7 @@ struct ConnectionBanner: View {
             // As wide as the page, like the other lines: alone in a scroll view this one line made the whole list as
             // narrow as itself, a grey band down the middle of the Terminals tab (2026-11-11, user: 这是个啥玩意).
             .frame(maxWidth: .infinity, alignment: .leading)
-        case .failing, .lost:
+        case .lost:
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 HStack(spacing: 6) {
                     PixelSprite(rows: PixelArt.square, pixel: 2, color: Theme.waiting)
@@ -42,9 +51,7 @@ struct ConnectionBanner: View {
                     Spacer()
                     Button("Retry") { model.reconnect() }.mono(12)
                 }
-                if phase == .lost {
-                    Text("Mac 可能处于睡眠状态或已离线。请查看 Settings › Mac › Troubleshooting。").font(.footnote).foregroundStyle(.secondary)
-                }
+                Text("Mac 可能处于睡眠状态或已离线。请查看 Settings › Mac › Troubleshooting。").font(.footnote).foregroundStyle(.secondary)
             }
         case .unpaired:
             HStack(spacing: 6) {

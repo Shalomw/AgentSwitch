@@ -34,6 +34,7 @@ public enum Troubleshooting {
         case .unreachable: return Check(title: "Mac", ok: false, detail: "所有线路均无响应")
         case .unauthorized: return Check(title: "Mac", ok: false, detail: "配对已失效，请重新配对。")
         case .pinMismatch: return Check(title: "Mac", ok: false, detail: "服务器证书与配对时不一致")
+        case .waitingForNetwork: return Check(title: "Mac", ok: nil, detail: "手机没有网络，联网后再连")
         }
     }
 

@@ -7,6 +7,8 @@ public enum APIError: Error, Equatable, LocalizedError {
     case pinMismatch(seen: String?)
     /// No saved address answered.
     case unreachable
+    /// The phone itself has no network: nothing was tried (ConnectionManager, lead #2490).
+    case offline
     case http(status: Int, message: String)
     case transport(String)
     case decoding(String)
@@ -16,6 +18,7 @@ public enum APIError: Error, Equatable, LocalizedError {
         case .unauthorized: return "设备令牌无效或已在 Mac 上吊销，请重新配对"
         case .pinMismatch: return "服务器证书与配对时不一致，已拒绝连接"
         case .unreachable: return "无法连接 Mac（局域网与 Tailscale 地址均无响应）"
+        case .offline: return "手机没有网络"
         case .http(let status, let message): return message.isEmpty ? "请求失败（HTTP \(status)）" : message
         case .transport(let message): return "网络错误：\(message)"
         case .decoding(let message): return "无法解析服务器回复：\(message)"
@@ -25,7 +28,7 @@ public enum APIError: Error, Equatable, LocalizedError {
     /// Worth re-selecting the endpoint and retrying: the network, not the server, failed.
     public var isNetworkFailure: Bool {
         if case .transport = self { return true }
-        return self == .unreachable
+        return self == .unreachable || self == .offline
     }
 }
 

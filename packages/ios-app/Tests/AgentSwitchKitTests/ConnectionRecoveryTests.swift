@@ -2,39 +2,11 @@ import XCTest
 @testable import AgentSwitchKit
 
 /// control-v0 §5: finding the Mac again without the user doing anything — the foreground check, retries without a
-/// cap, half-open event streams — and saying how it goes (the tiers, 排障).
+/// cap, half-open event streams — and saying why it fails (排障); the line itself is ConnectionPaceTests'.
 final class ConnectionRecoveryTests: XCTestCase {
     private let book = PairingPayload.sample()
     private let lan = APIEndpoint(host: "192.168.1.5", port: 4713, kind: .lan)
-    private let fastRetry = ReconnectPolicy(initial: .milliseconds(50), maximum: .milliseconds(80))
-
-    // MARK: - tiers
-
-    func testTiersFromConnectingToLost() {
-        let start = Date(timeIntervalSince1970: 0)
-        var progress = ConnectionProgress()
-        XCTAssertEqual(progress.phase(.selecting, now: start), .connecting)
-        progress = progress.after(.connected(lan), at: start)
-        XCTAssertEqual(progress.phase(.connected(lan)), .connected(lan))
-        XCTAssertEqual(progress.phase(.idle, now: start), .reconnecting, "connected before: the way back")
-        XCTAssertEqual(progress.phase(.selecting, now: start), .reconnecting)
-        progress = progress.after(.unreachable, at: start.addingTimeInterval(10))
-        XCTAssertEqual(progress.phase(.unreachable, now: start.addingTimeInterval(11)), .failing(attempt: 1))
-        progress = progress.after(.selecting, at: start.addingTimeInterval(12)).after(.unreachable, at: start.addingTimeInterval(20))
-        XCTAssertEqual(progress.phase(.selecting, now: start.addingTimeInterval(21)), .failing(attempt: 2), "a retry keeps the count")
-        XCTAssertEqual(progress.phase(.unreachable, now: start.addingTimeInterval(10 + ConnectionProgress.lostAfter)), .lost)
-        XCTAssertEqual(progress.phase(.unauthorized), .unpaired)
-        XCTAssertEqual(progress.phase(.pinMismatch(seen: nil)), .certificateChanged)
-        progress = progress.after(.connected(lan))
-        XCTAssertEqual(progress.failures, 0)
-        XCTAssertNil(progress.failingSince)
-        XCTAssertEqual(progress.phase(.idle), .reconnecting)
-        XCTAssertEqual([ConnectionPhase.connecting, .reconnecting, .failing(attempt: 3), .lost, .unpaired].map(\.text),
-                       ["Connecting", "Reconnecting", "Unreachable · Try 3", "Mac Not Found", "Unpaired"])
-        XCTAssertEqual(ConnectionPhase.connected(lan).text, "Connected · LAN")
-        XCTAssertTrue(ConnectionPhase.lost.canRetry)
-        XCTAssertFalse(ConnectionPhase.unpaired.canRetry)
-    }
+    private let fastRetry = RetrySchedule(steps: [.zero, .milliseconds(50), .milliseconds(80)])
 
     // MARK: - 排障
 

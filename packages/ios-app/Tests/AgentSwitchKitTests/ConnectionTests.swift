@@ -58,7 +58,11 @@ final class EndpointSelectorTests: XCTestCase {
 /// Path changes on demand.
 final class ScriptedPaths: PathMonitoring, @unchecked Sendable {
     private let pair = AsyncStream<NetworkPathSnapshot>.makeStream()
+    /// What `current()` says: where the network starts, or nil (the first one emitted is).
+    let now: NetworkPathSnapshot?
+    init(now: NetworkPathSnapshot? = nil) { self.now = now }
     func changes() -> AsyncStream<NetworkPathSnapshot> { pair.stream }
+    func current() async -> NetworkPathSnapshot? { now }
     func emit(_ s: NetworkPathSnapshot) { pair.continuation.yield(s) }
 }
 
@@ -184,28 +188,6 @@ final class ConnectionManagerTests: XCTestCase {
         }
         let state = await manager.current
         XCTAssertEqual(state, .unauthorized)
-    }
-
-    func testPathChangeReselects() async throws {
-        let prober = FakeProber(["192.168.1.5": .ok, "100.101.102.103": .ok])
-        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober, settleDelay: .milliseconds(10))
-        _ = try await manager.endpoint()
-        let paths = ScriptedPaths()
-        await manager.startMonitoring(paths)
-        var states = await manager.states().makeAsyncIterator()
-        _ = await states.next()  // current: connected(lan)
-
-        prober.set("192.168.1.5", .unreachable("cellular now"))
-        paths.emit(NetworkPathSnapshot(satisfied: true, interfaces: ["wifi:en0"]))   // baseline, no reselect
-        paths.emit(NetworkPathSnapshot(satisfied: true, interfaces: ["cellular:pdp_ip0"]))
-        var seen: [ConnectionState] = []
-        while let s = await states.next() {
-            seen.append(s)
-            if s.endpoint != nil { break }
-        }
-        XCTAssertEqual(seen.last, .connected(APIEndpoint(host: "100.101.102.103", port: 4713, kind: .tailnet)))
-        XCTAssertTrue(seen.contains(.selecting))
-        await manager.stop()
     }
 
     func testBonjourServiceWinsWhenFingerprintMatches() async throws {

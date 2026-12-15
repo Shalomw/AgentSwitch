@@ -134,7 +134,7 @@ struct AgentSwitchApp: App {
             switch phase {
             case .background:
                 lock.lockIfEnabled(); model.inFront = false; model.wentBehind = true; model.sceneBehind = true
-                model.holdForCard(); model.tellFront()
+                model.holdForCard(); model.tellFront(); model.wentBackground()
             case .active:
                 model.inFront = true; model.sceneBehind = false; model.resume(); model.tellFront()
                 // lead #2363: what the card's extension left in the app group, into the app's own log.

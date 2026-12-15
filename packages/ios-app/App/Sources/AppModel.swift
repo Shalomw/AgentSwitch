@@ -24,10 +24,18 @@ final class AppModel {
     private(set) var macs = PairedMacs()
     var profile: ServerProfile? { macs.current }
     private(set) var connection: ConnectionState = .idle
-    /// How the attempts went since the last connection: the tiers of the connection line (control-v0 §5).
+    /// How the attempts went since the last connection: when Connecting becomes Mac Not Found (control-v0 §5).
     private(set) var connectionProgress = ConnectionProgress()
-    /// Answers from the Mac come late, or one was lost (LinkHealth): the line says Slow.
+    /// Answers from the Mac come late, or one was lost (LinkHealth): Settings › Mac says Slow.
     private(set) var connectionSlow = false
+    /// The address in use has answered nothing yet since it was chosen, confirmed or got back: the line says Updating.
+    private(set) var connectionUpdating = false
+    /// What the connection line says now (ConnectionLine); nil for no line.
+    private(set) var connectionLine: ConnectionPhase?
+    @ObservationIgnored private var lineClock = ConnectionLine()
+    @ObservationIgnored private var lineDue: Task<Void, Never>?
+    /// The manager's state last heard, apart from what the app set itself (a 401 seen by a request).
+    @ObservationIgnored private var heard: ConnectionState?
     private(set) var api: AgentSwitchAPI?
     /// `api` for the Browser tab: its browser routes are those of the browser the tab shows (docs/profiles-v0.md §5.4).
     var browserAPI: AgentSwitchAPI? { browser.scoped(api) }
@@ -129,7 +137,6 @@ final class AppModel {
     /// Bumped whenever the current Mac changes: an answer that arrives later from the one before is dropped.
     private var session = 0
     private var watcher: Task<Void, Never>?
-    private var slowWatcher: Task<Void, Never>?
 
     init(store: LocalStore?, vault: any TokenVault) {
         self.store = store
@@ -290,6 +297,9 @@ final class AppModel {
         ChannelsWidgetFeed.unlink()
         connection = .idle
         connectionProgress = ConnectionProgress()
+        connectionUpdating = false
+        heard = nil
+        lineChanged()
         routeReport = nil
         api = nil
         me = nil
@@ -344,6 +354,7 @@ final class AppModel {
         guard let current = profile else { return }
         guard let token = try? vault.load(account: current.tokenAccount) else {
             connection = .unauthorized
+            lineChanged()
             return
         }
         connect(token: token, transport: PinnedSessionTransport(fingerprint: current.fingerprint))
@@ -364,28 +375,34 @@ final class AppModel {
         YourName.show(profile.fingerprint)
         rooms.mac = profile.fingerprint
         watcher = Task { [weak self] in
-            await manager.startMonitoring(NetworkPathMonitor())
-            for await state in await manager.states() {
-                self?.connectionChanged(state)
+            for await status in await manager.statuses() {
+                self?.connectionChanged(status)
             }
         }
-        slowWatcher = Task { [weak self] in
-            for await slow in await manager.slowness() { self?.connectionSlow = slow }
+        // The network as it is first (review #2536): with none, nothing is tried till it comes.
+        Task {
+            await manager.startMonitoring(NetworkPathMonitor())
+            await manager.reselect()
         }
-        Task { await manager.reselect() }
     }
 
     private func stopConnection() {
         watcher?.cancel()
         watcher = nil
-        slowWatcher?.cancel()
-        slowWatcher = nil
         connectionSlow = false
+        connectionUpdating = false
         if let manager { Task { await manager.stop() } }
         manager = nil
     }
 
-    private func connectionChanged(_ state: ConnectionState) {
+    private func connectionChanged(_ status: ConnectionStatus) {
+        connectionSlow = status.slow
+        connectionUpdating = status.updating
+        // All of it before the line looks: a state without its own Updating would be a moment of normal.
+        defer { lineChanged() }
+        let state = status.state
+        guard state != heard else { return }
+        heard = state
         let wasConnected = connection.endpoint != nil
         connection = state
         connectionProgress = connectionProgress.after(state)
@@ -405,11 +422,37 @@ final class AppModel {
         }
     }
 
-    /// What the connection line says now (连接中 · 重连中 · 无法连接（第 N 次）· 未找到 Mac · 配对已失效).
-    /// The connection line is shown: no address in use, or a slow one.
-    var showsConnectionLine: Bool { connection.endpoint == nil || connectionSlow }
+    /// The connection line is shown (ConnectionLine: the passing ones after a second).
+    var showsConnectionLine: Bool { connectionLine != nil }
 
-    var connectionPhase: ConnectionPhase { connectionProgress.phase(connection, slow: connectionSlow) }
+    /// How the connection is now, said at once (Settings › Mac); the line says it only as ConnectionLine lets it.
+    var connectionPhase: ConnectionPhase { connectionProgress.phase(connection, slow: connectionSlow, updating: connectionUpdating) }
+
+    /// The line looks again: from the moment the connection left normal, a second for what passes by itself; looked at
+    /// again when that second is over.
+    func lineChanged() {
+        let phase = connectionPhase
+        let now = Date()
+        lineClock.saw(phase, at: now)
+        let shown = lineClock.shown(phase, at: now)
+        if shown != connectionLine { connectionLine = shown }
+        lineDue?.cancel()
+        lineDue = nil
+        guard shown == nil, let due = lineClock.due(phase) else { return }
+        lineDue = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, due.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            self?.lineChanged()
+        }
+    }
+
+    #if DEBUG
+    /// The screenshots' line, shown as if it had been there a while.
+    func showLineNow() {
+        lineClock = ConnectionLine(troubleSince: .distantPast)
+        lineChanged()
+    }
+    #endif
 
     /// Back in the foreground (control-v0 §5): the address in use is checked at once, since it may have gone while the
     /// phone slept (another Wi-Fi, Tailscale off), and a new one chosen if it does not answer. A connection that comes
@@ -433,6 +476,12 @@ final class AppModel {
     func reconnect() {
         guard let manager else { return }
         Task { await manager.reselect() }
+    }
+
+    /// The app went behind: no timed retries till it is in front again (`resume` checks then, the count from one).
+    func wentBackground() {
+        guard let manager else { return }
+        Task { await manager.background() }
     }
 
     // MARK: - data
@@ -661,6 +710,7 @@ final class AppModel {
         if error is CancellationError { return }
         if let api = error as? APIError, api == .unauthorized {
             connection = .unauthorized
+            lineChanged()
             banner = api.localizedDescription
             return
         }
@@ -703,6 +753,18 @@ extension AppModel {
             model.connectionProgress = (0..<3).reduce(model.connectionProgress) { p, i in p.after(.unreachable, at: start.addingTimeInterval(Double(i) * 30)) }
             model.routeReport = (Date().addingTimeInterval(-20), DemoData.routeReport.map { ProbeReport(endpoint: $0.endpoint, outcome: .unreachable("请求超时。"), seconds: 4) })
         }
+        // `-uiDemoLine waiting|connecting|updating|lost`: the connection line saying that, over any screen (lead #2490).
+        switch UserDefaults.standard.string(forKey: "uiDemoLine") {
+        case "waiting": model.connection = .waitingForNetwork
+        case "connecting": model.connection = .selecting
+        case "updating": model.connectionUpdating = true
+        case "lost":
+            model.connection = .unreachable
+            model.connectionProgress = ConnectionProgress(failingSince: Date().addingTimeInterval(-ConnectionProgress.lostAfter - 60))
+        default: break
+        }
+        // As if it had been there a while: the screens are taken at once.
+        model.showLineNow()
         return model
     }
 }

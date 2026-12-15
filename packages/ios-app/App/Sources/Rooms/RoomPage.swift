@@ -248,6 +248,10 @@ struct RoomPage: View {
     private func page(_ detail: RoomDetail?) -> some View {
         VStack(spacing: 0) {
             HairRule()
+            // The connection, under the room's name as on the lists (lead #2490): once it has not been well for a second.
+            if app.showsConnectionLine {
+                ConnectionBanner().padding(.horizontal, Theme.Space.l).padding(.vertical, Theme.Space.xs)
+            }
             // Who is here and what each is at, under the room's name (#1045); a face opens its card.
             if let detail, !detail.strip.isEmpty {
                 RoomMemberStrip(room: detail.room.id, seats: detail.strip) { members = MembersRequest(card: $0) }

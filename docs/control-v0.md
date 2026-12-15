@@ -51,7 +51,7 @@ daemon 读四家本地记录（只读，不改；唯一例外是用户在会话�
 
 - 按“谁需要你”排：等你处理 → 已完成未读 → 进行中 → 其余；未读用主色小点（不加新状态色）。
 - 进行中但 10 分钟以上没有新事件：状态词不变，副文案“N 分钟无更新”。
-- 连接：回到前台立即探活（有地址也要确认它还通）；事件流 30 秒没收到任何字节（daemon 每 10 秒发 `: ping`）就当半开连接重连；重连不设永久上限。连接状态分级：连接中 → 重连中 → 连不上（第 N 次）→ 找不到 Mac（约 6 分钟）→ 配对已失效；设置 › Mac 加“排障”：常见原因与检查项，和“上次选择线路”放在一起。
+- 连接：回到前台立即探活（有地址也要确认它还通）；事件流 30 秒没收到任何字节（daemon 每 10 秒发 `: ping`）就当半开连接重连；重连不设永久上限。连接状态分级：连接中 → 重连中 → 连不上（第 N 次）→ 找不到 Mac（约 6 分钟）→ 配对已失效（2026-12-16 改成 Waiting for Network、Connecting、Updating 三种满 1 秒才出，另加找不到 Mac、配对已失效，见 app-v0 §5“连接与重连，第一批”）；设置 › Mac 加“排障”：常见原因与检查项，和“上次选择线路”放在一起。
 - 过程里连续的工具调用折叠成一句（“读了 3 个文件，运行 5 条命令，搜索 2 次”），点开是逐条；任务结束后末尾一行“用时 2 分 13 秒”。
 - 调研里的“通知权限先预告再申请”不适用：应用现在不申请通知权限（没有推送）。
 
@@ -73,6 +73,6 @@ daemon 读四家本地记录（只读，不改；唯一例外是用户在会话�
 
 ## 8. 落地（2026-09-27，两端）
 
-- iPhone：Kit `API/ControlRoutes.swift`（`approvalPolicy`、`workdir`、`sessions`、`session`、`acknowledge`、`search`）、`Feed/Attention.swift`（未读、无法确认、排序、N 分钟无更新）、`Feed/ProcessFolding.swift`（折叠句与用时）、`Feed/SearchSnippet.swift`、`Connection/ConnectionProgress.swift` + `Troubleshooting.swift`（分级与排障），`ConnectionManager.verify()` 回前台探活，连不上时自动重试（2 秒起翻倍到 30 秒，不停），事件流 30 秒无字节重连。界面：设置 › 编码会话（按目录分组，会话详情只读；“会话”一词已给线程用了）、权限行（只读）、Mac › 默认工作目录 与 排障；任务记录按“谁需要你”排、可搜索（老 daemon 没有 `/search` 时只搜手机上已有的）；任务页打开即已读，无法确认的任务有“接着做”（交接，调度模型重选），连续两条以上工具调用折叠，结束后“用时”；连接状态条移到对话上方。
+- iPhone：Kit `API/ControlRoutes.swift`（`approvalPolicy`、`workdir`、`sessions`、`session`、`acknowledge`、`search`）、`Feed/Attention.swift`（未读、无法确认、排序、N 分钟无更新）、`Feed/ProcessFolding.swift`（折叠句与用时）、`Feed/SearchSnippet.swift`、`Connection/ConnectionProgress.swift` + `Troubleshooting.swift`（分级与排障），`ConnectionManager.verify()` 回前台探活，连不上时自动重试（2 秒起翻倍到 30 秒，不停；2026-12-16 起是立刻、1、1、2、4 秒，之后每 8 秒，见 app-v0 §5），事件流 30 秒无字节重连。界面：设置 › 编码会话（按目录分组，会话详情只读；“会话”一词已给线程用了）、权限行（只读）、Mac › 默认工作目录 与 排障；任务记录按“谁需要你”排、可搜索（老 daemon 没有 `/search` 时只搜手机上已有的）；任务页打开即已读，无法确认的任务有“接着做”（交接，调度模型重选），连续两条以上工具调用折叠，结束后“用时”；连接状态条移到对话上方。
 - Mac：侧栏新增「权限」（四档单选，自动档下勾类别，选跳过权限先确认并列出仍然生效的）；通用 › 默认工作目录（选择… / 恢复默认，daemon 拒绝时显示原因）；环境页顶部设置清单（未完成逐条带一个按钮：登录 / 安装（2026-10-06 起，原为复制命令；在 设置 › Agents 里装各家的正式版，agents-v0 §8）/ 配对 / 打开或下载 Tailscale / 选择文件夹），菜单栏面板“设置还差 N 项”；登录按钮经 `osascript` 在终端里跑 `claude auth login` 等（命令作 argv 传入，不拼进脚本），回到前台自动重测；首次运行向导（4 步，可跳过，`setupWizard` 存 UserDefaults，已有配对设备的直接记完成，通用里可重新运行）。`project.yml` 加 `NSAppleEventsUsageDescription`。
 - 清单没放「文件和文件夹」：macOS 不弹窗就查不到这项授权。

@@ -115,6 +115,27 @@ public struct NetworkPathMonitor: PathMonitoring {
         return stream
     }
 
+    /// The path now: NWPathMonitor says it as soon as it starts. A second at most, then nothing is said.
+    public func current() async -> NetworkPathSnapshot? {
+        await withCheckedContinuation { (cont: CheckedContinuation<NetworkPathSnapshot?, Never>) in
+            let monitor = NWPathMonitor()
+            let said = LockedBox(false)
+            let say: @Sendable (NetworkPathSnapshot?) -> Void = { snapshot in
+                let first = said.withLock { done -> Bool in
+                    if done { return false }
+                    done = true
+                    return true
+                }
+                guard first else { return }
+                monitor.cancel()
+                cont.resume(returning: snapshot)
+            }
+            monitor.pathUpdateHandler = { path in say(Self.snapshot(path)) }
+            monitor.start(queue: DispatchQueue(label: "agentswitch.path.now"))
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1) { say(nil) }
+        }
+    }
+
     static func snapshot(_ path: NWPath) -> NetworkPathSnapshot {
         let interfaces = path.availableInterfaces.map { iface -> String in
             let type: String

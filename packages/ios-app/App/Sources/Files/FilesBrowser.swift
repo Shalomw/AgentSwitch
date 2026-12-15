@@ -96,7 +96,7 @@ struct FolderPage: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                if model.connection.endpoint == nil && model.fileSource == nil { ConnectionBanner().padding(Theme.Space.l) }
+                if model.showsConnectionLine && model.fileSource == nil { ConnectionBanner().padding(Theme.Space.l) }
                 content
             }
         }
