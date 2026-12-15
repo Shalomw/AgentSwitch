@@ -440,7 +440,9 @@ final class AppModel {
             }
             liveMessage = said
             liveMessageUntil = Date().addingTimeInterval(LiveMessages.shown)
-            let alert = inFront ? nil : LiveActivities.Alert(title: said.name, body: "\(said.last.map { "@\($0.from)：\($0.text)" } ?? "")")
+            // Where the Mac pushes, it opens the island for the message itself (lead #1947, user #1941): the app, alive
+            // behind, shows it without an alert of its own — not twice.
+            let alert = inFront || macPushes ? nil : LiveActivities.Alert(title: said.name, body: "\(said.last.map { "@\($0.from)：\($0.text)" } ?? "")")
             syncLive(alert: alert)
             // Then back to the list; a suspended app leaves it until the next update.
             Task { [weak self] in
