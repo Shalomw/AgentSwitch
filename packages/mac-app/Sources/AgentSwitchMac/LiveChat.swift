@@ -282,7 +282,7 @@ struct IslandContent: View {
                             Text("等你回答").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
                                 .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(LiveLook.waiting))
                         } else if room.working > 0 {
-                            HStack(spacing: 4) { IslandBars(color: LiveLook.busy, still: still).scaleEffect(0.8); Text("\(room.working) 个在干活").font(.system(size: 11.5)).foregroundStyle(LiveLook.busy) }
+                            HStack(spacing: 4) { IslandBars(color: LiveLook.busy, still: still).scaleEffect(0.8); Text("\(room.working) 位成员工作中").font(.system(size: 11.5)).foregroundStyle(LiveLook.busy) }
                         }
                         if let last = room.last {
                             Text("\(last.from == "you" ? "你" : "@" + last.from)：\(last.text)").font(.system(size: 12.5)).foregroundStyle(LiveLook.ink2).lineLimit(1)

@@ -2082,7 +2082,7 @@ export class TerminalHost {
     const s = this.sessions.get(id);
     if (!s || s.status === "exited") return { ok: false, why: "它的终端已经结束" };
     if (s.harness !== "claude-code" || s.acp) return { ok: false, why: "这个 agent 的旁路提问还没有接" };
-    if (s.status !== "working") return { ok: false, why: "它此刻不在干活" };
+    if (s.status !== "working") return { ok: false, why: "它此刻没在工作" };
     if (s.pending.size || s.attention || this.choicesNow(s)) return { ok: false, why: "它在等你回答或批准" };
     if (!this.inputClear(s)) return { ok: false, why: "它的输入框里有没发出的字" };
     this.write(id, replyBytes(`/btw ${question}`, this.bracketedPaste(id), true));

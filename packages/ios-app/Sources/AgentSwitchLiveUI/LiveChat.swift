@@ -300,7 +300,7 @@ struct ChatList: View {
                         } else if room.working > 0 {
                             HStack(spacing: 3) {
                                 BusyDot(classic: classic)
-                                Text("\(room.working) 个在干活").font(.system(size: 11.5)).foregroundStyle(LiveLook.busy(in: classic))
+                                Text("\(room.working) 位成员工作中").font(.system(size: 11.5)).foregroundStyle(LiveLook.busy(in: classic))
                             }
                             .fixedSize()
                         }

@@ -986,7 +986,7 @@ struct RoomMemberCard: View {
                     .padding(.top, 8)
                 }
                 if seat.muted {
-                    Text("已禁言（@\(seat.mutedBy ?? "?")）。还能读、还能干活，但不能发消息、不能写置顶笔记。").font(.system(size: 12)).foregroundStyle(Look.faint).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                    Text("已禁言（@\(seat.mutedBy ?? "?")）。还能读、还能工作，但不能发消息、不能写置顶笔记。").font(.system(size: 12)).foregroundStyle(Look.faint).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
                 }
                 if let says = seat.byAgent ? "由别的会话拉起来的会话不能再拉人。" : seat.state?.says {
                     Text(says).font(.system(size: 12)).foregroundStyle(Look.faint).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
@@ -1029,7 +1029,7 @@ struct RoomMemberCard: View {
                     }
                     wide("Mention", fill: true, help: "在输入框里 @ 它。", action: mention)
                     wide("Rename", fill: true, help: "改它在这个房间里的名字。") { renaming.toggle(); newName = seat.handle }
-                    wide(seat.muted ? "Unmute" : "Mute", fill: true, help: "禁言：还能读、还能干活，但不能发消息、不能写置顶笔记。") { setMuted(!seat.muted) }
+                    wide(seat.muted ? "Unmute" : "Mute", fill: true, help: "禁言：还能读、还能工作，但不能发消息、不能写置顶笔记。") { setMuted(!seat.muted) }
                     if let avatar { wide("Avatar", fill: true, help: "换它的头像：像素外观一个、经典外观一个，所有房间都一样。", action: avatar) }
                     if !continueChoices.isEmpty, seat.state != .exited {
                         Menu {

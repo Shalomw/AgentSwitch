@@ -287,7 +287,7 @@ private fun SeatCardPage(model: RoomPageModel, handle: String, back: () -> Unit,
             }
             // What goes on with it: mention, its terminal, its name here, back from an end, its voice.
             val dim = Modifier.alpha(if (busy) 0.4f else 1f)
-            FormSection(footer = if (seat.muted) "已禁言（@${seat.mutedBy ?: "?"}）：还能读、还能干活，但不能发消息、不能写置顶笔记。" else null) {
+            FormSection(footer = if (seat.muted) "已禁言（@${seat.mutedBy ?: "?"}）：还能读、还能工作，但不能发消息、不能写置顶笔记。" else null) {
                 FormRow(first = true, onClick = { mention(handle) }) { Text("Mention", color = Theme.ink, style = plain(16)) }
                 // Its avatar, one for each look, the same in every room (RoomAvatarSheet).
                 if (seat.terminal != null) FormRow(onClick = { nav.present("roomavatar:${model.id}:$handle") { RoomAvatarSheet(model, handle) } }) {

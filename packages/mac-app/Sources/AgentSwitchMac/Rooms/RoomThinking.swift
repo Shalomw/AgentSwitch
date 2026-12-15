@@ -76,7 +76,7 @@ struct RoomThinkingSheet: View {
         } else if info?.status == "working" {
             HStack(spacing: 8) {
                 BrailleSpinner()
-                Text(seat?.compacting == true ? "正在压缩上下文…" : "在干活…").font(.system(size: 12.5)).foregroundStyle(Look.ink2)
+                Text(seat?.compacting == true ? "正在压缩上下文…" : "工作中…").font(.system(size: 12.5)).foregroundStyle(Look.ink2)
             }
         }
     }
