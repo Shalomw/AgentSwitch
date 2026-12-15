@@ -842,15 +842,30 @@ public struct RoomFollowedTopic: Decodable, Sendable, Hashable, Identifiable {
     public let recent: [RoomTopicReply]
     /// Its status, as the service says it (`task`; user #837).
     public let status: RoomTopicStatus?
+    /// Who wrote its last replies and who owns it, as its room draws them (lead #2362); none from a service before 1.5.22.
+    public let faces: [RoomTopicFace]
 
     public var id: String { "\(room)#\(n)" }
 
-    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed, recent, status = "task" }
+    private enum CodingKeys: String, CodingKey { case room, roomName, n, title, replies, last, unseen, closed, recent, status = "task", faces }
 
     public init(room: String, roomName: String, n: Int, title: String, replies: Int = 0, last: Last? = nil, unseen: Bool = false, closed: Bool = false,
-                recent: [RoomTopicReply] = [], status: RoomTopicStatus? = nil) {
+                recent: [RoomTopicReply] = [], status: RoomTopicStatus? = nil, faces: [RoomTopicFace] = []) {
         self.room = room; self.roomName = roomName; self.n = n; self.title = title; self.replies = replies; self.last = last; self.unseen = unseen; self.closed = closed
-        self.recent = recent; self.status = status
+        self.recent = recent; self.status = status; self.faces = faces
+    }
+
+    /// The face `handle` is drawn with; nil: drawn as before (a service without faces, a handle not among them).
+    public func face(of handle: String) -> RoomTopicFace? { faces.first { $0.handle == handle } }
+
+    /// The name the user goes by as this topic's faces say it: `.some(nil)` the Mac says they have set none; nil it
+    /// says nothing.
+    public var yourName: String?? { faces.first { $0.isUser && $0.saysName }.map(\.name) }
+
+    /// The name the user goes by as the first of `topics` that says it says it; nil none says it.
+    public static func yourName(in topics: [RoomFollowedTopic]) -> String?? {
+        for topic in topics { if let said = topic.yourName { return said } }
+        return nil
     }
 
     public init(from decoder: Decoder) throws {
@@ -866,6 +881,41 @@ public struct RoomFollowedTopic: Decodable, Sendable, Hashable, Identifiable {
         closed = (try? c.decode(Bool.self, forKey: .closed)) ?? ((try? c.decodeNil(forKey: .closed)) == false && c.contains(.closed))
         recent = ((try? c.decodeIfPresent([Lenient<RoomTopicReply>].self, forKey: .recent)).flatMap { $0 } ?? []).compactMap(\.value).suffix(2)
         status = (try? c.decodeIfPresent(RoomTopicStatus.self, forKey: .status)).flatMap { $0 }
+        faces = ((try? c.decodeIfPresent([Lenient<RoomTopicFace>].self, forKey: .faces)).flatMap { $0 } ?? []).compactMap(\.value)
+    }
+}
+
+/// One of a followed topic's faces (lead #2362, user #2355): with no room's seats at hand, the Topics page drew the user
+/// as the default YOU and everyone else by their initials. A seat's face and the avatars it chose, the user's with the
+/// name they go by.
+public struct RoomTopicFace: Decodable, Sendable, Hashable {
+    public let handle: String
+    /// `user` or `session`, as the seat's.
+    public let kind: String?
+    public let face: RoomFace?
+    public let avatar: RoomAvatar?
+    /// The user's: the name they go by; nil they have set none (or another's, which has none).
+    public let name: String?
+    /// The Mac said the user's name, or that they have set none (`name` in what it sent).
+    public let saysName: Bool
+
+    public var isUser: Bool { kind == "user" || handle == RoomSeat.you }
+
+    private enum CodingKeys: String, CodingKey { case handle, kind, face, avatar, name }
+
+    public init(handle: String, kind: String? = nil, face: RoomFace? = nil, avatar: RoomAvatar? = nil, name: String? = nil, saysName: Bool = false) {
+        self.handle = handle; self.kind = kind; self.face = face; self.avatar = avatar; self.name = name; self.saysName = saysName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        handle = try c.decode(String.self, forKey: .handle)
+        kind = (try? c.decodeIfPresent(String.self, forKey: .kind)).flatMap { $0 }
+        face = (try? c.decodeIfPresent(RoomFace.self, forKey: .face)).flatMap { $0 }
+        avatar = (try? c.decodeIfPresent(RoomAvatar.self, forKey: .avatar)).flatMap { $0 }
+        let named = (try? c.decodeIfPresent(String.self, forKey: .name)).flatMap { $0 }
+        name = named.flatMap { $0.isEmpty ? nil : $0 }
+        saysName = named != nil || (try? c.decodeNil(forKey: .name)) == true
     }
 }
 

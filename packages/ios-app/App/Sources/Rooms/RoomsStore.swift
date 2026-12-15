@@ -116,6 +116,9 @@ final class RoomsStore {
         guard let got = try? await api.followedTopics(etag: topicsEtag), turn.isNow(asked) else { return }
         topics = got.topics
         topicsEtag = got.etag
+        // The name the user goes by, as the topics' faces say it (lead #2362): the page names the user by it before any
+        // room of this Mac has been opened.
+        if let name = RoomFollowedTopic.yourName(in: got.topics) { YourName.note(name, mac: mac) }
     }
 
     /// The followed topics read again: the Topics page shown or pulled.

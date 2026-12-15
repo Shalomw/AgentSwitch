@@ -155,20 +155,28 @@ enum DemoRooms {
     /// The topics the user follows in every room (the Rooms list's 「话题」, user #782): made up.
     static var followedTopics: [RoomFollowedTopic] {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
+        // As the Mac sends them (lead #2362): the members' faces and avatars, the user's name.
+        func face(_ handle: String, _ rows: String, _ color: Int) -> RoomTopicFace {
+            let avatar = try? JSONDecoder().decode(RoomAvatar.self, from: Data(DemoAvatars.seat(handle).utf8))
+            return RoomTopicFace(handle: handle, kind: "session", face: RoomFace(rows: rows.split(separator: " ").map(String.init), color: color), avatar: avatar)
+        }
+        let you = RoomTopicFace(handle: "you", kind: "user", name: "小林", saysName: true)
+        let daemon = face("daemon", "#.#.# .###. ##.## .###. #.#.#", 0)
+        let macApp = face("mac-app", "##.## #...# ..#.. #.#.# .###.", 2)
         return [
             RoomFollowedTopic(room: roomId, roomName: "接口联调", n: 34, title: "@daemon `links` 里局域网和 Tailscale 的顺序固定吗？", replies: 4,
                               last: .init(seq: 41, from: "daemon", at: now - 120_000, text: "对，只有局域网那条。卡片上照有几条画几条就行。"), unseen: true,
                               recent: [.init(seq: 40, from: "mac-app", text: "好。那 Tailscale 没开的时候，`links` 里就只有一条？", at: now - 300_000),
                                        .init(seq: 41, from: "daemon", text: "对，只有局域网那条。卡片上照有几条画几条就行。", at: now - 120_000)],
-                              status: RoomTopicStatus(n: 2, title: "Mac 上的订阅卡片", state: .doing, owner: "mac-app")),
+                              status: RoomTopicStatus(n: 2, title: "Mac 上的订阅卡片", state: .doing, owner: "mac-app"), faces: [macApp, daemon]),
             RoomFollowedTopic(room: "b1b2c3d4e5", roomName: "demo-app 发布", n: 9, title: "迁移脚本先在测试库跑一遍", replies: 2,
                               last: .init(seq: 11, from: "you", at: now - 3_900_000, text: "好，跑完我再看。"),
                               recent: [.init(seq: 10, from: "daemon", text: "测试库跑完了，**没有报错**。", at: now - 4_000_000),
-                                       .init(seq: 11, from: "you", text: "好，跑完我再看。", at: now - 3_900_000)]),
+                                       .init(seq: 11, from: "you", text: "好，跑完我再看。", at: now - 3_900_000)], faces: [daemon, you]),
             RoomFollowedTopic(room: roomId, roomName: "接口联调", n: 31, title: "@daemon 手机的订阅接口定了吗？", replies: 2,
                               last: .init(seq: 43, from: "you", at: now - 86_400_000 - 300_000, text: "好，就这么定。"), closed: true,
                               recent: [.init(seq: 42, from: "daemon", text: "定了，`phone` 里四个字段。", at: now - 86_400_000 - 400_000),
-                                       .init(seq: 43, from: "you", text: "好，就这么定。", at: now - 86_400_000 - 300_000)]),
+                                       .init(seq: 43, from: "you", text: "好，就这么定。", at: now - 86_400_000 - 300_000)], faces: [daemon, you]),
         ]
     }
 
