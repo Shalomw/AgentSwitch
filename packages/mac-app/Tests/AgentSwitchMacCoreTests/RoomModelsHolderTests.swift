@@ -24,11 +24,12 @@ final class RoomModelsHolderTests: XCTestCase {
         XCTAssertTrue(what(), "never came", line: line)
     }
 
-    /// One agent, one profile `p`, the models given; `off` of them off.
-    private func list(_ models: [String], off: [String] = []) -> RoomModels {
+    /// One agent, one profile `p` (none: `profile` false), the models given; `off` of them off.
+    private func list(_ models: [String], off: [String] = [], profile: Bool = true) -> RoomModels {
+        let p = #"{"id":"p","name":"Default","off":[\#(off.map { #""\#($0)""# }.joined(separator: ","))]}"#
         let json = """
         {"agents":{"claude-code":{"models":[\(models.map { #"{"id":"\#($0)","name":"\#($0)"}"# }.joined(separator: ","))],"current":"p",
-        "profiles":[{"id":"p","name":"Default","off":[\(off.map { #""\#($0)""# }.joined(separator: ","))]}]}}}
+        "profiles":[\(profile ? p : "")]}}}
         """
         return try! JSONDecoder().decode(RoomModels.self, from: Data(json.utf8))
     }
@@ -39,22 +40,23 @@ final class RoomModelsHolderTests: XCTestCase {
     @MainActor final class Node {
         let models: [String]
         var off: [String] = []
+        /// The profile taken away on the node (by another screen, its file edited).
+        var gone = false
         private(set) var sent: [[String]] = []
-        let made: ([String], [String]) -> RoomModels
-        init(_ models: [String], made: @escaping ([String], [String]) -> RoomModels) { self.models = models; self.made = made }
-        func read() -> RoomModels { made(models, off) }
+        let made: ([String], [String], Bool) -> RoomModels
+        init(_ models: [String], made: @escaping ([String], [String], Bool) -> RoomModels) { self.models = models; self.made = made }
+        func read() -> RoomModels { made(models, off, !gone) }
         func write(_ off: [String]) { sent.append(off); self.off = off }
     }
 
-    private func node(_ models: [String]) -> Node { Node(models) { self.list($0, off: $1) } }
+    private func node(_ models: [String]) -> Node { Node(models) { self.list($0, off: $1, profile: $2) } }
 
-    /// The page's single switch: one model off, from the profile as given, else as it was when clicked.
-    private func turnOff(_ model: String, _ holder: RoomModelsHolder, on name: String = "", clicked: [String] = [],
+    /// The page's single switch: one model off, from the profile as it stands on the node.
+    private func turnOff(_ model: String, _ holder: RoomModelsHolder, on name: String = "",
                          write: @escaping @MainActor ([String]) async throws -> Void, read: @escaping @MainActor () async throws -> RoomModels,
                          failed: @escaping @MainActor (Error) -> Void = { _ in }) {
         holder.set(on: name, agent: "claude-code", profile: "p", off: { now in
-            let off = now?.off ?? clicked
-            return off.contains(model) ? off : off + [model]
+            now.off.contains(model) ? now.off : now.off + [model]
         }, write: write, read: read, failed: failed)
     }
 
@@ -181,6 +183,35 @@ final class RoomModelsHolderTests: XCTestCase {
         XCTAssertEqual(mac.sent, [["opus"], ["opus", "sonnet"]])
         XCTAssertEqual(said, 3)
         XCTAssertEqual(mac.off, ["opus", "sonnet"])
+    }
+
+    /// The auditor's (#2627): the profile taken away on the node meanwhile — found gone after the first change, or
+    /// before any: nothing more is written (the service would make the profile again with those models alone), the
+    /// list as it is is shown, and it is said; Turn All the same.
+    func testAProfileGoneFromTheNodeIsNotWritten() async {
+        let holder = RoomModelsHolder(), mac = node(["opus", "sonnet"]), write = Held<Void>()
+        await holder.load("", read: mac.read).value
+        var said: [Error] = []
+        for model in ["opus", "sonnet"] { turnOff(model, holder, write: { mac.write($0); try await write.call() }, read: mac.read, failed: { said.append($0) }) }
+        await until(write.open == 1)
+        mac.gone = true
+        write.answer(.success(()))
+        await until(!said.isEmpty)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(mac.sent, [["opus"]])
+        XCTAssertEqual(said.compactMap { $0 as? RoomModelsHolder.Gone }.count, 1)
+        XCTAssertNil(profile(holder), "the list as it is, without the profile")
+        while write.open > 0 { write.answer(.success(())) }
+
+        // Gone before any change: not written either, nor Turn All.
+        let other = node(["opus"])
+        holder.clear()
+        await holder.load("", read: other.read).value
+        other.gone = true
+        turnOff("opus", holder, write: other.write, read: other.read, failed: { said.append($0) })
+        holder.set(on: "", agent: "claude-code", profile: "p", off: { _ in ["opus"] }, write: other.write, read: other.read, failed: { said.append($0) })
+        await until(said.count == 3)
+        XCTAssertEqual(other.sent, [])
     }
 
     /// The window opened again while a change is on its way: the list is read after it, and a read asked before a

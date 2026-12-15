@@ -1509,8 +1509,7 @@ final class RoomsModel {
         guard !demo else { return }
         let client = client()
         admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { now in
-            let off = now?.off ?? profile.off
-            return on ? off.filter { $0 != model } : off.contains(model) ? off : off + [model]
+            on ? now.off.filter { $0 != model } : now.off.contains(model) ? now.off : now.off + [model]
         }, write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
            read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }
