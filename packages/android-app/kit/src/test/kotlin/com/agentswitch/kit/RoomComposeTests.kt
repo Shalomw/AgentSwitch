@@ -153,7 +153,9 @@ class RoomComposeTests {
             "www&#46;example.org/@ios",
             "看 https://example.org/a&amp;b/@ios/doc",
         )
-        for (text in written) {
+        // Review #2713: with a stand-in of its own before it (read stretch by stretch), the same.
+        val withStandIn = listOf("\uE000 ", "&#xE000; ", "&#057344; ").flatMap { lead -> written.map { lead + it } }
+        for (text in written + withStandIn) {
             val alone = links(RoomMarkdown.message(text, setOf("lead")))
             assertTrue(alone.isNotEmpty(), text)
             assertEquals(alone, links(RoomMarkdown.message(text, ios)), text)
@@ -180,6 +182,10 @@ class RoomComposeTests {
         }
         assertEquals(1, Regex("example").findAll(shown(RoomMarkdown.message("&#xE000; **`example`**", ios))).count())
         assertEquals(1, Regex("@you").findAll(shown(RoomMarkdown.message("&#057344; **@you ping**", ios))).count())
+        // More names and code than there are stand-ins (read stretch by stretch): the same.
+        val many = "`a` ".repeat(0x1900) + "https://example.org/a\\_b/@ios/doc"
+        assertEquals(links(RoomMarkdown.message(many, setOf("lead"))), links(RoomMarkdown.message(many, ios)))
+        assertEquals(listOf("https://example.org/a_b/@ios/doc"), links(RoomMarkdown.message(many, ios)))
         // Struck through all along.
         assertEquals(RoomRun.Mention("docs", strikethrough = true), RoomMarkdown.message("~~@docs 看一下~~", ios).first())
     }

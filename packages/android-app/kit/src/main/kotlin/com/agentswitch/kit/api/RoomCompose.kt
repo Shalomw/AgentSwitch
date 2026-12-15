@@ -155,11 +155,10 @@ object RoomMarkdown {
         val pieces = RoomText.pieces(text, handles)
         val plain = { runs(text, lineStart = true).runs.map { RoomRun.Words(it) } }
         if (pieces.none { it !is RoomText.Piece.Text }) return plain()
-        if (holdsStandIns(text)) return piecewise(pieces)
-        val drawn = withStandIns(pieces) ?: return piecewise(pieces)
-        // Where a link goes does not change with who sits in the room (review #2614, #2644): the links as the text reads
-        // with no names, one by one; any that differs (an address written with escapes or entities the names were taken
-        // out of), and the text is drawn as it reads, its names as words.
+        val drawn = if (holdsStandIns(text)) piecewise(pieces) else withStandIns(pieces) ?: piecewise(pieces)
+        // Where a link goes does not change with who sits in the room (review #2614, #2644, #2713): the links as the text
+        // reads with no names, one by one; any that differs (an address written with escapes or entities the names were
+        // taken out of, read stretch by stretch or across them), and the text is drawn as it reads, its names as words.
         val read = plain()
         return if (targets(drawn) == targets(read)) drawn else read
     }
