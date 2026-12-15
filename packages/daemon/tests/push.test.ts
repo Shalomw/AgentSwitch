@@ -531,6 +531,85 @@ describe("what is pushed when", () => {
     }
   });
 
+  it("a message the card did not take is told with the phone as it is once that was answered: not to an old handle, not past the relay's wait (review #1954)", async () => {
+    const SENT: RelayAnswer = { status: 200, body: { sent: true } };
+    const onBanner = (w: ReturnType<typeof world>) => w.sent.filter((r) => r.handle !== handle(2)).map((r) => [r.handle, opened(r).seq]);
+    // Mentions turned off while the card's push was out: nothing told.
+    let off: ReturnType<typeof world> | null = null;
+    off = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2)) { off!.targets.register("p1", { alerts: { mentions: false } }); return { status: 502, body: {} }; } return SENT; } });
+    await off.pusher.look();
+    off.say({ text: "一" });
+    await off.pusher.look();
+    expect(onBanner(off)).toEqual([]);
+    // Its handle given up meanwhile: it waits for the next one, and goes with it.
+    let gone: ReturnType<typeof world> | null = null;
+    gone = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2)) { gone!.targets.register("p1", { alert: null }); return { status: 502, body: {} }; } return SENT; } });
+    await gone.pusher.look();
+    gone.say({ text: "一" });
+    await gone.pusher.look();
+    expect(onBanner(gone)).toEqual([]);
+    gone.targets.register("p1", { alert: handle(5) });
+    await gone.pusher.look();
+    expect(onBanner(gone)).toEqual([[handle(5), 1]]);
+    // Another handle meanwhile: that one.
+    let moved: ReturnType<typeof world> | null = null;
+    moved = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2)) { moved!.targets.register("p1", { alert: handle(6) }); return { status: 502, body: {} }; } return SENT; } });
+    await moved.pusher.look();
+    moved.say({ text: "一" });
+    await moved.pusher.look();
+    expect(onBanner(moved)).toEqual([[handle(6), 1]]);
+    // The relay says to come back in 30 s: the notification waits that long too.
+    const busy = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => q.handle === handle(2) ? { status: 429, body: {}, retryAfterMs: 30_000 } : SENT });
+    await busy.pusher.look();
+    busy.say({ text: "一" });
+    await busy.pusher.look();
+    expect(onBanner(busy)).toEqual([]);
+    busy.later(30_000);
+    await busy.pusher.look();
+    expect(onBanner(busy)).toEqual([[handle(1), 1]]);
+  });
+
+  it("one message on show at a time: the next within its while is a notification (review #1956)", async () => {
+    const w = world({ handles: { alert: true, activity: true }, rooms: true });
+    await w.pusher.look();
+    w.say({ text: "一" });
+    await w.pusher.look();
+    w.later(2_000);
+    w.say({ text: "二" });
+    await w.pusher.look();
+    expect(w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq)).toEqual([2]);
+    expect(w.sent.filter((r) => r.handle === handle(2) && aps(r).alert !== undefined).map((r) => (opened(r).message as { last: { text: string } }).last.text)).toEqual(["一"]);
+  });
+
+  it("what was pushed before in the same look is not taken as how things are: a terminal waiting since keeps the message off the card, and the card says it waits (review #1955)", async () => {
+    let w: ReturnType<typeof world> | null = null;
+    w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(1)) w!.set([waiting("t1")]); return { status: 200, body: { sent: true } }; } });
+    await w.pusher.look();
+    w.say({ text: "一" });
+    w.say({ text: "二" });
+    await w.pusher.look();
+    // The first is not the room's last: a notification; while it went, a terminal began to wait: the second too.
+    expect(w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq)).toEqual([1, 2]);
+    const card = w.sent.filter((r) => r.handle === handle(2)).at(-1)!;
+    expect([card.priority, opened(card).waiting, opened(card).message, aps(card).alert]).toEqual([10, 1, undefined, undefined]);
+  });
+
+  it("a message's while on show begins when the relay took it (review #1955)", async () => {
+    let w: ReturnType<typeof world> | null = null;
+    w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2) && aps(q).alert) w!.later(7_500); return { status: 200, body: { sent: true } }; } });
+    await w.pusher.look();
+    w.say({ text: "一" });
+    const before = w.sent.length;
+    await w.pusher.look();
+    expect(w.sent.length).toBe(before + 1);
+    w.later(MESSAGE_MS - 1);
+    await w.pusher.look();
+    expect(w.sent.length).toBe(before + 1);
+    w.later(1);
+    await w.pusher.look();
+    expect([w.sent.length, opened(w.sent.at(-1)!).message]).toEqual([before + 2, undefined]);
+  });
+
   it("a terminal newly waiting while a message is on show: the card says so at once (user #1941)", async () => {
     const w = world({ handles: { activity: true, alert: true }, rooms: true });
     await w.pusher.look();
