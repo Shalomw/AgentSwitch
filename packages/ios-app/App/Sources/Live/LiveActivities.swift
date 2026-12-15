@@ -56,6 +56,9 @@ final class LiveActivities: @unchecked Sendable {
     /// Whether iOS lets this app show Live Activities (the user can turn them off per app).
     var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
+    /// The cards on show, by id.
+    var cardIDs: [String] { Self.onShow().map(\.id) }
+
     /// What each card on show says now — the Mac's pushes included.
     var states: [LiveState] { Self.onShow().map(\.content.state) }
 

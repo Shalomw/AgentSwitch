@@ -64,6 +64,8 @@ final class AppModel {
     @ObservationIgnored private var liveResultUntil: Date?
     /// The read of `GET /live` again once the last minute's ends are over: the card then ends (user #2012).
     @ObservationIgnored private var liveEndsOver: Task<Void, Never>?
+    /// The app kept awake behind till the current Mac keeps the card it started (`holdForCard`, lead #2145).
+    @ObservationIgnored var cardHold: Task<Void, Never>?
     /// The app is in front (the scene is active).
     var inFront = true { didSet { if inFront && !oldValue { frontTimes += 1 } } }
     /// Each time the app came to the front: a turn's end waited on behind is not told once the app was in front since.

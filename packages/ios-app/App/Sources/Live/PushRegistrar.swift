@@ -2,6 +2,7 @@ import AgentSwitchKit
 import AgentSwitchLive
 import Foundation
 import os
+import UIKit
 
 /// What the phone last told each paired Mac of how to push to it (push-v2-plan.md §2.7), and how each answered: a
 /// pass tells a Mac only what changed since — or everything again once a day — one pass at a time.
@@ -83,6 +84,10 @@ final class PushRegistrar {
 
     /// The card (Live Activity) Mac `mac` said it keeps, by its id: that one it ends itself (review #2023, #2036).
     func keepsCard(_ mac: String) -> String? { answers[mac]?.card }
+
+    /// Mac `mac` may come to keep the card: it pushes through a relay, or it has not answered yet. A Mac that answered
+    /// it pushes no other way, or a Mac from before (no answer), never will.
+    func mayKeepCard(_ mac: String) -> Bool { told[mac] == nil || answers[mac]?.throughRelay != nil }
 
     /// The relays each paired Mac was given handles for, by its fingerprint: not secret (addresses).
     private static let relaysKey = "pushRelays"
@@ -273,6 +278,22 @@ final class PushRegistrar {
     }
 }
 
+/// Time asked of the system to finish something behind: given back once, by `end` or as the system takes it back.
+@MainActor
+final class BackgroundHold {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in MainActor.assumeIsolated { self?.end() } }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 extension AppModel {
     /// Tells every paired Mac how to push to this phone (push-v2-plan.md §2.7) — what changed since it was last told,
     /// all of it once a day: launched, back in front, a token changed, the current Mac changed, the card's look
@@ -303,9 +324,11 @@ extension AppModel {
             // Removed since the pass began: not told.
             guard macs.servers.contains(where: { $0.fingerprint == mac.fingerprint }) else { continue }
             let current = mac.fingerprint == profile?.fingerprint
-            // The card follows the current Mac alone: the others are told to drop its handles.
+            // The card follows the current Mac alone: the others are told to drop its handles. The start token is
+            // given to none (lead #2145, A): a card the Mac starts gets no token the phone can hand on to it (seen in
+            // the simulator), so it could not be updated after — the app starts the card, the Mac updates and ends it.
             let card = current && cards
-            let tokens = PushRegister.Tokens(device: push.device, start: card ? push.start : nil,
+            let tokens = PushRegister.Tokens(device: push.device, start: nil,
                                              activity: card ? push.activity.map { (id: $0.id, token: $0.token) } : nil)
             let what = PushRegistrar.Told(kid: keys.kid, look: pushRegistrar.look, alerts: PushRegister.Alerts(), tokens: tokens, current: current, card: card)
             guard pushRegistrar.needs(mac.fingerprint, what, now: now) else { continue }
@@ -343,6 +366,28 @@ extension AppModel {
             }
         }
     }
+
+    /// Gone behind with a card the current Mac does not keep yet (lead #2145, A): the app kept awake till it does — the
+    /// card's token come and told — `cardHoldFor` at most, so the Mac can update and end the card the app started just
+    /// before. Not where the Mac will not keep it (it pushes no other way than a relay's, or it is from before).
+    func holdForCard() {
+        cardHold?.cancel()
+        guard PushTokens.enabled, let mac = profile?.fingerprint, pushRegistrar.mayKeepCard(mac) else { return }
+        guard let id = LiveCardKeeping.pick(live.cardIDs, keptByMac: pushRegistrar.keepsCard(mac)), pushRegistrar.keepsCard(mac) != id else { return }
+        let hold = BackgroundHold(name: "card token")
+        PushRegistrar.log.notice("kept awake behind till the Mac keeps the card")
+        cardHold = Task { [weak self] in
+            let until = Date().addingTimeInterval(Self.cardHoldFor)
+            while Date() < until, !Task.isCancelled, let self, !self.inFront, self.pushRegistrar.keepsCard(mac) != id {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            PushRegistrar.log.notice("awake behind no more: \(self?.pushRegistrar.keepsCard(mac) == id ? "the Mac keeps the card" : "not kept", privacy: .public)")
+            hold.end()
+        }
+    }
+
+    /// How long the app is kept awake behind for the Mac to keep its card.
+    static let cardHoldFor: TimeInterval = 20
 
     /// A Mac removed: the key it knew is put aside (kept seven days, for what is still on its way), and at the next
     /// pass — once a telling on its way has come back — the permits with its relays put aside and revoked (the handles
