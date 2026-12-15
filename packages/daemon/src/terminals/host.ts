@@ -1081,6 +1081,10 @@ class Session {
   /** The program it runs (the launcher's), for what is learned of that program (`learnCommands`). */
   program = "";
   learning = false;
+  /** While its commands are learned: the `/` typed into its input may still be there (`learnCut`). */
+  learnSlash = false;
+  /** While its commands are learned: something else was typed in meanwhile — the learning stops and keeps nothing. */
+  learnCut = false;
   /** The list its screen shows to choose from (`choiceLooks`). */
   choices: ScreenChoices | null = null;
   /** When a person last entered one of its commands from a screen, or took a row of a list they opened (`byPerson`):
@@ -1425,10 +1429,25 @@ export class TerminalHost {
   /** Bytes typed into the terminal, as they are. */
   write(id: string, data: string): void {
     const s = this.live(id);
+    this.learnCut(s);
+    this.typed(s, data);
+  }
+
+  private typed(s: Session, data: string): void {
     s.quietUntil = this.o.now() + ECHO_MS;
     // Without hooks nothing else says the answer came: typing is taken for it.
     if (s.attention && !s.hooks) { s.attention = false; this.busy(s); }
     s.proc!.write(data);
+  }
+
+  /** Something is typed into a terminal whose commands are being learned (`learnCommands`): the learning stops there
+   *  and keeps nothing, and the `/` it typed is taken out first. Else what is typed lands after it — a `/model` sent
+   *  then was entered as `//model`, a message to the agent, and the list cut short was kept (user #2542). (Taken out
+   *  once more when it may already be gone: a backspace in its empty input does nothing.) */
+  private learnCut(s: Session): void {
+    if (!s.learning || s.learnCut) return;
+    s.learnCut = true;
+    if (s.learnSlash) { s.learnSlash = false; s.proc!.write("\x7f"); }
   }
 
   /** Whether the program in the terminal asked for bracketed paste (then a reply is pasted as one block). */
@@ -2124,6 +2143,7 @@ export class TerminalHost {
     if (asking()) return { given: false, why: "它在等你回答或批准，先处理那个" };
     if (!this.inputClear(s)) return { given: false, why: "它的输入框里有没发出的字" };
     if (s.status !== "idle") {
+      this.learnCut(s);
       s.proc!.write("\x1b");
       const step = o.stepMs ?? 200, until = this.o.now() + (o.waitMs ?? 5000);
       const now = (): string => s.status;
@@ -2584,38 +2604,44 @@ export class TerminalHost {
    *  and nothing to choose on its screen, `/` is typed into it, the list it pops up is read row by row as the selection
    *  is walked down it, and the `/` is taken out again. A list of names kept by hand goes stale with every release
    *  (2026-10-08, user: 命令列表改成动态维护的不就行了，看当前运行的对应的agent是哪个，直接去里面取). Nothing is typed
-   *  when its input is not positively empty; whatever goes wrong, the input is left as it was found. */
+   *  when its input is not positively empty; whatever goes wrong, the input is left as it was found. Anything else
+   *  typed in meanwhile (a reply, a room's message) stops it: the `/` taken out before that is typed, nothing kept,
+   *  learned another time (`learnCut`). */
   async learnCommands(id: string): Promise<void> {
     const s = this.sessions.get(id);
     if (!s || s.acp || s.learning || !s.program || this.learned.has(`${s.harness}\n${s.program}`)) return;
     const ready = () => s.status === "idle" && !s.pending.size && !s.attention && !this.choicesNow(s) && inputEmpty(screenRows(s.term, s.rows));
     if (!ready()) return;
     s.learning = true;
+    s.learnCut = false;
     const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
     const found = new Map<string, string>();
     const read = () => { let fresh = 0; for (const c of commandRows(this.screenTail(id, s.rows))) if (!found.has(c.name)) { found.set(c.name, c.description); fresh += 1; } return fresh; };
     try {
-      this.write(id, "/");
+      this.typed(this.live(id), "/");
+      s.learnSlash = true;
       await pause(350);
-      if (!read()) return;
+      if (s.learnCut || !read()) return;
       const down = keySequence("down", this.keyContext(id)).repeat(3);
       for (let step = 0, still = 0; step < COMMAND_STEPS && still < COMMAND_STILL; step++) {
-        if (s.status !== "idle") return;
-        this.write(id, down);
+        if (s.status !== "idle" || s.learnCut) return;
+        this.typed(this.live(id), down);
         await pause(COMMAND_STEP_MS);
+        if (s.learnCut) return;
         still = read() ? 0 : still + 1;
       }
       if (found.size >= 5) this.learned.set(`${s.harness}\n${s.program}`, [...found].map(([name, description]) => ({ name, description })));
     } catch { /* the terminal went away */ } finally {
-      // The `/` out again; once more if its list is still up.
+      // The `/` out again; once more if its list is still up. Not over what was typed in meanwhile (`learnCut` took it out).
       try {
-        for (let i = 0; i < 2 && this.sessions.has(id) && s.status !== "exited"; i++) {
+        for (let i = 0; i < 2 && !s.learnCut && this.sessions.has(id) && s.status !== "exited"; i++) {
           if (i > 0 && inputEmpty(screenRows(s.term, s.rows))) break;
-          this.write(id, "\x7f");
+          this.typed(this.live(id), "\x7f");
           await pause(200);
         }
       } catch { /* gone */ }
       s.learning = false;
+      s.learnSlash = false;
     }
   }
 
