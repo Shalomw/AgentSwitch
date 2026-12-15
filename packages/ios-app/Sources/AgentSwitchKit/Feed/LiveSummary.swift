@@ -59,12 +59,14 @@ public enum LiveSummary {
         let ordered = rows.sorted { ($0.needsYou ? 0 : 1, $1.startedAt) < ($1.needsYou ? 0 : 1, $0.startedAt) }
         let waiting = rows.filter(\.needsYou).count
         let shown = waiting == 0 ? message.map { room($0, text: messageChars, look: look) } : nil
-        let popped = waiting == 0 ? result.flatMap { id in feed?.ended.first { $0.id == id } }.map { end($0, look: look) } : nil
+        // The last minute's ends by the service's clock, the latest first (lead #2019).
+        let ends = (feed.map { feed in feed.ended.filter { !($0.at < feed.now.addingTimeInterval(-endedFor)) } } ?? []).sorted { $0.at > $1.at }
+        // The end on show by itself: one of those, its line as long as a message's.
+        let popped = waiting == 0 && shown == nil ? result.flatMap { id in ends.first { $0.id == id } }.map { end($0, line: messageChars, look: look) } : nil
         // Under a message or an end on show only the rooms' counts are drawn: what they said waits for the next update.
         let rooms = (feed?.islandRooms(now: now) ?? []).prefix(maxRooms).map { room($0, text: lastChars, counts: shown != nil || popped != nil, look: look) }
-        // The last minute's ends by the service's clock, once nothing is at work nor waits (lead #2019).
-        let ended = rows.isEmpty ? (feed.map { feed in feed.ended.filter { !($0.at < feed.now.addingTimeInterval(-endedFor)) } } ?? [])
-            .sorted { $0.at > $1.at }.prefix(maxEnded).map { end($0, look: look) } : []
+        // The ends listed once nothing is at work nor waits.
+        let ended = rows.isEmpty ? ends.prefix(maxEnded).map { end($0, line: stepChars, look: look) } : []
         guard !rows.isEmpty || !rooms.isEmpty || shown != nil || popped != nil || !ended.isEmpty else { return nil }
         return LiveState(rows: Array(ordered.prefix(maxRows)), running: rows.count - waiting, waiting: waiting, rooms: Array(rooms), message: shown,
                          ended: ended, result: popped)
@@ -75,8 +77,8 @@ public enum LiveSummary {
     static let maxEnded = 3
 
     /// An end as the activity carries it: its name and its line short.
-    static func end(_ end: LiveFeed.End, look: Look) -> LiveState.End {
-        LiveState.End(id: end.id, title: clip(end.title, look.chars(titleChars)), line: clip(MessageDisplay.readable(end.line), look.chars(stepChars)), ok: end.ok, at: end.at)
+    static func end(_ end: LiveFeed.End, line: Int, look: Look) -> LiveState.End {
+        LiveState.End(id: end.id, title: clip(end.title, look.chars(titleChars)), line: clip(MessageDisplay.readable(end.line), look.chars(line)), ok: end.ok, at: end.at)
     }
 
     /// What a state may take as the app sends it (its look with it): ActivityKit takes 4096 bytes at most.

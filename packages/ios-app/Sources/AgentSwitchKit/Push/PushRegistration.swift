@@ -75,12 +75,16 @@ public enum PushRegister {
         /// How the relay is trusted (lead #1720): its own certificate's pin, the system's trust, or not said.
         public let relayTrust: RelayTrust
         public var relayPin: String? { relayTrust.pin }
+        /// The card (Live Activity) this Mac keeps, by its id: it ends that one itself, the phone does not (lead
+        /// #2017, review #2023, #2036). Nil: none — or a Mac before.
+        public let card: String?
 
-        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayTrust: RelayTrust = .unsaid) {
+        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayTrust: RelayTrust = .unsaid, card: String? = nil) {
             self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit; self.relayTrust = relayTrust
+            self.card = card
         }
 
-        private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit, relayPin }
+        private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit, relayPin, card }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
@@ -89,6 +93,7 @@ public enum PushRegister {
             pushing = try c.decode(Bool.self, forKey: .pushing)
             newPermit = (try? c.decodeIfPresent(Bool.self, forKey: .newPermit)) ?? false
             relayTrust = RelayTrust(c, .relayPin)
+            card = (try? c.decodeIfPresent(String.self, forKey: .card)) ?? nil
         }
 
         public var throughRelay: String? { mode == "relay" ? relay : nil }

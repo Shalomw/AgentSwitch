@@ -167,6 +167,11 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertEqual(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true}"#), .unsaid)
         XCTAssertEqual(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true,"relayPin":null}"#), .system)
         XCTAssertEqual(try decode(#"{"mode":"relay","relay":"https://r.example","pushing":true,"relayPin":"xyz"}"#), .system)
+        // The card the Mac keeps (lead #2017): its id, none, or a Mac before that does not say.
+        let card = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).card }
+        XCTAssertEqual(try card(#"{"mode":"relay","relay":"https://r.example","pushing":false,"card":"A1B2"}"#), "A1B2")
+        XCTAssertNil(try card(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null}"#))
+        XCTAssertNil(try card(#"{"mode":"phone","relay":null,"pushing":false}"#))
         // Not said: the one kept stays; said: that one, or none.
         XCTAssertEqual(PushRegister.RelayTrust.unsaid.pin(kept: a), a)
         XCTAssertNil(PushRegister.RelayTrust.system.pin(kept: a))

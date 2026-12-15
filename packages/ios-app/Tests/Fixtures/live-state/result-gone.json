@@ -1,0 +1,15 @@
+{
+  "about": "The end asked to be on show is past the minute: none on show, nothing listed, no state (null).",
+  "input": {
+    "now": 1765402400250,
+    "classic": false,
+    "drawn": [],
+    "budget": 3800,
+    "message": null,
+    "result": "t-b",
+    "terminals": [],
+    "live": {"rows":[],"running":0,"waiting":0,"ended":[{"kind":"terminal","id":"t-b","title":"notes","line":"构建失败","ok":false,"at":1765402339250}],"open":0,"now":1765402400250}
+  },
+  "bytes": null,
+  "state": null
+}

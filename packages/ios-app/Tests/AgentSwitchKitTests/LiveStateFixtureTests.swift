@@ -108,10 +108,13 @@ final class LiveStateFixtureTests: XCTestCase {
     }
 
     /// A turn's end as `GET /live` sends it (daemon src/api/live.ts `terminalEnds`).
-    static func end(_ id: String, title: String, line: String, ok: Bool = true, at: Int64, node: String? = nil) -> String {
+    static func end(_ id: String, title: String, line: String, ok: Bool = true, at: Int64, node: String? = nil, kind: String = "terminal") -> String {
         (node.map { #"{"node":{"id":"\#($0)","name":"studio-mini"},"# } ?? "{")
-            + #""kind":"terminal","id":"\#(id)","title":"\#(title)","line":"\#(line)","ok":\#(ok),"at":\#(at)}"#
+            + #""kind":"\#(kind)","id":"\#(id)","title":"\#(title)","line":"\#(line)","ok":\#(ok),"at":\#(at)}"#
     }
+
+    /// An end's line longer than a row's and shorter than a message's.
+    static let resultLine = "构建失败：缺少依赖 left-pad，" + String(repeating: "安装后再跑一遍单元测试", count: 6)
 
     static func member(_ handle: String, face: String = "null", avatar: String = "null") -> String {
         #"{"handle":"\#(handle)","face":\#(face),"avatar":\#(avatar)}"#
@@ -200,12 +203,13 @@ final class LiveStateFixtureTests: XCTestCase {
                                            activity: #"{"tool":"Bash","target":"bash -lc 'echo hi\nsecond line'","note":null}"#) + "]",
                  rooms: ("[" + room("r-t", name: "👩‍👩‍👧‍👦家庭群👨‍👩‍👧组名很长很长很长很长很长很长", unread: 1,
                                                last: said(7, from: "a-very-long-handle-name", text: #"  **好**\t了\n第二行\u0007 密码是 enc:v1:AAAAAAAAAAAAAAAAAAAA== 收到\n\n[AgentSwitch sealed the credentials …]"#, at: ago(10), face: faceB)) + "]")),
-            Case(name: "ended", about: "Nothing at work nor waiting: the turns that ended in the last minute by the service's clock, the latest first, three kept — one at 59 s on, one 61 s ago off, another node's left out; the texts cut as a row's; the rooms under them.",
+            Case(name: "ended", about: "Nothing at work nor waiting: the turns that ended in the last minute by the service's clock, the latest first, three kept — one at 59 s on, one 61 s ago off, another node's and a task's left out; the texts cut as a row's; the rooms under them.",
                  terminals: "[" + terminal("t-idle", status: "idle") + "]",
                  rooms: "[" + room("r3", name: "三", working: 1) + "]",
                  ended: [end("t-a", title: "api-refactor", line: "改好了登录接口，测试都过了。" + long, at: ago(5)),
                          end("t-b", title: "notes", line: "这一轮出错结束", ok: false, at: ago(20)),
                          end("t-far", title: "far", line: "别的 Mac 上的", at: ago(8), node: "n2"),
+                         end("k-1", title: "task", line: "一个任务，不是终端", at: ago(6), kind: "task"),
                          end("t-c", title: "docs", line: "目录改成两级了", at: ago(40)),
                          end("t-d", title: "edge", line: "第 59 秒还在", at: ago(59)),
                          end("t-e", title: "gone", line: "第 61 秒已收", at: ago(61))]),
@@ -216,10 +220,15 @@ final class LiveStateFixtureTests: XCTestCase {
             Case(name: "ended-under-running", about: "One at work again within the minute: no ends listed, the card goes on as a row's.",
                  terminals: "[" + terminal("t-a", name: "api-refactor", status: "working", since: ago(3), activity: bash) + "]",
                  ended: [end("t-b", title: "notes", line: "这一轮已完成", at: ago(10))]),
-            Case(name: "result", about: "A turn's end on show by itself (a terminal's own turn ended, or any that went wrong): the rooms' counts only under it; the ends listed as nothing is at work.",
+            Case(name: "result", about: "A turn's end on show by itself (a terminal's own turn ended, or any that went wrong), its line cut as a message's (100), the listed ones' as a row's (60): the rooms' counts only under it; the ends listed as nothing is at work.",
                  rooms: busyRooms,
-                 ended: [end("t-b", title: "notes", line: "构建失败：缺少依赖 left-pad", ok: false, at: ago(2)), end("t-c", title: "docs", line: "目录改成两级了", at: ago(40))],
+                 ended: [end("t-b", title: "notes", line: resultLine, ok: false, at: ago(2)), end("t-c", title: "docs", line: "目录改成两级了", at: ago(40))],
                  result: "t-b", classic: true, drawn: .all),
+            Case(name: "result-gone", about: "The end asked to be on show is past the minute: none on show, nothing listed, no state (null).",
+                 ended: [end("t-b", title: "notes", line: "构建失败", ok: false, at: ago(61))], result: "t-b"),
+            Case(name: "result-under-message", about: "A room's message and an end both asked to be on show: the message alone.",
+                 rooms: busyRooms, message: "r-api",
+                 ended: [end("t-b", title: "notes", line: "构建失败", ok: false, at: ago(2))], result: "t-b"),
             Case(name: "result-under-waiting", about: "A terminal waits for you: no end on show, no ends listed.",
                  terminals: "[" + terminal("t-ask", name: "fix-login", status: "waiting", since: ago(100), permissions: ask) + "]",
                  ended: [end("t-b", title: "notes", line: "构建失败", ok: false, at: ago(2))], result: "t-b"),
@@ -286,6 +295,12 @@ final class LiveStateFixtureTests: XCTestCase {
         XCTAssertEqual(byName["result"]??.phase, .result)
         XCTAssertEqual(byName["result"]??.roomList.allSatisfy { $0.name.isEmpty && $0.last == nil }, true, "counts only under it")
         XCTAssertNil(byName["result-under-waiting"]??.result, "not over a terminal waiting")
+        let popped = try XCTUnwrap(byName["result"]??.result)
+        XCTAssertTrue(popped.line.count > 60 && popped.line.count <= 100, "on show: cut as a message")
+        XCTAssertEqual(byName["result"]??.endedList.first { $0.id == "t-b" }?.line.count, 60, "listed: cut as a row")
+        XCTAssertNil(byName["result-gone"] ?? nil, "past the minute: nothing")
+        XCTAssertEqual(byName["result-under-message"]??.phase, .message)
+        XCTAssertNil(byName["result-under-message"]??.result, "the message alone")
         let tight = try XCTUnwrap(byName["budget-ended"] ?? nil)
         XCTAssertNil(tight.result)
         XCTAssertTrue(tight.endedList.allSatisfy { $0.line.isEmpty } && !tight.endedList.isEmpty, "bare ends")

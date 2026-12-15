@@ -13,7 +13,7 @@ What the phone makes for the Live Activity from what the service sends, one case
 - `input.drawn`: the pictures the phone has drawn (`look.pictures` of `POST /push/register`), by name.
 - `input.budget`: the bytes a state may take (3800 unless a case makes it smaller to reach the cuts).
 - `input.message`: the room whose message is on show, or null.
-- `input.result`: the terminal whose turn's end is on show by itself (looked up in `live.ended`), or null.
+- `input.result`: the terminal whose turn's end is on show by itself (looked up among the ends kept, below), or null.
 - `input.terminals`: `GET /terminals`' `terminals`: what the phone makes its rows of.
 - `input.live`: `GET /live` whole — its `rows` made of the same terminals as the service makes them (`liveSnapshot`,
   `terminalRow`: the waiting first, then the newest; the clock from the permission's time, else `statusSince`, else
@@ -27,8 +27,11 @@ What the phone makes for the Live Activity from what the service sends, one case
 - A row's `model` is the agent as the phone names it: an agent neither knows goes by its id capitalized
   (`some-agent` → `Some-agent`, `question-and-tools.json`), where the service's row says the id as it is.
 - A message on show (`input.message`) and an end on show (`input.result`) are pushed by the Mac too (lead #1947,
-  #2017): never while a terminal waits; the rooms under either are counts only; at the shortest cut both go.
-- The ends (`ended`, lead #2019) are this Mac's only (no `node`), and only where no terminal is at work or waits; kept
+  #2017): never while a terminal waits; the end not with a message (`result-under-message.json`), and only one of the
+  ends kept (one past the minute is not on show, `result-gone.json`), its line cut as a message's (100); the rooms
+  under either are counts only; at the shortest cut both go.
+- The ends (`ended`, lead #2019) are this Mac's terminals' only (no `node`, `kind` terminal), and listed only where no
+  terminal is at work or waits; kept
   by the service's clock `live.now`, not `input.now`: while `!(at < now - 60000)` (`ended-edge.json`, `ended-gone.json`);
   the latest first, three at most; a title cut as a row's (28), a line as a step (60, after the same `readable` as a
   step); `bare` empties each line.

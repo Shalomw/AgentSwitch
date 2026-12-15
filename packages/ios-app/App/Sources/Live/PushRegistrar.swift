@@ -81,6 +81,9 @@ final class PushRegistrar {
         answers[mac]?.pushing == true && withDevice[mac] == true
     }
 
+    /// The card (Live Activity) Mac `mac` said it keeps, by its id: that one it ends itself (review #2023, #2036).
+    func keepsCard(_ mac: String) -> String? { answers[mac]?.card }
+
     /// The relays each paired Mac was given handles for, by its fingerprint: not secret (addresses).
     private static let relaysKey = "pushRelays"
     static var relays: [String: [String]] {

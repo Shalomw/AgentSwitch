@@ -68,9 +68,10 @@ final class LiveActivities: @unchecked Sendable {
         let body: String
     }
 
-    /// `keep`: nothing to show is not ended here at once — the Mac that pushes the card ends it (lead #2017); after
-    /// `keepFor` with nothing to show the app ends it all the same.
-    func sync(_ summary: LiveState?, macName: String, alert: Alert? = nil, keep: Bool = false) async {
+    /// `keptByMac`: the card the Mac said it keeps, by its id. That one, nothing to show, is not ended here at once —
+    /// the Mac ends it (lead #2017); after `keepFor` with nothing to show the app ends it all the same. Any other (one
+    /// of the app's own without a token, one the Mac has not yet said it keeps) the app ends (review #2036).
+    func sync(_ summary: LiveState?, macName: String, alert: Alert? = nil, keptByMac: String? = nil) async {
         // The look rides with the state: the widget extension reads none of the app's settings (docs/ui-v0.md §8).
         let classic = InterfaceLook.current.isClassic
         let state = summary?.looking(classic: classic)
@@ -84,6 +85,7 @@ final class LiveActivities: @unchecked Sendable {
         guard let state else {
             let since = emptySince ?? Date()
             emptySince = since
+            let keep = keptByMac != nil && live().first?.id == keptByMac
             if exists && (!keep || Date().timeIntervalSince(since) >= Self.keepFor) { await endAll() }
             shown = nil
             return

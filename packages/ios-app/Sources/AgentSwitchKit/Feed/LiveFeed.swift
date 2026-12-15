@@ -170,11 +170,13 @@ public struct LiveFeed: Decodable, Sendable, Equatable {
     /// An end as it is sent, with the node it is of.
     private struct SentEnd: Decodable {
         let end: End?
+        /// This Mac's terminal's: not another node's, not another kind's.
         let own: Bool
-        private enum CodingKeys: String, CodingKey { case node }
+        private enum CodingKeys: String, CodingKey { case node, kind }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            own = !c.contains(.node) || ((try? c.decodeNil(forKey: .node)) ?? false)
+            let kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "terminal"
+            own = (!c.contains(.node) || ((try? c.decodeNil(forKey: .node)) ?? false)) && kind == "terminal"
             end = try? End(from: decoder)
         }
     }
@@ -243,7 +245,8 @@ public struct LiveResults: Sendable {
     /// The terminal whose turn's end is to be shown, if any. `watching`: the terminal on screen.
     public mutating func receive(_ feed: LiveFeed, watching: String?) -> LiveFeed.End? {
         var shown: LiveFeed.End?
-        for end in feed.ended.sorted(by: { $0.at > $1.at }) {
+        // Several new at once: one that went wrong first, then the latest (docs/push-v0.md §5).
+        for end in feed.ended.sorted(by: { ($0.ok ? 1 : 0, $1.at) < ($1.ok ? 1 : 0, $0.at) }) {
             let was = seen[end.id]
             seen[end.id] = max(end.at, was ?? end.at)
             guard started, shown == nil, end.at > (was ?? .distantPast), end.id != watching,
