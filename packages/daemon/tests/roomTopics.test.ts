@@ -91,6 +91,9 @@ describe("topics (user #568: 类似飞书的 topic 机制)", () => {
     const woken = delivery.atTurnEnd("t1")!;
     expect(woken).toContain("Topic: #1");
     expect(woken).toContain("Answer in its topic: room_post { topic: 1 }");
+    // What it asks others about it stays there too (user #1952).
+    expect(woken).toContain("What you ask or hand on to others about it goes in the topic too");
+    expect(woken).not.toContain("Answer in the room, not the terminal");
     store.post(room.id, { from: "you", text: "今晚别动 main" });
     const page = (await kit.call("t1", "room_read", { before: 99 })).text;
     expect(page).toContain("[topic: 2 replies, last @web: room_read { topic: 1 }]");

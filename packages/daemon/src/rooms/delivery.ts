@@ -435,8 +435,14 @@ export class RoomDelivery {
         ? "Its sender waits for an answer: room_post it (@ whoever it is for)."
         : "If an answer is needed, room_post it (@ whoever it is for); else go on with your work.";
     // The room does not see the terminal (user #586: 它自己在终端里回复了): answers and progress go where it was asked.
-    const room = last.message.expects === "none" ? "" : " Answer in the room, not the terminal: the room does not see what you write there. On long work, room_post a line of progress at each step.";
-    const there = last.message.topic === undefined ? "" : ` Answer in its topic: room_post { topic: ${last.message.topic} }; its earlier replies: room_read { topic: ${last.message.topic} }.`;
+    // Asked in a topic, what it answers, asks or hands on about it stays there (user #1952: 在话题里@某些人 他们应该更倾向于
+    // 在话题中回复).
+    const topic = last.message.topic;
+    const room = last.message.expects === "none" ? ""
+      : topic === undefined
+        ? " Answer in the room, not the terminal: the room does not see what you write there. On long work, room_post a line of progress at each step."
+        : " Answer in the topic, not in the room's main talk nor the terminal: the room does not see what you write there. What you ask or hand on to others about it goes in the topic too: @ them there. On long work, room_post a line of progress in it at each step.";
+    const there = topic === undefined ? "" : ` Answer in its topic: room_post { topic: ${topic} } (a reply_to a message in it lands there too); its earlier replies: room_read { topic: ${topic} }.`;
     // A task given to it (user #568: 任务派给某个成员时…先拆成几步，互不依赖的派 subagent 并行做，做完在任务话题里发结论).
     const task = last.message.task === undefined ? undefined : last.room.tasks.find((t) => t.n === last.message.task);
     const given = task && task.topic !== undefined && (task.topic === last.message.seq || (last.message.topic === task.topic && last.message.text.includes("给你"))) && task.owner === last.seat.handle && task.state !== "done"
