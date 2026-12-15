@@ -9,7 +9,7 @@ import type { ClaudeCopies } from "./claudeCopies.js";
  *  A terminal is not behind the credential gate (§8): the agent holds this key as it would one typed into its own
  *  settings. What the gate adds is that the key at rest is a ciphertext, and that it opens for one address only. */
 
-import { fetchVia, type ProxyWay } from "../util/viaProxy.js";
+import { fetchVia, requestVia, type ProxyWay } from "../util/viaProxy.js";
 import { API_HOME, apiSite, type CodexCopy, type Profile, type ProfileAgent, type ProfileApi, type ProfileKind } from "./store.js";
 
 /** The gate's answer for a ciphertext it may open for one of `sites` (browser/fill.ts `FillResolver`, as the service
@@ -91,12 +91,66 @@ export async function probeModels(agent: ProfileAgent, baseUrl: string | undefin
   return said;
 }
 
-async function probeAt(agent: ProfileAgent, base: string, key: string, fetchImpl: typeof fetch, opts?: ProbeOptions): Promise<ModelProbe> {
+/** Result of a relay reachability check (`ApiKeys.reach`):
+ *  - `reachable: true`: the endpoint returned an HTTP status (headers arrived; body is not read).
+ *  - `reachable: false`: the network request to the endpoint timed out or failed to connect.
+ *  - `indeterminate`: cancelled, or local preparation (proxy setup / key decryption) failed or timed out before a
+ *    request could be sent — never blames the relay address or bypasses the profile's proxy. */
+export type RelayReach =
+  | { readonly reachable: true; readonly status: number }
+  | { readonly reachable: false; readonly reason: string }
+  | { readonly indeterminate: string };
+
+/** Races `p` against `signal` so preparation steps cannot outlive the caller's deadline or abort. */
+function raceSignal<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) { p.catch(() => undefined); return Promise.reject(signal.reason ?? new Error("aborted")); }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
+}
+
+function endpointOf(agent: ProfileAgent, base: string, key: string): { readonly url: string; readonly headers: Record<string, string> } {
   // Gemini's: `GET <base>/v1beta/models`, the key in `x-goog-api-key` as Antigravity sends it; `{ models: [{ name: "models/<id>" }] }`.
   const url = agent === "claude-code" ? `${base}/v1/models?limit=1000` : agent === "agy" ? `${base}/v1beta/models?pageSize=1000` : `${base}/models`;
   const headers: Record<string, string> = !key ? {}
     : agent === "claude-code" ? { "x-api-key": key, authorization: `Bearer ${key}`, "anthropic-version": "2023-06-01" }
     : agent === "agy" ? { "x-goog-api-key": key } : { authorization: `Bearer ${key}` };
+  return { url, headers };
+}
+
+/** Checks whether `baseUrl` answers with any HTTP status at all (terminals/host.ts stuck `Loading...`). Resolves as
+ *  soon as response headers arrive on both direct and proxied paths — never waiting for the full body or parsing a
+ *  model list — and follows no redirects. */
+export async function probeReach(agent: ProfileAgent, baseUrl: string | undefined, key: string, via: ProxyWay | null | typeof fetch = null, opts?: ProbeOptions): Promise<{ readonly status: number } | { readonly unreachable: string }> {
+  const base = (baseUrl ?? API_HOME[agent] ?? "").replace(/\/+$/, "");
+  if (!base) return { unreachable: "no base url" };
+  const { url, headers } = endpointOf(agent, base, key);
+  const timeoutMs = opts?.timeoutMs ?? MODELS_TIMEOUT_MS;
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = opts?.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
+  if (via && typeof via !== "function") {
+    try {
+      const { status } = await requestVia(new URL(url), via, { headers, timeoutMs, signal, headersOnly: true });
+      return { status };
+    } catch (err) {
+      return { unreachable: (err as Error).message };
+    }
+  }
+  const fetchImpl = typeof via === "function" ? via : fetch;
+  let res: Response;
+  try { res = await fetchImpl(url, { headers, redirect: "manual", signal }); }
+  catch (err) { return { unreachable: (err as Error).message }; }
+  void res.body?.cancel().catch(() => undefined);
+  return { status: res.status };
+}
+
+async function probeAt(agent: ProfileAgent, base: string, key: string, fetchImpl: typeof fetch, opts?: ProbeOptions): Promise<ModelProbe> {
+  const { url, headers } = endpointOf(agent, base, key);
   const timeout = AbortSignal.timeout(opts?.timeoutMs ?? MODELS_TIMEOUT_MS);
   const signal = opts?.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
   let res: Response;
@@ -243,29 +297,63 @@ export class ApiKeys {
     return said;
   }
 
-  /** Checks whether `baseUrl` answers at all for `agent` (terminals/host.ts stuck `Loading...`): sends the profile's
-   *  key through the profile's own proxy when the profile still points to the same site and its key opens, else asks
-   *  `baseUrl` without a key (never sending a key sealed for another site). Runs neither the program's own model list
-   *  nor any store write. */
-  async reach(agent: ProfileAgent, ask: { readonly profile?: string | undefined; readonly baseUrl?: string | undefined }, opts?: ProbeOptions): Promise<ModelProbe> {
-    if (opts?.signal?.aborted) return { unreachable: "aborted" };
-    let via: ProxyWay | null = null;
-    if (ask.profile) {
-      try { via = await this.way(agent, ask.profile); }
-      catch (err) { return { unreachable: (err as Error).message }; }
-    }
-    if (opts?.signal?.aborted) return { unreachable: "aborted" };
-    let plain = "";
-    if (ask.profile) {
-      const kept = this.o.store.apiOf(agent, ask.profile);
-      if (kept) {
-        try {
-          if (apiSite(agent, ask.baseUrl) === apiSite(agent, kept.baseUrl)) plain = await this.open(agent, kept.key, ask.baseUrl);
-        } catch { /* fall back to a keyless reachability probe for this terminal's address */ }
+  /** Checks whether `baseUrl` answers with any HTTP status for `agent` (terminals/host.ts stuck `Loading...`): shares
+   *  one total deadline and `signal` across local preparation (`through`, `resolve`) and the HTTP probe, resolving as
+   *  soon as response headers arrive (never waiting for the full body, never running `own` or writing the store). If
+   *  local preparation fails or times out, returns `indeterminate` without bypassing the profile's proxy or blaming
+   *  the relay address; if the profile moved to another site, falls back to a keyless probe of `baseUrl`. */
+  async reach(agent: ProfileAgent, ask: { readonly profile?: string | undefined; readonly baseUrl?: string | undefined }, opts?: ProbeOptions): Promise<RelayReach> {
+    if (opts?.signal?.aborted) return { indeterminate: "aborted" };
+    const totalMs = opts?.timeoutMs ?? MODELS_TIMEOUT_MS;
+    if (totalMs <= 0) return { indeterminate: "timed out" };
+    const deadline = Date.now() + totalMs;
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(new Error("timed out")), totalMs);
+    timer.unref?.();
+    const onAbort = () => ac.abort(opts?.signal?.reason ?? new Error("aborted"));
+    opts?.signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      let via: ProxyWay | null = null;
+      if (ask.profile) {
+        try { via = await raceSignal(this.way(agent, ask.profile), ac.signal); }
+        catch (err) { return { indeterminate: err instanceof Error ? err.message : String(err) }; }
       }
+      if (ac.signal.aborted) return { indeterminate: opts?.signal?.aborted ? "aborted" : "timed out" };
+      let plain = "";
+      if (ask.profile) {
+        const kept = this.o.store.apiOf(agent, ask.profile);
+        if (kept) {
+          try {
+            if (apiSite(agent, ask.baseUrl) === apiSite(agent, kept.baseUrl)) {
+              plain = await raceSignal(this.open(agent, kept.key, ask.baseUrl), ac.signal);
+            }
+          } catch {
+            if (ac.signal.aborted) return { indeterminate: opts?.signal?.aborted ? "aborted" : "timed out" };
+            /* fall back to a keyless reachability probe for this terminal's address */
+          }
+        }
+      }
+      const remainingMs = deadline - Date.now();
+      if (ac.signal.aborted || remainingMs <= 0) return { indeterminate: opts?.signal?.aborted ? "aborted" : "timed out" };
+      if (this.o.probe) {
+        try {
+          const said = await raceSignal(this.o.probe(agent, ask.baseUrl, plain, via, { timeoutMs: remainingMs, signal: ac.signal }), ac.signal);
+          if (opts?.signal?.aborted) return { indeterminate: "aborted" };
+          if ("unreachable" in said) return { reachable: false, reason: said.unreachable };
+          return { reachable: true, status: "status" in said ? said.status : "refused" in said ? said.refused : 200 };
+        } catch (err) {
+          if (opts?.signal?.aborted) return { indeterminate: "aborted" };
+          return { reachable: false, reason: err instanceof Error ? err.message : String(err) };
+        }
+      }
+      const said = await probeReach(agent, ask.baseUrl, plain, via, { timeoutMs: remainingMs, signal: ac.signal });
+      if (opts?.signal?.aborted) return { indeterminate: "aborted" };
+      if ("unreachable" in said) return { reachable: false, reason: said.unreachable };
+      return { reachable: true, status: said.status };
+    } finally {
+      clearTimeout(timer);
+      opts?.signal?.removeEventListener("abort", onAbort);
     }
-    if (opts?.signal?.aborted) return { unreachable: "aborted" };
-    return (this.o.probe ?? probeModels)(agent, ask.baseUrl, plain, via, opts);
   }
 
   /** The key itself, for the agent of a terminal under `id` to send. */

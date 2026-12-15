@@ -564,7 +564,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
         const agent = PROFILE_AGENTS.find((a) => a === harness);
         if (!agent) return true;
         const said = await apiKeys.reach(agent, { ...(profileId ? { profile: profileId } : {}), baseUrl }, { signal, timeoutMs });
-        return !("unreachable" in said);
+        return !("reachable" in said && !said.reachable);
       },
       mailNow: (id) => (roomKit.has(id) ? roomDelivery.duringTurn(id) : null),
       prompted: (id, prompt) => roomDelivery.userTyped(id, prompt),

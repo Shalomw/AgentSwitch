@@ -10,7 +10,7 @@ import { connect as tlsConnect } from "node:tls";
 /** Where the proxy is and what it asks for (a `ForwarderAddress` fits). */
 export type ProxyWay = { readonly server: string; readonly username: string; readonly password: string };
 
-export type ViaRequest = { readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly timeoutMs: number; readonly maxChars?: number; readonly signal?: AbortSignal | undefined };
+export type ViaRequest = { readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly timeoutMs: number; readonly maxChars?: number; readonly signal?: AbortSignal | undefined; /** Resolve as soon as HTTP response headers arrive without reading the body (reachability probes). */ readonly headersOnly?: boolean | undefined };
 export type ViaAnswer = { readonly status: number; readonly body: string };
 
 const DEFAULT_MAX_CHARS = 1 << 20;
@@ -50,7 +50,17 @@ export function requestVia(url: URL, via: ProxyWay, o: ViaRequest): Promise<ViaA
     o.signal?.addEventListener("abort", onAbort, { once: true });
     const done = (p: Promise<ViaAnswer>, after?: () => void) => p.then((ans) => { after?.(); succeed(ans); }, (err) => { after?.(); fail(err instanceof Error ? err : new Error(String(err))); });
     if (url.protocol === "http:") {
-      const req = httpRequest({ host: proxy.hostname, port: proxy.port, method, path: url.href, timeout: o.timeoutMs, headers: { ...headers, host: url.host, "proxy-authorization": auth } }, (res) => done(read(res, maxChars)));
+      const req = httpRequest({ host: proxy.hostname, port: proxy.port, method, path: url.href, timeout: o.timeoutMs, headers: { ...headers, host: url.host, "proxy-authorization": auth } }, (res) => {
+        if (o.headersOnly) {
+          const status = res.statusCode ?? 0;
+          succeed({ status, body: "" });
+          res.on("error", () => undefined);
+          res.destroy();
+          req.destroy();
+          return;
+        }
+        done(read(res, maxChars));
+      });
       active = req;
       req.on("error", fail).on("timeout", () => fail(new Error("timed out"))).end();
       return;
@@ -65,7 +75,18 @@ export function requestVia(url: URL, via: ProxyWay, o: ViaRequest): Promise<ViaA
       socket.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
       // No `agent`: with one Node would open its own connection, past the tunnel (browser/exit.ts, 2026-10-14).
       const req = httpsRequest({ host: url.hostname, port, method, path: `${url.pathname}${url.search}`, headers: { ...headers, connection: "close" }, timeout: o.timeoutMs,
-        createConnection: () => tlsConnect({ socket, servername: url.hostname }) }, (r) => done(read(r, maxChars), () => socket.destroy()));
+        createConnection: () => tlsConnect({ socket, servername: url.hostname }) }, (r) => {
+        if (o.headersOnly) {
+          const status = r.statusCode ?? 0;
+          succeed({ status, body: "" });
+          r.on("error", () => undefined);
+          r.destroy();
+          req.destroy();
+          socket.destroy();
+          return;
+        }
+        done(read(r, maxChars), () => socket.destroy());
+      });
       active = { destroy: (err) => { req.destroy(err); socket.destroy(); } };
       req.on("error", (err) => { socket.destroy(); fail(err); }).on("timeout", () => fail(new Error("timed out"))).end();
     });

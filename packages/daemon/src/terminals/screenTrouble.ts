@@ -114,31 +114,39 @@ function readRetry(text: string, now: number): Omit<ScreenRetry, "said"> | null 
 const AGY_LOADING = /^[\u2800-\u28ff·•◦●✻✢✳✶✽*◐◑◒◓]\s+Loading(?:\.{3}|…)(?:\s*\([^)]*\))?$/u;
 const AGY_RULE = /^[─━]{4,}$/u;
 const AGY_INPUT = /^(?:[│|]\s*)?>(?:\s|$)/u;
-const AGY_TIP = /^(?:[└⎿]\s*)?Tip:\s/iu;
+const AGY_TIP = /^[└⎿]\s*Tip:\s/iu;
+/** Continuation line of a wrapped `└ Tip:` on a narrow screen: indented, and not starting a new prompt/reply/status. */
+const AGY_TIP_WRAP = /^\s{2,}(?![>›❯●•◦⏺■◆✻✢✳✶✽*·⚠─━└⎿\u2800-\u28ff])\S/u;
 const LOADING_ROWS = 20;
 
 /** True when Antigravity's screen currently stands on its `Loading...` row (nothing answered yet, no retry row).
- *  Reads above the input box (`────` / `> ...` / `────` / status line) when present, passing over a trailing `Tip:`
- *  (which may wrap over several rows on a narrow screen). */
+ *  Reads above the input box (`────` / `> ...` / `────` / status line) when present. Prefers a `Loading...` on the
+ *  last content row directly, else allows only a single contiguous `└ Tip:` block (with indented wrapped lines, no
+ *  intervening blank line, prompt, or reply) directly under `Loading...`. */
 export function agyLoadingOnScreen(lines: readonly string[]): boolean {
-  const said = lines.map((l) => l.trim()).filter(Boolean).slice(-LOADING_ROWS);
-  if (!said.length) return false;
-  let end = said.length;
-  for (let bottom = said.length - 1; bottom >= Math.max(0, said.length - 5); bottom--) {
-    if (!AGY_RULE.test(said[bottom]!)) continue;
+  const rows = lines.map((text, index) => ({ text, index })).filter((r) => r.text.trim()).slice(-LOADING_ROWS);
+  if (!rows.length) return false;
+  let end = rows.length;
+  for (let bottom = rows.length - 1; bottom >= Math.max(0, rows.length - 5); bottom--) {
+    if (!AGY_RULE.test(rows[bottom]!.text.trim())) continue;
     for (let top = bottom - 2; top >= Math.max(0, bottom - 10); top--) {
-      if (!AGY_RULE.test(said[top]!)) continue;
-      if (said.slice(top + 1, bottom).some((l) => AGY_INPUT.test(l))) { end = top; break; }
+      if (!AGY_RULE.test(rows[top]!.text.trim())) continue;
+      if (rows.slice(top + 1, bottom).some((r) => AGY_INPUT.test(r.text.trim()))) { end = top; break; }
     }
-    if (end !== said.length) break;
+    if (end !== rows.length) break;
   }
-  const content = said.slice(0, end);
+  const content = rows.slice(0, end);
   if (!content.length) return false;
-  let target = content[content.length - 1]!;
-  for (let i = content.length - 1; i >= Math.max(0, content.length - 5); i--) {
-    if (AGY_TIP.test(content[i]!)) { target = content[i - 1] ?? ""; break; }
+  if (AGY_LOADING.test(content[content.length - 1]!.text.trim())) return true;
+  let tip = content.length - 1;
+  while (tip > 0 && content.length - 1 - tip < 4 && !AGY_TIP.test(content[tip]!.text.trim())) {
+    if (content[tip]!.index - content[tip - 1]!.index !== 1 || !AGY_TIP_WRAP.test(content[tip]!.text)) return false;
+    tip -= 1;
   }
-  return AGY_LOADING.test(target);
+  return tip > 0
+    && content[tip]!.index - content[tip - 1]!.index === 1
+    && AGY_TIP.test(content[tip]!.text.trim())
+    && AGY_LOADING.test(content[tip - 1]!.text.trim());
 }
 
 /** Host (with non-default port) of a relay `baseUrl`, stripping credentials and path. */

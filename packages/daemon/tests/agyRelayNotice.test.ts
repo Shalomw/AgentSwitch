@@ -9,7 +9,7 @@ import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiKeys, probeModels } from "../src/profiles/apiKeys.js";
+import { ApiKeys, probeModels, probeReach } from "../src/profiles/apiKeys.js";
 import { ProfileStore } from "../src/profiles/store.js";
 import { TerminalHost, type Launcher, type TerminalEvent } from "../src/terminals/host.js";
 import { HOOK_SCRIPT } from "../src/terminals/launch.js";
@@ -125,6 +125,53 @@ describe("Antigravity stuck Loading screen & notice wording", () => {
     expect(agyLoadingOnScreen(retryScreen)).toBe(false);
     expect(retryOnScreen(retryScreen, 1000)).toMatchObject({ attempt: "1/9", retryAt: 3000 });
 
+    // Earlier Tip in conversation history before a new prompt + Loading... must NOT hide Loading... (review #2671).
+    expect(agyLoadingOnScreen([
+      "─".repeat(60),
+      "old answer",
+      "Tip: Try this command",
+      "> ping",
+      "⣿  Loading...",
+      "─".repeat(60),
+      "> ",
+      "─".repeat(60),
+      "Gemini 4 Neon (Medium)",
+    ])).toBe(true);
+
+    // New prompt/answer or reply bullet after Loading... + Tip must NOT still count as Loading... (review #2671).
+    expect(agyLoadingOnScreen([
+      "─".repeat(60),
+      "⣿  Loading...",
+      "└ Tip: Try a command",
+      "> ping",
+      "pong",
+      "─".repeat(60),
+      "> ",
+      "─".repeat(60),
+      "Gemini 4 Neon (Medium)",
+    ])).toBe(false);
+    expect(agyLoadingOnScreen([
+      "─".repeat(60),
+      "⣿  Loading...",
+      "└ Tip: Try a command",
+      "● This is a new reply",
+      "─".repeat(60),
+      "> ",
+      "─".repeat(60),
+      "Gemini 4 Neon (Medium)",
+    ])).toBe(false);
+    expect(agyLoadingOnScreen([
+      "─".repeat(60),
+      "⣿  Loading...",
+      "└ Tip: Try a command",
+      "",
+      "  done",
+      "─".repeat(60),
+      "> ",
+      "─".repeat(60),
+      "Gemini 4 Neon (Medium)",
+    ])).toBe(false);
+
     // Answer arrived, or reply quoted Loading... in the middle, or plain text, or Thinking, or idle prompt.
     expect(agyLoadingOnScreen(["─".repeat(40), "> ping", "pong", "─".repeat(40), "> ", "─".repeat(40), "Gemini 4 Neon (Medium)"])).toBe(false);
     expect(agyLoadingOnScreen(["─".repeat(40), "> what happened", "⣿  Loading...", "It timed out after 30s.", "─".repeat(40), "> ", "─".repeat(40), "Gemini 4 Neon (Medium)"])).toBe(false);
@@ -151,31 +198,84 @@ describe("ApiKeys.reach and viaProxy cancellation", () => {
     let ownCalls = 0;
     const { store, profile, apiKeys } = makeApiKeys(hung.url, { onOwn: () => { ownCalls++; } });
 
-    // Hung relay times out promptly with { unreachable } and sends the profile's key.
+    // Hung relay times out promptly with reachable: false and sends the profile's key.
     const t0 = Date.now();
     const res = await apiKeys.reach("agy", { profile: profile.id, baseUrl: hung.url }, { timeoutMs: 120 });
-    expect("unreachable" in res).toBe(true);
+    expect(res).toMatchObject({ reachable: false });
     expect(Date.now() - t0).toBeLessThan(1500);
     expect(hung.seen).toEqual([{ url: "/v1beta/models?pageSize=1000", key: "AIzaSy-test-relay-key" }]);
 
-    // Early abort cancels before timeoutMs.
+    // Early abort cancels before timeoutMs and returns indeterminate.
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 40);
     const t1 = Date.now();
     const aborted = await apiKeys.reach("agy", { profile: profile.id, baseUrl: hung.url }, { timeoutMs: 5000, signal: ac.signal });
-    expect("unreachable" in aborted).toBe(true);
+    expect("indeterminate" in aborted).toBe(true);
     expect(Date.now() - t1).toBeLessThan(1500);
 
     // Profile updated to another site while the old terminal still uses `hung.url`: falls back to keyless reachability check.
     store.setApi("agy", profile.id, { key: SEALED_OTHER, baseUrl: "https://other.example" });
     hung.seen.length = 0;
     const oldStillHung = await apiKeys.reach("agy", { profile: profile.id, baseUrl: hung.url }, { timeoutMs: 120 });
-    expect("unreachable" in oldStillHung).toBe(true);
+    expect(oldStillHung).toMatchObject({ reachable: false });
     expect(hung.seen).toEqual([{ url: "/v1beta/models?pageSize=1000", key: undefined }]);
     expect(ownCalls).toBe(0);
   });
 
-  it("treats HTTP 200/404/405/401 responses as reachable without invoking agy models or mutating the store", async () => {
+  it("shares one total deadline across through/resolve preparation, cancels promptly, and never blames the relay on local prep failure (review #2672, #2673)", async () => {
+    const relay = await startRelay((_req, res) => { res.writeHead(200); res.end("{}"); });
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-agy-prep-")));
+    const store = new ProfileStore({ home });
+    const profile = store.create("agy", "cwork_agy", "api", { key: SEALED, baseUrl: relay.url });
+    const okResolve = async () => ({ value: "AIzaSy-test-relay-key" });
+
+    // Slow `through` exceeding timeoutMs: returns indeterminate promptly and never sends a late request.
+    const slowWay = new ApiKeys({
+      store,
+      resolve: okResolve,
+      through: async () => { await sleep(220); return null; },
+    });
+    const t0 = Date.now();
+    const timedOut = await slowWay.reach("agy", { profile: profile.id, baseUrl: relay.url }, { timeoutMs: 40 });
+    expect("indeterminate" in timedOut).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(130);
+    await sleep(230);
+    expect(relay.seen).toHaveLength(0);
+
+    // Caller aborts during slow `through`: returns promptly without waiting for `through`, sends 0 requests.
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    const t1 = Date.now();
+    const cancelled = await slowWay.reach("agy", { profile: profile.id, baseUrl: relay.url }, { timeoutMs: 1000, signal: ac.signal });
+    expect("indeterminate" in cancelled).toBe(true);
+    expect(Date.now() - t1).toBeLessThan(130);
+    await sleep(230);
+    expect(relay.seen).toHaveLength(0);
+
+    // Slow `resolve` exceeding timeoutMs: returns indeterminate promptly and never sends a late request.
+    const slowOpen = new ApiKeys({
+      store,
+      resolve: async () => { await sleep(220); return { value: "AIzaSy-test-relay-key" }; },
+    });
+    const t2 = Date.now();
+    const openTimedOut = await slowOpen.reach("agy", { profile: profile.id, baseUrl: relay.url }, { timeoutMs: 40 });
+    expect("indeterminate" in openTimedOut).toBe(true);
+    expect(Date.now() - t2).toBeLessThan(130);
+    await sleep(230);
+    expect(relay.seen).toHaveLength(0);
+
+    // Local `through` throws: returns indeterminate (NOT reachable: false), sends 0 requests, never bypasses proxy.
+    const brokenWay = new ApiKeys({
+      store,
+      resolve: okResolve,
+      through: async () => { throw new Error("local forwarder failed"); },
+    });
+    const failed = await brokenWay.reach("agy", { profile: profile.id, baseUrl: relay.url }, { timeoutMs: 200 });
+    expect("indeterminate" in failed).toBe(true);
+    expect(relay.seen).toHaveLength(0);
+  });
+
+  it("treats HTTP 200/404/405/401 responses as reachable (including flushed headers with unfinished body, direct and proxied) without invoking agy models or mutating the store (review #2672)", async () => {
     let status = 200;
     const ok = await startRelay((_req, res) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -186,10 +286,51 @@ describe("ApiKeys.reach and viaProxy cancellation", () => {
     for (const code of [200, 404, 405, 401]) {
       status = code;
       const said = await apiKeys.reach("agy", { profile: profile.id, baseUrl: ok.url }, { timeoutMs: 1000 });
-      expect("unreachable" in said).toBe(false);
+      expect(said).toEqual({ reachable: true, status: code });
     }
     expect(ownCalls).toBe(0);
     expect(store.apiOf("agy", profile.id)?.models).toBeUndefined();
+
+    // Direct server sends 401 or 200 headers (flushHeaders) and never finishes body: reach resolves immediately on headers.
+    let flushStatus = 401;
+    const flushed = await startRelay((_req, res) => {
+      res.writeHead(flushStatus, { "content-type": "text/plain" });
+      res.flushHeaders();
+    });
+    const directKeys = makeApiKeys(flushed.url);
+    for (const code of [401, 200]) {
+      flushStatus = code;
+      const t = Date.now();
+      const said = await directKeys.apiKeys.reach("agy", { profile: directKeys.profile.id, baseUrl: flushed.url }, { timeoutMs: 400 });
+      expect(said).toEqual({ reachable: true, status: code });
+      expect(Date.now() - t).toBeLessThan(200);
+    }
+
+    // Local HTTP proxy sends 401 or 200 headers (flushHeaders) and never finishes body: reach resolves immediately on headers too.
+    const proxySockets = new Set<Socket>();
+    let proxyStatus = 401;
+    const flushProxy = createServer((_req, res) => {
+      res.writeHead(proxyStatus, { "content-type": "text/plain" });
+      res.flushHeaders();
+    });
+    flushProxy.on("connection", (s) => { proxySockets.add(s); s.on("close", () => proxySockets.delete(s)); });
+    await new Promise<void>((r) => flushProxy.listen(0, "127.0.0.1", r));
+    closers.push(() => { for (const s of proxySockets) s.destroy(); flushProxy.close(); });
+    const way = { server: `http://127.0.0.1:${(flushProxy.address() as AddressInfo).port}`, username: "u", password: "p" };
+    const proxiedKeys = new ApiKeys({
+      store: directKeys.store,
+      resolve: async () => ({ value: "AIzaSy-test-relay-key" }),
+      through: async () => way,
+    });
+    for (const code of [401, 200]) {
+      proxyStatus = code;
+      const t = Date.now();
+      const said = await proxiedKeys.reach("agy", { profile: directKeys.profile.id, baseUrl: flushed.url }, { timeoutMs: 400 });
+      expect(said).toEqual({ reachable: true, status: code });
+      expect(Date.now() - t).toBeLessThan(200);
+    }
+    // probeReach directly through proxy also resolves on headers without waiting for body.
+    expect(await probeReach("agy", "http://relay.invalid", "k", way, { timeoutMs: 400 })).toEqual({ status: 200 });
   });
 
   it("viaProxy aborts hung HTTP requests on signal and flushes HTTPS CONNECT tunnels", async () => {
@@ -236,7 +377,7 @@ describe("TerminalHost agy relay notice", () => {
       relayTimeoutMs: 140,
       relayProbe: async ({ profileId, baseUrl, signal, timeoutMs }) => {
         const said = await apiKeys.reach("agy", { ...(profileId ? { profile: profileId } : {}), baseUrl }, { signal, timeoutMs });
-        return !("unreachable" in said);
+        return !("reachable" in said && !said.reachable);
       },
       ...overrides,
     });
@@ -346,6 +487,26 @@ describe("TerminalHost agy relay notice", () => {
     await until(() => ok.seen.length === 1);
     await sleep(160);
     expect(host.get(tOk.id)!.notices.find((n) => n.id === "relay")).toBeUndefined();
+
+    // Local proxy prep failure (through throws): indeterminate, sends 0 requests and posts NO "中转地址没有回应" notice (review #2673).
+    const brokenHome = realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-agy-broken-way-")));
+    const brokenStore = new ProfileStore({ home: brokenHome });
+    const brokenProfile = brokenStore.create("agy", "cwork_agy", "api", { key: SEALED, baseUrl: ok.url });
+    let brokenCalls = 0;
+    const brokenKeys = new ApiKeys({
+      store: brokenStore,
+      resolve: async () => ({ value: "AIzaSy-test-relay-key" }),
+      through: async () => { brokenCalls++; throw new Error("forwarder down"); },
+    });
+    const hostBroken = wireHost(brokenKeys, { relayWaitMs: 60, relayTimeoutMs: 100 });
+    const tBroken = await hostBroken.spawn({ harness: "agy", cwd: tmpdir(), profile: { id: brokenProfile.id, name: brokenProfile.name, api: { baseUrl: ok.url } } });
+    await until(() => hostBroken.get(tBroken.id)!.title === "fake agent");
+    await hostBroken.hook(tBroken.id, hookOf(hostBroken, tBroken.id), { event: "AgyStatus", payload: { at: 1, agent_state: "working" } });
+    hostBroken.write(tBroken.id, "agy-loading\r");
+    await until(() => brokenCalls === 1);
+    await sleep(160);
+    expect(hostBroken.get(tBroken.id)!.notices.find((n) => n.id === "relay")).toBeUndefined();
+    expect(ok.seen).toHaveLength(1);
 
     // Non-qualifying cases: agy without api.baseUrl, non-agy harness, and idle agy terminal.
     let probeCount = 0;
