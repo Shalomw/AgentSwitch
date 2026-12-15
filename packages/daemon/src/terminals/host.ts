@@ -343,6 +343,8 @@ export type TerminalHostOptions = {
   /** A terminal's turn ended with these words of its agent's last (Claude Code's and Codex's end of turn say them):
    *  told before `mail`, which may give it more (a room posts them for it when it posted nothing; user #586). */
   readonly turnSaid?: (id: string, said: unknown) => void;
+  /** Whether a room's message started the terminal's turn now ending: kept with the turn's end (`TurnEnd.byRoom`). */
+  readonly turnByRoom?: (id: string) => boolean;
   /** What a session in the middle of a turn is given at once, between two of its tool calls; null: nothing. */
   readonly mailNow?: (id: string) => string | null;
   /** The user typed a prompt into the terminal itself (not a room's delivery): a word to give the session with it,
@@ -469,7 +471,9 @@ export class TerminalError extends Error {
 
 type Listener = (ev: TerminalEvent) => void;
 /** How a terminal's turn ended: `line` is the agent's last answer (its start), the error, or the exit. */
-export type TurnEnd = { readonly at: number; readonly ok: boolean; readonly line: string };
+/** `byRoom`: a room's message started the turn, as it was when the turn ended (review #2074: asked later, the user's
+ *  next prompt or the next message given had changed it). */
+export type TurnEnd = { readonly at: number; readonly ok: boolean; readonly line: string; readonly byRoom?: boolean };
 /** `call`: the agent's own id of the tool call the request is for, where its hooks gave one (`Session.calls`). */
 type Pending = { readonly ask: PermissionAsk; readonly resolve: (r: PermissionReply | null) => void; readonly timer: NodeJS.Timeout; readonly call?: string };
 type Chunk = { readonly seq: number; readonly data: string };
@@ -1106,7 +1110,7 @@ export class TerminalHost {
   private readonly workListeners = new Set<(cwd: string) => void>();
   /** Each program's own commands, by its kind and path, as read off a terminal running it. */
   private readonly learned = new Map<string, readonly ListedCommand[]>();
-  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "turnSaid" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "agyError" | "modelGate">> & { now: () => number };
+  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "turnSaid" | "turnByRoom" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "agyError" | "modelGate">> & { now: () => number };
   private helperChecked = false;
 
   constructor(private readonly opts: TerminalHostOptions) {
@@ -2347,7 +2351,7 @@ export class TerminalHost {
     this.workDone(s);
     if (!always && s.status !== "working" && s.status !== "waiting") return;
     const text = typeof said === "string" ? said.replace(/\s+/g, " ").trim() : "";
-    s.lastTurn = { at: this.o.now(), ok, line: text.slice(0, 400) };
+    s.lastTurn = { at: this.o.now(), ok, line: text.slice(0, 400), byRoom: this.opts.turnByRoom?.(s.id) ?? false };
   }
 
   /** `listener` hears a terminal's folder when its agent finished a tool call or a turn there: something in it may have

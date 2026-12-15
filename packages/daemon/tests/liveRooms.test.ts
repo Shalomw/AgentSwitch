@@ -50,6 +50,17 @@ describe("rooms on the island", () => {
     expect(merged.rooms![0]).toMatchObject({ node: { id: "n1", name: "Studio" }, name: "Launch", unread: 2, forYou: true, working: 1 });
   });
 
+  it("tells a turn by who started it as it ended, not who starts the terminal's turn now (review #2074)", () => {
+    const t = (id: string) => ({ ...info(id, "idle") });
+    const turns: Record<string, { at: number; ok: boolean; line: string; byRoom: boolean }> = {
+      r1: { at: 100, ok: true, line: "done", byRoom: true }, u1: { at: 100, ok: true, line: "done", byRoom: false }, r2: { at: 100, ok: false, line: "API error", byRoom: true },
+    };
+    const h = { list: () => [t("r1"), t("u1"), t("r2")], get: () => null, lastTurn: (id: string) => turns[id] ?? null } as unknown as TerminalHost;
+    // Now the other way round: the user typed in r1, a room's message went to u1.
+    const snap = liveSnapshot(h, 110, undefined, (id) => id === "u1");
+    expect(snap.ended.map((e) => e.id).sort()).toEqual(["r2", "u1"]);
+  });
+
   it("tells a turn the room started by the room's reply, not as a result of its own; a failure all the same", () => {
     const t = (id: string) => ({ ...info(id, "idle") });
     const turns: Record<string, { at: number; ok: boolean; line: string }> = { r1: { at: 100, ok: true, line: "done" }, r2: { at: 100, ok: false, line: "API error" }, u1: { at: 100, ok: true, line: "done" } };

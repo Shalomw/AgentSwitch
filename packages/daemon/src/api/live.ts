@@ -204,15 +204,16 @@ const ROOM_LINE_CHARS = 80;
 const TOKEN = /enc:(?:v1|ref):[A-Za-z0-9_=-]{8,}/g;
 const HARNESS: Readonly<Record<string, string>> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "pi", grok: "Grok", agy: "Antigravity", echo: "Echo" };
 
-/** `byRoom`: the terminal's last turn was started by a room's message — its end is told by the room's reply, not as a
- *  result of its own (user #340); a failure is told all the same. */
+/** A turn a room's message started is told by the room's reply, not as a result of its own (user #340, #2070); a
+ *  failure is told all the same. By what the turn's end kept (`TurnEnd.byRoom`, review #2074); `byRoom` — the
+ *  terminal's last turn now — only for a host that keeps none. */
 export function liveSnapshot(terminals: TerminalHost | undefined, now: number, rooms?: RoomStore, byRoom: (terminal: string) => boolean = () => false,
   workingFor: (terminal: string, room: string) => boolean = () => true): LiveSnapshot {
   // A terminal at work is a row; an idle or ended one is not.
   const all = terminals?.list() ?? [];
   const rows = all.filter((t) => waitsForYou(t) || t.status === "working").map(terminalRow).map((r) => seated(r, rooms)).sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.startedAt - a.startedAt);
   const waiting = rows.filter((r) => r.needsYou).length;
-  const ends = terminalEnds(terminals, now).filter((e) => !e.ok || !byRoom(e.id)).sort((a, b) => b.at - a.at).slice(0, 10);
+  const ends = terminalEnds(terminals, now, byRoom).sort((a, b) => b.at - a.at).slice(0, 10);
   const open = all.filter((t) => t.status !== "exited").length;
   return { rows, running: rows.length - waiting, waiting, ended: ends, open, now, ...(rooms ? { rooms: liveRooms(rooms, terminals, workingFor) } : {}) };
 }
@@ -366,11 +367,12 @@ export function unwrapShell(command: string): string {
 }
 
 /** Terminals whose turn ended in the last ENDED_MS: the agent's last answer, or what went wrong. */
-function terminalEnds(terminals: TerminalHost | undefined, now: number): LiveEnd[] {
+function terminalEnds(terminals: TerminalHost | undefined, now: number, byRoom: (terminal: string) => boolean): LiveEnd[] {
   const out: LiveEnd[] = [];
   for (const t of terminals?.list() ?? []) {
     const turn = terminals?.lastTurn(t.id);
     if (!turn || turn.at < now - ENDED_MS) continue;
+    if (turn.ok && (turn.byRoom ?? byRoom(t.id))) continue;
     const said = turn.line ? (turn.ok ? speakable(readable(turn.line)) : readable(turn.line)) : "";
     const title = clip(t.name || (HARNESS[t.harness] ?? t.harness), TITLE_CHARS);
     out.push({ kind: "terminal", id: t.id, title, line: clip(said || (turn.ok ? "这一轮已完成" : "这一轮出错结束"), ENDED_CHARS), ok: turn.ok, at: turn.at });

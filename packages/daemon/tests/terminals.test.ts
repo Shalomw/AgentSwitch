@@ -420,6 +420,26 @@ describe("terminal host", () => {
     expect(mac.filter((e) => e.type === "resize").at(-1)).toMatchObject({ by: null });
   });
 
+  it("keeps who started a turn as it ends: not what the user's next prompt or the room's next message makes of it after (review #2074)", async () => {
+    let byRoom = true;
+    let queued = false;
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), turnByRoom: () => byRoom, mail: () => { if (queued) byRoom = true; return null; } });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    await hook("SessionStart");
+    await hook("UserPromptSubmit");
+    await hook("Stop", { last_assistant_message: "群里那件改好了" });
+    byRoom = false;   // the user types in the terminal next
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true, byRoom: true });
+    await hook("UserPromptSubmit");
+    queued = true;    // a room's message waits, given as this turn ends
+    await hook("Stop", { last_assistant_message: "终端里那件改好了" });
+    expect(byRoom).toBe(true);
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true, byRoom: false });
+  });
+
   it("remembers how the last turn ended: Stop is done, StopFailure is not, a start-up idle or a repeated Stop is no turn", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
     closers.push(() => host.closeAll());
