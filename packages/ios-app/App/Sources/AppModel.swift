@@ -448,16 +448,25 @@ final class AppModel {
             guard asked == session else { return }
             liveFeed = feed
             endsOver(feed)
-            // A turn's end by itself (lead #2017), as a message is. No alert of the app's: where the Mac pushes, its push
-            // opens the island; where it does not, the turn's end is told as a notification already (refreshTerminals).
-            if let end = liveResults.receive(feed, watching: inFront ? viewedTerminal : nil), liveMessage == nil {
-                liveResult = end.id
-                liveResultUntil = Date().addingTimeInterval(LiveResults.shown)
-                syncLive()
+            // A turn's end by itself (lead #2017), as a message is, with no alert of the app's: where the Mac pushes, its
+            // push opens the island. Told as a notification only where there is no card to show it (lead #2052).
+            if let end = liveResults.receive(feed, watching: inFront ? viewedTerminal : nil) {
+                if liveMessage == nil {
+                    liveResult = end.id
+                    liveResultUntil = Date().addingTimeInterval(LiveResults.shown)
+                    syncLive()
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(LiveResults.shown))
+                        guard let self, asked == self.session, self.liveResult == end.id else { return }
+                        self.syncLive()
+                    }
+                }
+                let synced = liveSync, live = live
+                let name = terminals.terminals.first { $0.id == end.id }?.noticeName ?? end.title
                 Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(LiveResults.shown))
-                    guard let self, asked == self.session, self.liveResult == end.id else { return }
-                    self.syncLive()
+                    await synced?.value
+                    guard let self, asked == self.session, !live.showing else { return }
+                    self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了")
                 }
             }
             guard let said = liveMessages.receive(feed, watching: inFront ? viewedRoom : nil) else {
@@ -567,9 +576,11 @@ final class AppModel {
         let seen = inFront ? viewedTerminal : nil
         // Where the Mac pushes, it told of those that wait already (push-v2-plan.md §2.8); the turns ended are told here.
         for terminal in fresh where terminal.id != seen && !macPushes { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Needs You", body: terminal.noticeWait) }
-        // Where the Mac pushes, a turn's end is on the island (lead #2017): no notification of it here.
-        for terminal in terminalDone.newlyDone(terminals.terminals) where terminal.id != seen && !macPushes {
-            notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了")
+        // A turn's end is told from `/live`'s ends (refreshLive, lead #2052): a turn a room's message started that ended
+        // well is not one. From a working terminal gone idle only where the Mac has no `/live`.
+        let done = terminalDone.newlyDone(terminals.terminals)
+        if liveUnsupported {
+            for terminal in done where terminal.id != seen { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了") }
         }
         await refreshLive()
         guard asked == session else { return }

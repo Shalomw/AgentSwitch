@@ -61,6 +61,11 @@ final class LiveActivities: @unchecked Sendable {
     /// Whether iOS lets this app show Live Activities (the user can turn them off per app).
     var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
+    /// A card is on show now (on and allowed, one active): what it shows is not told as a notification too.
+    var showing: Bool {
+        enabled && allowed && Activity<AgentActivityAttributes>.activities.contains { $0.activityState == .active || $0.activityState == .stale }
+    }
+
     /// What the island says as it expands for a room's message (an update's alert: shown while the phone is in use,
     /// on a lit lock screen as a banner).
     struct Alert: Sendable {

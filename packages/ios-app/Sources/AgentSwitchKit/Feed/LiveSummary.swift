@@ -34,10 +34,13 @@ public enum LiveSummary {
                 let named = state.message == nil && state.result == nil ? state
                     : self.state(terminals: terminals, feed: feed, message: nil, result: nil, now: now, look: look) ?? state
                 var least = bare(named)
-                while bytes(least, classic: classic) > budget, !least.rows.isEmpty || !least.roomList.isEmpty {
-                    least = least.roomList.count >= least.rows.count && !least.roomList.isEmpty
+                // The terminals (or the ends, never both there) and the rooms, the longer list first, one at a time.
+                while bytes(least, classic: classic) > budget, !least.rows.isEmpty || !least.roomList.isEmpty || !least.endedList.isEmpty {
+                    let listed = max(least.rows.count, least.endedList.count)
+                    least = least.roomList.count >= listed && !least.roomList.isEmpty
                         ? LiveState(rows: least.rows, running: least.running, waiting: least.waiting, rooms: Array(least.roomList.dropLast()), ended: least.endedList)
-                        : LiveState(rows: Array(least.rows.dropLast()), running: least.running, waiting: least.waiting, rooms: least.roomList, ended: least.endedList)
+                        : LiveState(rows: Array(least.rows.dropLast()), running: least.running, waiting: least.waiting, rooms: least.roomList,
+                                    ended: Array(least.endedList.dropLast()))
                 }
                 return least
             }

@@ -243,6 +243,9 @@ final class LiveStateFixtureTests: XCTestCase {
                  rooms: ("[" + room("r-1", name: long, unread: 1, last: said(1, from: "api", text: long, at: ago(5))) + "]"),
                  ended: [end("t-1", title: long, line: long, ok: false, at: ago(3)), end("t-2", title: long, line: long, at: ago(9)), end("t-3", title: long, line: long, at: ago(19))],
                  result: "t-1", budget: 380),
+            Case(name: "budget-ended-fewer", about: "Over even with the ends bare: fewer ends till it fits, the latest kept.",
+                 ended: [end("t-1", title: long, line: long, ok: false, at: ago(3)), end("t-2", title: long, line: long, at: ago(9)), end("t-3", title: long, line: long, at: ago(19))],
+                 budget: 250),
             Case(name: "budget-bare", about: "Over even at an eighth: each terminal's name and whether it waits, each room's counts, and fewer rooms and terminals till it fits.",
                  terminals: "[" + [
                     terminal("t-1", name: long, status: "working", since: ago(9), activity: bash),
@@ -304,6 +307,8 @@ final class LiveStateFixtureTests: XCTestCase {
         let tight = try XCTUnwrap(byName["budget-ended"] ?? nil)
         XCTAssertNil(tight.result)
         XCTAssertTrue(tight.endedList.allSatisfy { $0.line.isEmpty } && !tight.endedList.isEmpty, "bare ends")
+        let fewer = try XCTUnwrap(byName["budget-ended-fewer"] ?? nil)
+        XCTAssertTrue((1..<3).contains(fewer.endedList.count) && fewer.endedList.first?.id == "t-1", "fewer ends, the latest kept")
         XCTAssertTrue(states.contains { $0?.roomList.contains { $0.faces.contains { $0.pic != nil } } == true }, "pictures named")
         XCTAssertTrue(states.contains { $0?.roomList.contains { $0.faces.contains { $0.pic == nil && $0.bits != nil } } == true }, "faces as bits")
         let bare = try XCTUnwrap(states.last.flatMap { $0 })

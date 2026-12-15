@@ -75,6 +75,11 @@ final class LiveChatTests: XCTestCase {
         // Two new at once: the latest.
         XCTAssertEqual(results.receive(try ends([("t6", 3_000), ("t7", 1_000)]), watching: nil)?.id, "t7")
         XCTAssertNil(results.receive(try ends([("t6", 3_000), ("t7", 1_000)]), watching: nil), "the other is not shown after")
+        // One that went wrong first, as the Mac picks (review #2047): one well a second ago, one wrong two seconds ago.
+        let mixed = #"{"rows":[],"rooms":[],"now":\#(ms),"ended":[{"id":"t8","kind":"terminal","title":"a","line":"","ok":true,"at":\#(ms - 1_000)},"#
+            + #"{"id":"t9","kind":"terminal","title":"b","line":"","ok":false,"at":\#(ms - 2_000)}]}"#
+        XCTAssertEqual(results.receive(try JSONDecoder().decode(LiveFeed.self, from: Data(mixed.utf8)), watching: nil)?.id, "t9")
+        XCTAssertNil(results.receive(try JSONDecoder().decode(LiveFeed.self, from: Data(mixed.utf8)), watching: nil), "once")
     }
 
     func testTheStateCarriesRoomsAndTheMessage() throws {
