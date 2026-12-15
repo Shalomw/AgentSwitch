@@ -488,7 +488,7 @@ final class AppModel {
                     try? await Task.sleep(for: .seconds(LiveEndNotice.wait))
                     guard asked == self.session, self.frontTimes == fronted,
                           LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states) else { return }
-                    self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了")
+                    self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了", ring: !end.ok)
                 }
             }
             guard let said = liveMessages.receive(feed, watching: inFront ? viewedRoom : nil) else {
@@ -602,7 +602,7 @@ final class AppModel {
         // well is not one. From a working terminal gone idle only where the Mac has no `/live`.
         let done = terminalDone.newlyDone(terminals.terminals)
         if liveUnsupported {
-            for terminal in done where terminal.id != seen && !inFront { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了") }
+            for terminal in done where terminal.id != seen && !inFront { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了", ring: false) }
         }
         await refreshLive()
         guard asked == session else { return }

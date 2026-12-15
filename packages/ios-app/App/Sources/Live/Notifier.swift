@@ -55,14 +55,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     /// The system's question is put now, not at the first thing to say (a terminal's page was opened).
     func prepare() { Task { _ = await allowed() } }
 
-    /// One notification about terminal `id`; a later one about the same terminal takes its place.
-    func post(terminal id: String, title: String, body: String) {
+    /// One notification about terminal `id`; a later one about the same terminal takes its place. `ring` false: shown
+    /// with no sound — a turn that ended well (review #2171: the Mac lights the island for it with no ring), where one
+    /// that went wrong or waits on the user rings.
+    func post(terminal id: String, title: String, body: String, ring: Bool = true) {
         Task {
             guard await allowed(), let center else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
-            content.sound = .default
+            content.sound = ring ? .default : nil
             content.userInfo = [Self.terminalKey: id]
             content.threadIdentifier = id
             try? await center.add(UNNotificationRequest(identifier: "terminal:\(id)", content: content, trigger: nil))
