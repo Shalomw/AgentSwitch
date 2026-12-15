@@ -249,6 +249,17 @@ struct StateDot: View {
     }
 }
 
+/// At work right of the camera, as one terminal at work is said there: a word, not a lone dot by the camera, which reads
+/// as the phone's own light (user #2473, #2475).
+struct BusyWord: View {
+    let classic: Bool
+
+    var body: some View {
+        Text(classic ? "Working" : "Busy").font(LiveLook.mono(13, .medium, classic: classic)).foregroundStyle(LiveLook.secondary)
+            .lineLimit(1).fixedSize()
+    }
+}
+
 /// At work: the state's dot in the working colour (user #1931).
 struct BusyDot: View {
     let classic: Bool
@@ -280,7 +291,7 @@ public struct LiveClock: View {
 }
 
 /// How many wait and how many run, by their marks (✋ 1 ■ 2, each in its colour). `island`, right of the camera: the
-/// marks alone (user #2469).
+/// hand alone (user #2469), and what runs as a word (user #2475).
 struct Tally: View {
     let state: LiveState
     var island = false
@@ -289,10 +300,12 @@ struct Tally: View {
         let classic = state.isClassic
         HStack(spacing: 8) {
             if state.waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: island ? nil : state.waiting) }
-            if state.running > 0 {
+            if island {
+                if state.running > 0 { BusyWord(classic: classic) }
+            } else if state.running > 0 {
                 HStack(spacing: 3) {
                     BusyDot(classic: classic)
-                    if !island { Text("\(state.running)") }
+                    Text("\(state.running)")
                 }
             }
         }
@@ -344,7 +357,7 @@ public struct IslandMinimal: View {
 
 /// Compact island, right of the camera: what the one terminal is doing in a word (amber while it waits for you;
 /// 2026-10-01, user: 这个计时有点没用，换成更实用点的信息 — the clock stays in the expanded island); when
-/// several run or the rooms are on, their marks without counts (user #2469).
+/// several run or the rooms are on, their marks without counts (user #2469), what runs in that word (user #2475).
 public struct IslandCompactTrailing: View {
     let state: LiveState
     public init(state: LiveState) { self.state = state }
