@@ -24,10 +24,22 @@ export type LiveRoom = {
   readonly last: { readonly seq?: number; readonly from: string; readonly text: string; readonly at: number; readonly face: Face | null; readonly avatar: Avatar | null } | null;
   readonly faces: readonly { readonly handle: string; readonly face: Face | null; readonly avatar: Avatar | null }[];
 };
-export type LiveSnapshot = { readonly rows: readonly LiveRow[]; readonly running: number; readonly waiting: number; readonly now: number; readonly rooms?: readonly LiveRoom[] };
+/** A terminal's turn that ended lately (`/live`'s `ended`: a turn a room's message started and that went well is not in
+ *  it — the room's reply tells of it). */
+export type LiveEnd = {
+  readonly node?: unknown; readonly kind: string; readonly id: string; readonly title: string; readonly line: string; readonly ok: boolean;
+  readonly at: number;
+};
+export type LiveSnapshot = {
+  readonly rows: readonly LiveRow[]; readonly running: number; readonly waiting: number; readonly now: number; readonly rooms?: readonly LiveRoom[];
+  readonly ended?: readonly LiveEnd[];
+};
 
 export const MAX_ROWS = 3;
 export const MAX_ROOMS = 3;
+export const MAX_ENDED = 3;
+/** A turn's end is on the card this long (api/live.ts ENDED_MS): the card stays this long after the last (user #2008). */
+export const ENDED_MS = 60_000;
 const ROOM_FACES = 4;
 const TITLE = 28, STEP = 60, NAME = 20, TAG = 10, HANDLE = 12, LAST = 40, MESSAGE = 100;
 /** A room keeps its place for a message to the user this long once nothing else does (LiveFeed `forYouFor`). */
@@ -50,11 +62,16 @@ export type PushRoom = {
   readonly id: string; readonly name: string; readonly unread: number; readonly forYou: boolean; readonly questions: number;
   readonly working: number; readonly last?: PushSaid; readonly faces: readonly PushAvatar[];
 };
+export type PushEnd = { readonly id: string; readonly title: string; readonly line: string; readonly ok: boolean; readonly at: number };
 export type PushState = {
   readonly rows: readonly PushRow[]; readonly running: number; readonly waiting: number;
   readonly classic?: true; readonly rooms?: readonly PushRoom[];
   /** A room's new message for the user on show by itself: the rooms under it are their counts only. */
   readonly message?: PushRoom;
+  /** The turns that ended in the last minute, while no terminal is at work or waits (user #2012: as the Mac's card). */
+  readonly ended?: readonly PushEnd[];
+  /** A turn's end on show by itself, as a message is (never both). */
+  readonly result?: PushEnd;
 };
 
 export type PhoneLook = { readonly classic?: boolean; readonly pictures?: readonly string[] };
@@ -64,23 +81,26 @@ type Look = { readonly classic: boolean; drawn: ReadonlySet<string>; shorter: nu
 export const swiftDate = (ms: number): number => ms / 1000 - SWIFT_EPOCH_S;
 export const stateBytes = (s: PushState): number => Buffer.byteLength(JSON.stringify(s), "utf8");
 
-/** The state for this node's snapshot in the phone's look; null when nothing is at work, waits, or goes on in a room
- *  (the phone then ends its card). `budget`: bytes at most. `message`: the room whose new message for the user is on
- *  show by itself — not while a terminal waits for the user. */
-export function liveState(snap: LiveSnapshot, phone: PhoneLook = {}, budget = PUSH_STATE_BYTES, message: string | null = null): PushState | null {
+/** The state for this node's snapshot in the phone's look; null when nothing is at work, waits, goes on in a room or
+ *  ended in the last minute (the phone then ends its card). `budget`: bytes at most. `message`: the room whose new
+ *  message for the user is on show by itself; `result`: the terminal whose turn's end is (not with a message) — neither
+ *  while a terminal waits for the user. */
+export function liveState(snap: LiveSnapshot, phone: PhoneLook = {}, budget = PUSH_STATE_BYTES, message: string | null = null, result: string | null = null): PushState | null {
   const look: Look = { classic: phone.classic === true, drawn: new Set(phone.pictures ?? []), shorter: 0 };
   for (;;) {
-    const state = made(snap, look, message);
+    const state = made(snap, look, message, result);
     if (!state) return null;
     if (stateBytes(state) <= budget) return state;
     if (look.shorter >= 3) {
-      // At its least the rooms are named again (under a message they were counts only); the message goes.
-      let least = bare(state.message ? made(snap, look, null) ?? state : state);
-      while (stateBytes(least) > budget && (least.rows.length || least.rooms?.length)) {
-        const rooms = least.rooms ?? [];
-        least = rooms.length >= least.rows.length && rooms.length
-          ? withRooms({ rows: least.rows, running: least.running, waiting: least.waiting, ...(look.classic ? { classic: true as const } : {}) }, rooms.slice(0, -1))
-          : withRooms({ rows: least.rows.slice(0, -1), running: least.running, waiting: least.waiting, ...(look.classic ? { classic: true as const } : {}) }, rooms);
+      // At its least the rooms are named again (under what is on show they were counts only); what is on show goes.
+      let least = bare(state.message || state.result ? made(snap, look, null, null) ?? state : state);
+      // The terminals (or the turns ended, never both) and the rooms, the longer list first, one at a time.
+      while (stateBytes(least) > budget && (least.rows.length || least.rooms?.length || least.ended?.length)) {
+        const rooms = least.rooms ?? [], ended = least.ended ?? [];
+        const listed = Math.max(least.rows.length, ended.length);
+        least = rooms.length >= listed && rooms.length
+          ? parts(least, least.rows, rooms.slice(0, -1), ended)
+          : parts(least, least.rows.slice(0, -1), rooms, ended.slice(0, -1));
       }
       return least;
     }
@@ -89,31 +109,44 @@ export function liveState(snap: LiveSnapshot, phone: PhoneLook = {}, budget = PU
   }
 }
 
-function withRooms(s: PushState, rooms: readonly PushRoom[]): PushState {
-  const { rooms: _, ...rest } = s;
-  return rooms.length ? { ...rest, rooms } : rest;
+/** A state of these rows, rooms and turns ended — none of them there when empty — without what is on show. */
+function parts(s: Pick<PushState, "running" | "waiting" | "classic">, rows: readonly PushRow[], rooms: readonly PushRoom[], ended: readonly PushEnd[]): PushState {
+  return {
+    rows, running: s.running, waiting: s.waiting, ...(s.classic ? { classic: true as const } : {}),
+    ...(rooms.length ? { rooms } : {}), ...(ended.length ? { ended } : {}),
+  };
 }
 
-/** The least a state says: each terminal's name and whether it waits, each room's counts. */
+/** The least a state says: each terminal's name and whether it waits, each room's counts, each turn ended without
+ *  what it said. */
 function bare(s: PushState): PushState {
-  return withRooms(
-    { rows: s.rows.map((r) => ({ id: r.id, title: r.title, step: "", startedAt: r.startedAt, needsYou: r.needsYou })), running: s.running, waiting: s.waiting, ...(s.classic ? { classic: true as const } : {}) },
+  return parts(s,
+    s.rows.map((r) => ({ id: r.id, title: r.title, step: "", startedAt: r.startedAt, needsYou: r.needsYou })),
     (s.rooms ?? []).map((r) => ({ id: r.id, name: r.name, unread: r.unread, forYou: r.forYou, questions: r.questions, working: r.working, faces: [] })),
+    (s.ended ?? []).map((e) => ({ ...e, line: "" })),
   );
 }
 
-function made(snap: LiveSnapshot, look: Look, message: string | null): PushState | null {
+function made(snap: LiveSnapshot, look: Look, message: string | null, result: string | null): PushState | null {
   const own = snap.rows.filter((r) => !r.node && r.kind === "terminal");
+  // This node's terminals' turns ended in the last minute, as `/live` ordered them (the latest first).
+  const ends = (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal" && !(e.at < snap.now - ENDED_MS));
   const said = message === null ? undefined : (snap.rooms ?? []).find((r) => r.id === message);
   const shown = snap.waiting === 0 && said ? room(said, look, MESSAGE) : undefined;
-  // Under a message on show only the rooms' counts are drawn: what they said waits for the next update.
-  const rooms = (snap.rooms ?? []).filter((r) => !r.node && onIsland(r, snap.now)).slice(0, MAX_ROOMS).map((r) => shown ? counts(r) : room(r, look, LAST));
-  if (!own.length && !rooms.length && !shown) return null;
-  const state = withRooms(
-    { rows: own.slice(0, MAX_ROWS).map((r) => row(r, look)), running: snap.running, waiting: snap.waiting, ...(look.classic ? { classic: true as const } : {}) },
-    rooms,
-  );
-  return shown ? { ...state, message: shown } : state;
+  const over = snap.waiting === 0 && !shown && result !== null ? ends.find((e) => e.id === result) : undefined;
+  const told = over ? end(over, look, MESSAGE) : undefined;
+  // Under what is on show only the rooms' counts are drawn: what they said waits for the next update.
+  const rooms = (snap.rooms ?? []).filter((r) => !r.node && onIsland(r, snap.now)).slice(0, MAX_ROOMS).map((r) => shown || told ? counts(r) : room(r, look, LAST));
+  // The turns ended are on the card once nothing is at work or waits (the Mac's card keeps them a minute, user #2012).
+  const ended = own.length ? [] : ends.slice(0, MAX_ENDED).map((e) => end(e, look, STEP));
+  if (!own.length && !rooms.length && !ended.length && !shown && !told) return null;
+  const state = parts({ running: snap.running, waiting: snap.waiting, ...(look.classic ? { classic: true as const } : {}) }, own.slice(0, MAX_ROWS).map((r) => row(r, look)), rooms, ended);
+  return shown ? { ...state, message: shown } : told ? { ...state, result: told } : state;
+}
+
+/** A turn's end with what it said in `text` characters at most (shorter as the look is). */
+function end(e: LiveEnd, look: Look, text: number): PushEnd {
+  return { id: e.id, title: clip(e.title, chars(look, TITLE)), line: clip(readable(e.line), chars(look, text)), ok: e.ok, at: swiftDate(e.at) };
 }
 
 /** A room under a message on show: its counts only. */

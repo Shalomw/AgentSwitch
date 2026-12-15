@@ -59,8 +59,11 @@ AAD       = UTF-8 "agentswitch.push.v1." + 用途                     ← 用途
 - `aps.event`：`update` | `end` | `start`；`aps.timestamp`（Unix 秒）；`aps.stale-date` = 现在 + 10 分钟；`end` 带 `aps.dismissal-date` = 现在。
 - 群里找你的消息单独显示（用户 #1941）：`update` 的明文带 `message`（和手机 LiveSummary 的同形，下面的群只留计数），
   另加 `"alert":{"title":"AgentSwitch","body":"有新消息","sound":"default"}`，岛为它展开、亮着的锁屏弹出；外面只有这句通用的话。
+- 一轮结束（用户 #2008、#2012，和 Mac 胶囊一样）：明文带 `ended`（最近一分钟结束的，最多 3 条）；新结果单独弹出时带 `result`，
+  alert 是 `{"title":"AgentSwitch","body":"有新结果","sound":"default"}`。字段和规则见 §5。
 - `start`（推送新起一张，iOS 17.2+）：`"attributes-type":"AgentActivityAttributes"`、`"attributes":{"macName":""}`（Mac 名不出 Mac）、
-  `"alert":{"title":"AgentSwitch","body":"有终端等你处理"}`、`"input-push-token":1`（iOS 18 起系统为新卡片生成更新令牌，App 拿到后登记）。
+  `"alert":{"title":"AgentSwitch","body":…}`、`"input-push-token":1`（iOS 18 起系统为新卡片生成更新令牌，App 拿到后登记）。
+  body 按开它的原因：有终端等你 “有终端等你处理”，新结果 “有新结果”，有终端在工作 “有终端在工作”，只有群 “群聊有新动静”。
 - 整个 APNs payload ≤ 4096 字节；Mac 按加密后的实际大小裁剪（同样的三档缩减）。
 
 ### 2.4 通知
@@ -121,7 +124,10 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 
 - 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址, relayPin}`（句柄只对领它的那个中转有效）。
   Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
-- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"relayPin":"<64 位小写 hex>"|null,"newPermit"?:true}`。
+- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"card":"<Activity.id>"|null,"relayPin":"<64 位小写 hex>"|null,"newPermit"?:true}`。
+  `pushing`：Mac 替手机发通知（有 alert 句柄）。`card`：Mac 管着的那张卡片的 id（relay 方式、有钥匙、登记了它的 activity 句柄），
+  否则 null。App 当前的卡片就是这张时不自己收，交给 Mac；别的（没 token 的本地卡片、还没登记上的）App 自己收
+  （审计 #2023、#2036：和通知分开，只看卡片本身）。老版本 Mac 没有这个字段，按 null。
   `relayPin`：relay 方式、且中转用自己的证书时是它的指纹（§3.1），否则是 null（按系统信任）。和配对时 Mac 的指纹同一算法：证书 DER 的 SHA-256。
   409 里的是 `relay` 那个地址记下的指纹，没有就是 null。
   手机领许可（`/v1/phones`）和作废许可（`/v1/phones/revoke`）只连出示这张证书的中转；null 就按系统信任。
@@ -139,12 +145,24 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 ### 2.8 Mac 什么时候推
 
 - 卡片：快照变了，2 秒内合并；内容变了才推，没变每 8 分钟推一次续 stale-date。新出现“等你处理”的那次优先级 10，其余 5。
-  没东西了推 `end`。没有 activity 句柄、有 start 句柄、新出现等你处理时推 `start`，之后 10 分钟内不再 start。
+  没东西了推 `end`：最后一轮结束后它还在 `ended` 里一分钟，所以卡片带着结论留一分钟再收，这期间又开工就接着用这张（用户 #2008）。
+- 开卡片（用户 #2008：以前只在新出现等你处理时开，开工不开，岛一收就回不来）：没有 activity 句柄、有 start 句柄，
+  卡片上出现了自上一张没了以来没见过的东西就推 `start`：终端按这一轮（startedAt），等你按请求，群按最后一条的 seq，结果按结束时间，
+  读秒不算。所以用户划掉的卡片不会因为同样的内容又开，有新东西才开（审计 #2029、#2030）。
+  推了 start 还没等到手机登记那张时 10 分钟内不再 start；手机登记过、又被 Mac 收掉的，之后有新东西马上可以开（审计 #2011）。
+  推送开的那张，手机登记时已经没东西了（比如结果过了一分钟才登记）：当它有内容，推一次 `end`（审计 #2034：手机把收卡片交给 Mac 后，
+  没人收它）。“推送开的那张”是 start 之后 10 分钟内手机第一个登记的，一登记就认定（审计 #2039：之后再登记的另一张按普通的新卡片，
+  不会替它被收；隔太久才登记的本机卡片也不算）。
+- 新结果（`/live` 的 `ended` 里新出现的；群消息唤起、正常结束的那轮本来就不在里面）：单独弹 6 秒，和群消息同一套
+  （一次只弹一条，有终端在等你时不弹，期间新出现等你处理就立刻推回），同时有好几条先弹出错的。只上卡片，不发通知；
+  没有卡片时用它开一张，6 秒算在手机先登记的那张上（审计 #2029）。
 - 通知：终端新出现一个请求（等你处理），群里有消息 @你 或回复你，按手机的 alerts 开关。标题最多 40 字，正文最多 180 字。
 - 群里找你的消息先上卡片，不发通知（用户 #1941）：手机有卡片（登记了 activity 句柄，不是这台 Mac 结束的那张）、没有终端在等你、
   这条还是那个群最后一条、卡片的推送不在退避中时，推一次带 `message` 和 alert 的 `update`（优先级 10）。
   6 秒后（手机的 `LiveMessages.shown`，从中转接下算起）推回不带 `message` 的状态（优先级 5），期间新出现等你处理就立刻推。
   一张卡片同时只显示一条：显示期间再来的发通知。判断用当时的快照，不用这一轮开头的。
+  手机没有卡片、但能推 start（有 start 句柄，不在等上一张登记）时，推一张带 `message` 的 start 代替通知（alert 同上），
+  6 秒算在手机先登记的那张上（审计 #2035：以前先发通知，再为同一个群开一张卡片，响两次）。
   条件不满足，或这次没被接下（句柄失效、被拒、要等），照旧发通知：按卡片那次答复后手机的样子重新看一遍（句柄、开关、中转的
   Retry-After），每条消息只上一次卡片。
 - 方式是 `phone` 时什么都不推。
@@ -190,7 +208,13 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 服务把手机的 `LiveSummary.state`（Swift）移植成 TS（`liveState.ts`）：最多 3 行 3 个群，同样的截断、头像、预算与缩减顺序，
 日期按 Swift 默认编码（2001-01-01 起的秒），agent 按手机的叫法。`classic` 和已画好的头像图只有手机知道，用登记里的 `look`。
 单独显示的群消息：App 在运行时手机自己挑；Mac 推送时由 Mac 挑（§2.8），规则相同（有终端在等你时不显示，下面的群只留计数），
-样例里带 message 的几份两端也都对得上。手机的 Swift 测试写出 live-state 样例，daemon 的测试读同一批，要求解码后相同。
+样例里带 message 的几份两端也都对得上。
+
+结束的轮（用户 #2012）：先从 `/live` 的 `ended` 里取本机（没有 node）、`kind` 是 terminal、`at` 不早于 now − 60 秒的，按原顺序（最新在前）。
+- `ended`：只在没有终端在工作或等你（rows 为空）时放，最多 3 条 `{id,title,line,ok,at}`；title 按 28、line 按 60 截，随缩减一样变短，
+  最简一档 line 为空，再不够就和行、群一样一条条去掉。卡片在 rows、群、ended、单独显示的都没有时才是 null。
+- `result`：单独弹出的那条（同形，line 按 100 截），从上面过滤后的里面按终端 id 找；有终端在等你、或同时有 `message` 时不放；
+  下面的群只留计数；最简一档和 `message` 一起去掉。样例 input 里是 `result`（终端 id 或 null）。手机的 Swift 测试写出 live-state 样例，daemon 的测试读同一批，要求解码后相同。
 
 安卓（FCM）以后再说。
 

@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 import { inflateRawSync } from "node:zlib";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it } from "vitest";
-import type { LiveRow, LiveSnapshot } from "../src/api/live.js";
+import type { LiveEnd, LiveRow, LiveSnapshot } from "../src/api/live.js";
 import { mountPush } from "../src/api/push.js";
 import { probeRelay } from "../src/push/relayTls.js";
 import { ensureTls } from "../src/remote/tls.js";
@@ -216,13 +216,13 @@ describe("the routes", () => {
     expect((await call("POST", "/push/register", { key }, { deviceId: "n1", platform: "macos" })).status).toBe(403);
     expect((await call("POST", "/push/register", { key: { ...key, id: "00000000" } }, phone)).status).toBe(400);
     expect((await call("POST", "/push/register", { alert: "zz" }, phone)).status).toBe(400);
-    expect((await call("POST", "/push/register", { key, look: { classic: true } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, relayPin: null });
+    expect((await call("POST", "/push/register", { key, look: { classic: true } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null });
     const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
     expect([wrong.status, wrong.json!.relay, wrong.json!.relayPin]).toEqual([409, RELAY, null]);
     expect((await call("POST", "/push/register", { alert: handle(1) }, phone)).status).toBe(409);
     // A card's handles alone push no notification: the phone keeps telling its own (review #1613).
-    expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, relayPin: null });
-    expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true, relayPin: null });
+    expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: "a0", relayPin: null });
+    expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: "a1", relayPin: null });
     expect(targets.get("p1")!.look).toEqual({ classic: true });
     expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, pin: null, phones: [{ device: "p1", name: "iPhone", pushing: true }] });
     // One kept by a service of before, shown with no 。 (review #1850).
@@ -230,7 +230,7 @@ describe("the routes", () => {
     expect(((await call("GET", "/push/settings")).json!.phones as { lastError?: string }[])[0]!.lastError).toBe("推送许可过期了，等手机重新登记");
     targets.noted("p1", { at: 9 });
     settings.set({ mode: "phone" });
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null });
   });
 
   it("a save whose relay answered after a later save began is not taken: the later one stands (review #1783)", async () => {
@@ -298,7 +298,7 @@ describe("the routes", () => {
     expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
     expect(probed).toEqual([RELAY]);
     expect((await call("GET", "/push/settings")).json).toMatchObject({ mode: "relay", relay: RELAY, pin: PIN });
-    expect((await call("POST", "/push/register", { key }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, relayPin: PIN });
+    expect((await call("POST", "/push/register", { key }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: PIN });
     const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
     expect([wrong.status, wrong.json!.relay, wrong.json!.relayPin]).toEqual([409, RELAY, PIN]);
     // Out of reach: nothing saved, said why.
@@ -310,12 +310,12 @@ describe("the routes", () => {
     shows = null;
     expect((await call("PUT", "/push/settings", { mode: "relay", relay: RELAY })).status).toBe(204);
     expect(settings.get().pin).toBeNull();
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null });
     // Off with its certificate: the phone is not told one; a 409 says the relay kept, with its certificate.
     shows = PIN;
     expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
     expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null });
     expect((await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone)).json).toMatchObject({ relay: RELAY, relayPin: PIN });
   });
 });
@@ -330,14 +330,14 @@ describe("a new permit", () => {
     const register = async (body: unknown) => (await api.request("/push/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, markRemote(undefined, { deviceId: "p1", platform: "ios" }))).json();
     await register({ key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY.toString("base64") }, relay: RELAY, alert: handle(1), activity: { id: "a1", handle: handle(2) } });
     targets.drop("p1", "activity", handle(2));
-    expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true, relayPin: null });
+    expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null });
     targets.drop("p1", "alert", handle(1), { newPermit: true });
-    expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, relayPin: null, newPermit: true });
+    expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, newPermit: true });
     // A handle of the permit refused (the refusal came between the two steps): told again (review #1653), and not taken
     // — not pushed with, nor counted as pushing (#1672).
-    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: false, relayPin: null, newPermit: true });
+    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, newPermit: true });
     expect(targets.get("p1")!.alert).toBeNull();
-    expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, relayPin: null });
+    expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null });
   });
 
   it("without a vault: what a phone told is kept here only once its row is written (review #1674)", () => {
@@ -381,6 +381,7 @@ describe("what is pushed when", () => {
   function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string; pin?: string; rooms?: boolean } = {}) {
     let now = 1_765_400_000_000;
     let rows: LiveRow[] = [];
+    let ended: LiveEnd[] = [];
     const messages = new Map<string, Message[]>([["r1", []]]);
     const settings = new PushSettings(home(), () => {});
     settings.set({ mode: o.mode ?? "relay", relay: RELAY, ...(o.pin ? { pin: o.pin } : {}) });
@@ -407,7 +408,7 @@ describe("what is pushed when", () => {
     const snapshot = (): LiveSnapshot => {
       taken += 1;
       if (broken) throw new Error("snapshot broken");
-      return { rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: live() };
+      return { rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: ended.filter((e) => e.at >= now - 60_000), open: rows.length, now, rooms: live() };
     };
     const pusher = new Pusher({
       settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {}, ...(o.mac ? { mac: () => o.mac! } : {}),
@@ -416,6 +417,10 @@ describe("what is pushed when", () => {
     return {
       pusher, targets, settings, sent, relays, pins,
       set: (r: LiveRow[]) => { rows = r; },
+      /** Terminal `id`'s turn ended now (the latest first, as `/live` lists them). */
+      end: (id: string, ok = true) => { ended = [{ kind: "terminal", id, title: `term ${id}`, line: ok ? "改好了，测试都过了" : "出错了", ok, at: now }, ...ended.filter((e) => e.id !== id)]; },
+      /** No turn ended lately (as a terminal closed takes its own away). */
+      forget: () => { ended = []; },
       later: (ms: number) => { now += ms; },
       /** How often the snapshot was taken; `break`: it throws from now on (or not). */
       taken: () => taken,
@@ -704,20 +709,282 @@ describe("what is pushed when", () => {
     expect(w.sent).toHaveLength(count);
   });
 
-  it("no card: one started for something newly waiting, with nothing of the Mac's outside; not again soon", async () => {
+  it("no card: one started for something new on it, with nothing of the Mac's outside; not again while the phone has not told of it (user #2008)", async () => {
     const w = world({ handles: { start: true } });
-    w.set([row("t1")]);
     await w.pusher.look();
     expect(w.sent).toEqual([]);
-    w.set([row("t1"), waiting("t2")]);
+    w.set([row("t1")]);
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
     const aps = (w.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
-    expect([w.sent[0]!.handle, w.sent[0]!.priority, aps.event, aps["attributes-type"], aps.attributes, aps["input-push-token"]]).toEqual([handle(3), 10, "start", "AgentActivityAttributes", { macName: "" }, 1]);
-    w.set([row("t1"), waiting("t2"), waiting("t3")]);
+    expect([w.sent[0]!.handle, w.sent[0]!.priority, aps.event, aps["attributes-type"], aps.attributes, aps["input-push-token"], aps.alert]).toEqual([handle(3), 10, "start", "AgentActivityAttributes", { macName: "" }, 1, { title: "AgentSwitch", body: "有终端在工作" }]);
+    expect(opened(w.sent[0]!)).toMatchObject({ rows: [{ id: "t1" }], running: 1, waiting: 0 });
+    w.set([row("t1"), waiting("t2")]);
     w.later(60_000);
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
+    // Ten minutes on and still not told of: started again for what is new.
+    w.later(10 * 60_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    w.set([row("t1"), waiting("t2"), waiting("t3")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    expect((w.sent[1]!.payload as { aps: Record<string, unknown> }).aps.alert).toEqual({ title: "AgentSwitch", body: "有终端等你处理" });
+  });
+
+  it("a card started, told of and ended: the next started as soon as something new comes; one swiped away not again for what it showed (review #2011)", async () => {
+    const w = world({ handles: { start: true } });
+    await w.pusher.look();
+    w.set([row("t1")]);
+    await w.pusher.look();
+    expect(w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event)).toEqual(["start"]);
+    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
+    w.set([row("t1", { step: "改 pusher.ts" })]);
+    await w.pusher.look();
+    w.set([]);
+    await w.pusher.look();
+    expect(w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event])).toEqual([[handle(3), "start"], [handle(2), "update"], [handle(2), "end"]]);
+    w.later(30_000);
+    w.set([row("t2")]);
+    await w.pusher.look();
+    expect(w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event)).toEqual(["start", "update", "end", "start"]);
+    // Told of, then gone without this Mac ending it (the user swiped it away): not started again for the same.
+    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
+    w.set([row("t2", { step: "跑测试" })]);
+    await w.pusher.look();
+    w.targets.register("p1", { activity: null });
+    await w.pusher.look();
+    w.later(2_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(5);
+    w.set([row("t2", { step: "跑测试" }), row("t3")]);
+    await w.pusher.look();
+    expect(w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event)).toEqual(["start", "update", "end", "start", "update", "start"]);
+  });
+
+  it("the last turn ended: by itself on the card six seconds, the island expanding; then among the ended a minute, the card kept for work again; then ended (user #2012)", async () => {
+    const w = world({ handles: { activity: true } });
+    await w.pusher.look();
+    w.set([row("t1")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    w.set([]);
+    w.end("t1");
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    const told = w.sent[1]!, aps = (told.payload as { aps: Record<string, unknown> }).aps;
+    expect([told.handle, told.priority, aps.event, aps.alert]).toEqual([handle(2), 10, "update", { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
+    expect(JSON.stringify(told)).not.toContain("改好了");
+    const result = { id: "t1", title: "term t1", line: "改好了，测试都过了", ok: true, at: 1_765_400_000 - 978_307_200 };
+    expect(opened(told)).toEqual({ rows: [], running: 0, waiting: 0, ended: [result], result });
+    w.later(2_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    w.later(MESSAGE_MS - 2_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(3);
+    expect([w.sent[2]!.priority, (w.sent[2]!.payload as { aps: Record<string, unknown> }).aps.alert]).toEqual([5, undefined]);
+    expect(opened(w.sent[2]!)).toEqual({ rows: [], running: 0, waiting: 0, ended: [result] });
+    // Work again within the minute: the same card; done again, its end on show and the one before beside it.
+    w.later(20_000);
+    w.set([row("t2")]);
+    await w.pusher.look();
+    expect([w.sent[3]!.handle, opened(w.sent[3]!).rows]).toMatchObject([handle(2), [{ id: "t2" }]]);
+    expect(opened(w.sent[3]!).ended).toBeUndefined();
+    w.set([]);
+    w.end("t2", false);
+    await w.pusher.look();
+    expect(opened(w.sent[4]!)).toMatchObject({ result: { id: "t2", line: "出错了", ok: false }, ended: [{ id: "t2" }, { id: "t1" }] });
+    // A minute after the last: ended.
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    w.later(60_000 - MESSAGE_MS);
+    await w.pusher.look();
+    expect((w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps.event).toBe("update");
+    w.later(1);
+    await w.pusher.look();
+    expect((w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps.event).toBe("end");
+  });
+
+  it("a card swiped away while a terminal waits: not started again for that wait, nor as time goes; for a new ask, a terminal's new turn, a room's new message it is (review #2029, #2030)", async () => {
+    const w = world({ handles: { start: true }, rooms: true });
+    const events = () => w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event);
+    await w.pusher.look();
+    w.set([waiting("t1", "p1")]);
+    await w.pusher.look();
+    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
+    w.later(2_000);
+    await w.pusher.look();
+    expect(events()).toEqual(["start", "update"]);
+    w.targets.register("p1", { activity: null });
+    for (let i = 0; i < 3; i++) { w.later(11 * 60_000); await w.pusher.look(); }
+    expect(events()).toEqual(["start", "update"]);
+    w.set([waiting("t1", "p2")]);
+    await w.pusher.look();
+    expect(events()).toEqual(["start", "update", "start"]);
+    // Told of and swiped away again: a terminal's new turn, then a room's new message, each starts one.
+    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
+    w.set([row("t2")]);
+    await w.pusher.look();
+    w.targets.register("p1", { activity: null });
+    w.later(2_000);
+    await w.pusher.look();
+    expect(events()).toEqual(["start", "update", "start", "update"]);
+    w.set([row("t2", { startedAt: 1_765_400_000_000 + 60_000 })]);
+    await w.pusher.look();
+    expect(events()).toEqual(["start", "update", "start", "update", "start"]);
+    w.targets.register("p1", { activity: { id: "a3", handle: handle(5) } });
+    w.say({ text: "第一句" });
+    await w.pusher.look();
+    w.targets.register("p1", { activity: null });
+    w.later(2_000);
+    await w.pusher.look();
+    const count = w.sent.length;
+    w.say({ text: "第二句" });
+    await w.pusher.look();
+    expect(w.sent.length).toBeGreaterThan(count);
+    expect(events().at(-1)).toBe("start");
+  });
+
+  it("no card for a turn's end: one started for it with it on show, its while kept on the card the phone tells of; a terminal newly waiting cuts it short (review #2029)", async () => {
+    const w = world({ handles: { start: true } });
+    await w.pusher.look();
+    w.end("t1", false);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    const aps = (w.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
+    expect([aps.event, aps.alert]).toEqual(["start", { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
+    expect(opened(w.sent[0]!)).toMatchObject({ result: { id: "t1", ok: false }, ended: [{ id: "t1" }] });
+    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
+    w.later(1_000);
+    await w.pusher.look();
+    w.later(4_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    w.later(1_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    expect([w.sent[1]!.handle, opened(w.sent[1]!).result]).toEqual([handle(2), undefined]);
+    // Again, cut short by a terminal newly waiting.
+    w.targets.register("p1", { activity: null });
+    w.later(1_000);
+    await w.pusher.look();
+    w.end("t2");
+    await w.pusher.look();
+    expect((w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps.event).toBe("start");
+    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
+    w.set([waiting("t3")]);
+    w.later(1_000);
+    await w.pusher.look();
+    expect([w.sent.at(-1)!.handle, w.sent.at(-1)!.priority, opened(w.sent.at(-1)!)]).toMatchObject([handle(4), 10, { waiting: 1 }]);
+    expect(opened(w.sent.at(-1)!).result).toBeUndefined();
+  });
+
+  it("a card started by a push and told of only once all is over is ended then, once (review #2034)", async () => {
+    const w = world({ handles: { start: true } });
+    const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
+    await w.pusher.look();
+    w.end("t1");
+    await w.pusher.look();
+    w.later(61_000);
+    await w.pusher.look();
+    expect(events()).toEqual([[handle(3), "start"]]);
+    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
+    await w.pusher.look();
+    await w.pusher.look();
+    expect(events()).toEqual([[handle(3), "start"], [handle(2), "end"]]);
+    // Started for work that was over before the phone told of it: the same.
+    w.set([row("t2")]);
+    await w.pusher.look();
+    w.set([]);
+    await w.pusher.look();
+    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
+    await w.pusher.look();
+    await w.pusher.look();
+    expect(events().slice(2)).toEqual([[handle(3), "start"], [handle(4), "end"]]);
+  });
+
+  it("no card for a room's message to the user: one started with it on show in place of the notification, told once; while one started is not yet told of, the notification (review #2035)", async () => {
+    const w = world({ handles: { alert: true, start: true }, rooms: true });
+    await w.pusher.look();
+    w.say({ text: "改好了，看一下" });
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    const aps = (w.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
+    expect([w.sent[0]!.handle, aps.event, aps.alert]).toEqual([handle(3), "start", { title: "AgentSwitch", body: "有新消息", sound: "default" }]);
+    expect(opened(w.sent[0]!)).toMatchObject({ message: { id: "r1", last: { text: "改好了，看一下" } } });
+    w.later(2_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    // Not yet told of: the next is a notification.
+    w.say({ text: "还有一处" });
+    await w.pusher.look();
+    expect(w.sent.map((r) => r.handle)).toEqual([handle(3), handle(1)]);
+    // Told of: after its while the card as it is, no message on it.
+    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    expect([w.sent.at(-1)!.handle, opened(w.sent.at(-1)!).message]).toEqual([handle(2), undefined]);
+  });
+
+  it("a card started by a push is the first told of within a while, bound at once: another told of after it is not ended for it; one told of a day on is not it (review #2039)", async () => {
+    const w = world({ handles: { start: true } });
+    const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
+    await w.pusher.look();
+    w.end("t1");
+    await w.pusher.look();
+    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
+    w.later(1_000);
+    await w.pusher.look();
+    w.forget();
+    w.targets.register("p1", { activity: { id: "b1", handle: handle(4) } });
+    w.later(1_000);
+    await w.pusher.look();
+    w.later(61_000);
+    await w.pusher.look();
+    await w.pusher.look();
+    expect(events()).toEqual([[handle(3), "start"]]);
+    // Never told of: a day on, a card of the phone's own is not taken for it.
+    w.targets.register("p1", { activity: null });
+    w.set([row("t2")]);
+    w.later(11 * 60_000);
+    await w.pusher.look();
+    w.set([]);
+    w.later(24 * 3_600_000);
+    w.targets.register("p1", { activity: { id: "c1", handle: handle(5) } });
+    await w.pusher.look();
+    await w.pusher.look();
+    expect(events()).toEqual([[handle(3), "start"], [handle(3), "start"]]);
+  });
+
+  it("two turns end in one look: the one that went wrong is on show (review #2030)", async () => {
+    const w = world({ handles: { activity: true } });
+    await w.pusher.look();
+    w.end("t1", false);
+    w.end("t2");
+    await w.pusher.look();
+    expect(opened(w.sent[0]!)).toMatchObject({ result: { id: "t1", ok: false }, ended: [{ id: "t2" }, { id: "t1" }] });
+  });
+
+  it("a turn's end while others work is on show by itself, not over a terminal waiting; one before the first look is not (user #2012)", async () => {
+    const w = world({ handles: { activity: true } });
+    w.end("t0");
+    w.set([row("t1"), row("t2")]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    expect(opened(w.sent[0]!).result).toBeUndefined();
+    w.set([row("t2")]);
+    w.end("t1");
+    await w.pusher.look();
+    expect([w.sent[1]!.priority, opened(w.sent[1]!)]).toMatchObject([10, { rows: [{ id: "t2" }], result: { id: "t1" } }]);
+    expect(opened(w.sent[1]!).ended).toBeUndefined();
+    w.later(MESSAGE_MS);
+    w.set([waiting("t2")]);
+    w.end("t3");
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(3);
+    expect([w.sent[2]!.priority, opened(w.sent[2]!).result, opened(w.sent[2]!).waiting]).toEqual([10, undefined, 1]);
   });
 
   it("a big card is cut until its push fits in Apple's 4 KB", async () => {

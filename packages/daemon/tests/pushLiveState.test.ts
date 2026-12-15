@@ -3,7 +3,7 @@
  *  Swift's own hash), dates as Swift writes them, and a state over the budget cut down as the phone cuts it. */
 
 import { describe, expect, it } from "vitest";
-import type { LiveRoom, LiveRow, LiveSnapshot } from "../src/api/live.js";
+import type { LiveEnd, LiveRoom, LiveRow, LiveSnapshot } from "../src/api/live.js";
 import { avatar, clip, liveState, pictureName, stateBytes, swiftDate } from "../src/push/liveState.js";
 
 const NOW = Date.UTC(2026, 11, 14, 8, 0, 0);
@@ -16,8 +16,11 @@ function room(id: string, over: Partial<LiveRoom> = {}): LiveRoom {
   return { id, name: `room ${id}`, unread: 1, forYou: false, questions: 0, working: 0, last: { seq: 1, from: "lead", text: "hello", at: NOW - 1000, toYou: false, face: FACE, avatar: null },
     faces: [{ handle: "lead", face: FACE, avatar: null, working: true }], ...over };
 }
-function snap(rows: LiveRow[], rooms: LiveRoom[] = []): LiveSnapshot {
-  return { rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now: NOW, rooms };
+function snap(rows: LiveRow[], rooms: LiveRoom[] = [], ended: LiveEnd[] = []): LiveSnapshot {
+  return { rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended, open: rows.length, now: NOW, rooms };
+}
+function end(id: string, ago: number, over: Partial<LiveEnd> = {}): LiveEnd {
+  return { kind: "terminal", id, title: `term ${id}`, line: "改好了，测试都过了", ok: true, at: NOW - ago, ...over };
 }
 
 describe("the Live Activity state for a push", () => {
@@ -72,6 +75,49 @@ describe("the Live Activity state for a push", () => {
     expect(clip("👨‍👩‍👧‍👦👨‍👩‍👧‍👦", 2)).toBe("…");
     expect(clip("中文中文", 4)).toBe("中文中文");
     expect(clip("a enc:v1:AAAAAAAAAAAAAAAAAAAA b", 60)).toBe("a enc:v1:AAAAAAAAAAAAAAAAAAAA b");
+  });
+
+  it("the turns ended in the last minute, while nothing is at work or waits: this node's, three at most, as listed (user #2012)", () => {
+    const ends = [end("a", 1_000), end("b", 59_999, { ok: false, line: "出错了" }), end("o", 2_000, { node: { id: "n2", name: "other" } }), end("c", 60_000), end("d", 60_001), end("e", 3_000)];
+    expect(liveState(snap([], [], ends))).toEqual({
+      rows: [], running: 0, waiting: 0,
+      ended: [
+        { id: "a", title: "term a", line: "改好了，测试都过了", ok: true, at: swiftDate(NOW - 1_000) },
+        { id: "b", title: "term b", line: "出错了", ok: false, at: swiftDate(NOW - 59_999) },
+        { id: "c", title: "term c", line: "改好了，测试都过了", ok: true, at: swiftDate(NOW - 60_000) },
+      ],
+    });
+    expect(liveState(snap([], [], [end("d", 60_001)]))).toBeNull();
+    expect(liveState(snap([row("x")], [], ends))!.ended).toBeUndefined();
+    expect(liveState(snap([], [room("r")], ends))).toMatchObject({ rooms: [{ id: "r" }], ended: [{ id: "a" }, { id: "b" }, { id: "c" }] });
+  });
+
+  it("a turn's end on show by itself, as a message is: the rooms their counts under it; not while a terminal waits, nor with a message (user #2012)", () => {
+    const ends = [end("a", 1_000, { line: "x".repeat(200) })];
+    const s = liveState(snap([row("b")], [room("r")], ends), {}, 3_500, null, "a")!;
+    expect(s.result).toEqual({ id: "a", title: "term a", line: `${"x".repeat(99)}…`, ok: true, at: swiftDate(NOW - 1_000) });
+    expect(s.rows.map((r) => r.id)).toEqual(["b"]);
+    expect(s.rooms).toEqual([{ id: "r", name: "", unread: 1, forYou: false, questions: 0, working: 0, faces: [] }]);
+    expect(liveState(snap([row("b")], [], ends), {}, 3_500, null, "nobody")!.result).toBeUndefined();
+    expect(liveState(snap([row("b", { needsYou: true })], [], ends), {}, 3_500, null, "a")!.result).toBeUndefined();
+    expect(liveState(snap([], [room("r")], ends), {}, 3_500, "r", "a")).toMatchObject({ message: { id: "r" } });
+    expect(liveState(snap([], [room("r")], ends), {}, 3_500, "r", "a")!.result).toBeUndefined();
+    // Nothing but the end on show still makes a card.
+    expect(liveState(snap([], [], [end("a", 1_000)]), {}, 3_500, null, "a")).toMatchObject({ result: { id: "a" }, ended: [{ id: "a" }] });
+  });
+
+  it("over the budget, the turns ended go as the rows do: their words first, then one at a time; what is on show goes at the least", () => {
+    const ends = [end("a", 1_000, { title: "t".repeat(40), line: "l".repeat(90) }), end("b", 2_000, { line: "l".repeat(90) }), end("c", 3_000, { line: "l".repeat(90) })];
+    const least = liveState(snap([], [room("r")], ends), {}, 300, null, "a")!;
+    expect(least.result).toBeUndefined();
+    expect(stateBytes(least)).toBeLessThanOrEqual(300);
+    expect((least.ended ?? []).every((e) => e.line === "")).toBe(true);
+    const at = (budget: number) => liveState(snap([], [], ends), {}, budget)!.ended!.map((e) => [e.title, e.line.length]);
+    expect(at(400)).toEqual([[`${"t".repeat(13)}…`, 30], ["term b", 30], ["term c", 30]]);
+    expect(at(330)).toEqual([[`${"t".repeat(6)}…`, 15], ["term b", 15], ["term c", 15]]);
+    expect(at(260)).toEqual([["ttt…", 0], ["ter…", 0], ["ter…", 0]]);
+    expect(at(220)).toEqual([["ttt…", 0], ["ter…", 0]]);
+    expect(at(150)).toEqual([["ttt…", 0]]);
   });
 
   it("over the budget: without the pictures' names first, then shorter texts, then bare, then fewer rows and rooms", () => {

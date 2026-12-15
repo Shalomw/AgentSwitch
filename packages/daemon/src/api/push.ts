@@ -33,6 +33,13 @@ const Settings = z.object({ mode: z.enum(["phone", "relay"]), relay: z.string().
 export const pushing = (t: PushTarget, choice: PushChoice): boolean =>
   choice.mode === "relay" && !!choice.relay && t.relay === choice.relay && !!t.key && !!t.alert;
 
+/** The phone's card (its Live Activity) this Mac keeps now, by its id: through the relay chosen, with a key and the
+ *  card's handle; null — none. The phone leaves ending that one to the Mac, whatever is said of the notifications
+ *  (review #2023: a phone with the card's handles alone ended it before the Mac did); another — one of its own
+ *  without a handle, one not yet told of — it ends itself (#2036). */
+export const cardKept = (t: PushTarget, choice: PushChoice): string | null =>
+  choice.mode === "relay" && !!choice.relay && t.relay === choice.relay && !!t.key && t.activity ? t.activity.id : null;
+
 export function mountPush(app: Hono, deps: ApiDeps): void {
   const off = { error: "这个节点的服务不能推送（需要更新 AgentSwitch）" };
   /** Each save's number, taken as it comes in: one whose relay answered after a later save began is not taken (review
@@ -124,6 +131,6 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     // `relayPin`: the relay's own certificate, the one the phone gets its permit from and gives it up to; null — the
     // system's trust — said, not left out: a Mac before said nothing, and the phone keeps what it had (ios #1743).
     const relayed = choice.mode === "relay";
-    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), relayPin: relayed ? choice.pin : null, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
+    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), card: cardKept(t, choice), relayPin: relayed ? choice.pin : null, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
   });
 }
