@@ -505,6 +505,21 @@ type Listener = (ev: TerminalEvent) => void;
 /** `byRoom`: a room's message started the turn, as it was when the turn ended (review #2074: asked later, the user's
  *  next prompt or the next message given had changed it). */
 export type TurnEnd = { readonly at: number; readonly ok: boolean; readonly line: string; readonly byRoom?: boolean; /** True while AgentSwitch is waiting to auto-retry or running its one automatic retry (user #2753). */ readonly retrying?: true };
+/** One in-flight automatic retry attempt ("重试票", lead #2826): created when an attributable transient failure is
+ *  eligible for auto-retry; every exit (cancel, send-failed, start-timeout, abort, 2nd failure, success, drop) settles
+ *  through `settleRetryTicket` so `retrying` is stripped and deferred `opts.failed` fires at most once. */
+type RetryTicket = {
+  readonly gen: number;
+  readonly turnSeq: number;
+  readonly startedAt: number | null;
+  readonly inputSeq: number;
+  phase: "pending" | "sending" | "awaiting-start" | "running";
+  pendingFailed: boolean;
+  claimPrompt: boolean;
+  delayTimer: NodeJS.Timeout | null;
+  startTimer: NodeJS.Timeout | null;
+};
+
 /** `call`: the agent's own id of the tool call the request is for, where its hooks gave one (`Session.calls`). */
 type Pending = { readonly ask: PermissionAsk; readonly resolve: (r: PermissionReply | null) => void; readonly timer: NodeJS.Timeout; readonly call?: string };
 type Chunk = { readonly seq: number; readonly data: string };
@@ -1049,6 +1064,10 @@ class Session {
    *  And the second look for one (`agyFailed`). */
   agyErrorAt = 0;
   agyLook: NodeJS.Timeout | null = null;
+  /** Antigravity: when the current/latest `working` turn started (`null` if no turn has started yet), and whether a
+   *  real turn just finished and is still eligible for error attribution (#2823). */
+  agyTurnStartAt: number | null = null;
+  agyTurnActive = false;
   /** User input sequence frozen at the turn's FIRST finish (`idle`/`error`); duplicate status lines must never reset it (#2803). */
   agyTurnEndInputSeq: number | null = null;
   agyPendingOk = false;
@@ -1059,15 +1078,12 @@ class Session {
   codexLook: NodeJS.Timeout | null = null;
   codexLookInputSeq = 0;
   codexTurnStartError: string | null = null;
-  /** Automatic one-shot retry after a transient API drop (`autoRetry.ts`, user #2753). */
-  autoRetryState: "none" | "pending" | "retrying" | "exhausted" = "none";
-  autoRetryTimer: NodeJS.Timeout | null = null;
-  autoRetryPendingFailed = false;
-  autoRetrySending = false;
-  autoRetryStartWait = false;
-  autoRetryStartTimer: NodeJS.Timeout | null = null;
-  autoRetryClaimPrompt = false;
-  autoRetryGen = 0;
+  /** Automatic one-shot retry after a transient API drop (`autoRetry.ts`, user #2753, lead #2826). */
+  retryTicket: RetryTicket | null = null;
+  retryBudget: "ready" | "spent" = "ready";
+  retryGen = 0;
+  /** Monotonic turn counter incremented whenever the terminal enters `working`. */
+  turnSeq = 0;
   /** Monotonic count of real user typing/input events (ignoring focus/mouse noise). */
   userInputSeq = 0;
   meter: TerminalMeter | null = null;
@@ -1490,7 +1506,7 @@ export class TerminalHost {
   write(id: string, data: string): void {
     const s = this.live(id);
     this.learnCut(s);
-    if (isUserTyping(data)) this.userActed(s);
+    if (isUserTyping(data)) this.userActed(s, /[\r\n]/.test(data));
     this.typed(s, data);
   }
 
@@ -1916,8 +1932,8 @@ export class TerminalHost {
         const prompt = typeof p.prompt === "string" ? p.prompt : "";
         // Claim our own one-shot auto-retry submission so `opts.prompted` keeps the room turn attribution and
         // `lastGiven` intact, without globally ignoring a hand-typed `继续` from the user (review #2802, user #2070).
-        const claimed = !agentId && s.autoRetryClaimPrompt && (prompt.trim() === "" || prompt.trim() === AUTO_RETRY_TEXT);
-        if (!agentId) s.autoRetryClaimPrompt = false;
+        const claimed = !agentId && !!s.retryTicket?.claimPrompt && (prompt.trim() === "" || prompt.trim() === AUTO_RETRY_TEXT);
+        if (!agentId && s.retryTicket) s.retryTicket.claimPrompt = false;
         const extra = agentId || claimed ? null : this.opts.prompted?.(s.id, prompt) ?? null;
         return extra ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: extra } } : null;
       }
@@ -2003,7 +2019,6 @@ export class TerminalHost {
       // It rests; that is no result to tell of.
       case "StopCancelled": {
         this.settleAll(s, "idle"); s.calls.clear(); this.noSubagents(s);
-        this.clearAutoRetryStart(s, true);
         this.abortAutoRetry(s);
         this.workDone(s); this.setStatus(s, "idle");
         return null;
@@ -2039,24 +2054,18 @@ export class TerminalHost {
         // message is never concatenated or bypassed by auto-retry (review #2805).
         if (error && wasBusy && p.start !== true && p.cancelled !== true && (!s.acp || p.inputClear === true)) {
           this.handleFailure(s, raw, false);
-        } else if (error && s.autoRetryState === "retrying") {
-          s.autoRetryState = "exhausted";
-          s.autoRetryPendingFailed = false;
+        } else if (error) {
+          this.settleRetryTicket(s, "failed", false);
         } else if (!error && wasBusy && p.cancelled === true) {
           this.abortAutoRetry(s);
         }
-        if (s.autoRetryState !== "pending") this.opts.mail?.(s.id, false);
+        if (s.retryTicket?.phase !== "pending") this.opts.mail?.(s.id, false);
         return null;
       }
       // ACP driver declined our `autoRetry` control because a draft or queued user message appeared in the meantime (#2805).
       case "AcpAutoRetrySkipped": {
-        this.clearAutoRetryStart(s, true);
-        const hadFailed = s.autoRetryPendingFailed;
-        s.autoRetryPendingFailed = false;
-        this.stripRetrying(s);
         this.setAutoRetryNotice(s, null);
-        if (s.autoRetryState === "retrying") s.autoRetryState = "none";
-        if (hadFailed && s.status === "idle") this.opts.failed?.(s.id);
+        this.settleRetryTicket(s, "send-failed", false);
         return null;
       }
       // What it is writing: its extension's pieces of the part being written, the text so far; `done` once its
@@ -2111,23 +2120,18 @@ export class TerminalHost {
           if (wasBusy) {
             // Freeze the user input sequence at this turn's FIRST finish; duplicate status lines must not reset it (#2803).
             s.agyTurnEndInputSeq = s.userInputSeq;
+            s.agyTurnActive = true;
             this.turnEnded(s, !isErr, isErr ? "这一轮出错结束" : null, false, deferReset);
             this.setStatus(s, "idle");
           } else this.setStatus(s, "idle");
           // Hold `lastTurn.retrying` and `mail` across the second-look window when auto-retry might act on a late
           // error step, then reveal the normal completion or original failure once confirmed (#2803).
-          const wantHold = wasBusy && hasAgyErr && this.o.autoRetry && (s.autoRetryState === "none" || s.autoRetryState === "retrying");
+          const wantHold = wasBusy && hasAgyErr && this.o.autoRetry && (s.retryBudget === "ready" || s.retryTicket !== null);
           const handled = this.agyFailed(s, true, isErr && wasBusy, deferReset, wantHold);
-          if (isErr && wasBusy && !handled) {
-            if (s.autoRetryState === "retrying") {
-              s.autoRetryState = "exhausted";
-              s.autoRetryPendingFailed = false;
-            }
-            this.opts.failed?.(s.id);
-          }
+          if (isErr && wasBusy && !handled) this.settleRetryTicket(s, "failed", true);
           // It leaves no program waiting: what a room has for it is typed in now that it rests (`say`), unless waiting
           // to auto-retry or holding for a late agy error step.
-          if (wasBusy && s.autoRetryState !== "pending" && !s.agyHolding) this.opts.mail?.(s.id, false);
+          if (wasBusy && !this.retryBusy(s) && !s.agyHolding) this.opts.mail?.(s.id, false);
         }
         return null;
       }
@@ -2207,7 +2211,7 @@ export class TerminalHost {
    *  the user's place and never mixes with what the user is typing. False: not given now. */
   async say(id: string, text: string): Promise<boolean> {
     const s = this.sessions.get(id);
-    if (!s || s.status !== "idle" || s.autoRetryState === "pending" || s.autoRetrySending || s.autoRetryStartWait || s.agyHolding || s.codexLook !== null || s.pending.size || s.attention) return false;
+    if (!s || s.status !== "idle" || this.retryBusy(s) || s.agyHolding || s.codexLook !== null || s.pending.size || s.attention) return false;
     // Given: a list its screen puts up next is its own, not one a command of the person's opened (`byPerson`).
     if (s.companion?.say && await s.companion.say(text).catch(() => false)) { this.ownEnds(s); return true; }
     if (s.acp) { this.ownEnds(s); this.write(id, replyBytes(text, true, true)); return true; }
@@ -2215,7 +2219,7 @@ export class TerminalHost {
     // program is gone — ended by Claude Code, or lost while the service restarted (user #847: a member at rest across
     // an update was never woken, its messages said `idle: it gets the message now` and stayed `sent`).
     if (s.harness !== "codex" && s.harness !== "opencode" && s.harness !== "grok" && s.harness !== "agy" && s.harness !== "claude-code") return false;
-    if (this.sessions.get(id) !== s || (s.status as TerminalStatus) !== "idle" || (s.autoRetryState as string) === "pending" || s.autoRetrySending || s.autoRetryStartWait || s.agyHolding || s.codexLook !== null || this.choicesNow(s) || !this.inputClear(s)) return false;
+    if (this.sessions.get(id) !== s || (s.status as TerminalStatus) !== "idle" || this.retryBusy(s) || s.agyHolding || s.codexLook !== null || this.choicesNow(s) || !this.inputClear(s)) return false;
     this.ownEnds(s);
     this.write(id, replyBytes(text, this.bracketedPaste(id), true));
     return true;
@@ -2546,9 +2550,9 @@ export class TerminalHost {
       this.turnEnded(s, false, line, true);
       this.setStatus(s, "idle");
       if (screenErr) this.handleFailure(s, screenErr, false);
-      else if (s.autoRetryState === "pending") this.cancelAutoRetry(s, true);
-      else if (s.autoRetryState === "retrying") { s.autoRetryState = "exhausted"; s.autoRetryPendingFailed = false; }
-      else if (this.o.autoRetry && s.autoRetryState === "none" && !s.pending.size && !s.attention && !this.choicesNow(s)) {
+      else if (s.retryTicket?.phase === "pending") this.cancelAutoRetry(s, true);
+      else if (s.retryTicket) this.settleRetryTicket(s, "failed", false);
+      else if (this.o.autoRetry && s.retryBudget === "ready" && !s.pending.size && !s.attention && !this.choicesNow(s)) {
         // Hold `lastTurn.retrying` across the brief delayed look so `liveSnapshot.ended` does not prematurely alert
         // before the screen error draws (#2803); stripped if no fresh transient error appears.
         if (s.lastTurn) s.lastTurn = { ...s.lastTurn, retrying: true };
@@ -2556,7 +2560,6 @@ export class TerminalHost {
       }
       return true;
     }
-    this.clearAutoRetryStart(s, true);
     this.abortAutoRetry(s);
     this.workDone(s);
     this.setStatus(s, "idle");
@@ -2565,7 +2568,7 @@ export class TerminalHost {
 
   /** Brief second look for Codex's error block when `OSC 7501 state=error` arrived right before the row drew. */
   private codexErrorLook(s: Session): void {
-    if (!this.o.autoRetry || s.autoRetryState !== "none") return;
+    if (!this.o.autoRetry || s.retryBudget !== "ready" || s.retryTicket) return;
     if (s.codexLook) clearTimeout(s.codexLook);
     const inputSeq = s.userInputSeq;
     s.codexLookInputSeq = inputSeq;
@@ -2586,7 +2589,7 @@ export class TerminalHost {
       if (s.lastTurn && !s.lastTurn.ok) s.lastTurn = { ...s.lastTurn, line: errorNote(screenErr).slice(0, 400) };
       this.stripRetrying(s);
       this.handleFailure(s, screenErr, false);
-      if (s.autoRetryState !== "pending") this.opts.mail?.(s.id, false);
+      if (s.retryTicket?.phase !== "pending") this.opts.mail?.(s.id, false);
     }, this.o.codexErrorLookMs);
     s.codexLook.unref();
   }
@@ -2602,55 +2605,46 @@ export class TerminalHost {
     if (again && s.agyTurnEndInputSeq === null) s.agyTurnEndInputSeq = s.userInputSeq;
     const e = this.opts.agyError(id);
     if (e && e.at > Math.max(s.createdAt, s.agyErrorAt)) {
-      s.agyErrorAt = e.at;
-      const pendingFailed = callFailed || s.agyPendingFailed;
-      const pendingMail = s.agyPendingMail;
-      s.agyPendingFailed = false;
-      s.agyPendingOk = false;
-      s.agyPendingMail = false;
-      s.agyHolding = false;
-      if (s.agyLook) { clearTimeout(s.agyLook); s.agyLook = null; }
-      if (s.status === "working" || s.status === "waiting") return true;   // a newer turn already runs: that one is not over
-      // Check against the frozen input sequence from this turn's FIRST finish on BOTH immediate and delayed paths (#2803, #2808).
-      const userIntervened = s.agyTurnEndInputSeq !== null && s.userInputSeq !== s.agyTurnEndInputSeq;
-      this.turnEnded(s, false, e.text, true);
-      if (userIntervened) {
-        if (s.autoRetryState === "retrying") {
-          s.autoRetryState = "exhausted";
-          const hadRetryFailed = s.autoRetryPendingFailed;
-          s.autoRetryPendingFailed = false;
-          if (pendingFailed || hadRetryFailed) this.opts.failed?.(s.id);
-        } else if (pendingFailed) {
-          this.opts.failed?.(s.id);
-        }
+      // An error step written before the current/latest turn started belongs to an earlier turn (review #2823):
+      // consume it so it cannot turn the newer turn from ok to failed or trigger a false auto-retry.
+      if (s.agyTurnStartAt !== null && e.at < s.agyTurnStartAt) {
+        s.agyErrorAt = e.at;
       } else {
-        this.handleFailure(s, e.text, pendingFailed);
+        s.agyErrorAt = e.at;
+        const pendingFailed = callFailed || s.agyPendingFailed;
+        const pendingMail = s.agyPendingMail;
+        // Only auto-retry an error step that clearly belongs to a turn that ran in this terminal (#2823).
+        const canRetryTurn = s.agyTurnActive && s.agyTurnStartAt !== null && e.at >= s.agyTurnStartAt;
+        s.agyTurnActive = false;
+        s.agyPendingFailed = false;
+        s.agyPendingOk = false;
+        s.agyPendingMail = false;
+        s.agyHolding = false;
+        if (s.agyLook) { clearTimeout(s.agyLook); s.agyLook = null; }
+        if (s.status === "working" || s.status === "waiting") return true;   // a newer turn already runs: that one is not over
+        // Check against the frozen input sequence from this turn's FIRST finish on BOTH immediate and delayed paths (#2803, #2808).
+        const userIntervened = s.agyTurnEndInputSeq !== null && s.userInputSeq !== s.agyTurnEndInputSeq;
+        this.turnEnded(s, false, e.text, true);
+        if (userIntervened || !canRetryTurn) this.settleRetryTicket(s, "failed", pendingFailed);
+        else this.handleFailure(s, e.text, pendingFailed);
+        if (pendingMail && s.retryTicket?.phase !== "pending" && s.status === "idle") this.opts.mail?.(s.id, false);
+        return true;
       }
-      if (pendingMail && s.autoRetryState !== "pending" && s.status === "idle") this.opts.mail?.(s.id, false);
-      return true;
     }
     if (!again) {
       const pendingOk = s.agyPendingOk;
       const pendingFailed = s.agyPendingFailed;
       const pendingMail = s.agyPendingMail;
       const wasHolding = s.agyHolding;
+      s.agyTurnActive = false;
       s.agyPendingOk = false;
       s.agyPendingFailed = false;
       s.agyPendingMail = false;
       s.agyHolding = false;
-      if (wasHolding && s.autoRetryState !== "pending") this.stripRetrying(s);
-      if (pendingOk && s.autoRetryState !== "pending") {
-        s.autoRetryPendingFailed = false;
-        s.autoRetryState = "none";
-      }
-      if (pendingFailed) {
-        if (s.autoRetryState === "retrying") {
-          s.autoRetryState = "exhausted";
-          s.autoRetryPendingFailed = false;
-        }
-        if (s.status === "idle") this.opts.failed?.(s.id);
-      }
-      if (pendingMail && s.autoRetryState !== "pending" && s.status === "idle") this.opts.mail?.(s.id, false);
+      if (wasHolding && s.retryTicket?.phase !== "pending") this.stripRetrying(s);
+      if (pendingOk && s.retryTicket?.phase !== "pending") this.settleRetryTicket(s, "succeeded");
+      if (pendingFailed) this.settleRetryTicket(s, "failed", s.status === "idle");
+      if (pendingMail && s.retryTicket?.phase !== "pending" && s.status === "idle") this.opts.mail?.(s.id, false);
       return true;
     }
     if (callFailed) s.agyPendingFailed = true;
@@ -2671,82 +2665,85 @@ export class TerminalHost {
   private turnEnded(s: Session, ok: boolean, said: unknown, always = false, deferReset = false): void {
     this.workDone(s);
     if (!always && s.status !== "working" && s.status !== "waiting") return;
-    this.clearAutoRetryStart(s, true);
+    if (s.retryTicket) {
+      if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
+      s.retryTicket.claimPrompt = false;
+    }
     const text = typeof said === "string" ? said.replace(/\s+/g, " ").trim() : "";
     s.lastTurn = { at: this.o.now(), ok, line: text.slice(0, 400), byRoom: this.opts.turnByRoom?.(s.id) ?? false };
-    if (ok && !deferReset) {
-      if (s.autoRetryTimer) { clearTimeout(s.autoRetryTimer); s.autoRetryTimer = null; }
-      s.autoRetryPendingFailed = false;
-      s.autoRetryState = "none";
-    }
+    if (ok && !deferReset) this.settleRetryTicket(s, "succeeded");
   }
 
-  /** Handles a failed turn: schedules a single automatic retry (`继续`) on a transient API drop when allowed, holding
-   *  back `opts.failed` and marking `lastTurn.retrying` while pending; otherwise surfaces the failure right away. */
+  /** True while a retry ticket is waiting to send, sending, or awaiting the agent's working hook (`say` / `learnCommands` hold off). */
+  private retryBusy(s: Session): boolean {
+    return s.retryTicket !== null && s.retryTicket.phase !== "running";
+  }
+
+  /** Handles a failed turn: opens a single `RetryTicket` on a transient API drop when allowed, holding back
+   *  `opts.failed` and marking `lastTurn.retrying` until the ticket settles; otherwise settles immediately. */
   private handleFailure(s: Session, errorText: string, callFailed: boolean): void {
     const transient = isTransientTurnError(errorText);
-    if (s.autoRetryState === "pending") {
+    if (s.retryTicket?.phase === "pending") {
       if (transient) {
-        s.autoRetryPendingFailed = s.autoRetryPendingFailed || callFailed;
+        s.retryTicket.pendingFailed = s.retryTicket.pendingFailed || callFailed;
         if (s.lastTurn && !s.lastTurn.ok) s.lastTurn = { ...s.lastTurn, retrying: true };
         return;
       }
       this.cancelAutoRetry(s, false);
     }
     const canRetry = this.o.autoRetry
-      && s.autoRetryState === "none"
+      && s.retryBudget === "ready"
+      && s.retryTicket === null
       && s.status === "idle"
       && (s.acp || AUTO_RETRY_HARNESSES.has(s.harness))
       && !s.pending.size && !s.attention
       && transient
       && (s.acp || (!this.choicesNow(s) && !retryOnScreen(this.screenAll(s), this.o.now())));
     if (!canRetry) {
-      if (s.autoRetryState === "retrying") s.autoRetryState = "exhausted";
-      const hadRetryFailed = s.autoRetryPendingFailed;
-      s.autoRetryPendingFailed = false;
-      if (callFailed || hadRetryFailed) this.opts.failed?.(s.id);
+      this.settleRetryTicket(s, "failed", callFailed);
       return;
     }
-    s.autoRetryState = "pending";
-    s.autoRetryPendingFailed = callFailed;
+    const gen = ++s.retryGen;
+    const ticket: RetryTicket = {
+      gen,
+      turnSeq: s.turnSeq,
+      startedAt: s.agyTurnStartAt,
+      inputSeq: s.userInputSeq,
+      phase: "pending",
+      pendingFailed: callFailed,
+      claimPrompt: false,
+      delayTimer: null,
+      startTimer: null,
+    };
+    s.retryTicket = ticket;
     if (s.lastTurn && !s.lastTurn.ok) s.lastTurn = { ...s.lastTurn, retrying: true };
-    if (s.autoRetryTimer) clearTimeout(s.autoRetryTimer);
-    const gen = ++s.autoRetryGen;
-    s.autoRetryTimer = setTimeout(() => {
-      s.autoRetryTimer = null;
-      if (s.autoRetryGen === gen) void this.executeAutoRetry(s, gen);
+    ticket.delayTimer = setTimeout(() => {
+      ticket.delayTimer = null;
+      if (s.retryTicket === ticket) void this.executeAutoRetry(s, ticket);
     }, this.o.autoRetryDelayMs);
-    s.autoRetryTimer.unref();
+    ticket.delayTimer.unref();
   }
 
-  /** Sends `AUTO_RETRY_TEXT` once after the settle delay, only if the terminal is still resting, clear of choices,
-   *  empty-input, and not retrying on its own; otherwise cancels and surfaces the original failure. */
-  private async executeAutoRetry(s: Session, gen: number): Promise<void> {
-    if (this.sessions.get(s.id) !== s || s.autoRetryState !== "pending" || s.autoRetryGen !== gen) return;
-    if (!this.o.autoRetry || s.status !== "idle" || s.pending.size || s.attention) { this.cancelAutoRetry(s, true); return; }
-    if (!s.acp && retryOnScreen(this.screenAll(s), this.o.now())) { this.cancelAutoRetry(s, true); return; }
+  /** Sends `AUTO_RETRY_TEXT` once after the settle delay, only if the ticket is still pending and the terminal is
+   *  resting, clear of choices, empty-input, and not retrying on its own; otherwise settles the ticket as cancelled. */
+  private async executeAutoRetry(s: Session, ticket: RetryTicket): Promise<void> {
+    if (this.sessions.get(s.id) !== s || s.retryTicket !== ticket || ticket.phase !== "pending") return;
+    if (!this.o.autoRetry || s.status !== "idle" || s.pending.size || s.attention) { this.settleRetryTicket(s, "cancel"); return; }
+    if (!s.acp && retryOnScreen(this.screenAll(s), this.o.now())) { this.settleRetryTicket(s, "cancel"); return; }
     if (s.companion?.say) {
-      if (this.choicesNow(s)) { this.cancelAutoRetry(s, true); return; }
-      s.autoRetryState = "retrying";
-      s.autoRetrySending = true;
-      let ok = false;
-      try { ok = await s.companion.say(AUTO_RETRY_TEXT).catch(() => false); }
-      finally { s.autoRetrySending = false; }
-      if (s.autoRetryGen !== gen || this.sessions.get(s.id) !== s || (s.status as TerminalStatus) === "exited") return;
-      if (!ok) {
-        const hadFailed = s.autoRetryPendingFailed;
-        s.autoRetryPendingFailed = false;
-        s.autoRetryState = "none";
-        this.stripRetrying(s);
-        if (hadFailed) this.opts.failed?.(s.id);
-        return;
-      }
+      if (this.choicesNow(s)) { this.settleRetryTicket(s, "cancel"); return; }
+      s.retryBudget = "spent";
+      ticket.phase = "sending";
+      const ok = await s.companion.say(AUTO_RETRY_TEXT).catch(() => false);
+      if (s.retryTicket !== ticket || this.sessions.get(s.id) !== s || (s.status as TerminalStatus) === "exited") return;
+      if (!ok) { this.settleRetryTicket(s, "send-failed"); return; }
       this.ownEnds(s);
-      if ((s.status as TerminalStatus) === "idle") this.armAutoRetryStart(s);
+      if ((s.status as TerminalStatus) === "idle") this.armTicketStart(s, ticket);
+      else ticket.phase = "running";
       this.setAutoRetryNotice(s, AUTO_RETRY_NOTICE_TEXT);
       return;
     }
-    if (!s.proc || (!s.acp && (this.choicesNow(s) || !this.inputClear(s)))) { this.cancelAutoRetry(s, true); return; }
+    if (!s.proc || (!s.acp && (this.choicesNow(s) || !this.inputClear(s)))) { this.settleRetryTicket(s, "cancel"); return; }
     // Codex: re-verify the latest trailing screen error right before sending so a late 4xx or stale error from a prior
     // turn never gets retried (review #2806).
     if (s.harness === "codex" && !s.acp) {
@@ -2754,38 +2751,66 @@ export class TerminalHost {
       const fresh = latest && latest !== s.codexTurnStartError ? latest : null;
       if (!fresh || !isTransientTurnError(fresh)) {
         if (fresh && s.lastTurn && !s.lastTurn.ok) s.lastTurn = { ...s.lastTurn, line: errorNote(fresh).slice(0, 400) };
-        this.cancelAutoRetry(s, true);
+        this.settleRetryTicket(s, "cancel");
         return;
       }
     }
-    s.autoRetryState = "retrying";
+    s.retryBudget = "spent";
     this.ownEnds(s);
     this.learnCut(s);
-    this.armAutoRetryStart(s);
+    this.armTicketStart(s, ticket);
     if (s.acp) this.acpControl(s, { autoRetry: AUTO_RETRY_TEXT });
     else this.typed(s, replyBytes(AUTO_RETRY_TEXT, this.bracketedPaste(s.id), true));
     this.setAutoRetryNotice(s, AUTO_RETRY_NOTICE_TEXT);
   }
 
-  private armAutoRetryStart(s: Session): void {
-    s.autoRetryStartWait = true;
-    s.autoRetryClaimPrompt = true;
-    if (s.autoRetryStartTimer) clearTimeout(s.autoRetryStartTimer);
-    const gen = s.autoRetryGen;
-    s.autoRetryStartTimer = setTimeout(() => {
-      s.autoRetryStartTimer = null;
-      if (this.sessions.get(s.id) !== s || s.autoRetryGen !== gen) return;
-      s.autoRetryStartWait = false;
-      s.autoRetryClaimPrompt = false;
+  /** Transitions a submitted ticket into `awaiting-start` (blocking `say` and arming one-shot prompt claim); if the
+   *  agent never starts within `autoRetryStartMs`, settles the ticket once and reveals the original failure (#2825). */
+  private armTicketStart(s: Session, ticket: RetryTicket): void {
+    ticket.phase = "awaiting-start";
+    ticket.claimPrompt = true;
+    if (ticket.startTimer) clearTimeout(ticket.startTimer);
+    ticket.startTimer = setTimeout(() => {
+      ticket.startTimer = null;
+      if (this.sessions.get(s.id) !== s || s.retryTicket !== ticket) return;
+      this.settleRetryTicket(s, "start-timeout");
       if (s.status === "idle") this.opts.mail?.(s.id, false);
     }, this.o.autoRetryStartMs);
-    s.autoRetryStartTimer.unref();
+    ticket.startTimer.unref();
   }
 
-  private clearAutoRetryStart(s: Session, clearClaim: boolean): void {
-    if (s.autoRetryStartTimer) { clearTimeout(s.autoRetryStartTimer); s.autoRetryStartTimer = null; }
-    s.autoRetryStartWait = false;
-    if (clearClaim) s.autoRetryClaimPrompt = false;
+  /** Single settlement point for every `RetryTicket` exit (lead #2826): clears timers, detaches the ticket before
+   *  notifying, strips `lastTurn.retrying`, updates `retryBudget`, and fires deferred `opts.failed` at most once. */
+  private settleRetryTicket(s: Session, outcome: "cancel" | "send-failed" | "start-timeout" | "abort" | "failed" | "succeeded" | "drop", extraFailed = false): void {
+    const ticket = s.retryTicket;
+    if (ticket) {
+      if (ticket.delayTimer) { clearTimeout(ticket.delayTimer); ticket.delayTimer = null; }
+      if (ticket.startTimer) { clearTimeout(ticket.startTimer); ticket.startTimer = null; }
+      s.retryTicket = null;
+    }
+    const hadFailed = Boolean(ticket?.pendingFailed) || extraFailed;
+    if (outcome === "succeeded") {
+      s.retryBudget = "ready";
+      return;
+    }
+    if (outcome === "drop") {
+      this.stripRetrying(s);
+      return;
+    }
+    if (outcome === "send-failed") {
+      s.retryBudget = "ready";
+      this.stripRetrying(s);
+      if (hadFailed && s.status === "idle") this.opts.failed?.(s.id);
+      return;
+    }
+    if (outcome === "cancel") {
+      this.stripRetrying(s);
+      if (hadFailed) this.opts.failed?.(s.id);
+      return;
+    }
+    if (outcome === "start-timeout" || (outcome === "failed" && ticket)) s.retryBudget = "spent";
+    this.stripRetrying(s);
+    if (hadFailed && (outcome !== "start-timeout" || s.status === "idle")) this.opts.failed?.(s.id);
   }
 
   private setAutoRetryNotice(s: Session, text: string | null): void {
@@ -2801,40 +2826,28 @@ export class TerminalHost {
     s.lastTurn = rest;
   }
 
-  /** Cancels a pending auto-retry (during the settle delay) or delayed look; when `notifyFailed`, restores normal
-   *  failure reporting and calls the deferred `opts.failed` hook once. */
+  /** Cancels a pending retry ticket (during the settle delay) and any delayed look; when `notifyFailed`, restores
+   *  normal failure reporting and calls the deferred `opts.failed` hook once. */
   private cancelAutoRetry(s: Session, notifyFailed: boolean): void {
     const hadCodexLook = s.codexLook !== null;
     if (s.codexLook) { clearTimeout(s.codexLook); s.codexLook = null; }
-    if (hadCodexLook && s.autoRetryState !== "pending") {
+    if (hadCodexLook && s.retryTicket?.phase !== "pending") {
       this.stripRetrying(s);
       if (notifyFailed && s.status === "idle") this.opts.mail?.(s.id, false);
     }
     this.releaseAgyHold(s, notifyFailed);
-    if (s.autoRetryState !== "pending") return;
-    if (s.autoRetryTimer) { clearTimeout(s.autoRetryTimer); s.autoRetryTimer = null; }
-    s.autoRetryGen += 1;
-    const hadFailed = s.autoRetryPendingFailed;
-    s.autoRetryPendingFailed = false;
-    s.autoRetryState = "none";
-    this.stripRetrying(s);
-    if (notifyFailed && hadFailed) this.opts.failed?.(s.id);
+    if (s.retryTicket?.phase !== "pending") return;
+    this.settleRetryTicket(s, notifyFailed ? "cancel" : "drop");
   }
 
   /** Settles an explicit cancellation (`StopCancelled` / `state=idle` / ACP `cancelled`) during pending OR active
    *  auto-retry: stops any timer, strips `retrying`, and fires any deferred `opts.failed` once (review #2808). */
   private abortAutoRetry(s: Session): void {
-    if (s.autoRetryState === "pending" || s.codexLook !== null) {
+    if (s.codexLook !== null || s.retryTicket?.phase === "pending") {
       this.cancelAutoRetry(s, true);
       return;
     }
-    this.stripRetrying(s);
-    if (s.autoRetryState === "retrying") {
-      s.autoRetryState = "exhausted";
-      const hadFailed = s.autoRetryPendingFailed;
-      s.autoRetryPendingFailed = false;
-      if (hadFailed) this.opts.failed?.(s.id);
-    }
+    this.settleRetryTicket(s, "abort");
   }
 
   /** Releases a post-turn Antigravity confirmation hold early (e.g. user pressed Esc/arrow keys), restoring normal
@@ -2846,41 +2859,34 @@ export class TerminalHost {
     s.agyHolding = false;
     s.agyPendingFailed = false;
     s.agyPendingMail = false;
-    if (s.autoRetryState !== "pending") this.stripRetrying(s);
-    if (notify && pendingFailed && s.status === "idle") {
-      if (s.autoRetryState === "retrying") {
-        s.autoRetryState = "exhausted";
-        s.autoRetryPendingFailed = false;
-      }
-      this.opts.failed?.(s.id);
-    }
+    if (s.retryTicket?.phase !== "pending") this.stripRetrying(s);
+    if (notify && pendingFailed && s.status === "idle") this.settleRetryTicket(s, "failed", true);
     if (notify && pendingMail && s.status === "idle") this.opts.mail?.(s.id, false);
   }
 
   /** Hard cleanup on exit/remove/detach/session switch: cancels timers and in-flight companion retry without calling
    *  `opts.failed`. */
   private stopAutoRetry(s: Session, resetState: boolean): void {
-    if (s.autoRetryTimer) { clearTimeout(s.autoRetryTimer); s.autoRetryTimer = null; }
     if (s.codexLook) { clearTimeout(s.codexLook); s.codexLook = null; }
     if (s.agyLook) { clearTimeout(s.agyLook); s.agyLook = null; }
+    s.agyTurnStartAt = null;
+    s.agyTurnActive = false;
     s.agyTurnEndInputSeq = null;
     s.agyPendingOk = false;
     s.agyPendingFailed = false;
     s.agyPendingMail = false;
     s.agyHolding = false;
     s.codexTurnStartError = null;
-    s.autoRetryPendingFailed = false;
-    s.autoRetrySending = false;
-    this.clearAutoRetryStart(s, true);
-    s.autoRetryGen += 1;
-    this.stripRetrying(s);
-    if (resetState) s.autoRetryState = "none";
+    this.settleRetryTicket(s, "drop");
+    if (resetState) s.retryBudget = "ready";
   }
 
-  /** User typed or acted on the terminal: blocks any pending auto-retry and delayed Codex/agy look from firing. */
-  private userActed(s: Session): void {
+  /** User typed or acted on the terminal: before auto-retry sends, any key cancels pending retry and delayed looks;
+   *  after auto-retry has already submitted `继续`, navigation/arrow keys must not release `awaiting-start` or drop
+   *  the one-shot prompt claim — only an explicit submission clears the claim (review #2824). */
+  private userActed(s: Session, submitted = false): void {
     s.userInputSeq += 1;
-    this.clearAutoRetryStart(s, true);
+    if (submitted && s.retryTicket) s.retryTicket.claimPrompt = false;
     this.cancelAutoRetry(s, true);
   }
 
@@ -3061,7 +3067,7 @@ export class TerminalHost {
   async learnCommands(id: string): Promise<void> {
     const s = this.sessions.get(id);
     if (!s || s.acp || s.learning || !s.program || this.learned.has(`${s.harness}\n${s.program}`)) return;
-    const ready = () => s.status === "idle" && s.autoRetryState !== "pending" && !s.autoRetrySending && !s.autoRetryStartWait && !s.agyHolding && s.codexLook === null && !s.pending.size && !s.attention && !this.choicesNow(s) && inputEmpty(screenRows(s.term, s.rows));
+    const ready = () => s.status === "idle" && !this.retryBusy(s) && !s.agyHolding && s.codexLook === null && !s.pending.size && !s.attention && !this.choicesNow(s) && inputEmpty(screenRows(s.term, s.rows));
     if (!ready()) return;
     s.learning = true;
     s.learnCut = false;
@@ -3245,7 +3251,8 @@ export class TerminalHost {
     const s = this.sessions.get(id);
     if (!s) return;
     const now = this.o.now();
-    if (input.command || input.plain || input.took || (input.data !== undefined && isUserTyping(input.data))) this.userActed(s);
+    const submitted = Boolean(input.command || input.plain || input.took || (input.data !== undefined && /[\r\n]/.test(input.data)));
+    if (submitted || (input.data !== undefined && isUserTyping(input.data))) this.userActed(s, submitted);
     if (input.command) s.commandAt = now;
     if (input.plain) this.ownEnds(s);
     if (input.took) { if (this.ownStands(s)) s.commandAt = now; else this.ownEnds(s); }
@@ -3339,7 +3346,11 @@ export class TerminalHost {
     else if (status === "working") this.relayLooks(s);
     if (status === "exited") this.stopAutoRetry(s, true);
     else if (status === "working") {
-      this.clearAutoRetryStart(s, false);
+      s.turnSeq += 1;
+      if (s.retryTicket?.phase === "awaiting-start") {
+        if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
+        s.retryTicket.phase = "running";
+      }
       // If a previous agy turn ended cleanly and was waiting on its second error look, settle that look BEFORE
       // `cancelAutoRetry` releases `agyHolding`, so the new turn starts with a fresh retry budget when no error step
       // was written and no stale `agyLook` timer lingers.
@@ -3351,8 +3362,13 @@ export class TerminalHost {
         s.agyPendingFailed = false;
         s.agyPendingMail = false;
         s.agyHolding = false;
-        if (e && e.at > Math.max(s.createdAt, s.agyErrorAt)) s.agyErrorAt = e.at;
-        else if (hadOk && s.autoRetryState !== "pending") { s.autoRetryPendingFailed = false; s.autoRetryState = "none"; }
+        if (e && e.at > Math.max(s.createdAt, s.agyErrorAt)) {
+          s.agyErrorAt = e.at;
+          if (s.agyTurnStartAt !== null && e.at < s.agyTurnStartAt && hadOk && s.retryTicket?.phase !== "pending") this.settleRetryTicket(s, "succeeded");
+          else if (s.retryTicket?.phase === "running") this.settleRetryTicket(s, "drop");
+        } else if (hadOk && s.retryTicket?.phase !== "pending") {
+          this.settleRetryTicket(s, "succeeded");
+        }
       } else {
         s.agyPendingOk = false;
         s.agyPendingFailed = false;
@@ -3362,8 +3378,17 @@ export class TerminalHost {
       this.cancelAutoRetry(s, false);
       s.codexTurnStartError = s.harness === "codex" && !s.acp ? codexErrorOnScreen(this.screenAll(s)) : null;
       s.agyTurnEndInputSeq = null;
+      s.agyTurnActive = false;
+      if (s.harness === "agy") s.agyTurnStartAt = this.o.now();
     }
-    else if (status === "waiting") { this.clearAutoRetryStart(s, true); this.cancelAutoRetry(s, true); }
+    else if (status === "waiting") {
+      if (s.retryTicket?.phase === "awaiting-start") {
+        if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
+        s.retryTicket.claimPrompt = false;
+        s.retryTicket.phase = "running";
+      }
+      this.cancelAutoRetry(s, true);
+    }
     s.emit({ type: "status", status });
     if (status === "idle" || status === "working") this.said(s);
     this.sentRests(s);

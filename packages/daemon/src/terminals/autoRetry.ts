@@ -28,8 +28,9 @@ const NON_TRANSIENT: readonly RegExp[] = [
   /\b(?:rate[_\s-]?limit(?:ed|[_\s-]?(?:error|exceeded))?|usage[_\s-]?limit|quota[_\s-]?exceeded|insufficient[_\s-]?quota|resource[_\s-]?exhausted|hit\s+your\s+limit|limit\s+reached|too\s+many\s+requests|resets?\s+(?:at|in))\b/i,
   // Context length / token / payload limits.
   /\b(?:context[_\s-]?(?:length(?:[_\s-]?exceeded)?|window(?:[_\s-]?exceeded)?|limit(?:[_\s-]?exceeded)?|too\s+long)|prompt\s+is\s+too\s+long|maximum\s+context|too\s+many\s+tokens?|token[_\s-]?limit(?:[_\s-]?exceeded)?|max[_\s-]?output[_\s-]?tokens?|request\s+too\s+large|payload\s+too\s+large|input\s+is\s+too\s+long)\b/i,
-  // User interrupts / cancellations (Esc, Ctrl-C, aborted turn — distinguish from network `connection/socket/stream aborted`).
-  /\b(?:interrupted|(?<!\b(?:connection|socket|stream)\s+)aborted|context\s+cancel(?:led|ed)|cancel(?:led|ed)\s+by\s+(?:the\s+)?user|user[_\s-]cancel(?:led|ed)|operation\s+(?:was\s+)?cancel(?:led|ed)|step\s+interrupted|turn[_\s-]?aborted|stopped\s+by\s+(?:the\s+)?user|client\s+closed\s+request)\b/i,
+  // User interrupts / cancellations (Esc, Ctrl-C, aborted turn): explicit `by (the) user` always wins even when paired
+  // with `connection/socket/stream aborted` (review #2825); bare `aborted` excludes network/socket/stream aborts.
+  /\b(?:(?:aborted|cancel(?:led|ed)|stopped|interrupted)\s+by\s+(?:the\s+)?user|interrupted|(?<!\b(?:connection|socket|stream)\s+)aborted|context\s+cancel(?:led|ed)|user[_\s-]cancel(?:led|ed)|operation\s+(?:was\s+)?cancel(?:led|ed)|step\s+interrupted|turn[_\s-]?aborted|client\s+closed\s+request)\b/i,
 ];
 
 /** Transient API connection/network/server-overload failures eligible for a single automatic retry. */
