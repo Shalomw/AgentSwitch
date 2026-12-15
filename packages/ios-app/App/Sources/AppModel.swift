@@ -62,10 +62,14 @@ final class AppModel {
     /// A terminal whose turn's end is on show by itself in the activity until `liveResultUntil` (lead #2017).
     @ObservationIgnored private var liveResult: String?
     @ObservationIgnored private var liveResultUntil: Date?
+    /// The card's pictures kept past the feed that wanted them (lead #2224).
+    @ObservationIgnored private var livePictures = LivePictureKeeping()
     /// The read of `GET /live` again once the last minute's ends are over: the card then ends (user #2012).
     @ObservationIgnored private var liveEndsOver: Task<Void, Never>?
     /// The app kept awake behind till the current Mac keeps the card it started (`holdForCard`, lead #2145).
     @ObservationIgnored var cardHold: Task<Void, Never>?
+    /// Gone to the background since `resume` last ran (true at launch: the first time in front counts as back).
+    @ObservationIgnored var wentBehind = true
     /// The app is in front (the scene is active).
     var inFront = true { didSet { if inFront && !oldValue { frontTimes += 1 } } }
     /// Each time the app came to the front: a turn's end waited on behind is not told once the app was in front since.
@@ -399,6 +403,10 @@ final class AppModel {
     /// phone slept (another Wi-Fi, Tailscale off), and a new one chosen if it does not answer. A connection that comes
     /// back reads the Mac's addresses by itself (connectionChanged).
     func resume() {
+        // Only back from behind (lead #2224): a moment inactive in front — Notification Center pulled down, Face ID, an
+        // alert — told the Macs all again each time, and checked the address that had not gone.
+        guard wentBehind else { return }
+        wentBehind = false
         // The current Mac asked again: whether it pushes may have changed while the phone slept (review #1613); with
         // no Mac left, the permits put aside still tried with their relays (review #1629).
         registerPush(again: profile?.fingerprint)
@@ -423,9 +431,12 @@ final class AppModel {
     func syncLive(alert: LiveActivities.Alert? = nil) {
         if let until = liveMessageUntil, until <= Date() { liveMessage = nil; liveMessageUntil = nil }
         if let until = liveResultUntil, until <= Date() { liveResult = nil; liveResultUntil = nil }
-        // The members' chosen avatars as pictures, drawn before the state that names them (user #432).
+        // The members' chosen avatars as pictures, drawn before the state that names them (user #432) — and kept past
+        // the feed that wanted them, so the Macs are told anew only of a new one (lead #2224).
         let classic = InterfaceLook.current.isClassic
-        let drawn = LivePictureDrawer.draw(LiveSummary.pictures(liveFeed, classic: classic), classic: classic)
+        let wanted = LiveSummary.pictures(liveFeed, classic: classic)
+        let kept = livePictures.keep(Set(wanted.keys), classic: classic)
+        let drawn = LivePictureDrawer.draw(wanted, classic: classic, kept: kept)
         let state = LiveSummary.state(terminals: terminals.terminals, feed: liveFeed, message: liveMessage, result: liveResult, classic: classic, drawn: drawn)
         // The Macs draw the card the same way when they push it (200 names at most, as they take).
         let look = PushRegister.Look(classic: classic, pictures: Array(drawn.sorted().prefix(200)))
