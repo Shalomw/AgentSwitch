@@ -712,15 +712,17 @@ final class RoomsModel {
     /// Why the settings could not be read or set, said in their own section (review #2304); a read or set that comes
     /// through clears it.
     private(set) var settingsProblem: String?
-    /// A set on its way: the choices wait for its answer, one set at a time (review #2304: two crossed on the way and
-    /// the service kept the other).
-    private(set) var settingsSaving = false
+    /// The nodes ("" this Mac) with a set on its way: on the node on screen the choices wait for its answer, one set at
+    /// a time (review #2304: two crossed on the way and the service kept the other).
+    private(set) var settingsSavingOn: Set<String> = []
+    var settingsSaving: Bool { settingsSavingOn.contains(nodeId ?? "") }
     /// The settings' reads and sets numbered: only the latest one's answer is taken, and only on the node it was asked
     /// of and before a reset (review #2302, #2303: a late answer, or another node's, written over the one on screen).
     @ObservationIgnored private var settingsRound = 0
-    /// The set on its way, which a read waits for (review #2304: the sheet closed and opened again read before it), and
-    /// its number.
-    @ObservationIgnored private var settingsSave: Task<Void, Never>?
+    /// The sets on their way, by node ("" this Mac), kept through a reset until they are answered: a read of that node
+    /// waits for its own (review #2304: the sheet closed and opened again read before it; #2317: the node left and
+    /// come back to); another node's need not wait.
+    @ObservationIgnored private var settingsSaves: [String: (id: Int, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var settingsSaveId = 0
     /// What is in the room's shared folder, read when its sheet opens; nil: not read yet.
     private(set) var shared: RoomFiles?
@@ -781,13 +783,11 @@ final class RoomsModel {
         selected = nil
         error = nil
         problem = nil
-        // The rooms' settings are the node's: a read or set on its way to the one left is not waited for nor taken.
+        // The rooms' settings are the node's: what a read or set on its way to the one left answers is not taken (a set
+        // still on its way is waited for by the next read of its own node, review #2317).
         roomSettings = nil
         settingsProblem = nil
         settingsRound += 1
-        settingsSaveId += 1
-        settingsSaving = false
-        settingsSave = nil
         draft = ""
         drafts = [:]
         sheet = nil
@@ -1526,7 +1526,7 @@ final class RoomsModel {
     func loadRoomSettings() {
         guard !demo else { return }
         settingsRound += 1
-        let round = settingsRound, node = nodeId, reset = resets, client = client(), saving = settingsSave
+        let round = settingsRound, node = nodeId, reset = resets, client = client(), saving = settingsSaves[nodeId ?? ""]?.task
         Task {
             await saving?.value
             let here = { self.settingsRound == round && self.nodeId == node && self.resets == reset }
@@ -1560,9 +1560,10 @@ final class RoomsModel {
         guard !demo else { return }
         settingsRound += 1
         settingsSaveId += 1
-        settingsSaving = true
+        let key = nodeId ?? ""
+        settingsSavingOn.insert(key)
         let round = settingsRound, id = settingsSaveId, node = nodeId, reset = resets, client = client()
-        settingsSave = Task {
+        let task = Task {
             let here = { self.settingsRound == round && self.nodeId == node && self.resets == reset }
             do {
                 let now = try await client.setRoomSettings(safeguardRewind: value)
@@ -1576,11 +1577,12 @@ final class RoomsModel {
                     settingsProblem = Self.say(error)
                 }
             }
-            if settingsSaveId == id {
-                settingsSaving = false
-                settingsSave = nil
+            if settingsSaves[key]?.id == id {
+                settingsSaves[key] = nil
+                settingsSavingOn.remove(key)
             }
         }
+        settingsSaves[key] = (id, task)
     }
 
     /// One model on or off, for sessions a session starts under one profile.
