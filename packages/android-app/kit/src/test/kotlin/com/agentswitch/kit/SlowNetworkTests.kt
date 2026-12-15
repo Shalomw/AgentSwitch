@@ -270,27 +270,73 @@ class SlowNetworkTests {
         assertEquals(2, stopped.requests.size)
     }
 
-    /** Review #2652: asked again as often as it may be and still overtaken, a read gives nothing it knows to be old. */
+    /**
+     * Review #2652, #2716: asked again as often as it may be and still overtaken, a read gives nothing it knows to be
+     * old: a page with a copy keeps it (unchanged), a first read is told to read again (not that nothing changed).
+     */
     @Test
     fun aReadStillOvertakenAfterItsTriesLeavesThePageAsItIs() = runTest {
-        val gates = List(3) { kotlinx.coroutines.CompletableDeferred<Unit>() }
-        var whole = 0
-        val transport = FakeTransport({ req, _ ->
-            if (req.headers["If-None-Match"] == "A") versioned("A", status = 304)
-            else { gates[whole++].await(); versioned("v0") }
+        for (copy in listOf("Z", null)) {
+            val gates = List(3) { kotlinx.coroutines.CompletableDeferred<Unit>() }
+            var whole = 0
+            val transport = FakeTransport({ req, _ ->
+                if (req.headers["If-None-Match"] == "A") versioned("A", status = 304)
+                else { gates[whole++].await(); versioned("v0") }
+            })
+            val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "t")
+            api.coalescer = ReadCoalescer()
+            api.cache = ResponseCache(folder())
+            val old = async { runCatching { api.rooms(copy) } }
+            for (gate in gates) {
+                kotlinx.coroutines.yield()
+                assertNull(api.rooms("A"))
+                gate.complete(Unit)
+            }
+            val got = old.await()
+            if (copy != null) {
+                assertNull(got.getOrThrow(), "unchanged: the page keeps what it has")
+            } else {
+                assertTrue(got.exceptionOrNull() is APIError.Transport, "a first read has nothing to keep: $got")
+            }
+            assertEquals(6, transport.requests.size)
+            assertNull(api.cache!!.load(listOf("rooms")), "nor is v0 kept")
+        }
+    }
+
+    /** Review #2716: a page with a copy, read whole after a 304 (#2655) and overtaken still, keeps its copy. */
+    @Test
+    fun aPageWithACopyKeepsItWhenItsWholeReadIsOvertakenToo() = runTest {
+        val gates = mapOf(0 to kotlinx.coroutines.CompletableDeferred<Unit>(), 1 to kotlinx.coroutines.CompletableDeferred(),
+            2 to kotlinx.coroutines.CompletableDeferred(), 5 to kotlinx.coroutines.CompletableDeferred())
+        val transport = FakeTransport({ req, n ->
+            gates[n]?.await()
+            when (n) {
+                0 -> versioned("B")
+                1 -> versioned("A", status = 304)
+                2, 5 -> { assertNull(req.headers["If-None-Match"], "read whole"); versioned("D") }
+                3 -> """{"rooms":[]}""".toByteArray() to HTTPResponse(200, mapOf("Content-Type" to "application/json"))
+                else -> versioned("C", status = 304)
+            }
         })
         val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "t")
         api.coalescer = ReadCoalescer()
-        api.cache = ResponseCache(folder())
-        val old = async { api.rooms(null) }
-        for (gate in gates) {
-            kotlinx.coroutines.yield()
-            assertNull(api.rooms("A"))
-            gate.complete(Unit)
-        }
-        assertNull(old.await(), "unchanged: the page keeps what it has")
-        assertEquals(6, transport.requests.size)
-        assertNull(api.cache!!.load(listOf("rooms")), "nor is v0 kept")
+        val other = async { api.rooms(null) }
+        kotlinx.coroutines.yield()
+        val page = async { runCatching { api.rooms("A") } }
+        kotlinx.coroutines.yield()
+        gates.getValue(0).complete(Unit)
+        other.await()
+        gates.getValue(1).complete(Unit)
+        kotlinx.coroutines.yield()
+        // Read whole now (B came whole meanwhile); others' reads overtake it, and again.
+        api.rooms(null)
+        assertNull(api.rooms("C"))
+        gates.getValue(2).complete(Unit)
+        kotlinx.coroutines.yield()
+        assertNull(api.rooms("C"))
+        gates.getValue(5).complete(Unit)
+        assertNull(page.await().getOrThrow(), "it keeps what it has")
+        assertEquals(7, transport.requests.size)
     }
 
     /** Review #2655: a 304 that comes after another version came whole says the version asked about is the one again: read whole. */

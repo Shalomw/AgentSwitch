@@ -1,5 +1,6 @@
 package com.agentswitch.kit.storage
 
+import com.agentswitch.kit.api.APIError
 import com.agentswitch.kit.api.HTTPResponse
 import com.agentswitch.kit.api.URLQueryItem
 import java.io.File
@@ -115,8 +116,11 @@ class ReadCoalescer {
     ): Pair<ByteArray, HTTPResponse> =
         run(key) { inOrder(resource, asked, send, keep) }
 
-    /** What a read's answer comes to: [answer] for its caller, or (null) it is asked once more — [bare]: without `If-None-Match`. */
-    private class Next(val answer: Pair<ByteArray, HTTPResponse>?, val bare: Boolean = false)
+    /**
+     * What a read's answer comes to: [answer] for its caller, or (null) it is asked once more — [bare]: without
+     * `If-None-Match` — or, [spent], it may be asked no more.
+     */
+    private class Next(val answer: Pair<ByteArray, HTTPResponse>?, val bare: Boolean = false, val spent: Boolean = false)
 
     private suspend fun inOrder(
         resource: String, asked: String?,
@@ -141,6 +145,13 @@ class ReadCoalescer {
                 }
                 val next = take(resource, ticket, asking, answer, keep, last = again >= tries)
                 next.answer?.let { return it }
+                if (next.spent) {
+                    // Asked again as often as it may be, and still overtaken (review #2652, #2716): what it brought is
+                    // known to be old, and is not given. A caller with a copy keeps it (a 304); one with none (a first
+                    // read) is told to read again, not that nothing changed.
+                    if (asked != null) return ByteArray(0) to HTTPResponse(304)
+                    throw APIError.Transport("读到的已过时，再读一次")
+                }
                 if (next.bare) asking = null
                 again += 1
             } finally {
@@ -195,9 +206,7 @@ class ReadCoalescer {
                 }
             }
             given(s, asked)?.let { return Next(it) }
-            // Asked again as often as it may be, and still overtaken (review #2652): what it brought is known to be old,
-            // and is not given; as a 304 it leaves its caller with what it has.
-            if (last) Next(ByteArray(0) to HTTPResponse(304)) else Next(null)
+            Next(null, spent = last)
         }
 
     /** What a read overtaken by [s]'s latest is given: that answer, or the whole answer of its version; null: neither fits. */
