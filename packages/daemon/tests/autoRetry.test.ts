@@ -1076,4 +1076,89 @@ describe("TerminalHost automatic one-shot retry", () => {
     await hook("StopCancelled");
     expect(failedCalls).toEqual([info.id]);
   });
+
+  it("does not revive a cancelled turn on duplicate StopFailure(503), while a genuinely new turn still retries (review #2831)", async () => {
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 60,
+      failed: (id) => failedCalls.push(id),
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. UserPromptSubmit -> StopFailure(503) -> left arrow cancels -> duplicate StopFailure(503) for SAME turn:
+    //    must NOT reopen a retry ticket, retrying stays undefined, opts.failed stays 1, and never types `继续`.
+    await hook("UserPromptSubmit", { prompt: "first" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+    host.write(info.id, "\x1b[D");
+    expect(failedCalls).toEqual([info.id]);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(failedCalls).toEqual([info.id]);
+    await sleep(160);
+    expect(retries()).toBe(0);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+
+    // 2. A genuinely new turn (new UserPromptSubmit) still gets its one-shot retry!
+    host.write(info.id, "\x15setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: "second" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+    await until(() => retries() === 1);
+  });
+
+  it("ignores sub-agent StopFailure (with agent_id) before ending or overwriting main session turn or retry ticket (review #2832)", async () => {
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 50,
+      autoRetryStartMs: 90,
+      failed: (id) => failedCalls.push(id),
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+
+    // 1. Sub-agent StopFailure arrives after main auto-retry sent `继续` (before UserPromptSubmit):
+    //    must NOT cancel startTimer, overwrite main 503, or wedge host.say / opts.failed.
+    await hook("UserPromptSubmit", { prompt: "main-1" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => outText(events).includes(`got: ${AUTO_RETRY_TEXT}`));
+    await hook("StopFailure", { agent_id: "child", error: "child failure" });
+    expect(host.lastTurn(info.id)?.line).toContain("503");
+    await sleep(140);
+    expect(failedCalls).toEqual([info.id]);
+    expect(host.lastTurn(info.id)?.line).toContain("503");
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(await host.say(info.id, "after-child-timeout")).toBe(true);
+
+    // 2. Sub-agent StopFailure arrives while main session is working:
+    //    main session stays `working`, and main `Stop` succeeds cleanly as `ok: true`.
+    await hook("UserPromptSubmit", { prompt: "main-2" });
+    await hook("StopFailure", { agent_id: "child", error: "child failure" });
+    expect(host.get(info.id)!.status).toBe("working");
+    await hook("Stop", { last_assistant_message: "main done" });
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true, line: "main done" });
+  });
 });

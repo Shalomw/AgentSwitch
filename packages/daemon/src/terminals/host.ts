@@ -1084,6 +1084,11 @@ class Session {
   retryGen = 0;
   /** Monotonic turn counter incremented whenever the terminal enters `working`. */
   turnSeq = 0;
+  /** Turn sequence already settled (cancelled/aborted/failed/timed out/succeeded): duplicate failures for the same
+   *  turn cannot resurrect a cancelled retry ticket (review #2831). */
+  retrySettledTurnSeq = -1;
+  /** Turn sequence whose `opts.failed` notification has already been emitted (at most once per turn). */
+  retryFailedTurnSeq = -1;
   /** Monotonic count of real user typing/input events (ignoring focus/mouse noise). */
   userInputSeq = 0;
   meter: TerminalMeter | null = null;
@@ -1953,6 +1958,8 @@ export class TerminalHost {
       case "SubagentStop": if (agentId && s.subagents.delete(agentId)) this.doing(s); return null;
       // Claude Code: the turn ended on an API error (a rate limit, overload, authentication…), which Stop does not say.
       case "StopFailure": {
+        // A sub-agent failure must not end or overwrite the main session's turn or retry ticket (review #2832).
+        if (agentId) { if (s.subagents.delete(agentId)) this.doing(s); return null; }
         // What it showed of it (`last_assistant_message`: `API Error: 400 …`, Claude Code 2.1.332) says more than the
         // error's kind, which is `unknown` for a 400: as the record's note says it (record.ts).
         const shown = typeof p.last_assistant_message === "string" ? p.last_assistant_message.trim().replace(/^API Error:\s*/i, "") : "";
@@ -1965,7 +1972,7 @@ export class TerminalHost {
         this.noSubagents(s);
         this.turnEnded(s, false, line, true);
         this.setStatus(s, "idle");
-        if (!agentId) this.handleFailure(s, classify, true);
+        this.handleFailure(s, classify, true);
         return null;
       }
       case "PreToolUse": {
@@ -2018,6 +2025,7 @@ export class TerminalHost {
       // Grok: the turn ended without an answer — you stopped it, refused what it asked, or it gave up (`reason`).
       // It rests; that is no result to tell of.
       case "StopCancelled": {
+        if (agentId) { if (s.subagents.delete(agentId)) this.doing(s); return null; }
         this.settleAll(s, "idle"); s.calls.clear(); this.noSubagents(s);
         this.abortAutoRetry(s);
         this.workDone(s); this.setStatus(s, "idle");
@@ -2683,24 +2691,27 @@ export class TerminalHost {
    *  `opts.failed` and marking `lastTurn.retrying` until the ticket settles; otherwise settles immediately. */
   private handleFailure(s: Session, errorText: string, callFailed: boolean): void {
     const transient = isTransientTurnError(errorText);
+    let carriedFailed = callFailed;
     if (s.retryTicket?.phase === "pending") {
       if (transient) {
         s.retryTicket.pendingFailed = s.retryTicket.pendingFailed || callFailed;
         if (s.lastTurn && !s.lastTurn.ok) s.lastTurn = { ...s.lastTurn, retrying: true };
         return;
       }
+      carriedFailed = carriedFailed || s.retryTicket.pendingFailed;
       this.cancelAutoRetry(s, false);
     }
     const canRetry = this.o.autoRetry
       && s.retryBudget === "ready"
       && s.retryTicket === null
+      && s.turnSeq > 0 && s.turnSeq !== s.retrySettledTurnSeq
       && s.status === "idle"
       && (s.acp || AUTO_RETRY_HARNESSES.has(s.harness))
       && !s.pending.size && !s.attention
       && transient
       && (s.acp || (!this.choicesNow(s) && !retryOnScreen(this.screenAll(s), this.o.now())));
     if (!canRetry) {
-      this.settleRetryTicket(s, "failed", callFailed);
+      this.settleRetryTicket(s, "failed", carriedFailed);
       return;
     }
     const gen = ++s.retryGen;
@@ -2728,6 +2739,7 @@ export class TerminalHost {
    *  resting, clear of choices, empty-input, and not retrying on its own; otherwise settles the ticket as cancelled. */
   private async executeAutoRetry(s: Session, ticket: RetryTicket): Promise<void> {
     if (this.sessions.get(s.id) !== s || s.retryTicket !== ticket || ticket.phase !== "pending") return;
+    if (ticket.turnSeq !== s.turnSeq || ticket.inputSeq !== s.userInputSeq) { this.settleRetryTicket(s, "cancel"); return; }
     if (!this.o.autoRetry || s.status !== "idle" || s.pending.size || s.attention) { this.settleRetryTicket(s, "cancel"); return; }
     if (!s.acp && retryOnScreen(this.screenAll(s), this.o.now())) { this.settleRetryTicket(s, "cancel"); return; }
     if (s.companion?.say) {
@@ -2789,7 +2801,14 @@ export class TerminalHost {
       s.retryTicket = null;
     }
     const hadFailed = Boolean(ticket?.pendingFailed) || extraFailed;
+    const settledTurn = ticket?.turnSeq ?? s.turnSeq;
+    const emitFailedOnce = (): void => {
+      if (!hadFailed || s.retryFailedTurnSeq === settledTurn) return;
+      s.retryFailedTurnSeq = settledTurn;
+      this.opts.failed?.(s.id);
+    };
     if (outcome === "succeeded") {
+      s.retrySettledTurnSeq = settledTurn;
       s.retryBudget = "ready";
       return;
     }
@@ -2797,20 +2816,21 @@ export class TerminalHost {
       this.stripRetrying(s);
       return;
     }
+    s.retrySettledTurnSeq = settledTurn;
     if (outcome === "send-failed") {
       s.retryBudget = "ready";
       this.stripRetrying(s);
-      if (hadFailed && s.status === "idle") this.opts.failed?.(s.id);
+      if (s.status === "idle") emitFailedOnce();
       return;
     }
     if (outcome === "cancel") {
       this.stripRetrying(s);
-      if (hadFailed) this.opts.failed?.(s.id);
+      emitFailedOnce();
       return;
     }
     if (outcome === "start-timeout" || (outcome === "failed" && ticket)) s.retryBudget = "spent";
     this.stripRetrying(s);
-    if (hadFailed && (outcome !== "start-timeout" || s.status === "idle")) this.opts.failed?.(s.id);
+    if (outcome !== "start-timeout" || s.status === "idle") emitFailedOnce();
   }
 
   private setAutoRetryNotice(s: Session, text: string | null): void {
@@ -2832,6 +2852,7 @@ export class TerminalHost {
     const hadCodexLook = s.codexLook !== null;
     if (s.codexLook) { clearTimeout(s.codexLook); s.codexLook = null; }
     if (hadCodexLook && s.retryTicket?.phase !== "pending") {
+      if (notifyFailed) s.retrySettledTurnSeq = s.turnSeq;
       this.stripRetrying(s);
       if (notifyFailed && s.status === "idle") this.opts.mail?.(s.id, false);
     }
@@ -2878,7 +2899,11 @@ export class TerminalHost {
     s.agyHolding = false;
     s.codexTurnStartError = null;
     this.settleRetryTicket(s, "drop");
-    if (resetState) s.retryBudget = "ready";
+    if (resetState) {
+      s.retryBudget = "ready";
+      s.retrySettledTurnSeq = -1;
+      s.retryFailedTurnSeq = -1;
+    }
   }
 
   /** User typed or acted on the terminal: before auto-retry sends, any key cancels pending retry and delayed looks;
