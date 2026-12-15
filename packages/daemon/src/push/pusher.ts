@@ -146,6 +146,8 @@ export class Pusher {
   /** A turn's end new since it was looked at, to be on show on a phone's card by itself (user #2012, as on the Mac's
    *  card): tried once, by the next push of the card. */
   private readonly pops = new Map<string, { readonly made: string; readonly id: string }>();
+  /** How many cards the phone had told of when a push started one: the next it tells of is that one (review #2044). */
+  private readonly startTold = new Map<string, number>();
 
   constructor(o: PusherOptions) {
     this.o = o;
@@ -183,6 +185,7 @@ export class Pusher {
       this.held.clear();
       this.showing.clear();
       this.pops.clear();
+      this.startTold.clear();
       return;
     }
     let snap: LiveSnapshot;
@@ -193,7 +196,7 @@ export class Pusher {
     const targets = this.o.targets.all();
     // A phone no longer paired: nothing kept for it.
     const paired = new Set(targets.map((t) => t.deviceId));
-    for (const m of [this.queued, this.cards, this.cardWaits, this.held, this.ended, this.showing, this.pops]) for (const id of m.keys()) if (!paired.has(id)) m.delete(id);
+    for (const m of [this.queued, this.cards, this.cardWaits, this.held, this.ended, this.showing, this.pops, this.startTold]) for (const id of m.keys()) if (!paired.has(id)) m.delete(id);
     for (const t of targets) {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
@@ -363,18 +366,25 @@ export class Pusher {
     const made = madeFor(t);
     const kept = this.cards.get(t.deviceId);
     // What was pushed is of the activity it went to: a new one is told its state now, not after eight minutes. The
-    // first told of within a while after a push started one is that one, showing something — bound to it at once
-    // (review #2039: one told of after it was not taken for it) and ended once there is nothing to show (#2034:
-    // told of only after all was over, it stayed as it was — the phone leaves ending it to the Mac). What was on the
-    // card stays known: one the user swiped away is not started again for what it showed.
-    const started = !!activity && kept?.made === made && kept.activity === null && kept.startedAt !== 0 && now - kept.startedAt < START_AGAIN_MS;
+    // next the phone tells of within a while after a push started one is that one, showing something — bound to it at
+    // once (review #2039: one told of after it was not taken for it; #2044: nor one told of after it between two looks)
+    // and ended once there is nothing to show (#2034: told of only after all was over, it stayed as it was — the phone
+    // leaves ending it to the Mac). What was on the card stays known: one the user swiped away is not started again for
+    // what it showed.
+    const started = !!activity && kept?.made === made && kept.activity === null && kept.startedAt !== 0 && now - kept.startedAt < START_AGAIN_MS
+      && t.cardsTold === (this.startTold.get(t.deviceId) ?? Number.NaN) + 1;
     const was: Card = kept && kept.made === made && kept.activity === (activity?.id ?? null) ? kept
       : { made, activity: activity?.id ?? null, json: started ? UNTOLD : null, at: 0, needs: new Set<string>(), shows: kept?.made === made ? kept.shows : new Set<string>(), startedAt: started ? 0 : kept?.made === made ? kept.startedAt : 0 };
     const keep = (c: Omit<Card, "made" | "activity">): void => { if (this.still(t)) this.cards.set(t.deviceId, { ...c, made, activity: activity?.id ?? null }); };
-    if (started) {
-      keep(was);
+    if (activity) {
+      this.startTold.delete(t.deviceId);
+      // What was on show on the card started goes with it: on this one if it is that one, else nowhere.
       const show = this.showing.get(t.deviceId);
-      if (show?.made === made && show.activity === null) this.showing.set(t.deviceId, { ...show, activity: activity!.id });
+      if (show?.made === made && show.activity === null) {
+        if (started) this.showing.set(t.deviceId, { ...show, activity: activity.id });
+        else this.showing.delete(t.deviceId);
+      }
+      if (started) keep(was);
     }
     const fitted = fit(key, snap, t, now);
     // Too much to fit even cut down to its bones (not seen): the card stays as it was rather than ended.
@@ -438,6 +448,7 @@ export class Pusher {
     if (sent === "sent" && this.still(t)) {
       const at = this.now();
       keep({ json: JSON.stringify(state), at, needs, shows, startedAt: at });
+      this.startTold.set(t.deviceId, t.cardsTold);
       // A turn's end it was started for: its while on the card the phone tells of first (review #2029).
       if (result) this.showing.set(t.deviceId, { made, activity: null, until: at + MESSAGE_MS });
     }
@@ -480,6 +491,7 @@ export class Pusher {
         shows: activity || kept?.made !== made ? shows : new Set([...kept.shows, ...shows].slice(-SEEN_MAX)), startedAt: activity ? 0 : at,
       });
       this.showing.set(t.deviceId, { made, activity: activity?.id ?? null, until: at + MESSAGE_MS });
+      if (!activity) this.startTold.set(t.deviceId, t.cardsTold);
     }
     return sent;
   }

@@ -959,7 +959,7 @@ describe("what is pushed when", () => {
   });
 
   it("a room's message whose card was not taken, told as a notification: no card started for it after; for the room's next it is (review #2041)", async () => {
-    for (const first of [{ status: 400, body: { sent: false, reason: "BadDeviceToken" } }, { status: 502, body: { sent: false, reason: "InternalServerError" } }]) {
+    for (const first of [{ status: 400, body: { sent: false, reason: "BadDeviceToken" } }, { status: 502, body: { sent: false, reason: "InternalServerError" } }, { status: 429, body: { sent: false, reason: "TooManyRequests" }, retryAfterMs: 30_000 }]) {
       let n = 0;
       const w = world({ handles: { alert: true, start: true }, rooms: true, answer: () => n++ === 0 ? first : { status: 200, body: { sent: true } } });
       const pushed = () => w.sent.map((r) => [r.handle, (r.payload as { aps?: Record<string, unknown> }).aps?.event ?? null]);
@@ -973,6 +973,25 @@ describe("what is pushed when", () => {
       expect(pushed().at(-1)).toEqual([handle(3), "start"]);
       expect(opened(w.sent.at(-1)!)).toMatchObject({ message: { last: { text: "还有一处" } } });
     }
+  });
+
+  it("two cards told of between two looks after a pushed start: neither taken for it, the last a card as any other (review #2044)", async () => {
+    const w = world({ handles: { start: true } });
+    const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
+    await w.pusher.look();
+    w.end("t1");
+    await w.pusher.look();
+    w.later(1_000);
+    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
+    w.later(100);
+    w.targets.register("p1", { activity: { id: "b1", handle: handle(4) } });
+    w.forget();
+    for (let i = 0; i < 4; i++) { w.later(2_000); await w.pusher.look(); }
+    expect(events()).toEqual([[handle(3), "start"]]);
+    // A card as any other: told the state as soon as there is one.
+    w.set([row("t2")]);
+    await w.pusher.look();
+    expect(events().at(-1)).toEqual([handle(4), "update"]);
   });
 
   it("two turns end in one look: the one that went wrong is on show (review #2030)", async () => {

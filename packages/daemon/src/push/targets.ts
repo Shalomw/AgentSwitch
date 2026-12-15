@@ -36,6 +36,8 @@ export type PushTarget = Secret & {
   /** Its relay or key changed this many times (in memory): what was made for one is not for the next — not even when
    *  it comes back to the same relay and key (review #1643). New handles with the same relay and key are the same. */
   readonly generation: number;
+  /** The cards (Live Activities) it told of, one after another, counted (in memory): which was first after a time. */
+  readonly cardsTold: number;
   /** `refused`: the phone is to get a new permit before it makes handles again. */
   readonly newPermit: boolean;
 };
@@ -72,6 +74,7 @@ export class PushTargets {
   /** Without a vault: the secrets, here only. */
   private readonly held = new Map<string, Secret>();
   private readonly generations = new Map<string, number>();
+  private readonly cardsTold = new Map<string, number>();
   private readonly sealer: Sealer | null;
   private readonly now: () => number;
   private readonly log: (line: string) => void;
@@ -113,6 +116,7 @@ export class PushTargets {
       ON CONFLICT(device_id) DO UPDATE SET sealed = excluded.sealed, look = excluded.look, alerts = excluded.alerts, updated_at = excluded.updated_at`)
       .run(deviceId, sealed, JSON.stringify(look), JSON.stringify(alerts), this.now()));
     if (!was || secret.relay !== old.relay || !sameKey) this.moved(deviceId);
+    if (secret.activity && secret.activity.id !== old.activity?.id) this.cardsTold.set(deviceId, (this.cardsTold.get(deviceId) ?? 0) + 1);
     this.changed();
     return this.get(deviceId)!;
   }
@@ -210,6 +214,7 @@ export class PushTargets {
       lastError: r.last_error === null || r.last_error === undefined ? null : String(r.last_error),
       newPermit: secret.refused !== null,
       generation: this.generations.get(String(r.device_id)) ?? 0,
+      cardsTold: this.cardsTold.get(String(r.device_id)) ?? 0,
     };
   }
 
