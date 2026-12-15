@@ -335,9 +335,6 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
         return s
     }
 
-    /// A room's members are at work: the room's line is what runs.
-    public var roomsAtWork: Bool { rooms.contains { $0.working > 0 } }
-
     /// The rooms the island lists now.
     public func islandRooms(now: Date) -> [RoomLine] { rooms.filter { $0.asksForIsland(now: now) || $0.unread > 0 } }
 }
@@ -403,13 +400,13 @@ public struct LivePresenter: Equatable, Sendable {
     }
 
     /// The outcome the capsule and the card show: the result on show, else the latest failure not looked at (neither over
-    /// a request), else the last end once nothing runs — no row, and no room's members at work (their room's line is
-    /// what runs, lead #2241).
+    /// a request), else the last end once no row is left (`LiveSnapshot.island`: with only a room's turns at work, as
+    /// the phone's card, lead #2245).
     public var shownEnd: LiveSnapshot.End? {
         guard let s = snapshot else { return nil }
         if let flash, s.waiting == 0 { return flash }
         if s.waiting == 0, let failure = unseenFailures.first { return failure }
-        return s.rows.isEmpty && !s.roomsAtWork ? s.ended.first : nil
+        return s.rows.isEmpty ? s.ended.first : nil
     }
 
     /// The results on the card: the one on show, then the other failures not looked at; the first few, and how many more.

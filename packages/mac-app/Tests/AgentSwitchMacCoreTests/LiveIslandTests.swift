@@ -84,14 +84,14 @@ final class LiveIslandTests: XCTestCase {
         XCTAssertNil(p.opener)
         XCTAssertNil(p.flash)
         XCTAssertEqual(p.unseenFailures, [])
-        // The room's members still at work: its line is what shows, not the end.
-        XCTAssertNil(p.shownEnd)
-        XCTAssertEqual(p.trail, .chat(unread: 0))
-        // Nothing at work any more: the end shown, by itself and still.
-        p.receive(LiveSnapshot(rows: [], ended: [failed], now: t0 + 3, rooms: [room(working: 0)]), at: t0 + 3)
+        // Shown, still, as the phone's card shows the ended once no row is left (lead #2245).
         XCTAssertEqual(p.shownEnd, failed)
-        XCTAssertNil(p.opener)
         XCTAssertEqual(p.look, .incomplete)
+        // Gone with the minute's window.
+        p.receive(LiveSnapshot(rows: [], now: t0 + 70, rooms: [room(working: 1)]), at: t0 + 70)
+        XCTAssertNil(p.shownEnd)
+        XCTAssertNil(p.opener)
+        XCTAssertEqual(p.trail, .chat(unread: 0))
     }
 
     func testYourOwnTurnsEndStillTells() {
