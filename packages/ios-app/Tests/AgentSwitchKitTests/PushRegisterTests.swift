@@ -27,6 +27,10 @@ final class PushRegisterTests: XCTestCase {
         // second gives the alert's handle alone.
         let off = try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true, card: false))
         XCTAssertTrue(off.contains(#""activity":null"#) && off.contains(#""start":null"#))
+        // No start token given (lead #2145): its handle cleared in the first step already, the card's left to the second
+        // (review #2149: a telling that stops after the first leaves no start handle on the Mac).
+        let noStart = try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true, start: false))
+        XCTAssertTrue(noStart.contains(#""start":null"#) && !noStart.contains(#""activity""#))
         let permit = PushPermit(phone: "p1", secret: Data(repeating: 9, count: 32))
         let second = try PushRegister.second(relay: "https://relay.example", permit: permit,
                                              tokens: .init(device: "aa", start: "bb", activity: (id: "act", token: "cc")), env: "production",
@@ -172,6 +176,10 @@ final class PushRegisterTests: XCTestCase {
         XCTAssertEqual(try card(#"{"mode":"relay","relay":"https://r.example","pushing":false,"card":"A1B2"}"#), "A1B2")
         XCTAssertNil(try card(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null}"#))
         XCTAssertNil(try card(#"{"mode":"phone","relay":null,"pushing":false}"#))
+        // Said at all, null or an id: a Mac before (1.5.17) says nothing of it (review #2149).
+        let says = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).saysCard }
+        XCTAssertTrue(try says(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null}"#))
+        XCTAssertFalse(try says(#"{"mode":"relay","relay":"https://r.example","pushing":true}"#))
         // Not said: the one kept stays; said: that one, or none.
         XCTAssertEqual(PushRegister.RelayTrust.unsaid.pin(kept: a), a)
         XCTAssertNil(PushRegister.RelayTrust.system.pin(kept: a))

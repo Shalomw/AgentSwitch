@@ -85,9 +85,13 @@ final class PushRegistrar {
     /// The card (Live Activity) Mac `mac` said it keeps, by its id: that one it ends itself (review #2023, #2036).
     func keepsCard(_ mac: String) -> String? { answers[mac]?.card }
 
-    /// Mac `mac` may come to keep the card: it pushes through a relay, or it has not answered yet. A Mac that answered
-    /// it pushes no other way, or a Mac from before (no answer), never will.
-    func mayKeepCard(_ mac: String) -> Bool { told[mac] == nil || answers[mac]?.throughRelay != nil }
+    /// Mac `mac` may come to keep the card: it pushes through a relay and says which card it keeps, or it has not
+    /// answered yet. A Mac that answered it pushes no other way, one that says nothing of a card (1.5.17, review #2149),
+    /// or one before pushes (no answer), never will.
+    func mayKeepCard(_ mac: String) -> Bool {
+        guard told[mac] != nil else { return true }
+        return answers[mac].map { $0.throughRelay != nil && $0.saysCard } ?? false
+    }
 
     /// The relays each paired Mac was given handles for, by its fingerprint: not secret (addresses).
     private static let relaysKey = "pushRelays"
@@ -378,7 +382,10 @@ extension AppModel {
         PushRegistrar.log.notice("kept awake behind till the Mac keeps the card")
         cardHold = Task { [weak self] in
             let until = Date().addingTimeInterval(Self.cardHoldFor)
-            while Date() < until, !Task.isCancelled, let self, !self.inFront, self.pushRegistrar.keepsCard(mac) != id {
+            // Asked again each time (review #2149): still the current Mac, still one that may keep the card, the card
+            // still there, the app still behind.
+            while Date() < until, !Task.isCancelled, let self, !self.inFront, self.profile?.fingerprint == mac,
+                  self.pushRegistrar.mayKeepCard(mac), self.live.cardIDs.contains(id), self.pushRegistrar.keepsCard(mac) != id {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             PushRegistrar.log.notice("awake behind no more: \(self?.pushRegistrar.keepsCard(mac) == id ? "the Mac keeps the card" : "not kept", privacy: .public)")

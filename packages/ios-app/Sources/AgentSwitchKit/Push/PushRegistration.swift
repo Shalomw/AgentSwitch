@@ -78,10 +78,14 @@ public enum PushRegister {
         /// The card (Live Activity) this Mac keeps, by its id: it ends that one itself, the phone does not (lead
         /// #2017, review #2023, #2036). Nil: none — or a Mac before.
         public let card: String?
+        /// The Mac says `card` at all (null or an id): one before (1.5.17) does not, and never keeps a card (review #2149).
+        public let saysCard: Bool
 
-        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayTrust: RelayTrust = .unsaid, card: String? = nil) {
+        /// `saysCard` not given: as `card` is there or not.
+        public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayTrust: RelayTrust = .unsaid, card: String? = nil,
+                    saysCard: Bool? = nil) {
             self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit; self.relayTrust = relayTrust
-            self.card = card
+            self.card = card; self.saysCard = saysCard ?? (card != nil)
         }
 
         private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit, relayPin, card }
@@ -94,6 +98,7 @@ public enum PushRegister {
             newPermit = (try? c.decodeIfPresent(Bool.self, forKey: .newPermit)) ?? false
             relayTrust = RelayTrust(c, .relayPin)
             card = (try? c.decodeIfPresent(String.self, forKey: .card)) ?? nil
+            saysCard = c.contains(.card)
         }
 
         public var throughRelay: String? { mode == "relay" ? relay : nil }
@@ -140,13 +145,16 @@ public enum PushRegister {
 
     /// The first step: the key, the look and the alerts; on a Mac not the current one, or where the card may not show
     /// (`card` false: turned off on the phone), the card's handles cleared — here already, since a Mac that does not
-    /// push through a relay, or a permit not had, leaves no second step to clear them in (review #1619).
-    public static func first(key: Data, look: Look, alerts: Alerts, current: Bool, card: Bool = true) -> Body {
+    /// push through a relay, or a permit not had, leaves no second step to clear them in (review #1619). `start`: a
+    /// start token to be given; none (the phone gives it to no Mac, lead #2145), its handle cleared here already too
+    /// (review #2149) — the card's own handle left to the second step.
+    public static func first(key: Data, look: Look, alerts: Alerts, current: Bool, card: Bool = true, start: Bool = true) -> Body {
         var body = Body()
         body.key = .set(Key(key))
         body.look = .set(look)
         body.alerts = .set(alerts)
         if !current || !card { body.start = .clear; body.activity = .clear }
+        if !start { body.start = .clear }
         return body
     }
 
@@ -202,7 +210,7 @@ public enum PushRegister {
                             permit: (_ relay: String, _ trust: RelayTrust, _ renew: Bool) async throws -> PushPermit) async throws -> Reply {
         func check() async throws { if !(await still()) { throw Stopped() } }
         try await check()
-        guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current, card: card)) else {
+        guard case .answered(let first) = try await api.pushRegister(first(key: key, look: look, alerts: alerts, current: current, card: card, start: tokens.start != nil)) else {
             return Reply(answer: nil, confirmed: true)
         }
         try await check()
