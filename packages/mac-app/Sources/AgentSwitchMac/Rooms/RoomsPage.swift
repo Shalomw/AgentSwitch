@@ -1137,7 +1137,7 @@ private struct RoomView: View {
                 .opacity(flight == nil ? 1 : 0))
         // Measured as the stack's are (user #1033): the message flying from the box lands over them, and with them
         // left out it landed lower than its row, which then jumped up into place.
-        case .typing: view = AnyView(RoomTypingRows(seats: model.typing).padding(.bottom, 2)
+        case .typing: view = AnyView(RoomTypingRows(seats: model.typing, card: { model.card = $0 }).padding(.bottom, 2)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 })
         }
         // The table's rows are hosted apart: what the page knows goes down to them by hand.
@@ -1228,7 +1228,7 @@ private struct RoomView: View {
                                 .id("outgoing")
                         }
                         if model.taskFilter == nil {
-                            RoomTypingRows(seats: model.typing)
+                            RoomTypingRows(seats: model.typing, card: { model.card = $0 })
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 }
                         }
                         // The timeline's foot, with the room of the line of who is answering over it (user #1978): over

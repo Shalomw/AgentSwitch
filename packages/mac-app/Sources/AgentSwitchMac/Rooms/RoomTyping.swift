@@ -150,8 +150,11 @@ private struct HoppingDots: NSViewRepresentable {
 }
 
 /// The members working now at the timeline's end: each one's face and a bubble of hopping dots, laid as a message is.
+/// A face opens its member's card, as a message's face does (user #2442).
 struct RoomTypingRows: View {
     let seats: [RoomSeat]
+    /// A face clicked: its member's handle.
+    var card: (String) -> Void = { _ in }
     @Environment(\.interfaceLook) private var look
     @AppStorage(RoomTypingStyle.key) private var styleWord = RoomTypingStyle.hop.rawValue
 
@@ -162,11 +165,15 @@ struct RoomTypingRows: View {
         VStack(alignment: .leading, spacing: classic ? 6 : 4) {
             ForEach(seats) { seat in
                 HStack(alignment: .center, spacing: 12) {
-                    RoomFaceView(seat: seat, side: classic ? 30 : 26, cell: classic ? 5 : 4)
+                    Button { card(seat.handle) } label: { RoomFaceView(seat: seat, side: classic ? 30 : 26, cell: classic ? 5 : 4) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(RoomTyping.face(seat.handle))
                     TypingMark(style: style)
                         .padding(.horizontal, 12).padding(.vertical, 9)
                         .background(RoundedRectangle(cornerRadius: classic ? Look.cardRadius : 0, style: .continuous).fill(Look.panel))
                         .help("@\(seat.handle) 正在输入…")
+                        // Its face says it to a screen reader, and is the one to click.
+                        .accessibilityHidden(true)
                 }
                 .padding(.horizontal, classic ? 18 : 14)
                 .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity.combined(with: .scale(scale: 0.9, anchor: .leading))))
@@ -174,8 +181,8 @@ struct RoomTypingRows: View {
         }
         .padding(.top, seats.isEmpty ? 0 : 8)
         .animation(.easeOut(duration: 0.25), value: seats.map(\.handle))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(RoomTyping.line(seats.map(\.handle)) ?? "")
+        // Each face a button of its own (review #2444): the rows were one element read as the line, which hid them.
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -220,18 +227,6 @@ struct RoomTypingLine: View {
             }
             .allowsHitTesting(false)
             .transition(.opacity)
-        }
-    }
-}
-
-enum RoomTyping {
-    /// `@a 正在输入…`, `@a、@b 都在输入…`, past three `@a、@b 等 4 人都在输入…`; nil: nobody.
-    static func line(_ handles: [String]) -> String? {
-        switch handles.count {
-        case 0: return nil
-        case 1: return "@\(handles[0]) 正在输入…"
-        case 2, 3: return handles.map { "@\($0)" }.joined(separator: "、") + " 都在输入…"
-        default: return handles.prefix(2).map { "@\($0)" }.joined(separator: "、") + " 等 \(handles.count) 人都在输入…"
         }
     }
 }
