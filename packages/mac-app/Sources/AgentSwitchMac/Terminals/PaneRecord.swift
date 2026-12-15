@@ -125,8 +125,8 @@ final class PaneRecord {
     /// one before it.
     @ObservationIgnored private var toldSession: String?
     @ObservationIgnored private var cursor: Int64 = 0
-    @ObservationIgnored private var reading = false
-    @ObservationIgnored private var again = false
+    /// The record's pages read one at a time, started over with each session (review #2552).
+    @ObservationIgnored private let reads = RecordReads()
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var client: () -> DaemonClient = { DaemonClient(port: 1) }
     /// The design preview put a record here: nothing is asked of a service.
@@ -170,6 +170,8 @@ final class PaneRecord {
         items = []; plan = []; usage = nil; mode = nil; more = false; cursor = 0; error = nil; effortAsked = nil; start = nil
         openFiles = []; diffs = [:]
         loaded = session == nil
+        // What was being read was of the record before: let go, and this one read at once (review #2552).
+        reads.restart()
         refresh()
     }
 
@@ -177,6 +179,7 @@ final class PaneRecord {
         if !staged, let terminal { Self.kept[terminal] = draft.isEmpty && draftFiles.isEmpty ? nil : (draft, draftFiles) }
         following?.cancel()
         following = nil
+        reads.restart()
         terminal = nil
         session = nil
         toldSession = nil
@@ -277,26 +280,21 @@ final class PaneRecord {
         if !subagents.isEmpty { subagents = [] }
     }
 
-    /// The latest page. Asked for again while one is on its way, it is read once more after that one.
+    /// The latest page. Asked for again while one is on its way, it is read once more after that one; a reading of the
+    /// session before is let go (`reads`).
     func refresh() {
         guard let id = session else { return }
-        if reading { again = true; return }
-        reading = true
         let harness = harness, client = client
-        Task { [weak self] in
-            defer { self?.reading = false }
-            repeat {
-                self?.again = false
-                do {
-                    let page = try await client().sessionRecord(harness: harness, id: id)
-                    guard let self, id == self.session else { return }
-                    self.take(page)
-                } catch {
-                    guard let self, id == self.session else { return }
-                    // Not listed yet (a session seconds old) reads as an empty record, not as an error.
-                    if !self.loaded { self.loaded = true }
-                }
-            } while self?.again == true
+        reads.ask { [weak self] current in
+            do {
+                let page = try await client().sessionRecord(harness: harness, id: id)
+                guard let self, current(), id == self.session else { return }
+                self.take(page)
+            } catch {
+                guard let self, current(), id == self.session else { return }
+                // Not listed yet (a session seconds old) reads as an empty record, not as an error.
+                if !self.loaded { self.loaded = true }
+            }
         }
     }
 
