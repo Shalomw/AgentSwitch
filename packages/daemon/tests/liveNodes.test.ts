@@ -53,6 +53,16 @@ describe("this node's live summary with its nodes'", () => {
     expect(got.ended.filter((e) => e.node)).toEqual([{ node: { id: "7c1e5a90b3d2", name: "Studio" }, kind: "task", id: "k1", title: "", line: "", ok: true, at: 10_000 }]);
   });
 
+  it("keeps that a room's message started a turn gone wrong there, as it says it exactly — shown without an alert, beside one the user started (review #2252)", () => {
+    const got = withNodes(own, [studio({ now: 10_000, ended: [
+      { kind: "terminal", id: "r1", title: "群里派的", line: "出错", ok: false, at: 9_900, byRoom: true },
+      { kind: "terminal", id: "u1", title: "直接说的", line: "出错", ok: false, at: 9_800 },
+      { kind: "terminal", id: "x1", title: "说得不对", line: "出错", ok: false, at: 9_700, byRoom: "true" },
+    ] })]);
+    expect(got.ended.filter((e) => e.node).map((e) => [e.id, e.byRoom])).toEqual([["r1", true], ["u1", undefined], ["x1", undefined]]);
+    expect(got.ended.filter((e) => e.node && e.id !== "r1").every((e) => !("byRoom" in e))).toBe(true);
+  });
+
   it("takes no more than a card's worth from one node", () => {
     const rows = Array.from({ length: 50 }, (_, i) => ({ id: `k${i}`, kind: "terminal", title: "t", needsYou: true, startedAt: i }));
     const ended = Array.from({ length: 50 }, (_, i) => ({ kind: "terminal", id: `e${i}`, title: "t", line: "", ok: true, at: i }));

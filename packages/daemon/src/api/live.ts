@@ -156,7 +156,8 @@ export function withNodes(own: LiveSnapshot, others: readonly { readonly id: str
       const id = typeof raw.id === "string" && raw.id ? raw.id : typeof raw.taskId === "string" ? raw.taskId : "";
       if (!id) continue;
       if (ends.filter((e) => e.node?.id === node.id).length >= NODE_ENDS) break;
-      ends.push({ node, kind: kind(raw.kind), id, title: text(raw.title, TITLE_CHARS * 4), line: text(raw.line, ENDED_CHARS * 4), ok: raw.ok, at: time(raw.at) });
+      // A room's turn gone wrong there is shown without an alert here too (review #2252): kept when it says so exactly.
+      ends.push({ node, kind: kind(raw.kind), id, title: text(raw.title, TITLE_CHARS * 4), line: text(raw.line, ENDED_CHARS * 4), ok: raw.ok, at: time(raw.at), ...(raw.byRoom === true ? { byRoom: true as const } : {}) });
     }
   }
   const theirRooms: LiveRoom[] = [];
