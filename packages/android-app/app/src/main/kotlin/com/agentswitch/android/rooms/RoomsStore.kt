@@ -422,14 +422,17 @@ class RoomPageModel(
         val first = allMessages.firstOrNull()?.seq ?: return false
         if (api == null || first <= 1 || loadingOlder) return false
         loadingOlder = true
+        val asked = timeline
         return try {
             val page = api.roomMessages(id, before = first, limit = 200, main = true).messages
+            // The page started over meanwhile (review #2759): what was above its old first is not above its first now.
+            if (asked != timeline) return false
             keep(page)
             page.isNotEmpty()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message ?: e.javaClass.simpleName
+            if (asked == timeline) error = e.message ?: e.javaClass.simpleName
             false
         } finally {
             loadingOlder = false
@@ -527,10 +530,23 @@ class RoomPageModel(
     /** The page is back on screen (or reads from another address): its next read is whole (RoomReads). */
     fun readWhole() = reads.again()
 
+    /** Counts the times the page let go of the messages it had and started again: a page above read before is not its. */
+    private var timeline = 0
+
+    private fun startOver() {
+        timeline += 1
+        kept = java.util.TreeMap()
+        allMessages = emptyList()
+    }
+
     suspend fun refresh(api: AgentSwitchAPI?) {
         if (api == null || gone) return
         // The room as it was last time, while this read is on its way (ResponseCache).
-        if (detail == null) api.cached(listOf("rooms", id), RoomDetail.serializer())?.let { detail = it.first; keep(it.first.messages) }
+        if (detail == null) api.cached(listOf("rooms", id), RoomDetail.serializer())?.let {
+            detail = it.first
+            keep(it.first.messages)
+            reads.known(it.first.messages)
+        }
         // Only what is new, now and then whole (batch2-item5.md); exactly as many new as come at most: whole at once.
         for (round in 0..1) {
             val ask = reads.next()
@@ -539,32 +555,32 @@ class RoomPageModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: APIError.Http) {
-                reads.failed(ask)
+                // A later read's answer taken already (review #2755, #2760): this one's failure is not the page's.
+                if (!reads.failed(ask)) return
                 if (e.status == 404) gone = true else error = e.message
                 return
             } catch (e: Exception) {
-                reads.failed(ask)
+                if (!reads.failed(ask)) return
                 error = e.message ?: e.javaClass.simpleName
                 return
             }
             when (val take = reads.took(ask, fresh, detail)) {
-                RoomReads.Take.Nothing -> Unit
+                // Late: nothing, not even the error cleared nor the room marked read.
+                RoomReads.Take.Late -> return
+                RoomReads.Take.Same -> Unit
                 RoomReads.Take.Again -> {
-                    kept = java.util.TreeMap()
-                    allMessages = emptyList()
+                    startOver()
                     continue
                 }
                 is RoomReads.Take.Room -> {
                     val room = take.detail
                     if (seenAtOpen == null) seenAtOpen = room.room.readSeq
-                    if (take.startOver) {
-                        kept = java.util.TreeMap()
-                        allMessages = emptyList()
-                    }
+                    if (take.startOver) startOver()
                     detail = room
-                    keep(room.messages)
+                    // Every message that came, not only the last 200 the room stands with (review #2754).
+                    keep(take.messages)
                     // One still Sending… that the Mac had all along (its answer lost): it is the message now.
-                    outbox?.seen(id, room.messages)
+                    outbox?.seen(id, take.messages)
                 }
             }
             break

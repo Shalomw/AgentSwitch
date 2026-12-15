@@ -12,7 +12,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import com.agentswitch.kit.storage.ResponseCache
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /** The room's page reads only what is new, the room whole now and then (batch2-item5.md; #2711, #2718). */
@@ -77,5 +81,144 @@ class RoomPageReadTest {
         model.readWhole()
         model.refresh(api)
         assertEquals((2000..2199).toList(), model.allMessages.map { it.seq })
+    }
+
+    /** A Mac whose answers wait for their gates (by the order asked), and some come as an HTTP status. */
+    private class SlowMac : HTTPTransport {
+        val asked = mutableListOf<String>()
+        val gates = HashMap<Int, CompletableDeferred<Unit>>()
+        val status = HashMap<Int, Int>()
+        val lost = HashSet<Int>()
+
+        /** The user's own, by number: their numbers (cid). */
+        val mine = HashMap<Int, String>()
+        var whole: IntRange = 1..3
+        var new: IntRange = IntRange.EMPTY
+        var above: IntRange = IntRange.EMPTY
+
+        fun gate(n: Int) = CompletableDeferred<Unit>().also { gates[n] = it }
+
+        override suspend fun send(request: HTTPRequest): Pair<ByteArray, HTTPResponse> {
+            val query = java.net.URI(request.url).rawQuery ?: ""
+            val n = asked.size
+            asked += java.net.URI(request.url).path + "?" + query
+            gates[n]?.await()
+            if (n in lost) throw APIError.Transport("lost")
+            status[n]?.let { return """{"error":"no"}""".toByteArray() to HTTPResponse(it, mapOf("Content-Type" to "application/json")) }
+            val seqs = when {
+                "before=" in query -> above
+                "after=" in query -> new
+                else -> whole
+            }
+            val messages = seqs.joinToString(",") { seq ->
+                mine[seq]?.let { """{"seq":$seq,"from":"you","text":"m$seq","at":1,"cid":"$it"}""" } ?: """{"seq":$seq,"from":"web","text":"m$seq","at":1}"""
+            }
+            val body = if ("before=" in query) """{"messages":[$messages]}""" else """{"room":{"id":"r","name":"dev"},"messages":[$messages]}"""
+            return body.toByteArray() to HTTPResponse(200, mapOf("Content-Type" to "application/json", "ETag" to "E$n"))
+        }
+
+        override suspend fun <T> stream(request: HTTPRequest, read: suspend (HTTPResponse, Flow<ByteArray>) -> T): T = error("no streams")
+    }
+
+    private fun <T> page(
+        mac: SlowMac, cache: ResponseCache? = null, outbox: com.agentswitch.kit.api.RoomOutbox? = null,
+        body: suspend kotlinx.coroutines.CoroutineScope.(RoomPageModel, AgentSwitchAPI) -> T,
+    ): T = runBlocking {
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "t").also { it.cache = cache }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
+        try { body(scope, RoomPageModel("r", outbox = outbox), api) } finally { scope.cancel() }
+    }
+
+    /** Review #2754: every message an `after` brings is kept, not only the last 200 the room stands with. */
+    @Test
+    fun everyNewOneIsKept() {
+        val mac = SlowMac().apply { mine[4] = "aaaaaaaa1" }
+        // Sent from here, its answer lost: the read that brings it, among many (before the last 200), says it is there.
+        val outbox = com.agentswitch.kit.api.RoomOutbox(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), send = { error("not sent") })
+        outbox.demo(listOf(com.agentswitch.kit.api.RoomOutgoing(cid = "aaaaaaaa1", room = "r", text = "m4", state = com.agentswitch.kit.api.RoomOutgoing.State.NotSent)))
+        page(mac, outbox = outbox) { model, api ->
+            model.refresh(api)
+            mac.new = 4..204
+            model.refresh(api)
+            assertEquals((1..204).toList(), model.allMessages.map { it.seq })
+            assertEquals(200, model.detail?.messages?.size)
+            assertEquals(emptyList(), outbox.items.value, "the read holds it")
+            mac.new = 205..1203
+            model.refresh(api)
+            assertEquals((1..1203).toList(), model.allMessages.map { it.seq })
+        }
+    }
+
+    /** Review #2755, #2760: a read's failure or answer that comes after a later one's leaves the page as it is. */
+    @Test
+    fun aLateFailureOrAnswerLeavesThePageAsItIs() {
+        val mac = SlowMac()
+        page(mac) { model, api ->
+            model.refresh(api)
+            // An after out; the room read whole meanwhile (back on screen), and that fails.
+            val after = mac.gate(1)
+            mac.new = 4..5
+            val early = launch { model.refresh(api) }
+            mac.status[2] = 503
+            model.readWhole()
+            model.refresh(api)
+            val failed = model.error
+            assertNotNull(failed)
+            after.complete(Unit)
+            early.join()
+            assertEquals(failed, model.error, "the late answer does not clear what the later read said")
+            assertEquals((1..3).toList(), model.allMessages.map { it.seq })
+            // An after out, the room read whole meanwhile and fine; the after's 404 comes then: the room is not gone.
+            model.refresh(api)
+            assertNull(model.error)
+            val gone = mac.gate(mac.asked.size)
+            mac.status[mac.asked.size] = 404
+            val late = launch { model.refresh(api) }
+            model.readWhole()
+            model.refresh(api)
+            gone.complete(Unit)
+            late.join()
+            assertEquals(false, model.gone)
+            assertNull(model.error)
+            // The same with a read lost on the way.
+            val lostOne = mac.gate(mac.asked.size)
+            mac.lost += mac.asked.size
+            val lostLate = launch { model.refresh(api) }
+            model.readWhole()
+            model.refresh(api)
+            lostOne.complete(Unit)
+            lostLate.join()
+            assertNull(model.error)
+        }
+    }
+
+    /** Review #2759: what the page kept from the last time counts as read; a page above read before it started over is not its. */
+    @Test
+    fun aPageStartedOverTakesNothingOfBefore() {
+        val folder = java.nio.file.Files.createTempDirectory("room-read").toFile()
+        val cache = ResponseCache(folder)
+        val kept = (1..200).joinToString(",") { """{"seq":$it,"from":"web","text":"m$it","at":1}""" }
+        cache.save("""{"room":{"id":"r","name":"dev"},"messages":[$kept]}""".toByteArray(), listOf("rooms", "r"))
+        val mac = SlowMac().apply { whole = 501..700 }
+        page(mac, cache) { model, api ->
+            model.refresh(api)
+            assertEquals((501..700).toList(), model.allMessages.map { it.seq }, "no hole between 200 and 501")
+            assertEquals(false, model.atBeginning)
+        }
+        // The page above asked, the room read whole meanwhile and started over: that page does not join it.
+        val slow = SlowMac().apply { whole = 201..400; above = 1..200 }
+        page(slow) { model, api ->
+            model.refresh(api)
+            val above = slow.gate(1)
+            val older = launch { model.loadOlder(api) }
+            slow.whole = 501..700
+            model.readWhole()
+            model.refresh(api)
+            above.complete(Unit)
+            older.join()
+            assertEquals((501..700).toList(), model.allMessages.map { it.seq })
+            assertEquals(false, model.atBeginning)
+            assertEquals("/rooms/r/messages?main=1&before=201&limit=200", slow.asked[1])
+        }
     }
 }

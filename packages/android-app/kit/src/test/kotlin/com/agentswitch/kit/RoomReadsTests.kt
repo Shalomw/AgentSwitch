@@ -41,6 +41,7 @@ class RoomReadsTests {
         val long = reads.took(reads.next(), range(6, 300) to "Z", added.detail) as RoomReads.Take.Room
         assertEquals(RoomReads.whole, long.detail.messages.size)
         assertEquals(305, long.detail.messages.last().seq)
+        assertEquals((6..305).toList(), long.messages.map { it.seq }, "every one that came, for the page to keep (review #2754)")
     }
 
     @Test
@@ -60,7 +61,7 @@ class RoomReadsTests {
         clock = 60_000
         val same = reads.next()
         assertNull(same.after)
-        assertEquals(RoomReads.Take.Nothing, reads.took(same, null, seen.detail))
+        assertEquals(RoomReads.Take.Same, reads.took(same, null, seen.detail))
         clock = 60_001
         assertEquals(3, reads.next().after)
         // A read that failed (the connection gone and back): the next is whole.
@@ -120,11 +121,16 @@ class RoomReadsTests {
         assertEquals(3, early.after)
         assertNull(later.after)
         assertTrue(reads.took(later, room(1, 2, 3, 4) to "W2", shown) is RoomReads.Take.Room)
-        assertEquals(RoomReads.Take.Nothing, reads.took(early, room(4) to "X", shown), "late: let go")
-        // A failure of a read before the one taken says nothing of the connection now.
-        val old = RoomReads.Ask(early.ticket, early.after, null)
-        reads.failed(old)
+        assertEquals(RoomReads.Take.Late, reads.took(early, room(4) to "X", shown), "late: let go")
+        // A failure of a read before the one taken says nothing of the connection now, nor is it the page's.
+        assertFalse(reads.failed(early))
         assertEquals(4, reads.next().after)
+        // A failure taken in its turn (review #2760): an answer to a read before it is late, the page keeps saying so.
+        val before = reads.next()
+        reads.again()
+        val failing = reads.next()
+        assertTrue(reads.failed(failing))
+        assertEquals(RoomReads.Take.Late, reads.took(before, room(5) to "X2", shown))
     }
 
     @Test
@@ -153,5 +159,45 @@ class RoomReadsTests {
         val kept = api.cached(listOf("rooms", "r"), RoomDetail.serializer())
         assertEquals(listOf(3), kept?.first?.messages?.map { it.seq }, "the whole read is kept, not the new only")
         assertFalse(ResponseCache.keeps(listOf("rooms", "r"), listOf(URLQueryItem("main", "1"), URLQueryItem("after", "3"))))
+    }
+
+    /**
+     * Review #2756: each kind's 304 says the room is as that kind's last answer had it — not as the other kind's that
+     * came since.
+     */
+    @Test
+    fun anUnchangedOfOneKindBringsBackTheRoomAsThatKindLastHadIt() {
+        var clock = 0L
+        val reads = RoomReads(now = { clock })
+        fun named(name: String, vararg seqs: Int) = RoomDetail(room = info.copy(name = name), messages = seqs.map { message(it) })
+        val a = (reads.took(reads.next(), named("A", 1, 2, 3) to "W", null) as RoomReads.Take.Room).detail
+        val afterB = reads.next()
+        val b = (reads.took(afterB, named("B") to "X", a) as RoomReads.Take.Room).detail
+        assertEquals("B", b.room.name)
+        assertEquals(listOf(1, 2, 3), b.messages.map { it.seq })
+        // Named A again: the whole read's version is the one again.
+        clock = 30_000
+        val whole = reads.next()
+        assertEquals("W", whole.etag)
+        val back = reads.took(whole, null, b) as RoomReads.Take.Room
+        assertEquals("A", back.detail.room.name)
+        assertEquals(listOf(1, 2, 3), back.detail.messages.map { it.seq })
+        // And B again: the after's version.
+        val after = reads.next()
+        assertEquals(RoomReads.Ask(after.ticket, 3, "X"), after)
+        assertEquals("B", (reads.took(after, null, back.detail) as RoomReads.Take.Room).detail.room.name)
+        // Unchanged since what the page shows: nothing.
+        assertEquals(RoomReads.Take.Same, reads.took(reads.next(), null, b))
+    }
+
+    /** Review #2759: what the page kept from the last time counts as read: a whole read that does not reach it starts over. */
+    @Test
+    fun whatThePageKeptFromTheLastTimeCountsAsRead() {
+        val reads = RoomReads(now = { 0 })
+        reads.known(range(1, RoomReads.whole).messages)
+        val far = reads.took(reads.next(), range(501, RoomReads.whole) to "W", range(1, RoomReads.whole)) as RoomReads.Take.Room
+        assertTrue(far.startOver)
+        val near = RoomReads(now = { 0 }).also { it.known(range(1, RoomReads.whole).messages) }
+        assertFalse((near.took(near.next(), range(150, RoomReads.whole) to "W", null) as RoomReads.Take.Room).startOver)
     }
 }
