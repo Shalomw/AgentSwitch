@@ -182,15 +182,29 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
         public let questions: Int
         public let working: Int
         public let last: Last?
+        /// The latest message for the user not read yet, when it is not `last` (lead #2257): one for you that another
+        /// came after between two looks is still told (review #2253). Always for you; its face from `faces`.
+        public let mention: Last?
         public let faces: [Member]
         public let node: Node?
         public var key: String { LiveSnapshot.key(id, on: node) }
 
-        public init(id: String, name: String, unread: Int = 0, forYou: Bool = false, questions: Int = 0, working: Int = 0, last: Last? = nil, faces: [Member] = [], node: Node? = nil) {
+        public init(id: String, name: String, unread: Int = 0, forYou: Bool = false, questions: Int = 0, working: Int = 0, last: Last? = nil,
+                    mention: Last? = nil, faces: [Member] = [], node: Node? = nil) {
             self.id = id; self.name = name; self.unread = unread; self.forYou = forYou; self.questions = questions; self.working = working
-            self.last = last; self.faces = faces; self.node = node
+            self.last = last; self.mention = mention; self.faces = faces; self.node = node
         }
-        private enum CodingKeys: String, CodingKey { case id, name, unread, forYou, questions, working, last, faces, node }
+
+        /// The latest message for the user it tells of: `mention`, or `last` when that is for the user.
+        public var forYouLast: Last? {
+            [mention, last?.toYou == true ? last : nil].compactMap { $0 }.max { $0.seq < $1.seq }
+        }
+
+        /// The same room showing this message.
+        public func showing(_ message: Last?) -> RoomLine {
+            .init(id: id, name: name, unread: unread, forYou: forYou, questions: questions, working: working, last: message, mention: mention, faces: faces, node: node)
+        }
+        private enum CodingKeys: String, CodingKey { case id, name, unread, forYou, questions, working, last, mention, faces, node }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
@@ -200,7 +214,12 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
             questions = (try? c.decodeIfPresent(Int.self, forKey: .questions)) ?? 0
             working = (try? c.decodeIfPresent(Int.self, forKey: .working)) ?? 0
             last = try? c.decodeIfPresent(Last.self, forKey: .last)
-            faces = (try? c.decodeIfPresent([Member].self, forKey: .faces)) ?? []
+            let faces = (try? c.decodeIfPresent([Member].self, forKey: .faces)) ?? []
+            self.faces = faces
+            mention = (try? c.decodeIfPresent(Last.self, forKey: .mention)).flatMap { $0 }.map { m in
+                let member = faces.first { $0.handle == m.from }
+                return Last(seq: m.seq, from: m.from, text: m.text, at: m.at, toYou: true, face: m.face ?? member?.face, avatar: m.avatar ?? member?.avatar)
+            }
             node = try? c.decodeIfPresent(Node.self, forKey: .node)
         }
 
@@ -474,7 +493,11 @@ public struct LivePresenter: Equatable, Sendable {
             guard let last = room.last else { continue }
             let was = seenMessages[room.key]
             seenMessages[room.key] = last.seq
-            if started, last.toYou, last.seq > (was ?? 0), was != nil || next.now.timeIntervalSince(last.at) < Self.freshEnd, !watchingRooms.contains(room.key), said == nil { said = room }
+            // The latest for you since the last look, though another came after it (`mention`).
+            guard let mine = room.forYouLast else { continue }
+            if started, mine.seq > (was ?? 0), was != nil || next.now.timeIntervalSince(mine.at) < Self.freshEnd, !watchingRooms.contains(room.key), said == nil {
+                said = room.showing(mine)
+            }
         }
         let asks = Set(next.rows.filter(\.needsYou).map(Self.askKey))
         let ends = next.ended.filter { !seenEnds.contains($0.key) }
@@ -496,8 +519,7 @@ public struct LivePresenter: Equatable, Sendable {
         } else if let shown = message, let latest = next.rooms.first(where: { $0.key == shown.key }) {
             // The room's counts as they are now; the message on show stays the one for you that dropped it, whatever
             // came after it there (review #2253).
-            message = .init(id: latest.id, name: latest.name, unread: latest.unread, forYou: latest.forYou, questions: latest.questions,
-                            working: latest.working, last: shown.last, faces: latest.faces, node: latest.node)
+            message = latest.showing(shown.last)
         }
         let news = ends.filter { next.now.timeIntervalSince($0.at) < Self.freshEnd && !watched($0) && !$0.byRoom }
         for end in news.reversed() where !end.ok { unseenFailures.insert(end, at: 0) }

@@ -41,6 +41,22 @@ final class LiveRoomsTests: XCTestCase {
         XCTAssertEqual(p.message?.last?.seq, 4)
     }
 
+    /// Review #2253, lead #2257: one for you and another after it between two looks: the one for you (`mention`) is told.
+    func testTheOneForYouBetweenTwoLooks() throws {
+        var p = LivePresenter()
+        p.receive(LiveSnapshot(rows: [], now: t0, rooms: [room(seq: 1, toYou: false, at: t0 - 100)]), at: t0)
+        let json = #"{"id":"r1","name":"Launch","unread":2,"forYou":true,"last":{"seq":3,"from":"gamma","text":"ok","at":1800000002000},"mention":{"seq":2,"from":"beta","text":"@you look","at":1800000001000},"faces":[{"handle":"beta","face":{"rows":[".....",".....",".....",".....","....."],"color":3}}]}"#
+        let line = try JSONDecoder().decode(LiveSnapshot.RoomLine.self, from: Data(json.utf8))
+        XCTAssertEqual(line.mention?.toYou, true)
+        XCTAssertEqual(line.mention?.face?.color, 3)
+        XCTAssertEqual(p.receive(LiveSnapshot(rows: [], now: t0 + 2, rooms: [line]), at: t0 + 2), .message)
+        XCTAssertEqual(p.message?.last?.seq, 2)
+        XCTAssertEqual(p.message?.last?.from, "beta")
+        // Seen: the same again tells nothing.
+        p.tick(t0 + 2 + LivePresenter.messageShown + 0.1)
+        XCTAssertNil(p.receive(LiveSnapshot(rows: [], now: t0 + 10, rooms: [line]), at: t0 + 10))
+    }
+
     func testNotForTheRoomOnScreenNorAnotherSessions() {
         var p = LivePresenter()
         p.receive(LiveSnapshot(rows: [], now: t0, rooms: [room(seq: 1, toYou: false, at: t0 - 100)]), at: t0)
