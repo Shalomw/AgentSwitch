@@ -75,9 +75,11 @@ export type Terminals = {
 /** A terminal as the screens list it: each sub-agent with what it is doing in words (`doing`, as the Live Activity). */
 /** A terminal as the list gives it: its folders spelled as the disk spells them (one opened as `~/x/pi` is in the same
  *  folder as the sessions recorded in `~/x/Pi`, and listed with them). */
-function shown(t: TerminalInfo) {
+/** `forRoom`: the room whose message started its turn (the last, once idle) — its work is the room's; absent: the
+ *  user's own word, or not known (the island lists the user's own alone, user #2235). */
+function shown(t: TerminalInfo, forRoom: string | null = null) {
   const cwd = keptDiskSpelling(t.cwd), workdir = keptDiskSpelling(t.workdir);
-  return { ...t, cwd, workdir, subagents: t.subagents.map((a) => ({ ...a, doing: subagentDoing(a.activity, t.cwd) })) };
+  return { ...t, cwd, workdir, subagents: t.subagents.map((a) => ({ ...a, doing: subagentDoing(a.activity, t.cwd) })), ...(forRoom ? { forRoom } : {}) };
 }
 
 const MAX_INPUT = 20_000;
@@ -342,7 +344,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       models: Object.fromEntries(Object.entries(models).map(([a, list]) => [a, Object.fromEntries(list.flatMap((m) => (m.efforts ? [[m.id, m.efforts]] : [])))])),
     };
   };
-  app.get("/terminals", (c) => c.json({ terminals: host.list().map(shown), agents, ...listing() }));
+  const roomOf = (id: string): string | null => deps.roomDelivery?.turnRoomOf(id) ?? null;
+  app.get("/terminals", (c) => c.json({ terminals: host.list().map((x) => shown(x, roomOf(x.id))), agents, ...listing() }));
   app.get("/terminals/style", (c) => c.json(t.style()));
 
   // What the terminals left running (docs/terminal-v0.md §11): seen and ended from this machine only — a process list
@@ -537,7 +540,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
 
   app.get("/terminals/:id", (c) => {
     const info = host.get(c.req.param("id"));
-    return info ? c.json({ terminal: shown(info) }) : c.json({ error: "not found" }, 404);
+    return info ? c.json({ terminal: shown(info, roomOf(info.id)) }) : c.json({ error: "not found" }, 404);
   });
 
   // The user's own name for a terminal; null or "" goes back to the derived one.

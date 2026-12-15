@@ -311,6 +311,11 @@ export class RoomDelivery {
     return this.turnRoom.has(terminal) ? this.turnRoom.get(terminal) === room : true;
   }
 
+  /** The room whose message started the terminal's turn (the last one, once it is idle); null — the user's word in its
+   *  terminal, or not known (none given since the service started). The island lists a terminal by itself only for
+   *  the user's own work: a room's is the room's line (user #2235). */
+  turnRoomOf(terminal: string): string | null { return this.turnRoom.get(terminal) ?? null; }
+
   /** The text a session is given, counted for its seat (§9 花费: how often a seat was woken and with how much), and
    *  with what stays out of the room said the first time it is given anything. */
   /** The terminal's last turn was started by the room (a message given to it), not by the user in its terminal. */

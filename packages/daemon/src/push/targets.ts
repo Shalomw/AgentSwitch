@@ -10,9 +10,8 @@ import { DatabaseSync } from "node:sqlite";
 
 /** How the phone draws its card: the classic look, and the avatar pictures it has drawn (LiveState `Avatar.p`). */
 export type PushLook = { readonly classic?: boolean; readonly pictures?: readonly string[] };
-/** Which notifications the phone wants (none said: each), and `quiet` — it has the silent sound (`QUIET_SOUND`): the
- *  island may light for it without a ring. */
-export type PushAlerts = { readonly needsYou?: boolean; readonly mentions?: boolean; readonly quiet?: boolean };
+/** Which notifications the phone wants (none said: each). */
+export type PushAlerts = { readonly needsYou?: boolean; readonly mentions?: boolean };
 export type HandleKind = "alert" | "start" | "activity";
 
 /** What is sealed: what lets this Mac push to the phone. */
@@ -68,9 +67,14 @@ const permitOf = (handle: string): string => handle.split(".")[1] ?? "";
 
 type Row = Record<string, unknown>;
 
+/** How long a phone's word that its app is in front holds: it says so again every 30 s while it is (user #2235). */
+export const FRONT_MS = 60_000;
+
 export class PushTargets {
   private readonly db: DatabaseSync;
   private readonly listeners = new Set<() => void>();
+  /** Until when each phone's app is in front, as it last said (in memory). */
+  private readonly fronts = new Map<string, number>();
   /** Without a vault: the secrets, here only. */
   private readonly held = new Map<string, Secret>();
   private readonly generations = new Map<string, number>();
@@ -86,6 +90,19 @@ export class PushTargets {
     this.sealer = opts.sealer;
     this.now = opts.now ?? Date.now;
     this.log = opts.log ?? console.error;
+  }
+
+  /** The phone's app came to the front (`true`) or went behind: while it is in front the island shows nothing of it,
+   *  so what this Mac pushes to its card alerts for nothing (user #2223: it vibrated and showed nothing). A word that it
+   *  is holds `FRONT_MS`: one that it went behind may never come. */
+  front(deviceId: string, front: boolean): void {
+    if (front) this.fronts.set(deviceId, this.now() + FRONT_MS);
+    else this.fronts.delete(deviceId);
+  }
+
+  inFront(deviceId: string): boolean {
+    const until = this.fronts.get(deviceId);
+    return until !== undefined && until > this.now();
   }
 
   register(deviceId: string, r: PushRegistration): PushTarget {
@@ -171,6 +188,7 @@ export class PushTargets {
   forget(deviceId: string): void {
     this.db.prepare("DELETE FROM push_targets WHERE device_id = ?").run(deviceId);
     this.held.delete(deviceId);
+    this.fronts.delete(deviceId);
     this.changed();
   }
 

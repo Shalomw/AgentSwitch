@@ -247,6 +247,8 @@ export const REMOTE_ROUTES: readonly (readonly [Method, string])[] = [
   // this node's relay, its card's look, the notifications it wants. How this node pushes is set on it alone
   // (`/push/settings`, never here).
   ["POST", "/push/register"],
+  // Whether the phone's app is in front: its card's pushes alert for nothing then (docs/push-v0.md §2.7).
+  ["POST", "/push/front"],
 ];
 
 /** Routes the remote app answers itself; every other allowed route goes on to the local API unchanged. */

@@ -22,8 +22,13 @@ const Registration = z.object({
   start: Handle.nullable().optional(),
   activity: z.object({ id: z.string().min(1).max(200), handle: Handle }).strict().nullable().optional(),
   look: z.object({ classic: z.boolean().optional(), pictures: z.array(z.string().regex(/^[0-9a-f]{12}$/)).max(200).optional() }).strict().optional(),
+  // `quiet`: a phone of 1.5.19 says it has a sound of silence, to a Mac that answered `quiet` — taken and let be: the
+  // island alerts with the phone's own sound now, and only for what is the user's (user #2223, #2235).
   alerts: z.object({ needsYou: z.boolean().optional(), mentions: z.boolean().optional(), quiet: z.boolean().optional() }).strict().optional(),
 }).strict();
+
+/** The phone's app in front, or gone behind (user #2235). */
+const Front = z.object({ front: z.boolean() }).strict();
 
 const Settings = z.object({ mode: z.enum(["phone", "relay"]), relay: z.string().max(500).optional() }).strict();
 
@@ -125,14 +130,26 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
       ...(r.start !== undefined ? { start: r.start } : {}),
       ...(r.activity !== undefined ? { activity: r.activity } : {}),
       ...(r.look ? { look: { ...(r.look.classic !== undefined ? { classic: r.look.classic } : {}), ...(r.look.pictures ? { pictures: r.look.pictures } : {}) } } : {}),
-      ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}), ...(r.alerts.quiet !== undefined ? { quiet: r.alerts.quiet } : {}) } } : {}),
+      ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}) } } : {}),
     });
     // `newPermit`: the relay did not take a handle the phone made — it gets a new permit before it makes them again.
     // `relayPin`: the relay's own certificate, the one the phone gets its permit from and gives it up to; null — the
     // system's trust — said, not left out: a Mac before said nothing, and the phone keeps what it had (ios #1743).
-    // `quiet`: this Mac takes `alerts.quiet` — the phone says it only to a Mac that said this (one before takes the
-    // alerts strictly: a field it does not know is a 400, and nothing is registered).
     const relayed = choice.mode === "relay";
-    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), card: cardKept(t, choice), relayPin: relayed ? choice.pin : null, quiet: true, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
+    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), card: cardKept(t, choice), relayPin: relayed ? choice.pin : null, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
+  });
+
+  // A paired iPhone's app came to the front or went behind: while in front, what this Mac pushes to its card alerts for
+  // nothing — its island shows nothing of its own app (user #2223, #2235). Said again every 30 s while it is; a word
+  // that it is holds a minute (targets.ts FRONT_MS). A Mac before answers 404: the phone says it no more there.
+  app.post("/push/front", async (c) => {
+    const caller = remoteCaller(c.env);
+    if (!caller || caller.platform !== "ios") return c.json({ error: "只有配对的 iPhone 能说它在前台" }, 403);
+    const push = deps.push;
+    if (!push) return c.json(off, 503);
+    const body = await parseBody(c, Front);
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    push.targets.front(caller.deviceId, body.data.front);
+    return c.body(null, 204);
   });
 }

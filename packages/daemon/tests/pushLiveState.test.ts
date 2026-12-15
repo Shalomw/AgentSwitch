@@ -39,6 +39,18 @@ describe("the Live Activity state for a push", () => {
     expect(liveState(snap([], [room("r", { unread: 0 })]))).toBeNull();
   });
 
+  it("a member at work for a room is the room's line, not a row; the user's own and one waiting for the user are rows; those at work counted as listed (user #2235)", () => {
+    const rows = [row("w", { needsYou: true, doing: "Allow?", forRoom: "r1" }), row("own"), row("byRoom", { forRoom: "r1" }), row("other", { forRoom: "r2" })];
+    const s = liveState(snap(rows, [room("r1", { working: 2 })]))!;
+    expect(s.rows.map((r) => r.id)).toEqual(["w", "own"]);
+    expect([s.running, s.waiting]).toEqual([1, 1]);
+    expect(s.rooms).toEqual([expect.objectContaining({ id: "r1", working: 2 })]);
+    // Only a room's work going on: no row, nothing counted at work — the turns ended still on the card.
+    const only = liveState(snap([row("byRoom", { forRoom: "r1" })], [room("r1", { working: 1 })], [end("own", 1_000)]))!;
+    expect([only.rows, only.running, only.ended?.map((e) => e.id)]).toEqual([[], 0, ["own"]]);
+    expect(liveState(snap([row("byRoom", { forRoom: "r1" })]))).toBeNull();
+  });
+
   it("other nodes' rows and rooms are not this node's to push", () => {
     const s = liveState(snap([row("a", { node: { id: "n2", name: "other" } }), row("b")], [room("r", { node: { id: "n2", name: "other" } })]))!;
     expect(s.rows.map((r) => r.id)).toEqual(["b"]);

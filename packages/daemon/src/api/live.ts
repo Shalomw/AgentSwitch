@@ -56,6 +56,9 @@ export type LiveRow = {
   readonly ask: LiveAsk | null;
   /** The room the terminal sits in, as a member (user #338: 群聊完全没体现): the room, its name there and its avatar. */
   readonly seat?: LiveSeat;
+  /** The room whose message started this turn: its work is the room's (the room's line says 工作中), not listed by
+   *  itself on the island unless it waits for the user (user #2235). Absent: the user's own word, or not known. */
+  readonly forRoom?: string;
 };
 
 /** A terminal as a member of a room. */
@@ -83,6 +86,9 @@ export type LiveEnd = {
   readonly node?: LiveNode;
   readonly kind: "task" | "terminal"; readonly id: string; readonly taskId?: string;
   readonly title: string; readonly line: string; readonly ok: boolean; readonly at: number;
+  /** A turn a room's message started (one gone wrong: one gone well is not among the ended): shown, not alerted for —
+   *  the island alerts for the user's own terminals' answers (user #2235). */
+  readonly byRoom?: true;
 };
 
 export type LiveSnapshot = {
@@ -104,7 +110,7 @@ export type LiveSnapshot = {
 export function mountLive(app: Hono, deps: ApiDeps): void {
   app.get("/live", (c) => {
     const own = liveSnapshot(deps.terminals?.host, Date.now(), deps.rooms, (t) => deps.roomDelivery?.turnByRoom(t) ?? false,
-      (t, room) => deps.roomDelivery?.workingFor(t, room) ?? true);
+      (t, room) => deps.roomDelivery?.workingFor(t, room) ?? true, (t) => deps.roomDelivery?.turnRoomOf(t) ?? null);
     // For this node's own screens: what waits on the nodes it uses, and what ended there, beside its own (user,
     // 2026-10-11: 我用其他mac的时候没有实时通知). A paired device gets this node's own alone: no node passes another's on.
     const snapshot = remoteCaller(c.env) ? own : withNodes(own, deps.liveElsewhere?.() ?? []);
@@ -208,10 +214,13 @@ const HARNESS: Readonly<Record<string, string>> = { "claude-code": "Claude Code"
  *  failure is told all the same. By what the turn's end kept (`TurnEnd.byRoom`, review #2074); `byRoom` — the
  *  terminal's last turn now — only for a host that keeps none. */
 export function liveSnapshot(terminals: TerminalHost | undefined, now: number, rooms?: RoomStore, byRoom: (terminal: string) => boolean = () => false,
-  workingFor: (terminal: string, room: string) => boolean = () => true): LiveSnapshot {
-  // A terminal at work is a row; an idle or ended one is not.
+  workingFor: (terminal: string, room: string) => boolean = () => true, roomOf: (terminal: string) => string | null = () => null): LiveSnapshot {
+  // A terminal at work is a row; an idle or ended one is not. Each says the room its turn is for (`forRoom`).
   const all = terminals?.list() ?? [];
-  const rows = all.filter((t) => waitsForYou(t) || t.status === "working").map(terminalRow).map((r) => seated(r, rooms)).sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.startedAt - a.startedAt);
+  const rows = all.filter((t) => waitsForYou(t) || t.status === "working").map(terminalRow).map((r) => seated(r, rooms)).map((r) => {
+    const room = roomOf(r.id);
+    return room ? { ...r, forRoom: room } : r;
+  }).sort((a, b) => Number(b.needsYou) - Number(a.needsYou) || b.startedAt - a.startedAt);
   const waiting = rows.filter((r) => r.needsYou).length;
   const ends = terminalEnds(terminals, now, byRoom).sort((a, b) => b.at - a.at).slice(0, 10);
   const open = all.filter((t) => t.status !== "exited").length;
@@ -372,10 +381,11 @@ function terminalEnds(terminals: TerminalHost | undefined, now: number, byRoom: 
   for (const t of terminals?.list() ?? []) {
     const turn = terminals?.lastTurn(t.id);
     if (!turn || turn.at < now - ENDED_MS) continue;
-    if (turn.ok && (turn.byRoom ?? byRoom(t.id))) continue;
+    const roomTurn = turn.byRoom ?? byRoom(t.id);
+    if (turn.ok && roomTurn) continue;
     const said = turn.line ? (turn.ok ? speakable(readable(turn.line)) : readable(turn.line)) : "";
     const title = clip(t.name || (HARNESS[t.harness] ?? t.harness), TITLE_CHARS);
-    out.push({ kind: "terminal", id: t.id, title, line: clip(said || (turn.ok ? "这一轮已完成" : "这一轮出错结束"), ENDED_CHARS), ok: turn.ok, at: turn.at });
+    out.push({ kind: "terminal", id: t.id, title, line: clip(said || (turn.ok ? "这一轮已完成" : "这一轮出错结束"), ENDED_CHARS), ok: turn.ok, at: turn.at, ...(roomTurn ? { byRoom: true as const } : {}) });
   }
   return out;
 }

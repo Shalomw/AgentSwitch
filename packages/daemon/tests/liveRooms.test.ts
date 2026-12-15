@@ -4,8 +4,11 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+import type { ApiDeps } from "../src/api/shared.js";
 import { liveSnapshot, plain, withNodes } from "../src/api/live.js";
+import { mountTerminals } from "../src/api/terminals.js";
 import { RoomStore } from "../src/rooms/store.js";
 import type { TerminalHost, TerminalInfo } from "../src/terminals/host.js";
 
@@ -43,6 +46,24 @@ describe("rooms on the island", () => {
     expect(snap.rooms!.map((r) => [r.name, r.working])).toEqual([["Two", 1]]);
   });
 
+  it("a terminal's row says the room whose message started its turn (`forRoom`): the room's work; none for the user's own (user #2235)", () => {
+    const snap = liveSnapshot(host([info("t1", "working"), info("t2", "working"), info("t3", "waiting")]), 10, undefined, () => false, () => true, (t) => t === "t2" ? null : `room-${t}`);
+    expect(snap.rows.map((r) => [r.id, r.forRoom])).toEqual([["t3", "room-t3"], ["t1", "room-t1"], ["t2", undefined]]);
+    expect("forRoom" in snap.rows.find((r) => r.id === "t2")!).toBe(false);
+  });
+
+  it("and so does the terminal as the screens list it, one by one and all (user #2235)", async () => {
+    const list = [{ ...info("t1", "working"), subagents: [] }, { ...info("t2", "working"), subagents: [] }] as unknown as TerminalInfo[];
+    const app = new Hono();
+    mountTerminals(app, { terminals: { host: { ...host(list), onWorkDone() { /* not used */ } }, audit: { record() { /* not looked at */ } }, agents: [] },
+      roomDelivery: { turnRoomOf: (t: string) => (t === "t1" ? "room-1" : null) } } as unknown as ApiDeps);
+    const all = (await (await app.request("/terminals")).json()) as { terminals: { id: string; forRoom?: string }[] };
+    expect(all.terminals.map((t) => [t.id, t.forRoom])).toEqual([["t1", "room-1"], ["t2", undefined]]);
+    expect("forRoom" in all.terminals[1]!).toBe(false);
+    const one = async (id: string) => ((await (await app.request(`/terminals/${id}`)).json()) as { terminal: { forRoom?: string } }).terminal.forRoom;
+    expect([await one("t1"), await one("t2")]).toEqual(["room-1", undefined]);
+  });
+
   it("takes another node's rooms, marked with the node, read field by field", () => {
     const own = liveSnapshot(host([]), 10, new RoomStore(mkdtempSync(join(tmpdir(), "as-liverooms-"))));
     const merged = withNodes(own, [{ id: "n1", name: "Studio", body: { rows: [], ended: [], rooms: [{ id: "r1", name: "Launch", unread: 2, forYou: true, questions: 0, working: 1, last: { seq: 3, from: "alpha", text: "done", at: 5 }, faces: [{ handle: "alpha", working: true }] }, { id: "r2", node: { id: "x" } }] } }]);
@@ -67,6 +88,8 @@ describe("rooms on the island", () => {
     const h = { list: () => [t("r1"), t("r2"), t("u1")], get: () => null, lastTurn: (id: string) => turns[id] ?? null } as unknown as TerminalHost;
     const snap = liveSnapshot(h, 110, undefined, (id) => id.startsWith("r"));
     expect(snap.ended.map((e) => e.id).sort()).toEqual(["r2", "u1"]);
+    // The failure the room started says so: shown on the island, not alerted for (user #2235).
+    expect(snap.ended.map((e) => [e.id, e.byRoom]).sort()).toEqual([["r2", true], ["u1", undefined]]);
   });
 });
 

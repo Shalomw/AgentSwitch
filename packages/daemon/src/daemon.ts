@@ -697,7 +697,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   // What is pushed: this node's own card and notifications, as a paired phone's GET /live has them.
   const pusher = new Pusher({
     settings: pushSettings, targets: pushTargets, rooms, mac: () => nodesMade?.self().fingerprint ?? null,
-    snapshot: () => liveSnapshot(terminalHost ?? undefined, Date.now(), rooms, (t) => roomDelivery.turnByRoom(t), (t, room) => roomDelivery.workingFor(t, room)),
+    snapshot: () => liveSnapshot(terminalHost ?? undefined, Date.now(), rooms, (t) => roomDelivery.turnByRoom(t), (t, room) => roomDelivery.workingFor(t, room), (t) => roomDelivery.turnRoomOf(t)),
   });
   pusher.start();
   // The Kit's organizing tools ask this API itself, as this Mac's own screens would.

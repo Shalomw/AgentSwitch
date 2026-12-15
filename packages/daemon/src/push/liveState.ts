@@ -17,6 +17,8 @@ export type LiveRow = {
   readonly model: string | null; readonly agent: string | null; readonly startedAt: number; readonly needsYou: boolean;
   readonly ask: { readonly id: string } | null;
   readonly seat?: { readonly room: string; readonly roomName: string; readonly handle: string; readonly face: Face | null; readonly avatar: Avatar | null };
+  /** The room whose message started this turn: the room's work, told by the room's line (user #2235). */
+  readonly forRoom?: string;
 };
 export type LiveRoom = {
   readonly node?: unknown; readonly id: string; readonly name: string; readonly unread: number; readonly forYou: boolean;
@@ -29,6 +31,8 @@ export type LiveRoom = {
 export type LiveEnd = {
   readonly node?: unknown; readonly kind: string; readonly id: string; readonly title: string; readonly line: string; readonly ok: boolean;
   readonly at: number;
+  /** A turn a room's message started (gone wrong): shown, not alerted for (user #2235). */
+  readonly byRoom?: boolean;
 };
 export type LiveSnapshot = {
   readonly rows: readonly LiveRow[]; readonly running: number; readonly waiting: number; readonly now: number; readonly rooms?: readonly LiveRoom[];
@@ -128,7 +132,10 @@ function bare(s: PushState): PushState {
 }
 
 function made(snap: LiveSnapshot, look: Look, message: string | null, result: string | null): PushState | null {
-  const own = snap.rows.filter((r) => !r.node && r.kind === "terminal");
+  // The user's own terminals at work, and every one that waits for the user: a room's member at work for the room is
+  // the room's line (N 位成员工作中), not a row of its own (user #2235). Those at work counted as listed.
+  const own = snap.rows.filter((r) => !r.node && r.kind === "terminal" && (r.needsYou || !r.forRoom));
+  const running = own.filter((r) => !r.needsYou).length;
   // This node's terminals' turns ended in the last minute, as `/live` ordered them (the latest first).
   const ends = (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal" && !(e.at < snap.now - ENDED_MS));
   const said = message === null ? undefined : (snap.rooms ?? []).find((r) => r.id === message);
@@ -140,7 +147,7 @@ function made(snap: LiveSnapshot, look: Look, message: string | null, result: st
   // The turns ended are on the card once nothing is at work or waits (the Mac's card keeps them a minute, user #2012).
   const ended = own.length ? [] : ends.slice(0, MAX_ENDED).map((e) => end(e, look, STEP));
   if (!own.length && !rooms.length && !ended.length && !shown && !told) return null;
-  const state = parts({ running: snap.running, waiting: snap.waiting, ...(look.classic ? { classic: true as const } : {}) }, own.slice(0, MAX_ROWS).map((r) => row(r, look)), rooms, ended);
+  const state = parts({ running, waiting: snap.waiting, ...(look.classic ? { classic: true as const } : {}) }, own.slice(0, MAX_ROWS).map((r) => row(r, look)), rooms, ended);
   return shown ? { ...state, message: shown } : told ? { ...state, result: told } : state;
 }
 

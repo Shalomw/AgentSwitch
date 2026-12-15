@@ -1,7 +1,10 @@
 /** What this Mac pushes to the paired iPhones through the relay (docs/push-v0.md §2.8): the state of the Live Activity
  *  the app started (none is started here, user #2144: A) as the phone would make it, and a notification for what waits
  *  for the user and for what a room says to the user — each sealed for that phone alone (seal.ts) and handed to the
- *  relay with the handle the phone made for it.
+ *  relay with the handle the phone made for it. The island alerts (lights up, expands, rings or vibrates as the phone
+ *  is set) only for what is the user's to see: their own terminal's answer, a room's message to them or in a topic they
+ *  follow; a terminal waiting rings as its notification. The rest changes the card without a sound (user #2235; Apple:
+ *  alert only for essential updates — a silent sound still vibrates, user #2223).
  *
  *  Looks every two seconds (what it looks at is in memory); nothing is pushed unless the user chose the relay
  *  (settings.ts), and what was there when it started, or while it was off, is not told again. */
@@ -27,13 +30,14 @@ const STALE_S = 10 * 60;
  *  hour from the first): kept under it — `BURST` at once, then one each `REFILL_MS`, 20 + 180 in an hour at most. */
 export const BURST = 20;
 export const REFILL_MS = 20_000;
-/** Kept back for what matters (something new on the card, its end, the island lit for a room): a step or a count waits
- *  while no more than these are left. */
+/** Kept back for what matters (something new on the card, its end): a step or a count waits while no more than these
+ *  are left. */
 export const RESERVE = 5;
 /** What does not matter (a step, a room's line) goes with the next push, or by itself this long after the last. */
 export const QUIET_MS = 30_000;
-/** The island lights for rooms' messages from others once in so long at most: those in between, with the next. */
-export const LIGHT_MS = 15_000;
+/** The island alerts once in so long at most: what comes in between is on the card without one (one alert for a few
+ *  at once, user #2236). */
+export const ALERT_GAP_MS = 15_000;
 const TITLE = 40, BODY = 180;
 /** What a card not yet pushed to shows, as far as this Mac knows: not any state, nor the end. */
 const UNKNOWN = "?";
@@ -119,15 +123,16 @@ type Card = {
   /** The next push goes at once, whatever it says: the card shows something by itself for a while, or what it shows is
    *  not known here. */
   readonly owed: boolean;
-  /** When the island last expanded for one of its pushes (an alert). */
+  /** When the island last alerted for one of its pushes. */
   readonly lit: number;
 };
 
 /** What a phone is pushed to by: the relay and the key, as changed so many times. Its queue, its waiting out the relay
  *  and its card belong to one such; an answer to a push made for another touches nothing of this one's (review #1622),
  *  even after going back to the same relay and key (#1643). A new handle with the same relay and key is the same. */
-/** A turn's end to be on show by itself: the terminal, when it ended (as `/live` has it), whether it went well. */
-type Pop = { readonly made: string; readonly id: string; readonly at: number; readonly ok: boolean };
+/** A turn's end to be on show by itself: the terminal, when it ended (as `/live` has it), whether it went well, whether a
+ *  room's message started it (shown without an alert). */
+type Pop = { readonly made: string; readonly id: string; readonly at: number; readonly ok: boolean; readonly byRoom: boolean };
 
 /** This node's terminals' turns' ends in a snapshot, and each by terminal and when (`id.at`). */
 const terminalEnds = (snap: LiveSnapshot) => (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal");
@@ -163,9 +168,6 @@ export class Pusher {
   /** The turns' ends new since one was last on show on a phone's card by itself (user #2012, as on the Mac's card): one
    *  of them chosen by the next push of the card, as things are then; tried once — taken out as that push goes. */
   private readonly pops = new Map<string, readonly Pop[]>();
-  /** The rooms whose messages from others the island has not lit for yet, a phone's (user #2144, A) — those told it as a
-   *  notification apart. */
-  private readonly lights = new Map<string, { readonly made: string; readonly rooms: ReadonlySet<string> }>();
   /** A phone's card pushes Apple allows, as last counted (`allowed`): kept past the pushing turned off and on again —
    *  Apple's count goes on. */
   private readonly allowance = new Map<string, { readonly left: number; readonly at: number }>();
@@ -206,19 +208,18 @@ export class Pusher {
       this.held.clear();
       this.showing.clear();
       this.pops.clear();
-      this.lights.clear();
       return;
     }
     let snap: LiveSnapshot;
     try { snap = this.o.snapshot(); } catch (err) { this.log(`push: the snapshot: ${(err as Error).message}`); return; }
-    const { alerts: fresh, said } = this.fresh(snap);
+    const fresh = this.fresh(snap);
     const ended = this.newEnds(snap);
     const stillEnded = endsIn(snap);
     const sends: Promise<void>[] = [];
     const targets = this.o.targets.all();
     // A phone no longer paired: nothing kept for it.
     const paired = new Set(targets.map((t) => t.deviceId));
-    for (const m of [this.queued, this.cards, this.cardWaits, this.held, this.ended, this.showing, this.pops, this.lights, this.allowance]) for (const id of m.keys()) if (!paired.has(id)) m.delete(id);
+    for (const m of [this.queued, this.cards, this.cardWaits, this.held, this.ended, this.showing, this.pops, this.allowance]) for (const id of m.keys()) if (!paired.has(id)) m.delete(id);
     for (const t of targets) {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
@@ -228,13 +229,6 @@ export class Pusher {
       const made = madeFor(t);
       const pops = [...(this.pops.get(t.deviceId) ?? []), ...ended.map((e) => ({ made, ...e }))].filter((p) => p.made === made && stillEnded.has(`${p.id}.${p.at}`));
       if (pops.length) this.pops.set(t.deviceId, pops.sort((a, b) => a.at - b.at)); else this.pops.delete(t.deviceId);
-      // A room's message from others not told this phone as a notification: the island lights for it (user #2144, A) —
-      // without a sound, on a phone that has the silent one only (`QUIET_SOUND`).
-      const lit = t.alerts.quiet !== true ? [] : said.filter((s) => !s.forYou || !t.alert || t.alerts.mentions === false).map((s) => s.room);
-      if (lit.length) {
-        const was = this.lights.get(t.deviceId), made = madeFor(t);
-        this.lights.set(t.deviceId, { made, rooms: new Set([...(was?.made === made ? was.rooms : []), ...lit]) });
-      }
       // One push at a time a phone; none while the relay said to come back later (what is new stays queued).
       if (this.busy.has(t.deviceId) || this.waits(this.held, t)) continue;
       sends.push(this.pushTo(t, choice.relay, snap));
@@ -242,11 +236,10 @@ export class Pusher {
     await Promise.all(sends);
   }
 
-  /** What came since the last look: a terminal newly waiting for the user, a room's message to the user — and each
-   *  room's message from others (`said`: whether to the user). The first look only takes note. */
-  private fresh(snap: LiveSnapshot): { readonly alerts: Alert[]; readonly said: readonly { readonly room: string; readonly forYou: boolean }[] } {
+  /** What came since the last look: a terminal newly waiting for the user, a room's message to the user (named in it, or
+   *  in a topic the user follows). The first look only takes note. */
+  private fresh(snap: LiveSnapshot): Alert[] {
     const out: Alert[] = [];
-    const said: { room: string; forYou: boolean }[] = [];
     const first = this.needsSeen === null;
     const mac = this.o.mac?.() ?? null;
     const waits = new Map(snap.rows.filter((r) => r.needsYou && !r.node).map((r) => [`${r.id}.${r.ask?.id ?? r.startedAt}`, r] as const));
@@ -261,22 +254,20 @@ export class Pusher {
       if (after === undefined) continue;
       for (const m of got) {
         if (m.deleted || m.from === "you") continue;
-        const forYou = this.o.rooms!.forYou(room.id, m);
-        if (forYou) out.push(mentionAlert(room, m, mac));
-        said.push({ room: room.id, forYou });
+        if (this.o.rooms!.forYou(room.id, m)) out.push(mentionAlert(room, m, mac));
       }
     }
-    return { alerts: out, said };
+    return out;
   }
 
   /** The terminals' turns' ends come since the last look; none on the first look. A turn a room's message started and
    *  that went well is not among them: the room's reply tells of it. */
-  private newEnds(snap: LiveSnapshot): readonly { readonly id: string; readonly at: number; readonly ok: boolean }[] {
+  private newEnds(snap: LiveSnapshot): readonly { readonly id: string; readonly at: number; readonly ok: boolean; readonly byRoom: boolean }[] {
     const ends = terminalEnds(snap);
     const seen = this.endsSeen;
     this.endsSeen = new Set(ends.map((e) => `${e.id}.${e.at}`));
     if (seen === null) return [];
-    return ends.filter((e) => !seen.has(`${e.id}.${e.at}`)).map((e) => ({ id: e.id, at: e.at, ok: e.ok }));
+    return ends.filter((e) => !seen.has(`${e.id}.${e.at}`)).map((e) => ({ id: e.id, at: e.at, ok: e.ok, byRoom: e.byRoom === true }));
   }
 
   /** What is new for this phone, after what waits to be told already (the oldest let go past QUEUED). */
@@ -396,13 +387,13 @@ export class Pusher {
    *  the phone could hand on, so it stayed as it began, beside the app's own). Pushed at priority 10 alone, within what
    *  Apple allows (`allowed`): something new on it — a terminal at work, waiting or gone, the counts, a turn's end — at
    *  once; a step or a room's line with the next push, or by itself `QUIET_MS` after the last; the same again after
-   *  eight minutes. A turn's end new on show by itself for a while; rooms' messages from others light the island, once
-   *  in `LIGHT_MS`; ended when there is nothing (a minute after the last turn ended). */
+   *  eight minutes. A turn's end new on show by itself for a while — the island alerting for one of the user's own
+   *  terminals; ended when there is nothing (a minute after the last turn ended). */
   private async card(t: PushTarget, relay: string, snap: LiveSnapshot): Promise<void> {
     // A Live Activity this Mac ended is not pushed to again (review #1610: update, end, then update again to the one
     // ended): the next is the one the app starts.
     const activity = t.activity && t.activity.id !== this.ended.get(t.deviceId) ? t.activity : null;
-    if (!activity) { this.cards.delete(t.deviceId); this.pops.delete(t.deviceId); this.lights.delete(t.deviceId); return; }
+    if (!activity) { this.cards.delete(t.deviceId); this.pops.delete(t.deviceId); return; }
     const key = t.key!.secret;
     const now = this.now();
     const made = madeFor(t);
@@ -424,14 +415,7 @@ export class Pusher {
       if (show.made === made && show.activity === activity.id && now < show.until && !newlyWaits) return;
       this.showing.delete(t.deviceId);
     }
-    // Rooms' messages from others the island has not lit for: it lights once `LIGHT_MS` has gone since it last did, while
-    // one of those rooms is unread still — read meanwhile (on this Mac, on the phone), it does not; nor on a phone that
-    // no longer has the silent sound.
-    const owed = this.lights.get(t.deviceId);
-    const unread = t.alerts.quiet === true && owed?.made === made && [...owed.rooms].some((id) => (snap.rooms ?? []).some((r) => r.id === id && !r.node && r.unread > 0));
-    if (owed && !unread) this.lights.delete(t.deviceId);
-    const light = unread && now - was.lit >= LIGHT_MS;
-    // A turn's end new since: by itself, the island expanding for it (not over a terminal waiting) — tried once; with
+    // A turn's end new since: by itself (not over a terminal waiting) — tried once; with
     // nothing left of what Apple allows, among the ended only. Of those come since one was last on show, the latest
     // gone wrong, else the latest — of those still among the ended (review #2182: one closed since is not there).
     const ends = endsIn(snap);
@@ -446,14 +430,15 @@ export class Pusher {
       // meanwhile, to be chosen among then (#2183).
       const taken = this.pops.get(t.deviceId) ?? [];
       this.pops.delete(t.deviceId);
-      // Gone well: the island lit without a sound, where the phone has the silent one; else not lit — the card shows it.
-      const alert = !result.state.result!.ok ? FAILED_ALERT : t.alerts.quiet === true ? RESULT_ALERT : undefined;
-      const sent = await this.cardPush(t, relay, "activity", activity.handle, result.push(10, alert));
+      // The island alerts for the user's own terminal's answer, gone well or wrong (user #2235) — not for one a room's
+      // message started (the room's reply tells of it), nor within `ALERT_GAP_MS` of the last, nor with the app in front.
+      const alerts = !pop!.byRoom && this.mayAlert(t, was);
+      const sent = await this.cardPush(t, relay, "activity", activity.handle, result.push(10, alerts ? RESULT_ALERT : undefined));
       if (sent === "again" && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].sort((a, b) => a.at - b.at));
       if (sent === "sent" && this.still(t)) {
         // Its while from when the relay took it, as a message's (review #1955); the card as it is goes after it.
         const at = this.now();
-        keep({ json: JSON.stringify(result.state), at, marks: on, owed: true, lit: at });
+        keep({ json: JSON.stringify(result.state), at, marks: on, owed: true, lit: alerts ? at : was.lit });
         this.showing.set(t.deviceId, { made, activity: activity.id, until: at + MESSAGE_MS });
       }
       return;
@@ -469,26 +454,21 @@ export class Pusher {
       keep({ json: null, at: now, marks: on, owed: false, lit: was.lit });
       return;
     }
-    // Something new on it, a terminal gone from it, the island to light, or the card not as last pushed (new, or with
-    // something on show by itself): at once. A step, a room's line: with the next, or `QUIET_MS` after the last, while
-    // more than `RESERVE` are left. The same: again after eight minutes, its stale date moved on.
-    const moved = was.owed || light || [...on].some((k) => !was.marks.has(k)) || [...was.marks].some((k) => !k.startsWith("e ") && !on.has(k));
+    // Something new on it, a terminal gone from it, or the card not as last pushed (new, or with something on show by
+    // itself): at once. A step, a room's line: with the next, or `QUIET_MS` after the last, while more than `RESERVE`
+    // are left. The same: again after eight minutes, its stale date moved on. Never with an alert (user #2235).
+    const moved = was.owed || [...on].some((k) => !was.marks.has(k)) || [...was.marks].some((k) => !k.startsWith("e ") && !on.has(k));
     const due = moved || now - was.at >= (json === was.json ? REFRESH_MS : QUIET_MS);
     if (!due || this.allowed(t) < (moved ? 1 : RESERVE + 1)) return;
-    // Lit for the rooms owed now: taken out as it goes — what comes while it is out is lit for with the next (review
-    // #2168, #2175: merged with these, a room lit for was lit for again); put back with those if it did not go.
-    if (light) this.lights.delete(t.deviceId);
-    const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted!.push(10, light ? LIGHT_ALERT : undefined));
-    if (sent !== "sent") { if (light) this.owe(t, owed!); return; }
-    // Its 15 s from when the relay took it, as a message's and a turn's end's.
-    keep({ json, at: now, marks: on, owed: false, lit: light ? this.now() : was.lit });
+    const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted!.push(10));
+    if (sent !== "sent") return;
+    keep({ json, at: now, marks: on, owed: false, lit: was.lit });
   }
 
-  /** Rooms the island was to light for, put back with any owed since: the push for them did not go. */
-  private owe(t: PushTarget, batch: { readonly made: string; readonly rooms: ReadonlySet<string> }): void {
-    const made = madeFor(t), since = this.lights.get(t.deviceId);
-    if (!this.still(t) || batch.made !== made) return;
-    this.lights.set(t.deviceId, { made, rooms: new Set([...batch.rooms, ...(since?.made === made ? since.rooms : [])]) });
+  /** Whether a push to the phone's card may alert now: not with its app in front (its island shows nothing of it), nor
+   *  within `ALERT_GAP_MS` of the last one the relay took (`lit`, of the card as last pushed). */
+  private mayAlert(t: PushTarget, card: Pick<Card, "lit"> | undefined): boolean {
+    return !this.o.targets.inFront(t.deviceId) && this.now() - (card?.lit ?? Number.NEGATIVE_INFINITY) >= ALERT_GAP_MS;
   }
 
   /** How many card pushes Apple allows the phone now: `BURST` at most, one more each `REFILL_MS`. */
@@ -497,18 +477,17 @@ export class Pusher {
     return a ? Math.min(BURST, a.left + (this.now() - a.at) / REFILL_MS) : BURST;
   }
 
-  /** A room's message for the user pushed to the phone's card on show by itself, with an alert, so that the island
-   *  expands for it as it does when the app itself has one to show (user #1941). `skipped`: no card the phone told of (or
-   *  the one this Mac ended), another message on show on it, a terminal waits for the user, the room has said something
-   *  else since, the card's pushes wait out the relay, or Apple allows none now — the notification goes instead, as it
-   *  does when this answers anything but `sent`. */
+  /** A room's message for the user (named in it, or in a topic they follow) pushed to the phone's card on show by itself,
+   *  with an alert, so that the island expands for it as it does when the app itself has one to show (user #1941) —
+   *  over what is on show; within `ALERT_GAP_MS` of the last alert, without one: one alert for a few at once (user
+   *  #2236). `skipped`: no card the phone told of (or the one this Mac ended), the app in front (its island shows
+   *  nothing of it: the app shows the notification as it sees fit), a terminal waits for the user, the room has said
+   *  something else since, the card's pushes wait out the relay, or Apple allows none now — the notification goes
+   *  instead, as it does when this answers anything but `sent`. */
   private async onCard(t: PushTarget, relay: string, snap: LiveSnapshot | null, a: Alert): Promise<Delivered | "skipped"> {
     const activity = t.activity && t.activity.id !== this.ended.get(t.deviceId) ? t.activity : null;
-    if (!activity || !a.room || this.waits(this.cardWaits, t) || this.allowed(t) < 1) return "skipped";
+    if (!activity || !a.room || this.waits(this.cardWaits, t) || this.allowed(t) < 1 || this.o.targets.inFront(t.deviceId)) return "skipped";
     const made = madeFor(t);
-    // One on show already: this one is told as a notification, not over it — each has its while (review #1956).
-    const show = this.showing.get(t.deviceId);
-    if (show && show.made === made && show.activity === activity.id && this.now() < show.until) return "skipped";
     // As things are now — a push before this one in the same look may have taken a while (review #1955); not known, the
     // notification (review #1967).
     if (!snap) return "skipped";
@@ -516,18 +495,17 @@ export class Pusher {
     if (room?.last?.seq === undefined || room.last.seq !== a.seq) return "skipped";
     const fitted = fit(t.key!.secret, snap, t, this.now(), room.id);
     if (!fitted?.state.message) return "skipped";
-    // The island lit for it lights for what came before it too: those rooms taken out as it goes, put back if it did not
-    // go; what comes while it is out is lit for with the next (review #2168, #2175).
-    const owed = this.lights.get(t.deviceId);
-    this.lights.delete(t.deviceId);
-    const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted.push(10, MESSAGE_ALERT));
+    const kept = this.cards.get(t.deviceId);
+    const card = kept && kept.made === made && kept.activity === activity.id ? kept : undefined;
+    const alerts = this.mayAlert(t, card);
+    const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted.push(10, alerts ? MESSAGE_ALERT : undefined));
     if (sent === "sent" && this.still(t)) {
-      // Its while from when the relay took it (review #1955: an answer late by more than that, and the card went back
-      // in the same look).
+      // Its while, and the gap to the next alert, from when the relay took it (review #1955: an answer late by more than
+      // that, and the card went back in the same look).
       const at = this.now();
-      this.cards.set(t.deviceId, { made, activity: activity.id, json: JSON.stringify(fitted.state), at, marks: marks(snap, fitted.state), owed: true, lit: at });
+      this.cards.set(t.deviceId, { made, activity: activity.id, json: JSON.stringify(fitted.state), at, marks: marks(snap, fitted.state), owed: true, lit: alerts ? at : card?.lit ?? Number.NEGATIVE_INFINITY });
       this.showing.set(t.deviceId, { made, activity: activity.id, until: at + MESSAGE_MS });
-    } else if (owed) this.owe(t, owed);
+    }
     return sent;
   }
 
@@ -621,19 +599,11 @@ function alertPush(key: Buffer, a: Alert, priority: 5 | 10): { readonly priority
   };
 }
 
-/** The sound of an alert that makes none: a moment of silence the app carries. An alert with no sound, or one the phone
- *  does not have, rings the default tone (the simulator: SpringBoard played "texttone:Rebound" for both); so an alert
- *  meant to be silent goes only to a phone that says it has this one (`alerts.quiet`). */
-export const QUIET_SOUND = "silence.caf";
-
 /** What the island's alert says outside the seal (Apple and the relay read it; the watch shows it): the card itself,
- *  opened on the phone, says the rest. A sound for what is for the user alone — a message to the user, a turn gone
- *  wrong (a terminal waiting rings as its notification); a room's message from others, a turn's end, light the island
- *  without one (user #2144, A). */
+ *  opened on the phone, says the rest. The phone's own sound, as its ring and silent switch have it (user #2235: as
+ *  Apple sets it out) — a sound of silence still vibrated (user #2223). */
 const MESSAGE_ALERT = { title: "AgentSwitch", body: "有新消息", sound: "default" } as const;
-const LIGHT_ALERT = { title: "AgentSwitch", body: "有新消息", sound: QUIET_SOUND } as const;
-const RESULT_ALERT = { title: "AgentSwitch", body: "有新结果", sound: QUIET_SOUND } as const;
-const FAILED_ALERT = { title: "AgentSwitch", body: "有新结果", sound: "default" } as const;
+const RESULT_ALERT = { title: "AgentSwitch", body: "有新结果", sound: "default" } as const;
 
 /** What matters on a card, each by what makes it new (review #2030; nothing that counts the time): a terminal by its
  *  turn, one waiting by what it asks, how many work and wait, a turn's end by when. */
