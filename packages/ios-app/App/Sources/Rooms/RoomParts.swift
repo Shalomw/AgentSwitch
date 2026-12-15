@@ -249,29 +249,30 @@ enum RoomWords {
             out += known.flatMap { stretch.code ? nil : RoomRefs.linked(part, known: $0) } ?? part
         }
         for r in out.runs where r.inlinePresentationIntent?.contains(.code) == true {
-            out[r.range].font = .system(size: size - 1, design: .monospaced)
+            // Code in bold is bold too, as on Android (#2572).
+            let bold = r.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
+            out[r.range].font = .system(size: size - 1, weight: bold ? .bold : .regular, design: .monospaced)
             out[r.range].backgroundColor = Theme.code
         }
-        guard !names.isEmpty else { return out }
-        while let at = out.characters.firstIndex(where: { RoomText.mention($0, of: names) != nil }) {
-            let name = RoomText.mention(out.characters[at], of: names) ?? ""
-            out.replaceSubrange(at..<out.characters.index(after: at), with: mention(name, look: look, size: size))
-        }
-        return out
+        // In the bold, italics or strikethrough it stands in, as Android draws it (#2570, #2572), on its link.
+        return RoomText.unmarking(out, names: names) { mention($0, look: look, size: size, around: $1) }
     }
 
-    private static func mention(_ name: String, look: InterfaceLook, size: CGFloat) -> AttributedString {
+    private static func mention(_ name: String, look: InterfaceLook, size: CGFloat, around: InlinePresentationIntent) -> AttributedString {
         let me = name == RoomSeat.you
         var run = AttributedString(me ? " @\(name) " : "@\(name)")
+        let bold = around.contains(.stronglyEmphasized), italic = around.contains(.emphasized)
         if look.isClassic {
-            run.font = .system(size: size, weight: .medium)
+            run.font = .system(size: size, weight: bold ? .bold : .medium)
             run.foregroundColor = me ? .white : Theme.signal
             if me { run.backgroundColor = Theme.signal }
         } else {
-            run.font = .system(size: size - 1, weight: .semibold, design: .monospaced)
+            run.font = .system(size: size - 1, weight: bold ? .heavy : .semibold, design: .monospaced)
             run.foregroundColor = me ? Theme.base : Theme.ink
             if me { run.backgroundColor = Theme.ink }
         }
+        if italic { run.font = run.font?.italic() }
+        if around.contains(.strikethrough) { run.strikethroughStyle = .single }
         return run
     }
 }

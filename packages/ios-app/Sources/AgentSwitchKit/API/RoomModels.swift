@@ -1361,7 +1361,8 @@ public enum RoomText {
 
     /// `handles`: the names that count, lower case; nil: every `@name` does. As the service reads them: the `@` stands
     /// at the start or after something that is not part of a word (an e-mail address is not a mention).
-    public static func pieces(_ text: String, handles: Set<String>?) -> [Piece] {
+    /// `words`: where, in characters, an `@` is part of the words (an address: `markingMentions`).
+    public static func pieces(_ text: String, handles: Set<String>?, words: [Range<Int>] = []) -> [Piece] {
         var pieces: [Piece] = []
         var plain = ""
         func flush() { if !plain.isEmpty { pieces.append(.text(plain)); plain = "" } }
@@ -1377,7 +1378,8 @@ public enum RoomText {
                 i = end + 1
                 continue
             }
-            if c == "@", before.map({ !wordly($0) && $0 != "@" && $0 != "." && $0 != "-" }) ?? true, i + 1 < chars.count, chars[i + 1].isLetter || chars[i + 1].isNumber {
+            if c == "@", before.map({ !wordly($0) && $0 != "@" && $0 != "." && $0 != "-" }) ?? true, i + 1 < chars.count, chars[i + 1].isLetter || chars[i + 1].isNumber,
+               !words.contains(where: { $0.contains(i) }) {
                 var j = i + 1
                 while j < chars.count, wordly(chars[j]) || chars[j] == "-" { j += 1 }
                 let name = String(chars[(i + 1)..<j]).lowercased()
@@ -1409,9 +1411,14 @@ public enum RoomText {
     /// first, `**2. `code` (x)：「…」。**` had no half with both of its ends, and showed its asterisks). Code spans are
     /// left as written, for the Markdown to read; a mention in one is none.
     public static func markingMentions(_ text: String, handles: Set<String>?) -> (text: String, names: [String]) {
+        // A text that has such characters of its own keeps them, and its mentions as words: written out, or as the
+        // Markdown reads `&#x10F000;` (#2610), lest a name be drawn where none was written.
+        if text.unicodeScalars.contains(where: { isMark($0.value) }) || writesAMark(text) {
+            return (text, [])
+        }
         var out = ""
         var names: [String] = []
-        for piece in pieces(text, handles: handles) {
+        for piece in pieces(text, handles: handles, words: addresses(in: text)) {
             switch piece {
             case .text(let s): out += s
             case .code(let s): out += "`" + s + "`"
@@ -1425,6 +1432,91 @@ public enum RoomText {
             }
         }
         return (out, names)
+    }
+
+    /// Where addresses stand in `text`, in characters: the web addresses written out (LinkText, and `www.…`), and a
+    /// Markdown link's target, `](…)`. A `@name` in one is a part of the address, kept as written, its case and its `%20`s with it
+    /// (review #2576: `[docs](https://example.org/@ios/doc)` went to `…/%F4%8F%80%80/doc`).
+    static func addresses(in text: String) -> [Range<Int>] {
+        var out = LinkText.webAddresses(in: text).map { found -> Range<Int> in
+            let lower = text.distance(from: text.startIndex, to: found.range.lowerBound)
+            return lower..<(lower + found.address.count)
+        }
+        let chars = Array(text)
+        // `www.…`, which the Markdown links by itself, as far as it goes: to a space or a `<` (review #2614).
+        var w = 0
+        while w + 4 <= chars.count {
+            defer { w += 1 }
+            guard String(chars[w..<(w + 4)]).lowercased() == "www.", w == 0 || !(wordly(chars[w - 1]) || chars[w - 1] == ".") else { continue }
+            var end = w + 4
+            while end < chars.count, !chars[end].isWhitespace, chars[end] != "<" { end += 1 }
+            out.append(w..<end)
+            w = end
+        }
+        var i = 0
+        while i + 1 < chars.count {
+            guard chars[i] == "]", chars[i + 1] == "(" else { i += 1; continue }
+            var j = i + 2
+            while j < chars.count, chars[j] == " " { j += 1 }
+            let start = j
+            if j < chars.count, chars[j] == "<" {
+                while j < chars.count, chars[j] != ">", chars[j] != "\n" { j += chars[j] == "\\" ? 2 : 1 }
+            } else {
+                // Brackets in pairs, and `\)` a bracket of the address (review #2614).
+                var depth = 0
+                while j < chars.count, !chars[j].isWhitespace {
+                    if chars[j] == "\\" { j += 2; continue }
+                    if chars[j] == "(" { depth += 1 } else if chars[j] == ")" { if depth == 0 { break }; depth -= 1 }
+                    j += 1
+                }
+            }
+            j = min(j, chars.count)
+            if j > start { out.append(start..<j) }
+            i = max(j, i + 2)
+        }
+        return out
+    }
+
+    /// `run` read from `markingMentions`' text, each name's character drawn again by `drawn` (given the bold, italics
+    /// or strikethrough it stood in), on the link it stood in: `[@ios](https://…)` still opens it (review #2578).
+    public static func unmarking(_ run: AttributedString, names: [String],
+                                 drawn: (String, InlinePresentationIntent) -> AttributedString) -> AttributedString {
+        var out = run
+        guard !names.isEmpty else { return out }
+        while let at = out.characters.firstIndex(where: { mention($0, of: names) != nil }) {
+            let here = at..<out.characters.index(after: at)
+            let stood = out[here].runs.first
+            var name = drawn(mention(out.characters[at], of: names) ?? "", stood?.inlinePresentationIntent ?? [])
+            if let link = stood?.link { name.link = link }
+            out.replaceSubrange(here, with: name)
+        }
+        return out
+    }
+
+    private static func isMark(_ v: UInt32) -> Bool { v >= mentionBase && v < mentionBase + UInt32(mentionLimit) }
+
+    /// Whether `text` has a `&#…;` the Markdown may read as one of `markingMentions`' characters: `&#x10F000;`,
+    /// `&#1110016;`, with leading zeros too.
+    static func writesAMark(_ text: String) -> Bool {
+        guard text.contains("&#") else { return false }
+        let s = Array(text.unicodeScalars)
+        var i = 0
+        while i + 3 < s.count {
+            defer { i += 1 }
+            guard s[i] == "&", s[i + 1] == "#" else { continue }
+            var j = i + 2
+            let hex = s[j] == "x" || s[j] == "X"
+            if hex { j += 1 }
+            // As many digits as are written: the Markdown here reads more than CommonMark's 6 and 7 (`&#01110016;`).
+            let start = j
+            var v: UInt64 = 0
+            while j < s.count, s[j].isASCII, let d = Int(String(s[j]), radix: hex ? 16 : 10) {
+                v = min(v * (hex ? 16 : 10) + UInt64(d), 0x110000)
+                j += 1
+            }
+            if j > start, j < s.count, s[j] == ";", isMark(UInt32(v)) { return true }
+        }
+        return false
     }
 
     /// Which of `markingMentions`' names `c` stands for; nil for a character of the words.

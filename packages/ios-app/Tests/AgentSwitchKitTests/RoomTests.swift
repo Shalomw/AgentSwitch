@@ -825,6 +825,77 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(bold(cjk), "未解决阻塞。")
     }
 
+    /// A `@name` in an address is a part of it, kept as written; a name in a link's words still opens the link, and
+    /// keeps the bold it stood in (review #2576, #2578).
+    func testAMentionInAnAddressIsPartOfItAndOneInALinksWordsOpensIt() {
+        func read(_ text: String) -> (AttributedString, [String]) {
+            let (marked, names) = RoomText.markingMentions(text, handles: ["ios", "you"])
+            return (RoomMarkdown.attributed(marked, lineStart: true), names)
+        }
+        func links(_ a: AttributedString) -> [String] { a.runs.compactMap { $0.link?.absoluteString } }
+
+        // Where a link goes is not for the room's members to change (review #2614): with `@ios` a member or not.
+        for written in ["[docs](https://example.org/@ios/doc)", "[docs](https://example.org/a(b)/@ios/doc)",
+                        "[docs](https://example.org/a\\)/@ios/doc)", "[docs](<https://example.org/a b/@ios>)",
+                        "[docs](https://example.org/@ios \"t @ios\")", "https://example.org/@ios/doc", "看https://example.org/@ios/doc",
+                        "<https://example.org/@ios/doc>", "www.example.org/@ios/doc", "[@ios](https://example.org/@ios)",
+                        "[docs](/rooms/@ios?x=(1))", "**[docs](https://example.org/@IOS)**", "[a](https://x.org/A%20b/@ios)",
+                        "`https://example.org/@ios`", "[docs](https://example.org/@ios/doc) 问 @ios"] {
+            let (marked, _) = RoomText.markingMentions(written, handles: ["ios"])
+            let (plain, _) = RoomText.markingMentions(written, handles: [])
+            XCTAssertEqual(links(RoomMarkdown.attributed(marked, lineStart: true)), links(RoomMarkdown.attributed(plain, lineStart: true)), written)
+        }
+
+        let (docs, none) = read("[docs](https://example.org/@ios/doc)")
+        XCTAssertEqual(none, [])
+        XCTAssertEqual(String(docs.characters), "docs")
+        XCTAssertEqual(links(docs), ["https://example.org/@ios/doc"])
+
+        let (written, _) = read("看 https://example.org/@iOS/Doc。")
+        XCTAssertEqual(links(written), ["https://example.org/@iOS/Doc"], "a bare address whole, its case kept")
+        let (angled, _) = read("<https://example.org/@ios>")
+        XCTAssertEqual(links(angled), ["https://example.org/@ios"])
+        let (local, _) = read("[房间](/rooms/@ios?x=(1))")
+        XCTAssertEqual(links(local), ["/rooms/@ios?x=(1)"], "a target that is not a web address, too")
+
+        let (both, names) = read("[a](https://x.org/A%20b/@ios) 问 @ios，[1](and @you later)")
+        XCTAssertEqual(names, ["ios", "you"], "after the address the name is one; not a link's target, either")
+        XCTAssertEqual(links(both), ["https://x.org/A%20b/@ios"], "its %20 as written")
+
+        let (label, labelled) = read("**[@ios](https://example.org/)** 看")
+        XCTAssertEqual(labelled, ["ios"])
+        var seen: [(String, InlinePresentationIntent)] = []
+        let drawn = RoomText.unmarking(label, names: labelled) { name, around in
+            seen.append((name, around))
+            return AttributedString("@" + name)
+        }
+        XCTAssertEqual(String(drawn.characters), "@ios 看")
+        XCTAssertEqual(seen.map(\.0), ["ios"])
+        XCTAssertEqual(seen.first?.1.contains(.stronglyEmphasized), true)
+        XCTAssertEqual(drawn.runs.first.map { String(drawn[$0.range].characters) }, "@ios")
+        XCTAssertEqual(drawn.runs.first?.link?.absoluteString, "https://example.org/", "the name still opens the link")
+        XCTAssertNil(drawn.runs.last?.link)
+    }
+
+    /// A text that writes one of the characters a name stands in as, or the `&#…;` the Markdown reads as one, draws no
+    /// name it did not write; its mentions are words then (#2610).
+    func testACharacterANameStandsInAsWrittenInTheTextDrawsNoName() {
+        for written in ["&#x10F000; 问 @ios", "&#X10f000; 问 @ios", "&#1110016; 问 @ios", "&#01110016; 问 @ios", "&#x0010F000; 问 @ios",
+                        "\u{10F000} 问 @ios"] {
+            let (marked, names) = RoomText.markingMentions(written, handles: ["ios"])
+            XCTAssertEqual(names, [], written)
+            var drawn = 0
+            _ = RoomText.unmarking(RoomMarkdown.attributed(marked, lineStart: true), names: names) { name, _ in
+                drawn += 1
+                return AttributedString("@" + name)
+            }
+            XCTAssertEqual(drawn, 0, written)
+        }
+        let (fine, names) = RoomText.markingMentions("&#x41; &#xE000; &#38; 问 @ios", handles: ["ios"])
+        XCTAssertEqual(names, ["ios"], "other characters written so mark nothing")
+        XCTAssertTrue(fine.hasPrefix("&#x41; &#xE000; &#38; 问 "))
+    }
+
     // MARK: - the page's second version (design-room-ui-v2)
 
     func testAttentionTheSummaryCountAndBlockedTasksAreRead() throws {
