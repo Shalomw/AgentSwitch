@@ -48,9 +48,12 @@ data class RoomRecallMiss(val handle: String, val why: String)
 @Serializable
 data class RoomPoke(val handle: String, val given: Boolean = false, val why: String? = null)
 
-/** What the Mac says of a message just taken: the message, and who it still has to reach. */
+/**
+ * What the Mac says of a message just taken: the message, and who it still has to reach. `repeated`: it was sent again
+ * with its number and is the one already said (6cbd4bdc), nobody woken again.
+ */
 @Serializable
-data class RoomSaid(val message: RoomMessage, private val receipts: Map<String, String> = emptyMap()) {
+data class RoomSaid(val message: RoomMessage, private val receipts: Map<String, String> = emptyMap(), val repeated: Boolean = false) {
     val reach: Map<String, RoomReceipt> get() = receipts.entries.mapNotNull { (h, r) -> RoomReceipt.of(r)?.let { h to it } }.toMap()
 }
 
@@ -94,10 +97,17 @@ suspend fun AgentSwitchAPI.unseat(handle: String, room: String) {
 
 /**
  * The user speaks; who it is for is read from the `@names` in the text. `files`: what it comes with, by where each is
- * on the Mac (a picture from the phone is put into the shared folder first, [putRoomFile]).
+ * on the Mac (a picture from the phone is put into the shared folder first, [putRoomFile]). `cid`: the app's own number
+ * for it (user #2488, 6cbd4bdc), in an `Idempotency-Key` header — sent again with it, it is the message already said,
+ * not a second; a Mac of before lets the header by and keeps no number (the answer's message has no `cid`).
  */
-suspend fun AgentSwitchAPI.say(text: String, room: String, replyTo: Int? = null, files: List<String> = emptyList(), task: Int? = null, expects: String? = null, topic: Int? = null, alsoRoom: Boolean = false): RoomSaid =
-    post(listOf("rooms", room, "messages"), SayBody(text, replyTo, files.ifEmpty { null }, expects, task, topic, if (topic != null && alsoRoom) true else null), SayBody.serializer(), RoomSaid.serializer())
+suspend fun AgentSwitchAPI.say(text: String, room: String, replyTo: Int? = null, files: List<String> = emptyList(), task: Int? = null, expects: String? = null, topic: Int? = null, alsoRoom: Boolean = false, cid: String? = null): RoomSaid {
+    val body = SayBody(text, replyTo, files.ifEmpty { null }, expects, task, topic, if (topic != null && alsoRoom) true else null)
+    if (cid == null) return post(listOf("rooms", room, "messages"), body, SayBody.serializer(), RoomSaid.serializer())
+    val data = KitJson.encodeToString(SayBody.serializer(), body).toByteArray(Charsets.UTF_8)
+    val (answer, response) = exchange("POST", listOf("rooms", room, "messages"), emptyList(), data, headers = mapOf("Idempotency-Key" to cid))
+    return AgentSwitchAPI.decode(answer, response, RoomSaid.serializer())
+}
 
 /**
  * A topic whole (user #568; `GET /rooms/:id/messages?topic=n`): the message it hangs from first, then its replies —

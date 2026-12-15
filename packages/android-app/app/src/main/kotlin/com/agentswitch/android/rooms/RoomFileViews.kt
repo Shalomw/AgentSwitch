@@ -566,7 +566,7 @@ fun RoomPlusButton(model: RoomPageModel, start: String?, preparing: (Boolean) ->
         PixelBox(head = null, cancel = null, actions = rows, anchor = at, width = PixelBox.menuWidth)
     }
 
-    val enabled = !model.sending && model.attachmentRoom > 0
+    val enabled = model.attachmentRoom > 0
     Box(
         Modifier.size(38.dp).alpha(if (enabled) 1f else 0.4f)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
@@ -626,18 +626,13 @@ fun RoomAttachmentStrip(model: RoomPageModel, preparing: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (items.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (item in items) key(item.id) { AttachmentTile(item, removable = !model.sending) { model.detach(item.id) } }
+                for (item in items) key(item.id) { AttachmentTile(item, removable = true) { model.detach(item.id) } }
             }
         }
-        val word = when {
-            model.uploading != null -> "Uploading ${model.uploading}"
-            preparing -> "Preparing"
-            else -> null
-        }
-        if (word != null) {
+        if (preparing) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 BrailleSpinner(color = Theme.secondaryInk)
-                Text(word, color = Theme.secondaryInk, style = mono(11))
+                Text("Preparing", color = Theme.secondaryInk, style = mono(11))
             }
         }
     }

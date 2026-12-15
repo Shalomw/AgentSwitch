@@ -102,6 +102,15 @@ object Demo {
             browsers = if (screen == "browserprofiles") DemoBrowser.profileBrowsers else null)
         // The Rooms tab's sample rooms: one with its tasks, its shared folder and who is changing which files.
         model.rooms.setDemo(DemoRooms.list, mapOf(DemoRooms.room to DemoRooms.detail, DemoRooms.desk to DemoRooms.deskDetail), mapOf(DemoRooms.room to DemoRooms.files), DemoRooms.bytes, DemoRooms.attention, DemoRooms.avatars, topics = mapOf(DemoRooms.room to DemoRooms.topics), followed = DemoRooms.followed)
+        // What was sent and the Mac has not said back yet (batch2-send.md): `roomsending`, one Sending… and one Not Sent.
+        if (screen == "roomsending") {
+            val now = System.currentTimeMillis()
+            model.rooms.outbox.demo(listOf(
+                com.agentswitch.kit.api.RoomOutgoing(cid = "demo0001", room = DemoRooms.room, text = "@web 登录页的按钮颜色按新稿改一下", at = now - 60_000,
+                    state = com.agentswitch.kit.api.RoomOutgoing.State.NotSent, why = "图片超过 25 MB，没有发送。", attachments = 1),
+                com.agentswitch.kit.api.RoomOutgoing(cid = "demo0002", room = DemoRooms.room, text = "改好了说一声，我在手机上看", at = now - 5_000),
+            ))
+        }
         var signals = LinkSignals()
         when (link) {
             "nonetwork" -> signals = LinkSignals(offline = true)

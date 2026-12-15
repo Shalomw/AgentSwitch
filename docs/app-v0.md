@@ -265,6 +265,16 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
   - `Waiting for Network` 前面是不转的灰色斜杠 Wi‑Fi 图标（这时并没有在试，lead #2527，和 iPhone 的 `wifi.slash` 对齐）；`Connecting`、`Updating` 照旧转圈
   - 测试 `ReconnectTests`（24 个）；把每条规则改回旧样子，对应的测试都会失败（断网时取消 settle 的那一步除外：它到点时 `reselect` 入口也挡无网，两道是重复保护）。演示屏幕可以加 `--es uiDemoLink nonetwork|connecting|updating|lost`
   - **没验证**：没在真机上切过网络、开关过飞行模式
+- **连接与重连，第二批：发消息不怕断**（2026-12-16，用户 #2488；connection-2476/plan.md 第 4 条；和 iPhone 商定的规则在 room-files `connection-2476/batch2-send.md`、`batch2-ios.md`；服务端 6cbd4bdc 的 `Idempotency-Key`，chatroom-v0「重发不重复」）：
+  - 群页、话题页按发送：输入框立刻清空，消息立刻出现在页底，是自己的样子，脚上 `Sending…`（转圈）或琥珀色的 `Not Sent · Tap to Retry`（Mac 回了错误时下面一行红字写原因）。点 Not Sent 弹 Retry / Copy / Delete，长按 Sending… 也能 Delete（只从手机上去掉；它要是其实已经到了 Mac，刷新回来照常显示）。Mac 收下后，这一行原地换成 Mac 返回的那条（按 `cid` 对上；刷新回来带同一个 `cid` 的也算）。话题列表卡片上的快捷回复照旧
+  - 每条一个编号（32 位十六进制，随机），放在 `Idempotency-Key` 头里，重发、自动补发都用同一个。图片照旧先一张张传进共享文件夹，传好的记住路径，重发不再传
+  - 一个群一条队（群页和话题页一起排），按先后发；Sending… 的挡住后面的，Not Sent 的不挡；Retry 排到队尾
+  - 失败怎么算：请求没离开手机（没网、没地址、还在选，或者底层是拒绝连接、找不到主机、无路由、TLS 握手失败，`APIError.Transport.unsent`）→ Mac 一定没收到，任何 Mac 都保持 Sending…；可能已经到了 Mac（超时、半路断）→ 这台 Mac 上一次发送的回答带了 `cid`（会去重）就保持 Sending… 自动重发，否则 Not Sent；Mac 回了错误（4xx、5xx，图片 413 写“图片超过 25 MB，没有发送。”）→ Not Sent 带原因
+  - 什么时候补发：连接回来（有地址）立刻按顺序发；连着却还失败，照第一批的节奏 1、1、2、4、8 秒；没地址时只等连接回来，不排定时。离开屏幕后不排定时重发，已经发出的那次让它发完；回前台确认过地址后接着发
+  - “会去重”只看发送的回答，每次都更新（Mac 降级也跟得上），换 Mac 清掉；待发的只在内存里，App 被杀掉就没了
+  - 代码：`kit/api/RoomOutbox.kt`（`RoomOutbox`、`RoomOutgoing`），`RoomsStore.outbox`，`PendingRow`。测试 `RoomOutboxTests`（15 个），`DirectRouteTransportTests.aFailureSaysWhetherTheRequestLeftThePhone` 用本机真的拒绝连接和超时各试一次；把每条规则改回去，对应的测试都会失败。演示屏幕 `--es uiDemoScreen roomsending`
+  - 读的先后（审计 #2590、#2593、#2622 到 #2624）：同一样东西的读按真正发出的请求排先后，合并进来的读拿它那一份的结果；晚到的旧回答不盖新的，也不写缓存。`304` 只给问的是同一版本的读，别的读拿这个版本的完整回答，没有就重发一次。这些记录只在还有同一样东西的读在路上时留着。键是请求里已编码的路径和查询（`SlowNetworkTests`）
+  - **没验证**：没在真机上断网发过
 - **桌面小组件 Channels**（2026-11-27，用户 #763：安卓小组件也做一下；对照 iPhone 的同名小组件，§5）：
   - 显示与 iPhone 相同：每个频道一行——频道名（调度台前面一个 `◆`，像素外观普通频道前 `#`，暂停的后面 `‖`）、最后一句是谁说的和它的第一行、多久以前、没看的条数（点名你的琥珀色）、等你处理的件数；头上是等你的总数。点某一行打开那个房间（`agentswitch://room/<id>`），点别处打开 Rooms 列表（`agentswitch://rooms`）。
   - 尺寸：可以随意拉伸，放下时 4×2。窄的（宽不到 180 dp）只放一个频道、给它三行字；宽的按高度放得下几行就几行（一行约 52 dp），最多 8 行（`channelsRows`，有测试）。

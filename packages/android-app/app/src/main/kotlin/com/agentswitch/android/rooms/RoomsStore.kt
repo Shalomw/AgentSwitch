@@ -20,6 +20,9 @@ import com.agentswitch.kit.api.RoomFollowedWords
 import com.agentswitch.kit.api.followedTopics
 import com.agentswitch.kit.api.RoomList
 import com.agentswitch.kit.api.RoomMessage
+import com.agentswitch.kit.api.RoomOutbox
+import com.agentswitch.kit.api.RoomOutgoing
+import com.agentswitch.kit.api.RoomSaid
 import com.agentswitch.kit.api.RoomReceipt
 import com.agentswitch.kit.api.RoomSummary
 import com.agentswitch.kit.api.RoomsUnsupported
@@ -44,7 +47,75 @@ import kotlinx.coroutines.CancellationException
  * badge), seldom from a Mac that has no Chat Room. The iPhone's `RoomsStore`.
  */
 @Stable
-class RoomsStore {
+class RoomsStore(
+    /** Where what the user sent goes on (the app's; the tests' own). */
+    private val scope: kotlinx.coroutines.CoroutineScope? = null,
+    /** The Mac's API as it is when a message goes; null: none (the sample screens). */
+    private val api: () -> AgentSwitchAPI? = { null },
+) {
+    private var made: RoomOutbox? = null
+
+    /**
+     * What the user sent and the Mac has not said back yet (user #2488; batch2-send.md, batch2-ios.md): drawn at the end
+     * of its room's or topic's page, Sending… or Not Sent, until the Mac has it.
+     */
+    val outbox: RoomOutbox
+        get() = made ?: RoomOutbox(scope ?: kotlinx.coroutines.MainScope(), send = ::deliver, said = ::took).also { made = it }
+
+    /** A sent message's pictures and files, by its number, until the Mac has it; and where each is on the Mac once put. */
+    private val outgoingFiles = HashMap<String, List<RoomAttachment>>()
+    private val outgoingPut = HashMap<String, HashMap<Long, String>>()
+
+    /** The pages open now, by the room each shows: told of a message of theirs the Mac took, which stands in its place. */
+    private val listeners = ArrayList<Pair<String, (RoomMessage) -> Unit>>()
+
+    /** A page shows [room]: [took] is told of each message the Mac takes from here; the returned function ends it. */
+    fun listen(room: String, took: (RoomMessage) -> Unit): () -> Unit {
+        val entry = room to took
+        listeners += entry
+        return { listeners.remove(entry) }
+    }
+
+    /** The user's words go (in the room, or in a topic): at the end of the page at once, to the Mac when it can be. */
+    fun say(outgoing: RoomOutgoing, files: List<RoomAttachment> = emptyList(), put: Map<Long, String> = emptyMap()) {
+        if (files.isNotEmpty()) outgoingFiles[outgoing.cid] = files
+        if (put.isNotEmpty()) outgoingPut[outgoing.cid] = HashMap(put)
+        outbox.submit(outgoing)
+    }
+
+    /** Not Sent (or Sending) taken off the phone: Delete on its menu. */
+    fun forget(cid: String) {
+        outbox.remove(cid)
+        outgoingFiles.remove(cid)
+        outgoingPut.remove(cid)
+    }
+
+    /** One message to the Mac: its pictures put into the room's shared folder first (each once), then the words. */
+    private suspend fun deliver(o: RoomOutgoing): RoomSaid {
+        val api = api() ?: throw APIError.Unreachable
+        val files = outgoingFiles[o.cid].orEmpty()
+        val put = outgoingPut.getOrPut(o.cid) { HashMap() }
+        val paths = files.map { file ->
+            val path = file.macPath ?: put[file.id] ?: try {
+                api.putRoomFile(o.room, file.name, file.data).path
+            } catch (e: APIError.Http) {
+                throw RoomOutbox.Refused(if (e.status == 413) "图片超过 25 MB，没有发送。" else "图片没有传到 Mac：${e.message?.ifEmpty { null } ?: e.status}")
+            }
+            put[file.id] = path
+            // Shown from what is here already when the message comes back.
+            file.thumbnail?.let { RoomPictures.keep(o.room, path, it) }
+            path
+        }
+        return api.say(o.text, o.room, o.replyTo, paths, topic = o.topic, alsoRoom = o.alsoRoom, cid = o.cid)
+    }
+
+    /** The Mac has it: its pages show the message itself, and what it came with is let go. */
+    private fun took(o: RoomOutgoing, message: RoomMessage) {
+        outgoingFiles.remove(o.cid)
+        outgoingPut.remove(o.cid)
+        for ((room, tell) in listeners.toList()) if (room == o.room) tell(message)
+    }
+
     var list: RoomList? by mutableStateOf(null)
         private set
 
@@ -227,6 +298,10 @@ class RoomsStore {
 
     fun reset() {
         generation += 1
+        // Another Mac: nothing sent to the last one goes to it (batch2-ios.md §6).
+        made?.reset()
+        outgoingFiles.clear()
+        outgoingPut.clear()
         if (list != null) onList?.invoke(null)
         list = null
         keptAt = null
@@ -263,7 +338,11 @@ class RoomAttachment(val id: Long, val name: String, val data: ByteArray, val th
 
 /** One room's page: the room as the Mac last gave it, what is being written, and what the user does in it. */
 @Stable
-class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles? = null, val demoBytes: Map<String, ByteArray> = emptyMap()) {
+class RoomPageModel(
+    val id: String, detail: RoomDetail? = null, files: RoomFiles? = null, val demoBytes: Map<String, ByteArray> = emptyMap(),
+    /** What the user sent here and the Mac has not said back yet (RoomsStore.outbox): a read that holds one says it. */
+    val outbox: RoomOutbox? = null,
+) {
     private var read: RoomDetail? by mutableStateOf(detail)
     var detail: RoomDetail?
         get() = read
@@ -355,9 +434,6 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
         }
         jumpTo = seq
     }
-    var sending: Boolean by mutableStateOf(false)
-        private set
-
     /** What the user had seen when the page opened: later messages that name the user are marked until it closes. */
     var seenAtOpen: Int? by mutableStateOf(detail?.room?.readSeq)
         private set
@@ -370,10 +446,6 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
 
     /** The pictures picked for the next message, in the order they were picked. */
     var attachments: List<RoomAttachment> by mutableStateOf(emptyList())
-        private set
-
-    /** While the pictures go to the Mac: which one of how many (`2/3`). */
-    var uploading: String? by mutableStateOf(null)
         private set
 
     /** Where a picked picture is on the Mac once it is there: a second try does not put it there again. */
@@ -392,7 +464,7 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
     /** The room's shared folder, by where it is on the Mac; empty while it is not known. */
     val folder: String get() = detail?.folder?.ifEmpty { null } ?: files?.folder ?: ""
 
-    val canSend: Boolean get() = !sending && (draft.isNotBlank() || attachments.isNotEmpty())
+    val canSend: Boolean get() = draft.isNotBlank() || attachments.isNotEmpty()
 
     /** How many more pictures the next message can take. */
     val attachmentRoom: Int get() = RoomFilePath.maxPerMessage - attachments.size
@@ -418,15 +490,13 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
     }
 
     fun detach(id: Long) {
-        if (sending) return
         attachments = attachments.filter { it.id != id }
         put.remove(id)
         attachTokens.forget(id.toString())?.let { draft = RoomAttachTokens.removing(it, draft) }
     }
 
-    /** A token deleted from the box takes its picture off (not while they are going). */
+    /** A token deleted from the box takes its picture off. */
     private fun tokensChanged() {
-        if (sending) return
         if (draftText.isEmpty() && attachments.isEmpty()) { attachTokens.clear(); return }
         val gone = attachTokens.gone(draftText).toSet()
         if (gone.isNotEmpty()) {
@@ -453,6 +523,8 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
                 detail = fresh.first
                 etag = fresh.second
                 keep(fresh.first.messages)
+                // One still Sending… that the Mac had all along (its answer lost): it is the message now.
+                outbox?.seen(id, fresh.first.messages)
             }
             error = null
             markRead(api)
@@ -487,53 +559,31 @@ class RoomPageModel(val id: String, detail: RoomDetail? = null, files: RoomFiles
     }
 
     /**
-     * The user's words go; the box is emptied once the Mac has them, and the room is read again at once. The pictures
-     * picked go first, one by one into the room's shared folder, and the message comes with where they are. When any
-     * of it fails, what was written and picked stays for another try. The Mac takes no message without words: pictures
-     * alone go with a word saying what they are.
+     * The user's words go (user #2488; batch2-send.md): the box is emptied at once and the message stands at the end of
+     * the room, Sending… until the Mac has it ([RoomsStore.outbox]), which puts the pictures picked into the room's
+     * shared folder first and then says it. The Mac takes no message without words: pictures alone go with a word saying
+     * what they are.
      */
-    suspend fun send(api: AgentSwitchAPI?) {
+    fun send(store: RoomsStore, api: AgentSwitchAPI?) {
         if (api == null || !canSend) return
         val going = attachments
         val pictures = going.all { it.thumbnail != null }
         val text = draft.trim().ifEmpty {
             if (pictures) { if (going.size == 1) "（图片）" else "（${going.size} 张图片）" } else if (going.size == 1) "（文件）" else "（${going.size} 个文件）"
         }
-        sending = true
-        var putting = false
-        try {
-            val paths = ArrayList<String>()
-            going.forEachIndexed { i, picture ->
-                uploading = "${i + 1}/${going.size}"
-                putting = true
-                val path = picture.macPath ?: put[picture.id] ?: api.putRoomFile(id, picture.name, picture.data).path.also { put[picture.id] = it }
-                // Shown from what is here already when the message comes back.
-                picture.thumbnail?.let { RoomPictures.keep(id, path, it) }
-                paths += path
-            }
-            putting = false
-            uploading = null
-            api.say(text, id, replyTo, paths)
-            draft = ""
-            attachments = emptyList()
-            attachTokens.clear()
-            put.clear()
-            replyTo = null
-            etag = null
-            refresh(api)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val why = e.message?.ifEmpty { null } ?: e.javaClass.simpleName
-            error = when {
-                putting && e is APIError.Http && e.status == 413 -> "图片超过 25 MB，没有发送。"
-                putting -> "图片没有传到 Mac，消息没有发送：$why"
-                else -> why
-            }
-        } finally {
-            sending = false
-            uploading = null
-        }
+        val outgoing = RoomOutgoing(cid = RoomOutgoing.newCid(), room = id, text = text, replyTo = replyTo, attachments = going.size)
+        store.say(outgoing, going, put.filterKeys { k -> going.any { it.id == k } })
+        draft = ""
+        attachments = emptyList()
+        attachTokens.clear()
+        put.clear()
+        replyTo = null
+    }
+
+    /** One the user sent, as the Mac took it: in its place at once (the next read brings the rest). */
+    fun took(message: RoomMessage) {
+        keep(listOf(message))
+        etag = null
     }
 
     /** Something done to the room or one of its seats, then the room read again; false and why when the Mac refuses. */

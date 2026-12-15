@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import com.agentswitch.android.WhileStarted
 import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.RoomDetail
 import com.agentswitch.kit.api.RoomMessage
+import com.agentswitch.kit.api.RoomOutgoing
 import com.agentswitch.kit.api.RoomRow
 import com.agentswitch.kit.api.RoomSeat
 import com.agentswitch.kit.api.RoomText
@@ -159,8 +161,6 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
 
     /** 同时发送到群: the reply stands in the room's talk too. Off by default (README A). */
     var alsoRoom: Boolean by mutableStateOf(false)
-    var sending: Boolean by mutableStateOf(false)
-        private set
     var error: String? by mutableStateOf(null)
 
     /** Writing what it came to, before it is closed. */
@@ -179,9 +179,12 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
         val last = maxOf(info?.last?.seq ?: 0, room.allMessages.lastOrNull { it.replyTo == n }?.seq ?: 0)
         if (force || messages == null || last != readAt) {
             try {
-                messages = api.topicMessages(room.id, n)
+                val read = api.topicMessages(room.id, n)
+                messages = read
                 readAt = last
                 error = null
+                // One still Sending… that the Mac had all along (its answer lost): it is the message now.
+                room.outbox?.seen(room.id, read)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -197,24 +200,24 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
         }
     }
 
-    suspend fun send(api: AgentSwitchAPI?) {
+    /**
+     * The reply goes (user #2488; batch2-send.md): the box is emptied at once and the reply stands at the end of the
+     * topic, Sending… until the Mac has it ([RoomsStore.outbox]).
+     */
+    fun send(store: RoomsStore, api: AgentSwitchAPI?) {
         val text = draft.trim()
-        if (api == null || text.isEmpty() || sending) return
-        sending = true
-        try {
-            api.say(text, room.id, topic = n, alsoRoom = alsoRoom)
-            draft = ""
-            alsoRoom = false
-            error = null
-            room.refresh(api)
-            load(api, force = true)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message ?: e.javaClass.simpleName
-        } finally {
-            sending = false
-        }
+        if (api == null || text.isEmpty()) return
+        store.say(RoomOutgoing(cid = RoomOutgoing.newCid(), room = room.id, text = text, topic = n, alsoRoom = alsoRoom))
+        draft = ""
+        alsoRoom = false
+        error = null
+    }
+
+    /** One the user sent, as the Mac took it: in its place at once (the next read brings the rest). */
+    fun took(message: RoomMessage) {
+        if (message.topic != n) return
+        val now = messages ?: return
+        if (now.none { it.seq == message.seq }) messages = (now + message).sortedBy { it.seq }
     }
 
     /** Followed or not; closed with what it came to, or opened again (`close` ""). */
@@ -236,6 +239,8 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     val classic = LocalLook.current.isClassic
     val scope = rememberCoroutineScope()
     val topic = remember(model, n) { RoomTopicModel(model, n) }
+    // A reply sent from here that the Mac took stands in its place at once (batch2-send.md).
+    androidx.compose.runtime.DisposableEffect(topic) { val stop = app.rooms.listen(model.id) { topic.took(it) }; onDispose { stop() } }
     val detail = model.detail
     val info = topic.info
     val closed = info?.closed
@@ -257,8 +262,11 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     // The first reply starts with its own head under `N 条回复`, though its sender wrote the message above too.
     val rows = remember(messages) { RoomRow.rows(messages).mapIndexed { i, r -> if (i == 1 && r.continues) r.copy(continues = false) else r } }
     val handles = remember(detail?.seats) { RoomText.handles(detail?.seats.orEmpty()) }
+    // What the user sent in this topic that the Mac has not said back yet, at the end (batch2-send.md).
+    val outgoing by app.rooms.outbox.items.collectAsState()
+    val pending = remember(outgoing, messages) { messages.mapNotNullTo(HashSet()) { it.cid }.let { had -> outgoing.filter { it.room == model.id && it.topic == n && it.cid !in had } } }
     val state = rememberLazyListState()
-    LaunchedEffect(messages.lastOrNull()?.seq) { if (rows.isNotEmpty()) state.scrollToItem(rows.size + 1) }
+    LaunchedEffect(messages.lastOrNull()?.seq, pending.lastOrNull()?.cid) { if (rows.isNotEmpty()) state.scrollToItem(rows.size + pending.size + 1) }
 
     Column(Modifier.fillMaxSize().background(Theme.base).imePadding()) {
         NavBar(
@@ -301,6 +309,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                     val m = row.message
                     MessageRow(row, detail, model, handles, showTask = false, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true, threadRoot = n, inRoom = m.topic == null || m.alsoRoom)
                 }
+                items(pending, key = { "out:" + it.cid }) { PendingRow(it, detail, handles) { menu = it } }
                 item("end") { Spacer(Modifier.size(10.dp)) }
             }
         }
@@ -324,9 +333,9 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                 PlainField(
                     topic.draft, { topic.draft = it },
                     Modifier.weight(1f).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp),
-                    placeholder = "回复话题…", singleLine = false, enabled = !topic.sending,
+                    placeholder = "回复话题…", singleLine = false,
                 )
-                BarWord("Send", { scope.launch { topic.send(app.api) } }, enabled = topic.draft.isNotBlank() && !topic.sending && app.api != null, color = Theme.signal)
+                BarWord("Send", { topic.send(app.rooms, app.api) }, enabled = topic.draft.isNotBlank() && app.api != null, color = Theme.signal)
             }
             // 同时发送到群 (README A: off unless asked): the room sees it, but it wakes nobody `@`-named there.
             Row(

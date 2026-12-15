@@ -72,8 +72,11 @@ sealed class APIError(message: String) : Exception(message) {
         override fun toString(): String = "Http(status=$status, message=$detail)"
     }
 
-    /** [detail] is the underlying error's text; [message] adds "网络错误：". */
-    class Transport(message: String) : APIError("网络错误：$message") {
+    /**
+     * [detail] is the underlying error's text; [message] adds "网络错误：". [unsent]: the request never left the phone
+     * (refused, no such host, no way there, the handshake failed), so the Mac cannot have it (batch2-ios.md §1).
+     */
+    class Transport(message: String, val unsent: Boolean = false) : APIError("网络错误：$message") {
         val detail: String = message
         override fun equals(other: Any?): Boolean = other is Transport && other.detail == detail
         override fun hashCode(): Int = detail.hashCode()
@@ -456,7 +459,19 @@ class PinnedSessionTransport(val fingerprint: String, private val direct: Direct
         generateSequence(error) { it.cause }.filterIsInstance<PinnedTrustDelegate.PinRejection>().firstOrNull()?.let {
             return APIError.PinMismatch(seen = it.seen)
         }
-        return APIError.Transport(error.message ?: error.javaClass.simpleName)
+        return APIError.Transport(error.message ?: error.javaClass.simpleName, unsent = neverSent(error))
+    }
+
+    /**
+     * No connection was made, so nothing was written: refused, no such host, no way there, the handshake failed — and
+     * no earlier try of the same call (OkHttp keeps those as suppressed) got further.
+     */
+    private fun neverSent(error: Throwable): Boolean {
+        val connecting = generateSequence(error) { it.cause }.any {
+            it is java.net.ConnectException || it is java.net.UnknownHostException || it is java.net.NoRouteToHostException ||
+                it is javax.net.ssl.SSLHandshakeException
+        }
+        return connecting && error.suppressed.all { neverSent(it) }
     }
 }
 

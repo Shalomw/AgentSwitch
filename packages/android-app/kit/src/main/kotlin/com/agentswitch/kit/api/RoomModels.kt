@@ -235,6 +235,8 @@ data class RoomMessage(
     val topic: Int? = null,
     /** Said in a topic and sent to the room as well (「同时发到群」): it stands in the room's talk too. */
     val alsoRoom: Boolean = false,
+    /** The number the app that sent it gave it (user #2488, 6cbd4bdc): the phone knows its own by it. Null from a Mac of before. */
+    val cid: String? = null,
 ) {
     /** Deleted by the user: drawn as 「这条消息已删除」 in its place. */
     val deleted: Boolean get() = deletion != null && deletion !is JsonNull

@@ -143,6 +143,32 @@ class DirectRouteTransportTests {
         assertEquals(2, factory.made.get())
     }
 
+    /** batch2-ios.md §1: a failure says whether the request left the phone — refused: no; no answer in time: it may have. */
+    @Test
+    fun aFailureSaysWhetherTheRequestLeftThePhone() = runBlocking {
+        val closed = java.net.ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val refused = runCatching {
+            PinnedSessionTransport("00".repeat(32)).send(get(APIEndpoint(host = "127.0.0.1", port = closed, kind = EndpointKind.Lan)))
+        }.exceptionOrNull()
+        assertTrue(refused is com.agentswitch.kit.api.APIError.Transport && refused.unsent, "$refused")
+
+        val held = HeldCertificate.Builder().commonName("AgentSwitch").ecdsa256().duration(1, TimeUnit.DAYS).build()
+        val server = MockWebServer()
+        server.useHttps(HandshakeCertificates.Builder().heldCertificate(held).build().sslSocketFactory())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                Thread.sleep(1_500)
+                return MockResponse.Builder().code(200).body("{}").build()
+            }
+        }
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        servers.add(server)
+        val endpoint = APIEndpoint(host = "127.0.0.1", port = server.port, kind = EndpointKind.Lan)
+        val post = HTTPRequest(method = "POST", url = endpoint.url(listOf("rooms", "r", "messages")), body = "{}".toByteArray(), timeout = 0.5.seconds)
+        val late = runCatching { PinnedSessionTransport(CertificatePin.fingerprint(held.certificate.encoded)).send(post) }.exceptionOrNull()
+        assertTrue(late is com.agentswitch.kit.api.APIError.Transport && !late.unsent, "$late")
+    }
+
     @Test
     fun noWayAroundNamedIsTheUsualWay() = runBlocking {
         val (endpoint, fingerprint, served) = startServer()

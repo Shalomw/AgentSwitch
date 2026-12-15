@@ -141,7 +141,7 @@ class AppModel(
     var filesShown: Boolean by mutableStateOf(false)
 
     /** Chat Room's rooms on the Mac shown (docs/chatroom-v0.md). */
-    val rooms = com.agentswitch.android.rooms.RoomsStore()
+    val rooms = com.agentswitch.android.rooms.RoomsStore(scope) { api }
 
     /** A room to open on the Rooms tab (one just made); the tab takes it. */
     var openRoomRequest: String? by mutableStateOf(null)
@@ -424,6 +424,8 @@ class AppModel(
         connectionProgress = connectionProgress.after(state)
         if (state != ConnectionState.Selecting) routeReport = from.lastReport
         if (state.endpoint != null && !wasConnected) {
+            // What the user sent while there was none goes now, in order (batch2-ios.md §4).
+            rooms.outbox.connected()
             scope.launch {
                 refreshAll()
                 refreshAddresses()
@@ -438,6 +440,7 @@ class AppModel(
      * connection that comes back refreshes by itself (connectionChanged).
      */
     fun resume() {
+        rooms.outbox.front()
         val manager = manager ?: return
         if (connection == ConnectionState.Unauthorized) return
         val before = connection.endpoint
@@ -449,6 +452,8 @@ class AppModel(
             // Behind again, or back once more since (review #2587): that check's refresh is not this one's.
             if (asked != resumes || !inFront || manager !== this@AppModel.manager) return@launch
             val endpoint = state.endpoint
+            // The address checked: what the user sent and waits goes now (batch2-ios.md §4).
+            if (endpoint != null) rooms.outbox.connected()
             if (endpoint != null && endpoint == before) {
                 refreshAll()
                 refreshAddresses()
@@ -463,6 +468,8 @@ class AppModel(
     fun stopped() {
         resumes += 1
         manager?.leave()
+        // Behind, what waits is not sent again on a timer (batch2-ios.md §4); one on its way goes on.
+        rooms.outbox.leave()
     }
 
     fun reconnect() {

@@ -25,12 +25,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +93,7 @@ import com.agentswitch.android.terminals.LookSymbol
 import com.agentswitch.android.terminals.LookSymbolIcon
 import com.agentswitch.android.terminals.ProfileDot
 import com.agentswitch.kit.api.RoomDetail
+import com.agentswitch.kit.api.RoomOutgoing
 import com.agentswitch.kit.api.RoomLife
 import com.agentswitch.kit.api.cancelDissolve
 import com.agentswitch.kit.api.RoomCarry
@@ -136,7 +139,9 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
     val nav = LocalNav.current
     val classic = LocalLook.current.isClassic
     // A sample screen's room (no Mac) opens with what the demo holds for it.
-    val model = remember(id) { RoomPageModel(id, app.rooms.demoDetails[id], app.rooms.demoFiles[id], app.rooms.demoBytes) }
+    val model = remember(id) { RoomPageModel(id, app.rooms.demoDetails[id], app.rooms.demoFiles[id], app.rooms.demoBytes, app.rooms.outbox) }
+    // A message sent from here that the Mac took stands in its place at once (batch2-send.md).
+    androidx.compose.runtime.DisposableEffect(model) { val stop = app.rooms.listen(id) { model.took(it) }; onDispose { stop() } }
     val scope = rememberCoroutineScope()
     val detail = model.detail
     val focus = remember { FocusRequester() }
@@ -374,7 +379,7 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
                 )
             }
         }
-        if (detail != null) RoomWriter(model, detail, focus) { scope.launch { model.send(app.api) } }
+        if (detail != null) RoomWriter(model, detail, focus) { model.send(app.rooms, app.api) }
     }
     PixelBoxEffect(menu, { menu = null }) { it }
     PixelBoxEffect(moving, { moving = false }) {
@@ -488,6 +493,11 @@ private fun Timeline(
         }
     }
     val handles = remember(detail.seats) { RoomText.handles(detail.seats) }
+    // What the user sent here that the Mac has not said back yet, at the end (batch2-send.md); gone once the page has it.
+    val outgoing by LocalAppModel.current.rooms.outbox.items.collectAsState()
+    val had = remember(model.allMessages) { model.allMessages.mapNotNullTo(HashSet()) { it.cid } }
+    val pending = remember(outgoing, had) { outgoing.filter { it.room == model.id && it.inRoom && it.cid !in had } }
+    val endAt = rows.size + pending.size + 1
     val state = rememberLazyListState()
     val last = shown.lastOrNull()?.seq
     val scope = rememberCoroutineScope()
@@ -503,12 +513,14 @@ private fun Timeline(
     // The newest is at the bottom, and stays in sight as more come while the reader is there; the user's own always.
     LaunchedEffect(last) {
         if (rows.isEmpty()) return@LaunchedEffect
-        if (atEnd || shown.lastOrNull()?.from == RoomSeat.you) state.scrollToItem(rows.size + 1) else unseen = true
+        if (atEnd || shown.lastOrNull()?.from == RoomSeat.you) state.scrollToItem(endAt) else unseen = true
     }
-    LaunchedEffect(rows.size) { if (atEnd && rows.isNotEmpty() && model.jumpTo == null) state.scrollToItem(rows.size + 1) }
+    LaunchedEffect(rows.size) { if (atEnd && rows.isNotEmpty() && model.jumpTo == null) state.scrollToItem(endAt) }
+    // The user's own, just sent: in sight, as when the Mac says it back.
+    LaunchedEffect(pending.lastOrNull()?.cid) { if (pending.isNotEmpty()) state.scrollToItem(endAt) }
     // A picture that comes after its message was drawn makes it taller: the end stays in sight when it was.
     LaunchedEffect(model.picturesShown) {
-        if (model.picturesShown > 0 && rows.isNotEmpty() && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size) state.scrollToItem(rows.size + 1)
+        if (model.picturesShown > 0 && rows.isNotEmpty() && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size) state.scrollToItem(endAt)
     }
     // A message asked for (a quote, a search hit): brought into sight and lit a moment.
     LaunchedEffect(model.jumpTo, rows) {
@@ -541,6 +553,7 @@ private fun Timeline(
                     openTopic = openTopic,
                 )
             }
+            items(pending, key = { "out:" + it.cid }) { PendingRow(it, detail, handles, showMenu) }
             item("end") { Spacer(Modifier.height(10.dp)) }
         }
         if (!atEnd) {
@@ -550,7 +563,7 @@ private fun Timeline(
                     .grounded(Theme.panel, 20.dp).framed(if (unseen) Theme.signal else Theme.line, 20.dp)
                     .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClickLabel = lookWord("Latest")) {
                         unseen = false
-                        scope.launch { state.animateScrollToItem(rows.size + 1) }
+                        scope.launch { state.animateScrollToItem(endAt) }
                     }
                     .size(40.dp),
                 contentAlignment = Alignment.Center,
@@ -741,6 +754,57 @@ internal fun MessageRow(
     }
 }
 
+/**
+ * One the user sent that the Mac has not said back yet (batch2-send.md, batch2-ios.md): drawn as the user's own, its
+ * foot `Sending…` or, amber, `Not Sent · Tap to Retry` with why under it. A tap on one Not Sent offers Retry and
+ * Delete; a long press on either offers Delete too (taken off the phone; one the Mac had all along comes back as ever).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun PendingRow(o: RoomOutgoing, detail: RoomDetail, handles: Set<String>, showMenu: (PixelBox) -> Unit) {
+    val classic = LocalLook.current.isClassic
+    val rooms = LocalAppModel.current.rooms
+    val clipboard = LocalClipboardManager.current
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val notSent = o.state == RoomOutgoing.State.NotSent
+    fun menu() = showMenu(PixelBox(anchor = bounds, cancel = null, width = 200.dp, actions = listOfNotNull(
+        if (notSent) PixelBox.Action("Retry") { rooms.outbox.retry(o.cid) } else null,
+        PixelBox.Action("Copy", icon = "doc.on.clipboard") { clipboard.setText(AnnotatedString(o.text)) },
+        PixelBox.Action("Delete", PixelBox.Action.Role.Destructive, icon = "trash") { rooms.forget(o.cid) },
+    )))
+    Box(
+        Modifier.fillMaxWidth().onGloballyPositioned { bounds = it.boundsInRoot() }
+            .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = { menu() }, onClick = { if (notSent) menu() })
+            .semantics { contentDescription = o.foot },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 10.dp, bottom = 3.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            RoomAvatarView(detail.seat(RoomSeat.you), handle = RoomSeat.you, modifier = Modifier.padding(top = 2.dp), you = true, side = faceSide)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(
+                        RoomWords.who(RoomSeat.you), Modifier.weight(1f, fill = false),
+                        color = Theme.ink, style = if (classic) plain(15, FontWeight.SemiBold) else mono(14, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(RoomWords.time(o.at), color = Theme.inkDim, style = mono(11))
+                }
+                Column(
+                    (if (classic) Modifier.padding(top = 2.dp).background(Theme.signal.copy(alpha = 0.07f), RoundedCornerShape(Theme.Radius.card)).padding(horizontal = 11.dp, vertical = 7.dp)
+                    else Modifier.padding(top = 2.dp).background(Theme.raised).padding(horizontal = 10.dp, vertical = 6.dp)).alpha(if (notSent) 1f else 0.75f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    RoomMessageText(o.text, handles, classic, folded = RoomText.isLong(o.text))
+                    if (o.attachments > 0) Text(if (o.attachments == 1) "1 个附件" else "${o.attachments} 个附件", color = Theme.inkDim, style = plain(12))
+                }
+                Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!notSent) BrailleSpinner(color = Theme.inkDim)
+                    Text(o.foot, color = if (notSent) Theme.waiting else Theme.inkDim, style = mono(11), maxLines = 1)
+                }
+                if (notSent) o.why?.let { Text(it, color = Theme.failed, style = plain(12), maxLines = 4, overflow = TextOverflow.Ellipsis) }
+            }
+        }
+    }
+}
+
 /** A reply's quote (the design's): `┌ api：接口改好了，字段见 **T3/api.md**` — the first 60 characters as Markdown. */
 @Composable
 private fun QuoteBar(quoted: RoomMessage, handles: Set<String>, tap: () -> Unit) {
@@ -838,9 +902,8 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                     )
                 }
-                SquareIconButton(send, "Send", active = model.canSend || model.sending) { tint ->
-                    if (model.sending) BrailleSpinner(color = tint)
-                    else Text("→", color = tint, style = if (classic) plain(17, FontWeight.Bold) else mono(18, FontWeight.Bold))
+                SquareIconButton(send, "Send", active = model.canSend) { tint ->
+                    Text("→", color = tint, style = if (classic) plain(17, FontWeight.Bold) else mono(18, FontWeight.Bold))
                 }
             }
         }
