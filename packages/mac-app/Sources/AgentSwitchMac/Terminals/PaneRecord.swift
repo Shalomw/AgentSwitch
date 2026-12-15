@@ -141,10 +141,10 @@ final class PaneRecord {
     func follow(_ info: TerminalInfo, client: @escaping () -> DaemonClient, frame: @escaping (_ event: String, _ data: String) -> Void) {
         if staged { return }
         self.client = client
-        if terminal != info.id {
+        let newTerminal = terminal != info.id
+        if newTerminal {
             stop()
             terminal = info.id
-            harness = info.harness
             if let kept = Self.kept.removeValue(forKey: info.id) { draft = kept.text; draftFiles = kept.files }
             let id = info.id
             following = Task { [weak self] in
@@ -156,11 +156,11 @@ final class PaneRecord {
             }
         }
         if info.status != "working" { stillNow() }
-        // The agent says which session it writes a moment after it starts; a `/clear` or a fork changes it. Once the
-        // record's stream has named one, it is the one followed (it says a change at once).
-        if let told = toldSession, told != info.agentSessionId { return }
-        guard info.agentSessionId != session || info.harness != harness else { return }
-        begin(harness: info.harness, session: info.agentSessionId)
+        // A terminal just turned to begins, with a session or not yet (lead #2539: agy and Codex have none before their
+        // first message, and the pane spun for good); then the session the list or the record's stream names.
+        let step = RecordFollow.step(newTerminal: newTerminal, told: toldSession, followed: session, followedHarness: harness,
+                                     listed: info.agentSessionId, listedHarness: info.harness)
+        if case .begin(let harness, let id) = step { begin(harness: harness, session: id) }
     }
 
     /// The record of `session` from its start: what was shown of another is gone.
