@@ -484,6 +484,11 @@ describe("terminal host", () => {
     await switched("claude-sonnet-5-5", "claude-opus-5-5", "auto");
     expect([now().modelNow, now().modelBeforeFallback]).toEqual(["claude-opus-5-5", null]);
     expect(fell).toHaveLength(4);
+    // Back by itself to the one before a fallback: no fallback (review #2295).
+    await switched("claude-opus-5-5", "claude-opus-5", "auto");
+    await switched("claude-opus-5", "claude-opus-5-5", "auto");
+    expect([now().modelNow, now().modelBeforeFallback, fell.length]).toEqual(["claude-opus-5-5", null, 5]);
+    fell.pop();
     // A sub-agent's is not the conversation's.
     await hook("PostModelSwitch", { from_model: "claude-opus-5-5", to_model: "claude-opus-4-8", requested_model: null, source: "auto", agent_id: "sub-1" });
     expect([now().modelNow, now().modelBeforeFallback, fell.length]).toEqual(["claude-opus-5-5", null, 4]);

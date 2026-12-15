@@ -22,6 +22,16 @@ export const envelope = (room: string, seq: number): string => `[Room ${room} ·
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const envelopes = (room: string): RegExp => new RegExp(`\\[Room ${escape(room)} · #(\\d+)\\]`, "g");
 
+/** The room's message a line hands: the one its delivery opens with (delivery.ts `envelope`: `[Room <name> · #<seq>]`
+ *  at a line's start — or a hook's answer's, inside its JSON — with its sender on the next line). One quoted further
+ *  on, in a message's words or in what the user typed, is not (review #2294). */
+const HEADER = /(?:^|\n|\\n|")\[Room (.+?) · #(\d+)\](?:\n|\\n)From: @/;
+export function delivered(text: string): { readonly room: string; readonly seq: number } | null {
+  const m = HEADER.exec(text);
+  return m ? { room: m[1]!, seq: Number(m[2]) } : null;
+}
+const deliveredOf = (text: string | null, room: string): number | null => { const d = text === null ? null : delivered(text); return d && d.room === room ? d.seq : null; };
+
 /** What a line hands the agent: a prompt (typed, a hook's notification, 戳一下), a hook's added context, or the
  *  queue a prompt waits in. Not a tool's result (a command may print a record), not the agent's own words. */
 function handed(e: Json): string | null {
@@ -66,12 +76,12 @@ function cutAt(lines: readonly string[], line: number, room: string): Cut {
     const e = parse(lines[i]!);
     if (!e) continue;
     if (at === null && typeof e.timestamp === "string") { const t = Date.parse(e.timestamp); if (Number.isFinite(t)) at = t; }
-    const text = handed(e);
-    if (text) for (const m of text.matchAll(envelopes(room))) seqs.add(Number(m[1]));
+    const seq = deliveredOf(handed(e), room);
+    if (seq !== null) seqs.add(seq);
   }
   const head = parse(lines[line] ?? "");
-  const said = head ? handed(head) : null;
-  const first = said ? [...new Set([...said.matchAll(envelopes(room))].map((m) => Number(m[1])))] : [];
+  const said = head ? deliveredOf(handed(head), room) : null;
+  const first = said === null ? [] : [said];
   return { line, handed: [...seqs].sort((a, b) => a - b), at, first };
 }
 
@@ -146,15 +156,16 @@ function readCalls(lines: readonly string[]): Map<string, Json> {
 }
 
 /** The messages of room `room` a line gives back from a room_read of the agent's own: a message whole, or a line of
- *  an index (`#<seq> <time> @from…` at a line's start). One of another room it asked for by name is not this room's. */
-function readIn(e: Json, room: string, calls: ReadonlyMap<string, Json>): { readonly call: string; readonly seqs: number[] } | null {
+ *  an index (`#<seq> <time> @from…` at a line's start). One of another room it asked for by name or by id (`id`, this
+ *  room's: a message read whole by it says no room's name; review #2296) is not this room's. */
+function readIn(e: Json, room: string, calls: ReadonlyMap<string, Json>, id?: string): { readonly call: string; readonly seqs: number[] } | null {
   if (e.isSidechain === true) return null;
   for (const r of results(e)) {
     const input = calls.get(r.id);
     if (!input) continue;
     const named = str(input.room).trim().toLowerCase();
     const head = /^(?:Room )?"([^"\n]+)"/.exec(r.text)?.[1] ?? /^Nothing new in "([^"\n]+)"/.exec(r.text)?.[1];
-    if ((head && head !== room) || (!head && named && named !== room.toLowerCase())) continue;
+    if ((head && head !== room) || (!head && named && named !== room.toLowerCase() && named !== id?.toLowerCase())) continue;
     const seqs = [...new Set([...r.text.matchAll(/(?:^|\n)#(\d+) \d/g)].map((m) => Number(m[1])))];
     if (seqs.length) return { call: r.id, seqs };
   }
@@ -163,13 +174,13 @@ function readIn(e: Json, room: string, calls: ReadonlyMap<string, Json>): { read
 
 /** Before the agent read message `seq` of room `room` itself, with room_read (user #390: one not named in it read it,
  *  and its recall left that one as it was): from the reply that made the call. Null when it never did. */
-export function cutBeforeRead(lines: readonly string[], room: string, seq: number): Cut | null {
+export function cutBeforeRead(lines: readonly string[], room: string, seq: number, id?: string): Cut | null {
   const calls = readCalls(lines);
   if (!calls.size) return null;
   for (const line of lines) {
     if (!line.includes(`#${seq} `)) continue;
     const e = parse(line);
-    const r = e ? readIn(e, room, calls) : null;
+    const r = e ? readIn(e, room, calls, id) : null;
     if (r?.seqs.includes(seq)) { const cut = cutBeforeCall(lines, room, r.call); return cut && { ...cut, first: [seq], read: true }; }
   }
   return null;
@@ -192,8 +203,9 @@ export function refusedLast(lines: readonly string[]): { readonly line: number; 
 }
 
 /** Before the room's message the refused reply was an answer to: the last one handed it before that reply, in the
- *  same stretch of work (a prompt the user typed in between makes it the user's, not the room's). */
-export function cutBeforeRefused(lines: readonly string[], room: string, refused: number): Cut | null {
+ *  same stretch of work (a prompt the user typed in between makes it the user's, not the room's; another room's
+ *  message handed after this one's, that room's). `id`: the room's, as a room_read may name it. */
+export function cutBeforeRefused(lines: readonly string[], room: string, refused: number, id?: string): Cut | null {
   // What it read of the room itself in that stretch, the earliest of it (user #390: one that read the room, said
   // nothing and was refused was left as it was).
   const calls = readCalls(lines);
@@ -208,27 +220,27 @@ export function cutBeforeRefused(lines: readonly string[], room: string, refused
     if (!e) continue;
     const text = handed(e);
     if (text === null) {
-      const r = calls.size ? readIn(e, room, calls) : null;
+      const r = calls.size ? readIn(e, room, calls, id) : null;
       if (r) read = r;
       continue;
     }
-    if (envelopes(room).test(text)) {
-      // The first line that handed the same messages (the queue, the hook's answer, the prompt are written one after another).
+    const d = delivered(text);
+    if (d?.room === room) {
+      // The first line that handed the same message (the queue, the hook's answer, the prompt are written one after another).
       let first = i;
       for (let j = i - 1; j >= 0; j--) {
         const p = parse(lines[j]!);
-        const t = p ? handed(p) : null;
-        if (p && t !== null && t.includes([...text.matchAll(envelopes(room))][0]![0])) first = j;
+        if (p && deliveredOf(handed(p), room) === d.seq) first = j;
         else if (p && conversational(p)) break;
       }
       return cutAt(lines, first, room);
     }
     // Another room's message handed after this one's last: the reply answered that room, not this one (a member
     // sitting in two; it goes back in that room's turn).
-    if (/\[Room .+ · #\d+\]/.test(text)) return fromRead();
+    if (d) return fromRead();
     // What Claude Code says itself (its retry after a safeguard's stop, "continuing once with that noted") is not a
-    // prompt the user typed.
-    if (e.type === "user" && e.isMeta !== true && !/\[Room |<task-notification|<system-reminder/.test(text)) return fromRead();
+    // prompt the user typed; one that only names a room's message is.
+    if (e.type === "user" && e.isMeta !== true && !/<task-notification|<system-reminder/.test(text)) return fromRead();
   }
   return fromRead();
 }

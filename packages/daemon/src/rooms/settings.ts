@@ -23,7 +23,11 @@ export class RoomSettings {
   get(): RoomSettingsView {
     if (this.held) return this.held;
     let raw: Record<string, unknown> = {};
-    try { raw = JSON.parse(readFileSync(this.file, "utf8")) as Record<string, unknown>; } catch { /* none set yet */ }
+    try {
+      const read = JSON.parse(readFileSync(this.file, "utf8")) as unknown;
+      // Anything but an object (null, a list…) is as none set (review #2295).
+      if (read && typeof read === "object" && !Array.isArray(read)) raw = read as Record<string, unknown>;
+    } catch { /* none set yet */ }
     const rewind = SAFEGUARD_REWIND.find((v) => v === raw.safeguardRewind) ?? DEFAULTS.safeguardRewind;
     return (this.held = { safeguardRewind: rewind });
   }

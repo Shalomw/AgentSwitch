@@ -155,10 +155,10 @@ export class SeatRewind {
       const cut = agent === "codex"
         ? (how.kind === "handed" ? codexCutBeforeHanded(lines, room.name, how.seq) : how.kind === "sent" ? codexCutBeforeSent(lines, room.name, how.seq) : null)
         // Handed, or read by itself before it came (a message it was named in it may read first).
-        : how.kind === "handed" ? cutBeforeHanded(lines, room.name, how.seq) ?? cutBeforeRead(lines, room.name, how.seq)
-        : how.kind === "read" ? cutBeforeRead(lines, room.name, how.seq)
+        : how.kind === "handed" ? cutBeforeHanded(lines, room.name, how.seq) ?? cutBeforeRead(lines, room.name, how.seq, room.id)
+        : how.kind === "read" ? cutBeforeRead(lines, room.name, how.seq, room.id)
         : how.kind === "sent" ? cutBeforeSent(lines, room.name, how.seq)
-        : (() => { const r = how.kind === "refused" && how.fellBack ? { line: lines.length } : refusedLast(lines); return r ? cutBeforeRefused(lines, room.name, r.line) : null; })();
+        : (() => { const r = how.kind === "refused" && how.fellBack ? { line: lines.length } : refusedLast(lines); return r ? cutBeforeRefused(lines, room.name, r.line, room.id) : null; })();
       if (!cut) return { handle, ok: false, error: missing };
       if (cut.line === 0) return { handle, ok: false, error: "退回去对话就空了" };
       const made = agent === "codex" ? writeCodexCut(path, lines, cut.line) : writeCut(path, lines, cut.line);
@@ -212,18 +212,35 @@ export class SeatRewind {
     const r = refusedLast(tail);
     if (!r || this.refusals.has(r.uuid)) return false;
     this.refusals.add(r.uuid);
-    const sits = this.d.rooms.roomsOf(terminal);
-    if (!sits.length) return false;
+    if (!this.d.rooms.roomsOf(terminal).length) return false;
     void (async () => {
-      for (const { room, seat } of sits) {
-        const done = await this.rewind(room.id, seat.handle, { kind: "refused" }, "safeguard");
-        if (!done.ok) continue;
-        // Nothing is said in the room (user #405: 这个东西可以去掉): the mark on its face tells the user.
-        this.d.changed?.(room.id);
-        return;
-      }
+      const to = this.answering(terminal, false);
+      if (!to) return;
+      const done = await this.rewind(to.room, to.handle, { kind: "refused" }, "safeguard");
+      // Nothing is said in the room (user #405: 这个东西可以去掉): the mark on its face tells the user.
+      if (done.ok) this.d.changed?.(to.room);
     })();
     return true;
+  }
+
+  /** Which room's message `terminal`'s turn answers, up to its refused reply (`fellBack`: up to now), among the rooms
+   *  it sits in (review #2296): the one whose message was handed it last; else one it read itself, the latest; null
+   *  when none is — then it stays as it is. */
+  private answering(terminal: string, fellBack: boolean): { readonly room: string; readonly handle: string } | null {
+    const path = this.d.host()?.recordFileOf(terminal);
+    if (!path || !existsSync(path)) return null;
+    let lines: string[];
+    try { lines = readRecord(path); } catch { return null; }
+    const at = fellBack ? lines.length : refusedLast(lines)?.line;
+    if (at === undefined) return null;
+    let best: { room: string; handle: string; line: number; read: boolean } | null = null;
+    for (const { room, seat } of this.d.rooms.roomsOf(terminal)) {
+      const cut = cutBeforeRefused(lines, room.name, at, room.id);
+      if (!cut) continue;
+      const read = cut.read === true;
+      if (!best || (best.read && !read) || (best.read === read && cut.line > best.line)) best = { room: room.id, handle: seat.handle, line: cut.line, read };
+    }
+    return best;
   }
 
   /** Claude Code switched `terminal`'s model on its own, its safeguard having flagged a request, and runs it again on
@@ -231,15 +248,14 @@ export class SeatRewind {
    *  room's message, it is stopped and goes back to before that message as for a refusal, on with the model it was on
    *  before (user #2273). Nothing is handed it meanwhile (`refused`). */
   fellBack(terminal: string): void {
-    const sits = this.d.rooms.roomsOf(terminal);
-    if (!sits.length || this.falling.has(terminal) || this.cameBack.has(terminal)) return;
+    if (!this.d.rooms.roomsOf(terminal).length || this.falling.has(terminal) || this.cameBack.has(terminal)) return;
     this.falling.add(terminal);
     void (async () => {
       try {
-        for (const { room, seat } of sits) {
-          const done = await this.rewind(room.id, seat.handle, { kind: "refused", fellBack: true }, "safeguard");
-          if (done.ok) { this.cameBack.add(done.terminal); return; }
-        }
+        const to = this.answering(terminal, true);
+        if (!to) return;
+        const done = await this.rewind(to.room, to.handle, { kind: "refused", fellBack: true }, "safeguard");
+        if (done.ok) this.cameBack.add(done.terminal);
       } finally { this.falling.delete(terminal); }
     })();
   }

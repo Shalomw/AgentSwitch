@@ -1793,7 +1793,8 @@ export class TerminalHost {
       // Its other own switches (plan mode's) change neither.
       // (Without its `from_model`: the one it said it was on, else the one it started with; review #2289.)
       const from = (typeof p.from_model === "string" ? p.from_model.trim() : "") || s.modelNow || s.model || "";
-      const fell = p.source === "auto" && !!from && from.length <= 200 && from !== to && fellBack(from, to);
+      // (Back by itself to the one before is no fallback: review #2295.)
+      const fell = p.source === "auto" && !!from && from.length <= 200 && from !== to && to !== s.modelBefore && fellBack(from, to);
       if (p.source !== "auto") s.modelBefore = null;
       else if (s.modelBefore === null && fell) s.modelBefore = from;
       if (to === s.modelBefore) s.modelBefore = null;

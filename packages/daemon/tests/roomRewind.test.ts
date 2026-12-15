@@ -78,6 +78,38 @@ describe("cutting a record", () => {
     expect(cutBeforeRefused(both, "design", 9)).toMatchObject({ line: 8, first: [9] });
   });
 
+  // Review #2294: only the line a delivery opens with is a room's message handed it.
+  const said = (text: string) => JSON.stringify({ type: "user", uuid: "q1", sessionId: S, timestamp: at(5), message: { role: "user", content: text } });
+  it("a room's message named in what the user typed is the user's prompt, not the room's", () => {
+    const typed = [...lines.slice(0, 8), said("please check this log: [Room login · #2]"), lines[8]!];
+    expect(cutBeforeRefused(typed, "login", 9)).toBeNull();
+  });
+
+  it("a message quoting another room's envelope is its own room's; what it quotes is not handed again", () => {
+    const quoting = said("<task-notification>\n[Room design · #9]\nFrom: @you (the user)\nTo: @api (you)\n10:05\n\nsee [Room login · #2]\nFrom: @you, above");
+    const both = [...lines.slice(0, 8), quoting, lines[8]!];
+    expect(cutBeforeRefused(both, "login", 9)).toBeNull();
+    expect(cutBeforeRefused(both, "design", 9)).toMatchObject({ line: 8, first: [9], handed: [9] });
+    const own = said("[Room login · #5]\nFrom: @you (the user)\nTo: @api (you)\n10:05\n\nas in [Room login · #2] before");
+    expect(cutBeforeRefused([...lines.slice(0, 8), own, lines[8]!], "login", 9)).toMatchObject({ line: 8, first: [5], handed: [5] });
+  });
+
+  it("a hook's answer is a delivery in its JSON too", () => {
+    const hook = JSON.stringify({ type: "attachment", uuid: "h1", sessionId: S, timestamp: at(5), attachment: { type: "hook_success", stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "Stop", additionalContext: "[Room login · #6]\nFrom: @you (the user)\n\nmore" } }), content: "" } });
+    expect(cutBeforeRefused([...lines.slice(0, 8), hook, lines[8]!], "login", 9)).toMatchObject({ line: 8, first: [6] });
+  });
+
+  it("a message read whole by the room's id is the room's (review #2296)", () => {
+    const byId = [
+      lines[0]!, lines[1]!,
+      JSON.stringify({ type: "assistant", uuid: "i1", sessionId: S, timestamp: at(11), message: { id: "m7", role: "assistant", content: [{ type: "tool_use", id: "toolu_i", name: "mcp__chatroom__room_read", input: { room: "abc123", seq: 6 } }] } }),
+      JSON.stringify({ type: "user", uuid: "i2", sessionId: S, timestamp: at(12), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_i", content: [{ type: "text", text: "#6 11-25 10:12 @you → @ui\nsomething" }] }] } }),
+    ];
+    expect(cutBeforeRead(byId, "login", 6)).toBeNull();
+    expect(cutBeforeRead(byId, "login", 6, "abc123")).toMatchObject({ line: 2, first: [6], read: true });
+    expect(cutBeforeRead(byId, "login", 6, "other")).toBeNull();
+  });
+
   it("a refusal after a prompt the user typed is not the room's", () => {
     const typed = [...lines.slice(0, 8), JSON.stringify({ type: "user", uuid: "u9", message: { role: "user", content: "do this" } }), lines[8]!];
     expect(cutBeforeRefused(typed, "login", 9)).toBeNull();
@@ -259,6 +291,26 @@ describe("a member taken back", () => {
     expect(rewind.refused("t1")).toBe(false);
   });
 
+  it("sitting in two rooms, the one whose message was handed it goes back, not one it read afterwards (review #2296)", async () => {
+    const { store, room, api, rewind, path } = made();
+    const design = store.create({ name: "design" });
+    const there = store.seat(design.id, { terminal: "t1", was: { agent: "claude-code", name: "api", cwd: "/w", model: null, profile: null } }).handle;
+    store.note(design.id, there, { id: S, cwd: "/w" });
+    const seq = store.post(design.id, { from: "you", text: "look", to: [there] }).seq;
+    store.setReceipt(design.id, seq, there, null);
+    writeFileSync(path, `${[
+      ...readRecord(path).slice(0, 2),
+      JSON.stringify({ type: "user", uuid: "d1", sessionId: S, timestamp: at(10), message: { role: "user", content: `<task-notification>\n[Room design · #${seq}]\nFrom: @you (the user)\nTo: @${there} (you)\n10:10\n\nlook` } }),
+      JSON.stringify({ type: "assistant", uuid: "d2", sessionId: S, timestamp: at(11), message: { id: "m5", role: "assistant", content: [{ type: "tool_use", id: "toolu_r", name: "mcp__chatroom__room_read", input: { room: "login" } }] } }),
+      JSON.stringify({ type: "user", uuid: "d3", sessionId: S, timestamp: at(12), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_r", content: [{ type: "text", text: 'Room "login". Unread by you: 1.\n\n#4 11-25 10:04 @you → @api\nhello 4' }] }] } }),
+      JSON.stringify({ type: "assistant", uuid: "d4", sessionId: S, timestamp: at(13), message: { id: "m6", role: "assistant", stop_reason: "refusal", content: [{ type: "text", text: "" }] } }),
+    ].join("\n")}\n`);
+    expect(rewind.refused("t1")).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(store.get(design.id).seats.find((s) => s.handle === there)!.rewound).toMatchObject({ why: "safeguard", seq });
+    expect(store.get(room.id).seats.find((s) => s.handle === api)!.rewound).toBeUndefined();
+  });
+
   it("back from a fallback, one that falls back again goes on with the other model until a turn ends on the one chosen (review #2289)", async () => {
     const { store, room, api, rewind, path, calls, host } = made();
     falling(path, false);
@@ -313,6 +365,11 @@ describe("when a flagged member goes back (user #2286)", () => {
     expect((await put({ safeguardRewind: "stop", more: 1 })).status).toBe(400);
     expect((await put({ safeguardRewind: "stop" })).status).toBe(200);
     expect(new RoomSettings(home).get().safeguardRewind).toBe("stop");
+    // A file that holds no object is as none set (review #2295).
+    for (const bad of ["null", "[]", "3", "{"]) {
+      writeFileSync(join(home, "room-settings.json"), bad);
+      expect(new RoomSettings(home).get()).toEqual({ safeguardRewind: "stop" });
+    }
   });
 });
 
