@@ -80,11 +80,12 @@ final class LiveActivities: @unchecked Sendable {
         let behind: Bool
     }
 
-    /// `owner`: asked as the sync runs and again after each wait in it (review #2164), not as it was queued. The card the
+    /// `owner`: asked as the sync runs and again after each wait in it (review #2164), not as it was queued; none (the
+    /// connection changed meanwhile, review #2170) stops it there. The card the
     /// Mac keeps, nothing to show, is not ended here at once — the Mac ends it (lead #2017); after
     /// `LiveCardKeeping.keepFor` with nothing to show the app ends it all the same. Any other (one of the app's own
     /// without a token, one the Mac has not yet said it keeps) the app ends (review #2036).
-    func sync(_ summary: LiveState?, macName: String, alert: Alert? = nil, owner: @Sendable () async -> Owner = { Owner(kept: nil, behind: false) }) async {
+    func sync(_ summary: LiveState?, macName: String, alert: Alert? = nil, owner: @Sendable () async -> Owner? = { Owner(kept: nil, behind: false) }) async {
         // The look rides with the state: the widget extension reads none of the app's settings (docs/ui-v0.md §8).
         let classic = InterfaceLook.current.isClassic
         let state = summary?.looking(classic: classic)
@@ -94,10 +95,12 @@ final class LiveActivities: @unchecked Sendable {
         // beside one the Mac started) goes (review #2060). Picked and ended from one read: a card the Mac pushes
         // meanwhile is not ended with them (review #2067).
         let cards = Self.onShow()
-        let kept = LiveCardKeeping.pick(cards.map(\.id), keptByMac: await owner().kept)
+        guard let first = await owner() else { return }
+        let kept = LiveCardKeeping.pick(cards.map(\.id), keptByMac: first.kept)
         for extra in cards where extra.id != kept {
             // Taken by the Mac meanwhile: left, the next sync keeps it.
-            if await owner().kept == extra.id { continue }
+            guard let now = await owner() else { return }
+            if now.kept == extra.id { continue }
             await extra.end(nil, dismissalPolicy: .immediate); ended(extra.id)
         }
         let current = cards.first { $0.id == kept }
@@ -105,7 +108,7 @@ final class LiveActivities: @unchecked Sendable {
         // An update of the app's behind, in the same second as the Mac's push, had the system drop the push as obsolete
         // (lead #2160: "Event is obsolete") — and the card's lighting with it. Asked after the waits above; nothing
         // waited on from here to the update or the end.
-        let now = await owner()
+        guard let now = await owner() else { return }
         if now.behind, let current, current.id == now.kept { return }
         guard let state else {
             let end = lock.withLock { keeping.endsWithNothing(current?.id, keptByMac: now.kept, now: Date()) }

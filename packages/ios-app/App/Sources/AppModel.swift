@@ -438,9 +438,10 @@ final class AppModel {
         // Who keeps the card and whether the app is behind, read as the sync runs — not as it was queued (review #2164):
         // one queued in front may run behind, or after the Mac took the card.
         let asked = session
-        let owner: @Sendable () async -> LiveActivities.Owner = { [weak self] in
+        // None once the connection changed (review #2170): the sync stops at its next look, not going on for another Mac.
+        let owner: @Sendable () async -> LiveActivities.Owner? = { [weak self] in
             await MainActor.run {
-                guard let self else { return LiveActivities.Owner(kept: nil, behind: true) }
+                guard let self, asked == self.session else { return nil }
                 return LiveActivities.Owner(kept: self.profile.flatMap { self.pushRegistrar.keepsCard($0.fingerprint) }, behind: !self.inFront)
             }
         }
