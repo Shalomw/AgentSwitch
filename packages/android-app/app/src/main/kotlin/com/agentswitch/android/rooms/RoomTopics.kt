@@ -264,7 +264,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     val handles = remember(detail?.seats) { RoomText.handles(detail?.seats.orEmpty()) }
     // What the user sent in this topic that the Mac has not said back yet, at the end (batch2-send.md).
     val outgoing by app.rooms.outbox.items.collectAsState()
-    val pending = remember(outgoing, messages) { messages.mapNotNullTo(HashSet()) { it.cid }.let { had -> outgoing.filter { it.room == model.id && it.topic == n && it.cid !in had } } }
+    val pending = remember(outgoing, messages) { RoomOutgoing.numbers(messages).let { had -> outgoing.filter { it.room == model.id && it.topic == n && it.cid !in had } } }
     val state = rememberLazyListState()
     LaunchedEffect(messages.lastOrNull()?.seq, pending.lastOrNull()?.cid) { if (rows.isNotEmpty()) state.scrollToItem(rows.size + pending.size + 1) }
 

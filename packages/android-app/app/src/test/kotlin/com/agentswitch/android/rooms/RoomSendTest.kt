@@ -1,0 +1,120 @@
+package com.agentswitch.android.rooms
+
+import com.agentswitch.kit.api.APIEndpoint
+import com.agentswitch.kit.api.APIError
+import com.agentswitch.kit.api.AgentSwitchAPI
+import com.agentswitch.kit.api.EndpointKind
+import com.agentswitch.kit.api.FixedEndpoint
+import com.agentswitch.kit.api.HTTPRequest
+import com.agentswitch.kit.api.HTTPResponse
+import com.agentswitch.kit.api.HTTPTransport
+import com.agentswitch.kit.api.RoomMessage
+import com.agentswitch.kit.api.RoomOutgoing
+import com.agentswitch.kit.api.RoomSeat
+import java.util.Collections
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
+/**
+ * What the user sent, as the Rooms tab sends it (review #2687): once it is off the line nothing more of it goes, and
+ * what it came with is let go however it left.
+ */
+class RoomSendTest {
+    /** A Mac whose answers each wait for their gate, by the order asked; `lost`: the answer never comes back. */
+    private class Mac : HTTPTransport {
+        val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val gates = HashMap<Int, CompletableDeferred<Unit>>()
+        val lost = HashSet<Int>()
+
+        override suspend fun send(request: HTTPRequest): Pair<ByteArray, HTTPResponse> {
+            val n = synchronized(asked) { asked += request.method + " " + request.url.substringAfter(":4713").substringBefore("?"); asked.size - 1 }
+            gates[n]?.await()
+            if (n in lost) throw APIError.Transport("timed out")
+            val body = if (request.method == "PUT") {
+                """{"path":"p$n.png"}"""
+            } else {
+                """{"message":{"seq":${n + 1},"from":"you","text":"x","at":1,"cid":"${request.headers["Idempotency-Key"]}"}}"""
+            }
+            return body.toByteArray() to HTTPResponse(200, mapOf("Content-Type" to "application/json"))
+        }
+
+        override suspend fun <T> stream(request: HTTPRequest, read: suspend (HTTPResponse, Flow<ByteArray>) -> T): T = error("no streams")
+    }
+
+    private val lan = APIEndpoint(host = "192.168.1.5", port = 4713, kind = EndpointKind.Lan)
+
+    private fun picture(id: Long) = RoomAttachment(id = id, name = "p$id.png", data = byteArrayOf(1, 2, 3), thumbnail = null)
+
+    private fun out(cid: String, attachments: Int = 0) = RoomOutgoing(cid = cid, room = "r", text = cid, attachments = attachments, at = 0)
+
+    private fun <T> sending(mac: Mac, body: suspend (RoomsStore) -> T): T = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "tok")
+        try {
+            withTimeout(5_000) { body(RoomsStore(scope) { api }) }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun deletedWhileItsFirstPictureGoesNothingMoreOfItGoesAndTheNextDoes() {
+        val mac = Mac()
+        val gate = CompletableDeferred<Unit>().also { mac.gates[0] = it }
+        sending(mac) { store ->
+            store.say(out("aaaaaaaa1", attachments = 2), listOf(picture(1), picture(2)))
+            store.say(out("bbbbbbbb2"))
+            assertEquals(listOf("PUT /rooms/r/files/content"), mac.asked.toList())
+            store.forget("aaaaaaaa1")
+            assertTrue(store.holding().isEmpty(), "${store.holding()}")
+            gate.complete(Unit)
+            assertEquals(listOf("PUT /rooms/r/files/content", "POST /rooms/r/messages"), mac.asked.toList(), "no second picture, no words; the next went")
+            assertTrue(store.outbox.items.value.isEmpty())
+        }
+        // Deleted while its last picture goes: its words do not.
+        val last = Mac()
+        val second = CompletableDeferred<Unit>().also { last.gates[1] = it }
+        sending(last) { store ->
+            store.say(out("aaaaaaaa1", attachments = 2), listOf(picture(1), picture(2)))
+            assertEquals(2, last.asked.size)
+            store.forget("aaaaaaaa1")
+            second.complete(Unit)
+            assertEquals(listOf("PUT /rooms/r/files/content", "PUT /rooms/r/files/content"), last.asked.toList())
+            assertTrue(store.holding().isEmpty())
+        }
+    }
+
+    @Test
+    fun oneARefreshHoldsLetsItsPicturesGo() {
+        // Its answer lost (a Mac not known to keep the numbers: Not Sent); a read then holds it.
+        val mac = Mac().apply { lost += 1 }
+        sending(mac) { store ->
+            store.say(out("aaaaaaaa1", attachments = 1), listOf(picture(1)))
+            assertEquals(RoomOutgoing.State.NotSent, store.outbox.items.value.single().state)
+            assertEquals(setOf("aaaaaaaa1"), store.holding())
+            store.outbox.seen("r", listOf(RoomMessage(seq = 2, from = RoomSeat.you, text = "x", at = 1, cid = "aaaaaaaa1")))
+            assertTrue(store.outbox.items.value.isEmpty())
+            assertTrue(store.holding().isEmpty(), "${store.holding()}")
+        }
+        // Held by a read while its words are still out: let go at once, and nothing more of it goes when they fail.
+        val slow = Mac().apply { lost += 1 }
+        val gate = CompletableDeferred<Unit>().also { slow.gates[1] = it }
+        sending(slow) { store ->
+            store.say(out("aaaaaaaa1", attachments = 1), listOf(picture(1)))
+            store.outbox.seen("r", listOf(RoomMessage(seq = 2, from = RoomSeat.you, text = "x", at = 1, cid = "aaaaaaaa1")))
+            assertTrue(store.holding().isEmpty())
+            gate.complete(Unit)
+            assertTrue(store.outbox.items.value.isEmpty())
+            assertEquals(2, slow.asked.size)
+        }
+    }
+}

@@ -60,7 +60,7 @@ class RoomsStore(
      * of its room's or topic's page, Sending… or Not Sent, until the Mac has it.
      */
     val outbox: RoomOutbox
-        get() = made ?: RoomOutbox(scope ?: kotlinx.coroutines.MainScope(), send = ::deliver, said = ::took).also { made = it }
+        get() = made ?: RoomOutbox(scope ?: kotlinx.coroutines.MainScope(), send = ::deliver, said = ::took, gone = { release(it.cid) }).also { made = it }
 
     /** A sent message's pictures and files, by its number, until the Mac has it; and where each is on the Mac once put. */
     private val outgoingFiles = HashMap<String, List<RoomAttachment>>()
@@ -85,10 +85,18 @@ class RoomsStore(
 
     /** Not Sent (or Sending) taken off the phone: Delete on its menu. */
     fun forget(cid: String) {
+        // What it came with is let go as it leaves the line (gone).
         outbox.remove(cid)
+    }
+
+    /** Off the line, said or not: what it came with is let go. */
+    private fun release(cid: String) {
         outgoingFiles.remove(cid)
         outgoingPut.remove(cid)
     }
+
+    /** The numbers whose pictures (or where they went on the Mac) are held here still: the tests'. */
+    internal fun holding(): Set<String> = outgoingFiles.keys + outgoingPut.keys
 
     /** One message to the Mac: its pictures put into the room's shared folder first (each once), then the words. */
     private suspend fun deliver(o: RoomOutgoing): RoomSaid {
@@ -96,6 +104,8 @@ class RoomsStore(
         val files = outgoingFiles[o.cid].orEmpty()
         val put = outgoingPut.getOrPut(o.cid) { HashMap() }
         val paths = files.map { file ->
+            // Taken off the line meanwhile (Delete, a read that holds it; review #2687): nothing more of it goes.
+            if (!outbox.holds(o.cid)) throw RoomOutbox.Withdrawn()
             val path = file.macPath ?: put[file.id] ?: try {
                 api.putRoomFile(o.room, file.name, file.data).path
             } catch (e: APIError.Http) {
@@ -106,13 +116,13 @@ class RoomsStore(
             file.thumbnail?.let { RoomPictures.keep(o.room, path, it) }
             path
         }
+        if (!outbox.holds(o.cid)) throw RoomOutbox.Withdrawn()
         return api.say(o.text, o.room, o.replyTo, paths, topic = o.topic, alsoRoom = o.alsoRoom, cid = o.cid)
     }
 
     /** The Mac has it: its pages show the message itself, and what it came with is let go. */
     private fun took(o: RoomOutgoing, message: RoomMessage) {
-        outgoingFiles.remove(o.cid)
-        outgoingPut.remove(o.cid)
+        release(o.cid)
         for ((room, tell) in listeners.toList()) if (room == o.room) tell(message)
     }
 

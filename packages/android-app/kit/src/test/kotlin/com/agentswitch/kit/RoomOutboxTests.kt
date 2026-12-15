@@ -5,7 +5,12 @@ import com.agentswitch.kit.connection.RetrySchedule
 import com.agentswitch.kit.support.KitJson
 import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
+import com.agentswitch.kit.connection.ConnectionState
+import com.agentswitch.kit.connection.NetworkPathSnapshot
+import com.agentswitch.kit.connection.ProbeOutcome
+import com.agentswitch.kit.pairing.*
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -350,5 +355,209 @@ class RoomOutboxTests {
         assertTrue(box.items.value.isEmpty())
         assertNull(box.dedupes)
         assertEquals(2, mac.sent.size, "nothing of the last Mac's goes to the next")
+    }
+
+    /** Review #2688 ③: a read that holds one on its way takes it at once; how that send ends is nothing to it then. */
+    @Test
+    fun aReadThatHoldsOneOnItsWayTakesItAtOnceAndItsLateFailureIsNothing() = runTest {
+        for (keeps in listOf(null, true)) {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val sent = mutableListOf<String>()
+            val gone = mutableListOf<String>()
+            val box = RoomOutbox(backgroundScope, send = { o ->
+                sent += o.cid
+                if (o.cid == "aaaaaaaa1") { gate.await(); throw timedOut }
+                RoomSaid(RoomMessage(seq = 9, from = RoomSeat.you, text = o.text, at = 1, cid = o.cid))
+            }, gone = { gone += it.cid }, retry = RetrySchedule(jitter = 0.0))
+            if (keeps == true) {
+                box.submit(out("cccccccc0"))
+                runCurrent()
+                assertEquals(true, box.dedupes)
+            }
+            box.submit(out("aaaaaaaa1"))
+            box.submit(out("bbbbbbbb2"))
+            runCurrent()
+            box.seen("r", listOf(message(5, "aaaaaaaa1", "aaaaaaaa1")))
+            assertEquals(listOf("bbbbbbbb2"), box.items.value.map { it.cid }, "gone at once ($keeps)")
+            assertEquals(listOf("aaaaaaaa1"), gone)
+            // Its answer lost after all: not Not Sent, not sent again; the next goes at once.
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("bbbbbbbb2"), sent.filter { it == "bbbbbbbb2" }, "$keeps: $sent")
+            advanceTimeBy(30.seconds)
+            runCurrent()
+            assertTrue(box.items.value.isEmpty(), "$keeps: ${box.items.value}")
+            assertEquals(1, sent.count { it == "aaaaaaaa1" }, "$keeps: $sent")
+            assertEquals(1, sent.count { it == "bbbbbbbb2" }, "$keeps: $sent")
+        }
+    }
+
+    /** Review #2688 ③: one waiting for the connection that a read holds lets the next go at once. */
+    @Test
+    fun aReadThatHoldsOneWaitingLetsTheNextGo() = runTest {
+        val mac = Mac()
+        val box = outbox(mac)
+        mac.script.addLast(APIError.Unreachable)
+        box.submit(out("aaaaaaaa1"))
+        box.submit(out("bbbbbbbb2"))
+        runCurrent()
+        assertEquals(listOf("aaaaaaaa1"), mac.sent.map { it.cid }, "B waits behind A")
+        box.seen("r", listOf(message(5, "aaaaaaaa1", "aaaaaaaa1")))
+        runCurrent()
+        assertEquals(listOf("aaaaaaaa1", "bbbbbbbb2"), mac.sent.map { it.cid })
+        assertTrue(box.items.value.isEmpty())
+    }
+
+    /** Review #2688 ④: only the user's own messages say one sent from here is there. */
+    @Test
+    fun aMembersMessageWithTheSameNumberIsNotTheUsers() = runTest {
+        val mac = Mac()
+        val gone = mutableListOf<String>()
+        val box = RoomOutbox(backgroundScope, send = { mac.send(it) }, gone = { gone += it.cid }, retry = RetrySchedule(jitter = 0.0))
+        mac.script.addLast(APIError.Unreachable)
+        box.submit(out("aaaaaaaa1"))
+        runCurrent()
+        val members = listOf(RoomMessage(seq = 5, from = "web", text = "x", at = 1, cid = "aaaaaaaa1"))
+        box.seen("r", members)
+        assertEquals(listOf("aaaaaaaa1"), box.items.value.map { it.cid })
+        assertTrue(gone.isEmpty())
+        assertEquals(emptySet(), RoomOutgoing.numbers(members), "the pages count it as the read does")
+        assertEquals(setOf("aaaaaaaa1"), RoomOutgoing.numbers(members + message(6, "y", "aaaaaaaa1")))
+    }
+
+    /** Review #2687 ①②: Delete says it is off the line (a send of it stops) and lets what it came with go. */
+    @Test
+    fun deleteTakesItOffTheLineAndLetsItsPicturesGo() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gone = mutableListOf<String>()
+        val steps = mutableListOf<String>()
+        lateinit var box: RoomOutbox
+        box = RoomOutbox(backgroundScope, send = { o ->
+            if (o.cid == "aaaaaaaa1") {
+                steps += "put"
+                gate.await()
+                if (!box.holds(o.cid)) throw RoomOutbox.Withdrawn()
+                steps += "post"
+            }
+            RoomSaid(RoomMessage(seq = 9, from = RoomSeat.you, text = o.text, at = 1, cid = o.cid))
+        }, gone = { gone += it.cid }, retry = RetrySchedule(jitter = 0.0))
+        box.submit(out("aaaaaaaa1"))
+        box.submit(out("bbbbbbbb2"))
+        runCurrent()
+        assertTrue(box.holds("aaaaaaaa1"))
+        box.remove("aaaaaaaa1")
+        assertFalse(box.holds("aaaaaaaa1"))
+        assertEquals(listOf("aaaaaaaa1"), gone)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("put"), steps)
+        assertTrue(box.items.value.isEmpty(), "the next went: ${box.items.value}")
+    }
+
+    /** Review #2690 ⑥: a send to the last Mac that ends after the switch (it did not stop when told) is nothing to this one. */
+    @Test
+    fun aSendToTheLastMacThatEndsAfterTheSwitchIsNothingToThisOne() = runTest {
+        val first = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val second = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val said = mutableListOf<RoomMessage>()
+        val sent = mutableListOf<String>()
+        val box = RoomOutbox(backgroundScope, send = { o ->
+            sent += o.cid
+            if (o.cid == "aaaaaaaa1") {
+                // Deaf to being cancelled: it comes back when it does.
+                kotlin.coroutines.suspendCoroutine<Unit> { c -> first.invokeOnCompletion { c.resumeWith(Result.success(Unit)) } }
+                RoomSaid(RoomMessage(seq = 9, from = RoomSeat.you, text = o.text, at = 1, cid = o.cid))
+            } else {
+                second.await()
+                // The next Mac keeps no numbers.
+                RoomSaid(RoomMessage(seq = 3, from = RoomSeat.you, text = o.text, at = 1, cid = null))
+            }
+        }, said = { _, m -> said += m }, retry = RetrySchedule(jitter = 0.0))
+        box.submit(out("aaaaaaaa1"))
+        runCurrent()
+        box.reset()
+        box.submit(out("bbbbbbbb2"))
+        runCurrent()
+        first.complete(Unit)
+        runCurrent()
+        assertNull(box.dedupes, "the last Mac's answer says nothing of this one")
+        assertTrue(said.isEmpty())
+        assertEquals(listOf("aaaaaaaa1", "bbbbbbbb2"), sent, "the next Mac's message goes once, by its own line")
+        second.complete(Unit)
+        runCurrent()
+        assertEquals(false, box.dedupes)
+        assertEquals(listOf(3), said.map { it.seq })
+        assertTrue(box.items.value.isEmpty())
+    }
+
+    /** What wakes the line (AppModel's): an address where there was none or another; a network back with one kept. */
+    @Test
+    fun theLineIsWokenWhenTheConnectionSaysItCanGo() {
+        val tailnet = APIEndpoint(host = "100.101.102.103", port = 4713, kind = EndpointKind.Tailnet)
+        var woken = 0
+        val wakes = OutboxWakes { woken += 1 }
+        wakes.signals(com.agentswitch.kit.connection.LinkSignals(offline = true))
+        wakes.signals(com.agentswitch.kit.connection.LinkSignals())
+        wakes.state(ConnectionState.Selecting)
+        assertEquals(0, woken, "a network back with no address: nothing to send to")
+        wakes.state(ConnectionState.Connected(lan))
+        assertEquals(1, woken)
+        wakes.state(ConnectionState.Connected(lan))
+        assertEquals(1, woken, "the same address again")
+        wakes.state(ConnectionState.Connected(tailnet))
+        assertEquals(2, woken, "another address")
+        wakes.signals(com.agentswitch.kit.connection.LinkSignals(slow = true))
+        wakes.signals(com.agentswitch.kit.connection.LinkSignals(offline = true))
+        assertEquals(2, woken)
+        wakes.signals(com.agentswitch.kit.connection.LinkSignals(updating = true))
+        assertEquals(3, woken, "the network back, the address kept")
+        wakes.reset()
+        wakes.signals(com.agentswitch.kit.connection.LinkSignals(offline = true))
+        wakes.signals(com.agentswitch.kit.connection.LinkSignals())
+        assertEquals(3, woken, "another connection: its address is not known yet")
+        wakes.state(ConnectionState.Connected(tailnet))
+        assertEquals(4, woken)
+    }
+
+    /**
+     * Review #2689 ⑤: the same Wi-Fi gone and back in front keeps the address (the state says Connected once), and
+     * what was sent meanwhile goes once the network is back — woken as AppModel wakes it.
+     */
+    @Test
+    fun theSameWiFiBackInFrontSendsWhatWaits() = runTest {
+        val wifi = NetworkPathSnapshot(satisfied = true, interfaces = listOf("wifi:wlan0"))
+        val none = NetworkPathSnapshot(satisfied = false, interfaces = emptyList())
+        val prober = FakeProber(mapOf(lan.host to ProbeOutcome.Ok))
+        val manager = manager(PairingPayload.sample().addressBook, prober)
+        val paths = ScriptedPaths(now = wifi)
+        manager.startMonitoring(paths)
+        paths.emit(wifi)
+        val sent = mutableListOf<String>()
+        val box = RoomOutbox(backgroundScope, send = { o ->
+            manager.endpoint()
+            sent += o.cid
+            RoomSaid(RoomMessage(seq = 9, from = RoomSeat.you, text = o.text, at = 1, cid = o.cid))
+        }, retry = RetrySchedule(jitter = 0.0))
+        val wakes = OutboxWakes { box.connected() }
+        val states = mutableListOf<ConnectionState>()
+        backgroundScope.launch { manager.states().collect { states += it; wakes.state(it) } }
+        backgroundScope.launch { manager.signals().collect { wakes.signals(it) } }
+        manager.reselect()
+        runCurrent()
+        assertEquals(ConnectionState.Connected(lan), manager.current)
+        paths.emit(none)
+        runCurrent()
+        box.submit(out("aaaaaaaa1"))
+        runCurrent()
+        assertTrue(sent.isEmpty(), "no network: nothing goes")
+        paths.emit(wifi)
+        runCurrent()
+        advanceTimeBy(30.seconds)
+        runCurrent()
+        assertEquals(listOf("aaaaaaaa1"), sent)
+        assertTrue(box.items.value.isEmpty())
+        assertEquals(1, states.count { it.endpoint != null }, "the address kept all along: $states")
+        assertTrue(states.none { it == ConnectionState.Unreachable }, "$states")
+        manager.stop()
     }
 }

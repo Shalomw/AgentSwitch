@@ -495,7 +495,7 @@ private fun Timeline(
     val handles = remember(detail.seats) { RoomText.handles(detail.seats) }
     // What the user sent here that the Mac has not said back yet, at the end (batch2-send.md); gone once the page has it.
     val outgoing by LocalAppModel.current.rooms.outbox.items.collectAsState()
-    val had = remember(model.allMessages) { model.allMessages.mapNotNullTo(HashSet()) { it.cid } }
+    val had = remember(model.allMessages) { RoomOutgoing.numbers(model.allMessages) }
     val pending = remember(outgoing, had) { outgoing.filter { it.room == model.id && it.inRoom && it.cid !in had } }
     val endAt = rows.size + pending.size + 1
     val state = rememberLazyListState()

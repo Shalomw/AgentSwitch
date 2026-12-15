@@ -11,6 +11,7 @@ import androidx.compose.runtime.snapshotFlow
 import com.agentswitch.kit.api.APIError
 import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.Me
+import com.agentswitch.kit.api.OutboxWakes
 import com.agentswitch.kit.api.asMacFileSource
 import com.agentswitch.kit.feed.Cue
 import com.agentswitch.android.platform.Notifier
@@ -142,6 +143,9 @@ class AppModel(
 
     /** Chat Room's rooms on the Mac shown (docs/chatroom-v0.md). */
     val rooms = com.agentswitch.android.rooms.RoomsStore(scope) { api }
+
+    /** What the user sent and waits goes once the connection says it can (an address again, a network again). */
+    private val outboxWakes = OutboxWakes { rooms.outbox.connected() }
 
     /** A room to open on the Rooms tab (one just made); the tab takes it. */
     var openRoomRequest: String? by mutableStateOf(null)
@@ -360,6 +364,7 @@ class AppModel(
         connection = ConnectionState.Idle
         connectionProgress = ConnectionProgress()
         connectionSignals = LinkSignals()
+        outboxWakes.reset()
         routeReport = null
         api = null
         me = null
@@ -396,6 +401,7 @@ class AppModel(
             it.coalescer = com.agentswitch.kit.storage.ReadCoalescer()
         }
         connectionSignals = LinkSignals()
+        outboxWakes.reset()
         if (!inFront) manager.leave()
         watcher = scope.launch {
             launch { manager.states().collect { connectionChanged(manager, it) } }
@@ -415,6 +421,8 @@ class AppModel(
         // A network again: what failed without one says nothing of the Mac (Mac Not Found's six minutes start over).
         if (connectionSignals.offline && !signals.offline) connectionProgress = connectionProgress.online()
         connectionSignals = signals
+        // The same Wi-Fi back keeps the address: only here is it said that what waits can go (review #2689).
+        outboxWakes.signals(signals)
     }
 
     private fun connectionChanged(from: ConnectionManager, state: ConnectionState) {
@@ -423,9 +431,9 @@ class AppModel(
         connection = state
         connectionProgress = connectionProgress.after(state)
         if (state != ConnectionState.Selecting) routeReport = from.lastReport
+        // What the user sent while there was none (or another) goes now, in order (batch2-ios.md §4).
+        outboxWakes.state(state)
         if (state.endpoint != null && !wasConnected) {
-            // What the user sent while there was none goes now, in order (batch2-ios.md §4).
-            rooms.outbox.connected()
             scope.launch {
                 refreshAll()
                 refreshAddresses()

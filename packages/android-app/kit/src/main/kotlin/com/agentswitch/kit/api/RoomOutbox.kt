@@ -1,5 +1,7 @@
 package com.agentswitch.kit.api
 
+import com.agentswitch.kit.connection.ConnectionState
+import com.agentswitch.kit.connection.LinkSignals
 import com.agentswitch.kit.connection.RetrySchedule
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -48,6 +50,13 @@ data class RoomOutgoing(
     companion object {
         /** A new number: 32 hex digits, which the Mac takes (8 to 64 letters, digits, `-`, `_`). */
         fun newCid(): String = UUID.randomUUID().toString().replace("-", "")
+
+        /**
+         * The numbers of the user's own messages in [messages]: only those say one sent from here is there (the Mac
+         * knows a number again only from the one who sent it; a member's message may carry the same; review #2688).
+         */
+        fun numbers(messages: List<RoomMessage>): Set<String> =
+            messages.mapNotNullTo(HashSet()) { if (it.from == RoomSeat.you) it.cid else null }
     }
 }
 
@@ -64,7 +73,8 @@ data class RoomOutgoing(
  * - Sent again at once when the connection is back ([connected]); while connected but failing, at the retries' pace;
  *   behind ([leave]) not on a timer, only once the connection is checked in front again.
  * - The Mac refused it ([Refused], or an answer that is an error): Not Sent, with why.
- * - Gone once the Mac has it: from its answer, or a read of the room that holds its number ([seen]).
+ * - Gone once the Mac has it: from its answer, or a read of the room that holds its number among the user's own
+ *   ([seen]) — at once, even while it is on its way (how that send ends is nothing to it then), and the next goes.
  */
 class RoomOutbox(
     private val scope: CoroutineScope,
@@ -72,10 +82,15 @@ class RoomOutbox(
     private val send: suspend (RoomOutgoing) -> RoomSaid,
     /** The Mac has it: the page shows the message itself in its place. */
     private val said: (RoomOutgoing, RoomMessage) -> Unit = { _, _ -> },
+    /** Off the line without its answer (a read held it, Delete): what it came with can be let go. */
+    private val gone: (RoomOutgoing) -> Unit = {},
     private val retry: RetrySchedule = RetrySchedule.standard,
 ) {
     /** The Mac would not take it (the app's words for why, a picture too large): Not Sent, not tried again by itself. */
     class Refused(val why: String) : Exception(why)
+
+    /** Off the line while it was being sent ([holds] no more): nothing more of it goes. */
+    class Withdrawn : Exception("taken off the line")
 
     private val all = MutableStateFlow<List<RoomOutgoing>>(emptyList())
 
@@ -96,8 +111,8 @@ class RoomOutbox(
     /** Counts the wakings: one that comes while a send is out is not missed by the wait after it. */
     private var wakings = 0L
 
-    /** The numbers being sent right now (a read that holds one before its answer is back leaves it to the answer). */
-    private val sending = HashSet<String>()
+    /** Counts the Macs ([reset]): a send to the last one that ends after says nothing to this one (review #2690). */
+    private var era = 0L
 
     fun submit(outgoing: RoomOutgoing) {
         all.update { it + outgoing.copy(state = RoomOutgoing.State.Sending, why = null) }
@@ -113,10 +128,14 @@ class RoomOutbox(
 
     /** Taken off the phone, Sending or Not Sent: not sent again (one on its way that the Mac takes is said as ever). */
     fun remove(cid: String) {
-        val room = all.value.firstOrNull { it.cid == cid }?.room ?: return
+        val item = all.value.firstOrNull { it.cid == cid } ?: return
         all.update { list -> list.filterNot { it.cid == cid } }
-        wake(room)
+        gone(item)
+        wake(item.room)
     }
+
+    /** It is still on the line: a send of it goes on (its pictures one by one, then the words) only while it is. */
+    fun holds(cid: String): Boolean = all.value.any { it.cid == cid }
 
     /** The connection is back: what waits for it goes now. */
     fun connected() {
@@ -138,11 +157,19 @@ class RoomOutbox(
         behind = false
     }
 
-    /** A read of [room]: those whose number it holds are said. */
+    /**
+     * A read of [room]: those whose number it holds among the user's own messages are there (review #2688): off the
+     * line at once, even one on its way, and the room's next goes.
+     */
     fun seen(room: String, messages: List<RoomMessage>) {
-        val cids = messages.mapNotNullTo(HashSet()) { it.cid }
+        val cids = RoomOutgoing.numbers(messages)
         if (cids.isEmpty()) return
-        all.update { list -> list.filterNot { it.room == room && it.cid in cids && !onTheWay(it.cid) } }
+        val there = all.value.filter { it.room == room && it.cid in cids }
+        if (there.isEmpty()) return
+        val numbers = there.mapTo(HashSet()) { it.cid }
+        all.update { list -> list.filterNot { it.cid in numbers } }
+        for (item in there) gone(item)
+        wake(room)
     }
 
     /** The sample screens' (no Mac): these stand as they are, nothing is sent. */
@@ -153,17 +180,15 @@ class RoomOutbox(
     /** Another Mac, or none: nothing of the last one's goes to it. */
     fun reset() {
         synchronized(lock) {
+            era += 1
             for (job in draining.values) job.cancel()
             draining.clear()
             for (wake in wakes.values) wake.complete(Unit)
             wakes.clear()
-            sending.clear()
+            all.value = emptyList()
+            dedupes = null
         }
-        all.value = emptyList()
-        dedupes = null
     }
-
-    private fun onTheWay(cid: String): Boolean = synchronized(lock) { cid in sending }
 
     private fun wake(room: String) {
         synchronized(lock) {
@@ -175,24 +200,25 @@ class RoomOutbox(
     private fun drain(room: String) {
         synchronized(lock) {
             if (draining[room]?.isActive == true) return
-            draining[room] = scope.launch { run(room) }
+            val era = era
+            draining[room] = scope.launch { run(room, era) }
         }
     }
 
-    private suspend fun run(room: String) {
+    private suspend fun run(room: String, era: Long) {
         var failures = 0
         while (true) {
             val next = all.value.firstOrNull { it.room == room && it.state == RoomOutgoing.State.Sending } ?: return
-            val woken = synchronized(lock) { sending += next.cid; wakings }
+            val woken = synchronized(lock) { wakings }
             val outcome = try {
                 Result.success(send(next))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Result.failure(e)
-            } finally {
-                synchronized(lock) { sending -= next.cid }
             }
+            // Another Mac since it went (one that did not stop when told): nothing of its answer is this one's.
+            if (synchronized(lock) { era != this.era }) return
             val answer = outcome.getOrNull()
             if (answer != null) {
                 failures = 0
@@ -203,10 +229,11 @@ class RoomOutbox(
                 all.update { list -> list.filterNot { it.cid == next.cid } }
                 continue
             }
+            // Off the line meanwhile (a read held it, Delete): how this send ended is nothing to it; the next goes.
+            if (!holds(next.cid)) continue
             val error = outcome.exceptionOrNull()
             val unsent = error == APIError.Unreachable || (error is APIError.Transport && error.unsent)
             if (unsent || (error is APIError && error.isNetworkFailure && dedupes == true)) {
-                if (all.value.none { it.cid == next.cid && it.state == RoomOutgoing.State.Sending }) continue
                 // Kept, and sent again with its number: when the connection is back; while it stands, at the retries' pace.
                 failures += 1
                 wait(room, if (error == APIError.Unreachable) null else retry.delay(failures), woken)
@@ -238,5 +265,36 @@ class RoomOutbox(
         } finally {
             synchronized(lock) { if (wakes[room] === wake) wakes.remove(room) }
         }
+    }
+}
+
+/**
+ * When what waits in a [RoomOutbox] goes again, from the connection's news (batch2-ios.md §4): an address where there
+ * was none, or another; and a network again while the address was kept through none — the same Wi-Fi back keeps it,
+ * so only the signals say so (review #2689).
+ */
+class OutboxWakes(private val wake: () -> Unit) {
+    private var endpoint: APIEndpoint? = null
+    private var offline = false
+
+    @Synchronized
+    fun state(state: ConnectionState) {
+        val before = endpoint
+        endpoint = state.endpoint
+        if (endpoint != null && endpoint != before) wake()
+    }
+
+    @Synchronized
+    fun signals(signals: LinkSignals) {
+        val was = offline
+        offline = signals.offline
+        if (was && !offline && endpoint != null) wake()
+    }
+
+    /** Another connection: nothing of the last one's is known. */
+    @Synchronized
+    fun reset() {
+        endpoint = null
+        offline = false
     }
 }
