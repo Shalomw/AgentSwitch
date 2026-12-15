@@ -119,19 +119,6 @@ struct LiveBadge: View {
     }
 }
 
-/// At work: three bars as a player's "now playing", still (the island does not animate).
-struct LiveBars: View {
-    var color: Color
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 2) {
-            ForEach([0.55, 1.0, 0.75], id: \.self) { h in Capsule().fill(color).frame(width: 2.4, height: 10 * h) }
-        }
-        .frame(width: 12, height: 11)
-        .accessibilityHidden(true)
-    }
-}
-
 /// Right of the camera with the rooms on: how many wait for you and how many run, and a red dot while something is
 /// unread.
 struct ChatTally: View {
@@ -149,7 +136,7 @@ struct ChatTally: View {
             }
             if state.running > 0 {
                 HStack(spacing: 3) {
-                    LiveBars(color: LiveLook.busy(in: classic))
+                    BusyDot(classic: classic)
                     Text("\(state.running)")
                 }
             }
@@ -285,7 +272,7 @@ struct ChatList: View {
                         Text(row.doing ?? "Waiting").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
                             .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(LiveLook.waiting(in: classic)))
                     } else {
-                        LiveBars(color: LiveLook.busy(in: classic))
+                        BusyDot(classic: classic)
                     }
                     LiveClock(since: row.startedAt, width: 44).font(.system(size: 11)).foregroundStyle(LiveLook.faint)
                 }
@@ -312,7 +299,7 @@ struct ChatList: View {
                                 .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(LiveLook.waiting(in: classic)))
                         } else if room.working > 0 {
                             HStack(spacing: 3) {
-                                LiveBars(color: LiveLook.busy(in: classic))
+                                BusyDot(classic: classic)
                                 Text("\(room.working) 个在干活").font(.system(size: 11.5)).foregroundStyle(LiveLook.busy(in: classic))
                             }
                             .fixedSize()

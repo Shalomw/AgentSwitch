@@ -214,8 +214,8 @@ struct LiveSprite: View {
     }
 }
 
-/// A row's status (§7.2.4: static places show the spinner's first frame): ⠋ while busy, a square otherwise.
-/// In the classic look an open ring while busy, a dot otherwise.
+/// A row's status: a dot of its state's colour, at work or waiting the same shape (user #1931: a spinner or bars that
+/// stand still look stuck — the island does not animate).
 struct RowGlyph: View {
     let color: Color
     let busy: Bool
@@ -223,27 +223,27 @@ struct RowGlyph: View {
 
     var body: some View {
         Group {
-            if busy && classic {
-                BusyRing()
-            } else if busy {
-                Text("⠋").font(LiveLook.mono(13, .bold)).foregroundStyle(LiveLook.busy)
-            } else if classic {
-                Circle().fill(color).frame(width: 8, height: 8)
-            } else {
-                LiveKey(color: color)
-            }
+            if busy { BusyDot(classic: classic) } else { StateDot(color: color, classic: classic) }
         }
         .frame(width: 12)
     }
 }
 
-/// At work, in the classic look: a still open ring in the accent (the island does not animate).
-struct BusyRing: View {
+/// A state as a still dot, told by its colour only: in the classic look a round one, else a small key (§9).
+struct StateDot: View {
+    let color: Color
+    let classic: Bool
+
     var body: some View {
-        Circle().trim(from: 0.1, to: 0.8).stroke(LiveLook.busy(in: true), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-            .rotationEffect(.degrees(-60))
-            .frame(width: 9, height: 9)
+        if classic { Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true) } else { LiveKey(color: color).accessibilityHidden(true) }
     }
+}
+
+/// At work: the state's dot in the working colour (user #1931).
+struct BusyDot: View {
+    let classic: Bool
+
+    var body: some View { StateDot(color: LiveLook.busy(in: classic), classic: classic) }
 }
 
 /// Counts up from `since` on its own, also while the app is suspended. A timer text reserves room for its longest
@@ -269,7 +269,7 @@ public struct LiveClock: View {
     }
 }
 
-/// How many wait and how many run, by their marks (■ 1 ⠋ 2).
+/// How many wait and how many run, by their dots (■ 1 ■ 2, each in its colour).
 struct Tally: View {
     let state: LiveState
 
@@ -284,7 +284,7 @@ struct Tally: View {
             }
             if state.running > 0 {
                 HStack(spacing: 3) {
-                    if classic { BusyRing() } else { Text("⠋").fontWeight(.bold).foregroundStyle(LiveLook.busy) }
+                    BusyDot(classic: classic)
                     Text("\(state.running)")
                 }
             }
