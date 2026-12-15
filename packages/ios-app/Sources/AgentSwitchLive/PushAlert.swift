@@ -4,7 +4,15 @@ import Foundation
 /// the notification extension opens `e2e` with the phone's key and puts in what it says; the terminal or the room it is
 /// of rides along for the tap.
 public struct PushAlert: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case needsYou, mention }
+    /// `result`: a turn of the user's own ended, where no card of the Mac's shows it (lead #2267). One this build does not
+    /// know is `other`: the notification still says what the Mac wrote (else the whole is not opened: "有新提醒").
+    public enum Kind: String, Codable, Sendable {
+        case needsYou, mention, result, other
+
+        public init(from decoder: Decoder) throws {
+            self = Kind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+        }
+    }
 
     public let kind: Kind
     public let title: String

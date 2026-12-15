@@ -82,6 +82,9 @@ final class PushRegistrar {
         answers[mac]?.pushing == true && withDevice[mac] == true
     }
 
+    /// Mac `mac` pushes this phone the ends of the user's own turns itself (lead #2267): the phone tells none of its own.
+    func tellsResults(_ mac: String) -> Bool { pushes(mac) && answers[mac]?.results == true }
+
     /// The card (Live Activity) Mac `mac` said it keeps, by its id: that one it ends itself (review #2023, #2036).
     func keepsCard(_ mac: String) -> String? { answers[mac]?.card }
 

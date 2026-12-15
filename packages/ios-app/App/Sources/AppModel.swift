@@ -505,19 +505,20 @@ final class AppModel {
                 let name = terminals.terminals.first { $0.id == end.id }?.noticeName ?? end.title
                 // Both times by what the cards on show say (review #2083): a card that does not carry the end, there
                 // already, does not stop it.
-                // Only the user's own turns, with a sound (user #2235); none where the card on show is the one the Mac
-                // keeps — it alerts for them itself (lead #2238, review #2247).
+                // Only the user's own turns, with a sound (user #2235); none where the Mac tells them itself: one that
+                // says so (lead #2267), or one whose card is on show — it alerts for them on it (review #2247).
                 let fronted = frontTimes
-                let macCard = { [weak self] () -> Bool in
-                    guard let self, let mac = self.profile?.fingerprint, let kept = self.pushRegistrar.keepsCard(mac) else { return false }
-                    return live.cardIDs.contains(kept)
+                let macTells = { [weak self] () -> Bool in
+                    guard let self, let mac = self.profile?.fingerprint else { return false }
+                    if self.pushRegistrar.tellsResults(mac) { return true }
+                    return self.pushRegistrar.keepsCard(mac).map { live.cardIDs.contains($0) } ?? false
                 }
                 Task { [weak self] in
                     await synced?.value
-                    guard let self, asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macCard: macCard()) else { return }
+                    guard let self, asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macTells: macTells()) else { return }
                     try? await Task.sleep(for: .seconds(LiveEndNotice.wait))
                     guard asked == self.session, self.frontTimes == fronted,
-                          LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macCard: macCard()) else { return }
+                          LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macTells: macTells()) else { return }
                     self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了")
                 }
             }

@@ -88,6 +88,18 @@ final class PushSealTests: XCTestCase {
         XCTAssertEqual(opened?.mac, "ab12cd")
         let card = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(mention.utf8), key: key, purpose: .live)))
         XCTAssertNil(PushAlert.open(["e2e": card], keys: [key]), "a card's seal is not a notification's")
+        // A turn of the user's own ended, where no card of the Mac's shows it (lead #2267): opened, its terminal for the tap.
+        let result = #"{"kind":"result","title":"fix-login","subtitle":"完成了","body":"测试都过了","terminal":"t-1","mac":"ab12cd","at":1765402400250}"#
+        let ended = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(result.utf8), key: key, purpose: .alert)))
+        let told = PushAlert.open(["e2e": ended], keys: [key])
+        XCTAssertEqual(told?.kind, .result)
+        XCTAssertEqual(told?.terminal, "t-1")
+        XCTAssertEqual(told?.subtitle, "完成了")
+        // A kind this build does not know: what the Mac wrote all the same, not "有新提醒".
+        let later = #"{"kind":"something-new","title":"标题","body":"正文","at":1765402400250}"#
+        let unknown = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(try PushSeal.seal(Data(later.utf8), key: key, purpose: .alert)))
+        XCTAssertEqual(PushAlert.open(["e2e": unknown], keys: [key])?.kind, .other)
+        XCTAssertEqual(PushAlert.open(["e2e": unknown], keys: [key])?.body, "正文")
     }
 
     func testAKeyPutAsideStillOpensForSevenDays() {

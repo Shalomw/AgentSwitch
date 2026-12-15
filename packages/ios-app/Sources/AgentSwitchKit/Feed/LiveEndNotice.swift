@@ -8,16 +8,16 @@ import Foundation
 /// stop the notification.
 ///
 /// Since user #2235 only the user's own turns are told — one a room's message started is shown, not told — and not where
-/// the card on show is the one the current Mac keeps: the Mac alerts for the end on it, several within 15 s as one
-/// (lead #2238), and the app would ring a second time.
+/// the current Mac tells them itself (lead #2267: on its card, several within 15 s as one, or as a notification where no
+/// card of its shows): the app would ring a second time.
 public enum LiveEndNotice {
     /// How long the app waits for a card the Mac pushes before it tells of the end itself.
     public static let wait: TimeInterval = 4
 
-    /// After `wait`: the end told, the app in front or not, the cards on show then; `macCard`: one of them is the card
-    /// the current Mac keeps.
-    public static func tells(_ end: LiveFeed.End, inFront: Bool, cards: [LiveState], macCard: Bool = false) -> Bool {
-        !end.byRoom && !inFront && !macCard && !cards.contains { carries($0, end) }
+    /// After `wait`: the end told, the app in front or not, the cards on show then; `macTells`: the current Mac pushes the
+    /// ends of the user's own turns itself.
+    public static func tells(_ end: LiveFeed.End, inFront: Bool, cards: [LiveState], macTells: Bool = false) -> Bool {
+        !end.byRoom && !inFront && !macTells && !cards.contains { carries($0, end) }
     }
 
     /// The card says this end: on show by itself or listed, the same terminal's end at the same time.

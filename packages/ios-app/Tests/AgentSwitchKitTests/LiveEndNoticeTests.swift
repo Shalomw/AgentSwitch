@@ -24,10 +24,11 @@ final class LiveEndNoticeTests: XCTestCase {
         XCTAssertFalse(LiveEndNotice.tells(failed, inFront: false, cards: []))
     }
 
-    /// Lead #2238, review #2247: the card on show is the Mac's: it alerts for the end itself (several within 15 s as one).
-    func testNotWhereTheMacsCardAlerts() {
+    /// Lead #2267: the Mac tells the user's own ends itself (on its card, or as a notification with no card of its).
+    func testNotWhereTheMacTellsThem() {
         let atWork = LiveState(rows: [], running: 1, waiting: 0)
-        XCTAssertFalse(LiveEndNotice.tells(end, inFront: false, cards: [atWork], macCard: true))
+        XCTAssertFalse(LiveEndNotice.tells(end, inFront: false, cards: [atWork], macTells: true))
+        XCTAssertFalse(LiveEndNotice.tells(end, inFront: false, cards: [], macTells: true))
     }
 
     func testByRoomAsTheMacSaysIt() throws {

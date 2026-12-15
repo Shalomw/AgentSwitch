@@ -95,15 +95,18 @@ public enum PushRegister {
         /// The Mac lights the card with no ring for a phone that has the silent sound (lead #2160): the phone then says
         /// it has (`Alerts.quiet`).
         public let quiet: Bool
+        /// The Mac pushes the ends of the user's own turns itself (lead #2267): on its card, or as a notification where no
+        /// card of its shows — the phone tells none of its own then. False: a Mac before.
+        public let results: Bool
 
         /// `saysCard` not given: as `card` is there or not.
         public init(mode: String, relay: String?, pushing: Bool, newPermit: Bool = false, relayTrust: RelayTrust = .unsaid, card: String? = nil,
-                    saysCard: Bool? = nil, quiet: Bool = false) {
+                    saysCard: Bool? = nil, quiet: Bool = false, results: Bool = false) {
             self.mode = mode; self.relay = relay; self.pushing = pushing; self.newPermit = newPermit; self.relayTrust = relayTrust
-            self.card = card; self.saysCard = saysCard ?? (card != nil); self.quiet = quiet
+            self.card = card; self.saysCard = saysCard ?? (card != nil); self.quiet = quiet; self.results = results
         }
 
-        private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit, relayPin, card, quiet }
+        private enum Keys: String, CodingKey { case mode, relay, pushing, newPermit, relayPin, card, quiet, results }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: Keys.self)
@@ -115,6 +118,7 @@ public enum PushRegister {
             card = (try? c.decodeIfPresent(String.self, forKey: .card)) ?? nil
             saysCard = c.contains(.card)
             quiet = (try? c.decodeIfPresent(Bool.self, forKey: .quiet)) == true
+            results = (try? c.decodeIfPresent(Bool.self, forKey: .results)) == true
         }
 
         public var throughRelay: String? { mode == "relay" ? relay : nil }

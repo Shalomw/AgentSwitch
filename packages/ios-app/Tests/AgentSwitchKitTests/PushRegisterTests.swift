@@ -35,6 +35,10 @@ final class PushRegisterTests: XCTestCase {
         let quiet = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).quiet }
         XCTAssertTrue(try quiet(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null,"quiet":true}"#))
         XCTAssertFalse(try quiet(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null}"#))
+        // The Mac pushes the user's own ends itself (lead #2267); a Mac before does not say so.
+        let results = { (json: String) in try JSONDecoder().decode(PushRegister.Answer.self, from: Data(json.utf8)).results }
+        XCTAssertTrue(try results(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null,"results":true}"#))
+        XCTAssertFalse(try results(#"{"mode":"relay","relay":"https://r.example","pushing":true,"card":null,"quiet":true}"#))
         // No start token given (lead #2145): its handle cleared in the first step already, the card's left to the second
         // (review #2149: a telling that stops after the first leaves no start handle on the Mac).
         let noStart = try text(PushRegister.first(key: key, look: look, alerts: .init(), current: true, start: false))
