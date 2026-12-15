@@ -1171,6 +1171,16 @@ describe("what is pushed when", () => {
     await w.pusher.look();
     expect(w.sent.length).toBe(before + 1);
     expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "t0", ok: false }), { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
+    // Ten ending between two looks, the first gone wrong (review #2190): that one on show.
+    const more = ["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7", "u8", "u9"];
+    w.later(MESSAGE_MS);
+    w.set([row("tw"), ...more.map((id) => row(id))]);
+    await w.pusher.look();
+    w.forget();
+    more.forEach((id, i) => { w.later(150); w.end(id, i > 0); });
+    w.set([row("tw")]);
+    await w.pusher.look();
+    expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "u0", ok: false }), { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
   });
 
   it("the rooms a light is for are taken out as it goes: one that came meanwhile and was read is not lit for, nor the one lit for again; put back when the light did not go (review #2175)", async () => {
