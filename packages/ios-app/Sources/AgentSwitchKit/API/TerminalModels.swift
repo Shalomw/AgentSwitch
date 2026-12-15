@@ -354,6 +354,9 @@ public struct TerminalInfo: Decodable, Sendable, Hashable, Identifiable {
     public let notices: [ScreenNotice]
     /// The profile it runs under; nil: the Mac's own (and from a Mac that does not say).
     public let profile: TerminalProfile?
+    /// The room whose message set its turn going (lead #2238), by its id; nil: the user's own turn (and from a Mac that
+    /// does not say).
+    public let forRoom: String?
 
     public init(id: String, harness: String, cwd: String, workdir: String? = nil, model: String? = nil, mode: String = "manual", name: String,
                 customName: Bool = false, status: TerminalStatus, cols: Int = 80, rows: Int = 24, createdAt: Int64,
@@ -361,7 +364,8 @@ public struct TerminalInfo: Decodable, Sendable, Hashable, Identifiable {
                 forked: Bool = false, permissions: [TerminalPermission] = [], activity: TerminalActivity? = nil, statusSince: Int64? = nil,
                 subagents: [TerminalSubagent] = [], modelNow: String? = nil, effort: String? = nil, suggestion: String? = nil, daybreak: Bool? = nil, sets: Bool? = nil,
                 progress: TurnProgress? = nil, sent: [SentReply] = [], choices: ScreenChoices? = nil, notices: [ScreenNotice] = [], profile: TerminalProfile? = nil,
-                retry: TerminalRetry? = nil) {
+                retry: TerminalRetry? = nil, forRoom: String? = nil) {
+        self.forRoom = forRoom
         self.retry = retry
         self.profile = profile
         self.notices = notices
@@ -398,7 +402,7 @@ public struct TerminalInfo: Decodable, Sendable, Hashable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, harness, cwd, workdir, model, modelNow, suggestion, meter, daybreak, sets, effort, mode, name, customName, status, cols, rows, createdAt, lastOutputAt, exitCode,
-             agentSessionId, resumedFrom, forked, permissions, activity, statusSince, subagents, progress, retry, sent, choices, notices, profile
+             agentSessionId, resumedFrom, forked, permissions, activity, statusSince, subagents, progress, retry, sent, choices, notices, profile, forRoom
     }
 
     public init(from decoder: Decoder) throws {
@@ -436,6 +440,7 @@ public struct TerminalInfo: Decodable, Sendable, Hashable, Identifiable {
         choices = try? c.decodeIfPresent(ScreenChoices.self, forKey: .choices)
         notices = (try? c.decodeIfPresent([ScreenNotice].self, forKey: .notices)) ?? []
         profile = (try? c.decodeIfPresent(TerminalProfile.self, forKey: .profile)) ?? nil
+        forRoom = (try? c.decodeIfPresent(String.self, forKey: .forRoom)).flatMap { $0?.isEmpty == false ? $0 : nil }
     }
 
     public var created: Date { Date(milliseconds: createdAt) }

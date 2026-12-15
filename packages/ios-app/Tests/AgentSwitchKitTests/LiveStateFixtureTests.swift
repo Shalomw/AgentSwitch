@@ -50,9 +50,10 @@ final class LiveStateFixtureTests: XCTestCase {
     static let pixelFace = "{\"pixel\":{\"kind\":\"face\",\"id\":\"f2\",\"rows\":[\"#####\",\"#...#\",\"#.#.#\",\"#...#\",\"#####\"],\"color\":9},\"classic\":{\"kind\":\"emoji\",\"id\":\"e2\",\"emoji\":\"🐙\",\"bg\":1}}"
 
     static func terminal(_ id: String, harness: String = "claude-code", name: String = "", status: String, since: Int64? = nil, output: Int64? = nil,
-                         activity: String? = nil, permissions: String = "[]") -> String {
+                         activity: String? = nil, permissions: String = "[]", forRoom: String? = nil) -> String {
         #"{"id":"\#(id)","harness":"\#(harness)","cwd":"/w/\#(id)","name":"\#(name)","status":"\#(status)","createdAt":\#(ago(3600)),"lastOutputAt":\#(output ?? ago(5)),"#
             + (since.map { #""statusSince":\#($0),"# } ?? "")
+            + (forRoom.map { #""forRoom":"\#($0)","# } ?? "")
             + (activity.map { #""activity":\#($0),"# } ?? "")
             + #""permissions":\#(permissions)}"#
     }
@@ -82,7 +83,8 @@ final class LiveStateFixtureTests: XCTestCase {
             } ?? "null"
             let json = #"{"id":\#(try quoted(t.id)),"kind":"terminal","title":\#(try quoted(row.title)),"step":\#(try quoted(row.step)),"#
                 + #""doing":\#(try quoted(row.doing ?? "")),"model":\#(try quoted(agents[t.harness] ?? t.harness)),"agent":\#(try quoted(t.harness)),"#
-                + #""startedAt":\#(at),"needsYou":\#(row.needsYou),"ask":\#(asked)"# + (c.seats[t.id].map { #","seat":\#($0)"# } ?? "") + "}"
+                + #""startedAt":\#(at),"needsYou":\#(row.needsYou),"ask":\#(asked)"# + (c.seats[t.id].map { #","seat":\#($0)"# } ?? "")
+                + (t.forRoom.map { #","forRoom":"\#($0)""# } ?? "") + "}"
             rows.append((row.needsYou, at, json))
         }
         rows.sort { ($0.needsYou ? 0 : 1, $1.at) < ($1.needsYou ? 0 : 1, $0.at) }
@@ -194,6 +196,13 @@ final class LiveStateFixtureTests: XCTestCase {
                     terminal("t-old", harness: "pi", name: "old", status: "working", since: ago(4000)),
                  ].joined(separator: ",") + "]",
                  rooms: busyRooms, seats: seats, foreign: far, classic: false, drawn: .all),
+            Case(name: "for-room", about: "Terminals a room's message set going (forRoom, user #2235): the one at work has no row (its room says it), the one waiting for you keeps its row; the user's own at work keeps its row; running counts the rows only.",
+                 terminals: "[" + [
+                    terminal("t-mine", name: "mine", status: "working", since: ago(80), activity: edit),
+                    terminal("t-api", harness: "codex", name: "api", status: "working", since: ago(200), activity: bash, forRoom: "r-api"),
+                    terminal("t-web", name: "web", status: "waiting", since: ago(100), permissions: ask, forRoom: "r-api"),
+                 ].joined(separator: ",") + "]",
+                 rooms: busyRooms, seats: seats, classic: true, drawn: .all),
             Case(name: "seat-off-the-island", about: "A terminal seated in a room with nothing going on: the room is not listed, the seat's face and tag are on its row.",
                  terminals: "[" + terminal("t-quiet", name: "weekly", status: "working", since: ago(70), activity: edit) + "]",
                  rooms: "[" + room("r-quiet", name: "周报", last: said(2, from: "you", text: "好", at: ago(7200))) + "]",
@@ -291,6 +300,8 @@ final class LiveStateFixtureTests: XCTestCase {
         XCTAssertTrue(states.contains { $0?.message != nil }, "a message on show")
         let byName = Dictionary(uniqueKeysWithValues: try Self.cases.map { ($0.name, try Self.made($0).state) })
         XCTAssertEqual(byName["ended"]??.endedList.map(\.id), ["t-a", "t-b", "t-c"], "the latest three of this Mac's within the minute")
+        XCTAssertEqual(byName["for-room"]??.rows.map(\.id), ["t-web", "t-mine"], "a room's at work: no row; waiting for you: a row")
+        XCTAssertEqual(byName["for-room"]??.running, 1)
         XCTAssertEqual(byName["ended"]??.phase, .ended)
         XCTAssertEqual(byName["ended-edge"]??.endedList.map(\.id), ["t-d"], "59.999 s: on")
         XCTAssertNil(byName["ended-gone"] ?? nil, "60.001 s: the card ends")

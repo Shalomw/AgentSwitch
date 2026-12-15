@@ -9,7 +9,8 @@ public enum LiveSummary {
 
     /// The terminals at work or waiting for you (terminal-v0 §1), the ones waiting first, then the newest; nil when
     /// there are none. A terminal at work counts (2026-09-30, user: 实时活动应该包括终端里的活动); an idle or ended one
-    /// does not.
+    /// does not. One a room's message set going (`forRoom`, user #2235) is the room's work, said on the room's line: it
+    /// has no row of its own unless it waits for the user.
     ///
     /// With `GET /live` (user #418): each terminal's room and face, up to three rooms with something going on, and a
     /// room's new message for the user — never over a terminal waiting for you. Rooms alone keep the activity.
@@ -58,7 +59,7 @@ public enum LiveSummary {
     }
 
     static func state(terminals: [TerminalInfo], feed: LiveFeed?, message: LiveFeed.Room?, result: String?, now: Date, look: Look) -> LiveState? {
-        let rows = terminals.filter { $0.waitsForYou || $0.status == .working }.map { row($0, seat: feed?.seats[$0.id], look: look) }
+        let rows = terminals.filter { $0.waitsForYou || ($0.status == .working && $0.forRoom == nil) }.map { row($0, seat: feed?.seats[$0.id], look: look) }
         let ordered = rows.sorted { ($0.needsYou ? 0 : 1, $1.startedAt) < ($1.needsYou ? 0 : 1, $0.startedAt) }
         let waiting = rows.filter(\.needsYou).count
         let shown = waiting == 0 ? message.map { room($0, text: messageChars, look: look) } : nil
