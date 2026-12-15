@@ -240,21 +240,15 @@ class AgentSwitchAPI(
             if (keeps && answer.second.statusCode == 200) cache?.save(answer.first, path)
             return answer
         }
-        val resource = com.agentswitch.kit.storage.ReadCoalescer.resource(path, query)
-        val ticket = coalescer.ticket()
-        val answer = try {
-            // Only with a read sent on the same lending of the address (ConnectionManager: one instance per network and
-            // per choice; review #2558): one that went out on the network before is not this one's answer.
-            coalescer.run("${req.url}|${System.identityHashCode(endpoint)}|${headers.toSortedMap()}", send)
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // A read of the same sent after this one was answered meanwhile (review #2593): that stands, not this failure.
-            coalescer.later(resource, ticket)?.let { return it }
-            throw e
-        }
-        // Taken in the order sent (review #2590): a late answer from before does not write over a later one, here or in the cache.
-        return coalescer.take(resource, ticket, answer) { taken -> if (keeps && taken.second.statusCode == 200) cache?.save(taken.first, path) }
+        // Only with a read sent on the same lending of the address (ConnectionManager: one instance per network and
+        // per choice; review #2558): one that went out on the network before is not this one's answer. Taken in the
+        // order sent (review #2590): a late answer from before does not write over a later one, here or in the cache.
+        return coalescer.read(
+            key = "${req.url}|${System.identityHashCode(endpoint)}|${headers.toSortedMap()}",
+            resource = com.agentswitch.kit.storage.ReadCoalescer.resource(req.url),
+            asked = headers.entries.firstOrNull { it.key.equals("If-None-Match", ignoreCase = true) }?.value,
+            send = send,
+        ) { taken -> if (keeps && taken.second.statusCode == 200) cache?.save(taken.first, path) }
     }
 
     /** What the cache kept for a page's first read, decoded, and when it came (ms); null where nothing is kept or it no longer reads. */

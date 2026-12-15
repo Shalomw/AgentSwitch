@@ -146,6 +146,133 @@ class SlowNetworkTests {
         assertEquals(listOf("v1"), old.await().getOrThrow().agents, "not an error for the page")
     }
 
+    private fun versioned(version: String, status: Int = 200) =
+        """{"rooms":[],"v":"$version"}""".toByteArray() to HTTPResponse(status, mapOf("Content-Type" to "application/json", "ETag" to version))
+
+    /** Review #2622 ①: a read that joins one on its way gets what that one gives, in that one's place in the order. */
+    @Test
+    fun aReadThatJoinsOneOnItsWayIsTakenInItsPlace() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val transport = FakeTransport({ _, n -> if (n == 0) { gate.await(); versioned("v0") } else versioned("v1") })
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        api.cache = ResponseCache(folder())
+        val first = async { api.rooms("A") }
+        kotlinx.coroutines.yield()
+        assertEquals("v1", api.rooms(null)?.second)
+        val third = async { api.rooms("A") }
+        kotlinx.coroutines.yield()
+        gate.complete(Unit)
+        assertEquals("v1", first.await()?.second)
+        assertEquals("v1", third.await()?.second, "it joined the first, and the first was sent before v1")
+        assertEquals(2, transport.requests.size)
+        assertTrue(String(api.cache!!.load(listOf("rooms"))!!.first).contains("v1"))
+    }
+
+    /** Review #2622 ②: a 304 says only that the version asked about is the one; a read that did not ask about it is not given it bare. */
+    @Test
+    fun aNotModifiedIsGivenOnlyToAReadOfThatVersion() = runTest {
+        // What came before the 304, older: read again.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val transport = FakeTransport({ req, n ->
+            when (n) {
+                0 -> { gate.await(); versioned("v0") }
+                1 -> { assertEquals("A", req.headers["If-None-Match"]); versioned("A", status = 304) }
+                else -> versioned("A")
+            }
+        })
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        val whole = async { api.rooms(null) }
+        kotlinx.coroutines.yield()
+        assertNull(api.rooms("A"), "unchanged for the one that asked")
+        gate.complete(Unit)
+        assertEquals("A", whole.await()?.second, "the version the 304 said, read whole")
+        assertEquals(3, transport.requests.size)
+
+        // The same version as the 304's: as good as it.
+        val gate2 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val same = FakeTransport({ _, n -> if (n == 0) { gate2.await(); versioned("A") } else versioned("A", status = 304) })
+        val api2 = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = same, token = "t")
+        api2.coalescer = ReadCoalescer()
+        val whole2 = async { api2.rooms(null) }
+        kotlinx.coroutines.yield()
+        assertNull(api2.rooms("A"))
+        gate2.complete(Unit)
+        assertEquals("A", whole2.await()?.second)
+        assertEquals(2, same.requests.size)
+
+        // That version's whole answer known: given it.
+        val gate3 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val known = FakeTransport({ _, n ->
+            when (n) {
+                0 -> { gate3.await(); versioned("v0") }
+                1 -> versioned("A")
+                else -> versioned("A", status = 304)
+            }
+        })
+        var lent = lan.copy()
+        val endpoints = object : EndpointProviding {
+            override suspend fun endpoint() = lent
+            override suspend fun reportFailure(endpoint: APIEndpoint) {}
+        }
+        val api3 = AgentSwitchAPI(endpoints = endpoints, transport = known, token = "t")
+        api3.coalescer = ReadCoalescer()
+        val whole3 = async { api3.rooms(null) }
+        kotlinx.coroutines.yield()
+        lent = lan.copy()
+        assertEquals("A", api3.rooms(null)?.second)
+        assertNull(api3.rooms("A"))
+        gate3.complete(Unit)
+        assertEquals("A", whole3.await()?.second)
+        assertEquals(3, known.requests.size)
+    }
+
+    /** Review #2623: what holds a late answer back is kept while it is out, however much else is read meanwhile — and not after. */
+    @Test
+    fun aLateAnswerIsHeldBackHoweverMuchElseIsRead() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val transport = FakeTransport({ req, n ->
+            if (n == 0) { gate.await(); versioned("v0") } else if (req.path == "/rooms") versioned("v1") else """{}""".toByteArray() to httpResponse(req.url)
+        })
+        var lent = lan.copy()
+        val endpoints = object : EndpointProviding {
+            override suspend fun endpoint() = lent
+            override suspend fun reportFailure(endpoint: APIEndpoint) {}
+        }
+        val coalescer = ReadCoalescer()
+        val api = AgentSwitchAPI(endpoints = endpoints, transport = transport, token = "t")
+        api.coalescer = coalescer
+        api.cache = ResponseCache(folder())
+        val old = async { api.rooms(null) }
+        kotlinx.coroutines.yield()
+        lent = lan.copy()
+        assertEquals("v1", api.rooms(null)?.second)
+        repeat(60) { api.exchange("GET", listOf("rooms", "r$it"), emptyList(), null) }
+        gate.complete(Unit)
+        assertEquals("v1", old.await()?.second)
+        assertTrue(String(api.cache!!.load(listOf("rooms"))!!.first).contains("v1"))
+        assertEquals(0, coalescer.known, "nothing kept once no read is out")
+    }
+
+    /** Review #2624: a folder named `/docs&hidden=1` is not `/docs` with hidden ones; each read is its own thing. */
+    @Test
+    fun readsOfThingsWrittenAlikeAreNotMixedUp() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val transport = FakeTransport({ req, n ->
+            if (n == 0) gate.await()
+            val path = req.query!!.split("&").first { it.startsWith("path=") }.removePrefix("path=").let { java.net.URLDecoder.decode(it, "UTF-8") }
+            """{"path":${kotlinx.serialization.json.JsonPrimitive(path)},"parent":"/","home":"/Users/me","entries":[]}""".toByteArray() to httpResponse(req.url)
+        })
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        val odd = async { api.folder("/docs&hidden=1", hidden = false, etag = null) }
+        kotlinx.coroutines.yield()
+        assertEquals("/docs", api.folder("/docs", hidden = true, etag = null)?.folder?.path)
+        gate.complete(Unit)
+        assertEquals("/docs&hidden=1", odd.await()?.folder?.path)
+    }
+
     @Test
     fun aRequestWaitsAsLongAsThePathNeeds() = runTest {
         val slowPath = object : EndpointProviding {

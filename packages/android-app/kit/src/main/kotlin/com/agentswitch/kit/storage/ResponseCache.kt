@@ -67,6 +67,12 @@ class ResponseCache(val folder: File) {
  * the same thing are taken in the order they were sent (review #2590, #2593): one sent before and answered after a
  * later one (it went out on the network before, which was slow to give up) is not let over that later answer — its
  * caller gets the later one, and the cache keeps that; its failure is the later answer too, not an error to show.
+ *
+ * The order is that of the requests that go out, not of their callers (review #2622): a read that joins one on its
+ * way gets what that one gives. A `304` says only that the version asked about is still the one (review #2622): it is
+ * given to a read that asked about the same, and to another only with that version's whole answer; with neither, that
+ * read is sent again. What is known of a thing is kept only while a read of it is out (review #2623): nothing older
+ * is left to hold back once the last is in.
  */
 class ReadCoalescer {
     private val lock = Any()
@@ -75,60 +81,126 @@ class ReadCoalescer {
     /** Counts the reads sent. */
     private var sent = 0L
 
-    /** For each thing read: the latest read of it whose answer was taken. */
-    private val taken = HashMap<String, Long>()
+    /** What is known of a thing read while reads of it are out. */
+    private class Seen {
+        /** The reads of it on their way. */
+        val out = HashSet<Long>()
 
-    /** That answer, and when it was taken (ms), for a while (a late one comes within a request's longest wait). */
-    private val answers = LinkedHashMap<String, Pair<Pair<ByteArray, HTTPResponse>, Long>>()
+        /** The latest read of it whose answer was taken, and that answer (a 2xx or a 304). */
+        var ticket = 0L
+        var latest: Pair<ByteArray, HTTPResponse>? = null
 
-    /** A read about to go out: its place in the order. */
-    fun ticket(): Long = synchronized(lock) { ++sent }
+        /** The version that answer says is the one: a 2xx's `ETag`, the `If-None-Match` a 304 said yes to. */
+        var version: String? = null
 
-    /**
-     * The answer [ticket]'s read of [resource] is to give: its own when no read of it sent later has been answered —
-     * then it is the one taken, and [keep] is told (under the lock, so a late one cannot write over it) — else that
-     * later answer.
-     */
-    fun take(resource: String, ticket: Long, answer: Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit = {}): Pair<ByteArray, HTTPResponse> =
-        synchronized(lock) {
-            later(resource, ticket)?.let { return it }
-            val status = answer.second.statusCode
-            if (status in 200..299 || status == 304) {
-                taken[resource] = ticket
-                answers.remove(resource)
-                answers[resource] = answer to System.currentTimeMillis()
-                trim()
-                keep(answer)
-            }
-            answer
-        }
-
-    /** The answer of a read of [resource] sent after [ticket] and already taken; null when there is none (or it is forgotten). */
-    fun later(resource: String, ticket: Long): Pair<ByteArray, HTTPResponse>? = synchronized(lock) {
-        if ((taken[resource] ?: 0L) <= ticket) return null
-        answers[resource]?.first
+        /** A 2xx of that version, when one came. */
+        var whole: Pair<ByteArray, HTTPResponse>? = null
     }
 
-    /** Called with the lock held. */
-    private fun trim() {
-        val old = System.currentTimeMillis() - keptFor
-        val it = answers.entries.iterator()
-        while (it.hasNext()) {
-            val (_, kept) = it.next()
-            if (kept.second < old || answers.size > keptMost) it.remove() else break
+    private val seen = HashMap<String, Seen>()
+
+    /** How many things are known of now (tests: none once no read is out). */
+    internal val known: Int get() = synchronized(lock) { seen.size }
+
+    /**
+     * A GET of [resource] (its path and query as they go out: [resource]) with the request [key] (address, headers):
+     * one already on its way with the same key is joined; else [send] goes out, and its answer is taken in order.
+     * [asked]: the request's `If-None-Match`. [keep] is told the 2xx taken as the latest (under the lock, so a late
+     * one cannot write over it).
+     */
+    suspend fun read(key: String, resource: String, asked: String?, send: suspend () -> Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit = {}): Pair<ByteArray, HTTPResponse> =
+        run(key) { inOrder(resource, asked, send, keep) }
+
+    private suspend fun inOrder(resource: String, asked: String?, send: suspend () -> Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit): Pair<ByteArray, HTTPResponse> {
+        var again = 0
+        while (true) {
+            val ticket = synchronized(lock) { (++sent).also { seen.getOrPut(resource) { Seen() }.out.add(it) } }
+            try {
+                val answer = try {
+                    send()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Overtaken (review #2593): the later answer stands; with none this read can be given, it asks again.
+                    if (!overtaken(resource, ticket)) throw e
+                    given(resource, asked)?.let { return it }
+                    if (again++ >= tries) throw e
+                    continue
+                }
+                take(resource, ticket, asked, answer, keep, last = again >= tries)?.let { return it }
+                again += 1
+            } finally {
+                synchronized(lock) {
+                    val s = seen[resource]
+                    if (s != null) {
+                        s.out.remove(ticket)
+                        if (s.out.isEmpty()) seen.remove(resource)
+                    }
+                }
+            }
         }
+    }
+
+    private fun overtaken(resource: String, ticket: Long): Boolean = synchronized(lock) { (seen[resource]?.ticket ?: 0L) > ticket }
+
+    private fun given(resource: String, asked: String?): Pair<ByteArray, HTTPResponse>? = synchronized(lock) { seen[resource]?.let { given(it, asked) } }
+
+    /** The answer [ticket]'s read gives; null: a later read was taken that this one cannot be given, so it asks again. */
+    private fun take(resource: String, ticket: Long, asked: String?, answer: Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit, last: Boolean): Pair<ByteArray, HTTPResponse>? =
+        synchronized(lock) {
+            val s = seen.getOrPut(resource) { Seen() }
+            val status = answer.second.statusCode
+            val ok = status in 200..299 || status == 304
+            if (ticket > s.ticket) {
+                if (!ok) return answer
+                s.ticket = ticket
+                s.latest = answer
+                if (status == 304) {
+                    if (asked == null || s.version != asked) s.whole = null
+                    s.version = asked
+                } else {
+                    s.version = answer.second.header("ETag")
+                    s.whole = answer
+                    keep(answer)
+                }
+                return answer
+            }
+            // A later read was taken meanwhile: this one stands only when it says the same version.
+            val version = s.version
+            if (ok && version != null) {
+                if (status == 304 && asked == version) return answer
+                if (status != 304 && answer.second.header("ETag") == version) {
+                    if (s.whole == null) { s.whole = answer; keep(answer) }
+                    return answer
+                }
+            }
+            given(s, asked) ?: if (last) answer else null
+        }
+
+    /** What a read overtaken by [s]'s latest is given: that answer, or the whole answer of its version; null: neither fits. */
+    private fun given(s: Seen, asked: String?): Pair<ByteArray, HTTPResponse>? {
+        val latest = s.latest ?: return null
+        if (latest.second.statusCode != 304) return latest
+        if (asked != null && asked == s.version) return latest
+        return s.whole
     }
 
     companion object {
-        /** What is read, wherever from: the path and the query (not the address, not the headers). */
-        fun resource(path: List<String>, query: List<URLQueryItem>): String =
-            path.joinToString("/") + "?" + query.joinToString("&") { "${it.name}=${it.value ?: ""}" }
+        /** How many times a read overtaken by an answer it cannot be given asks again before it is given its own. */
+        private const val tries = 2
 
-        private const val keptFor = 3 * 60_000L
-        private const val keptMost = 48
+        /**
+         * What is read, wherever from: the path and the query as they go out, encoded (review #2624: a folder named
+         * `/docs&hidden=1` is not `/docs` with `hidden=1`), without the address.
+         */
+        fun resource(url: String): String {
+            val host = url.indexOf("://").let { if (it < 0) 0 else it + 3 }
+            val path = url.indexOf('/', host)
+            return if (path < 0) "/" else url.substring(path)
+        }
     }
 
-    suspend fun run(key: String, body: suspend () -> Pair<ByteArray, HTTPResponse>): Pair<ByteArray, HTTPResponse> {
+    private suspend fun run(key: String, body: suspend () -> Pair<ByteArray, HTTPResponse>): Pair<ByteArray, HTTPResponse> {
         val (deferred, mine) = synchronized(lock) {
             running[key]?.let { it to false } ?: CompletableDeferred<Pair<ByteArray, HTTPResponse>>().also { running[key] = it }.let { it to true }
         }
