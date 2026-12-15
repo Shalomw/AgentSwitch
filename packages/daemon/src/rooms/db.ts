@@ -91,6 +91,8 @@ export class RoomDb {
       this.db.exec("UPDATE messages SET topic = json_extract(body, '$.topic') WHERE json_extract(body, '$.topic') IS NOT NULL");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS messages_topic ON messages (room, topic, seq)");
+    // A phone's own number for what it sends (lead #2490): the one already kept when it sends it again.
+    this.db.exec("CREATE INDEX IF NOT EXISTS messages_cid ON messages (room, json_extract(body, '$.cid'))");
     // A chain of replies is one conversation (user #1493): each reply names the first message of its chain, `thread`.
     // A file of before is given its index and its replies theirs once, together (`user_version` 1) — also one that
     // got the index but not all of them: rooms read in from files after it was made (review #1614).
@@ -121,6 +123,7 @@ export class RoomDb {
       after: p("SELECT seq, body FROM messages WHERE room = ? AND seq > ? ORDER BY seq LIMIT ?"),
       before: p("SELECT seq, body FROM messages WHERE room = ? AND seq < ? ORDER BY seq DESC LIMIT ?"),
       all: p("SELECT seq, body FROM messages WHERE room = ? ORDER BY seq"),
+      byCid: p("SELECT seq, body FROM messages WHERE room = ? AND json_extract(body, '$.cid') = ? ORDER BY seq LIMIT 1"),
       taskTail: p("SELECT seq, body FROM messages WHERE room = ? AND task = ? ORDER BY seq DESC LIMIT ?"),
       unread: p("SELECT COUNT(*) AS n, MAX(to_you) AS you FROM messages WHERE room = ? AND seq > ? AND sender != 'you'"),
       lastFromYou: p("SELECT MAX(seq) AS seq FROM messages WHERE room = ? AND sender = 'you' AND seq > ?"),
@@ -164,6 +167,8 @@ export class RoomDb {
   /** The `n` before `seq`, oldest first. */
   before(room: string, seq: number, n: number): StoredMessage[] { return (this.q.before!.all(room, seq, n) as StoredMessage[]).reverse(); }
   all(room: string): StoredMessage[] { return this.q.all!.all(room) as StoredMessage[]; }
+  /** The message a sender gave its own number `cid` (lead #2490). */
+  byCid(room: string, cid: string): StoredMessage | null { return (this.q.byCid!.get(room, cid) as StoredMessage | undefined) ?? null; }
   /** The last `n` about a task, oldest first. */
   taskTail(room: string, task: number, n: number): StoredMessage[] { return (this.q.taskTail!.all(room, task, n) as StoredMessage[]).reverse(); }
   unread(room: string, after: number): { count: number; forYou: boolean } {

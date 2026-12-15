@@ -143,6 +143,8 @@ const AddSeat = z.object({ terminal: z.string().min(1).max(100), canAdd: z.boole
 const SetSeat = z.object({ canAdd: z.boolean().optional(), muted: z.boolean().optional(), name: z.string().min(1).max(100).optional(), rewindSeen: z.literal(true).optional() }).strict()
   .refine((o) => o.canAdd !== undefined || o.muted !== undefined || o.name !== undefined || o.rewindSeen !== undefined, "nothing to change");
 const Say = z.object({ text: z.string().max(MAX_TEXT * 2), replyTo: z.number().int().positive().optional(), files: z.array(z.string().min(1).max(4096)).max(10).optional(), expects: z.enum(["none", "answer"]).optional(), task: z.number().int().positive().optional(), topic: z.number().int().positive().optional(), alsoRoom: z.boolean().optional() }).strict();
+/** An app's own number for a message it sends (lead #2490). */
+const CID = /^[A-Za-z0-9_-]{8,64}$/;
 /** A topic closed (`closed`: what it came to; null: open again), followed or not, read this far (user #568). */
 const TopicMark = z.object({ closed: z.string().max(1000).nullable().optional(), follow: z.boolean().optional(), seen: z.number().int().nonnegative().optional() }).strict();
 const WriteNotes = z.object({ text: z.string().max(100_000) }).strict();
@@ -752,12 +754,18 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
   app.post("/rooms/:id/messages", async (c) => {
     const body = await parseBody(c, Say);
     if (!body.ok) return c.json({ error: body.error }, 400);
+    // The app's own number for it (lead #2490), in a header a service of before lets by: sent again after an answer
+    // that never came, it is the message already said — not a second one, nor anyone woken again.
+    const cid = c.req.header("idempotency-key");
+    if (cid !== undefined && !CID.test(cid)) return c.json({ error: "Idempotency-Key: 8 to 64 letters, digits, - or _" }, 400);
     try {
       const id = c.req.param("id");
+      const said = cid === undefined ? null : rooms.sentAs(id, cid);
+      if (said) return c.json({ message: said, receipts: rooms.get(id).receipts[said.seq] ?? {}, repeated: true }, 200);
       // A file is named by where it is on this node; one that is not there is not sent.
       const gone = (body.data.files ?? []).find((f) => !existsSync(f));
       if (gone) return c.json({ error: `文件不存在：${gone}` }, 400);
-      const message = rooms.post(id, { from: YOU, text: body.data.text, ...(body.data.files ? { files: body.data.files } : {}), ...(body.data.replyTo === undefined ? {} : { replyTo: body.data.replyTo }), ...(body.data.expects ? { expects: body.data.expects } : {}), ...(body.data.task === undefined ? {} : { task: body.data.task }), ...(body.data.topic === undefined ? {} : { topic: body.data.topic, alsoRoom: body.data.alsoRoom === true }) });
+      const message = rooms.post(id, { from: YOU, text: body.data.text, ...(body.data.files ? { files: body.data.files } : {}), ...(body.data.replyTo === undefined ? {} : { replyTo: body.data.replyTo }), ...(body.data.expects ? { expects: body.data.expects } : {}), ...(body.data.task === undefined ? {} : { task: body.data.task }), ...(body.data.topic === undefined ? {} : { topic: body.data.topic, alsoRoom: body.data.alsoRoom === true }), ...(cid === undefined ? {} : { cid }) });
       deps.roomsChanged?.(id);
       // A member at work is asked beside its turn through its own /btw, and says that answer here (§13). The message
       // keeps its place in the queue: what it is told reaches it when the turn ends.

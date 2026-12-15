@@ -286,6 +286,52 @@ describe("sessions talking among themselves", () => {
   });
 });
 
+describe("the user's message sent again (lead #2490)", () => {
+  it("is the one already said when it comes with the same Idempotency-Key: not a second, nobody woken again", async () => {
+    const { call, store, changed } = made();
+    const id = (await call("POST", "/rooms", { name: "r", terminals: ["t1"] })).body.room.id as string;
+    const other = (await call("POST", "/rooms", { name: "o" })).body.room.id as string;
+    changed.length = 0;
+    const key = { "idempotency-key": "phone-0001_abcd" };
+    const first = await call("POST", `/rooms/${id}/messages`, { text: "@daemon 先看接口" }, key);
+    expect(first.status).toBe(201);
+    expect(first.body.message).toMatchObject({ seq: 1, cid: "phone-0001_abcd", to: ["daemon"] });
+    // Its answer lost on the way: the phone sends it again.
+    const again = await call("POST", `/rooms/${id}/messages`, { text: "@daemon 先看接口" }, key);
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ message: { seq: 1, cid: "phone-0001_abcd" }, receipts: { daemon: "sent" }, repeated: true });
+    expect((await call("GET", `/rooms/${id}`)).body.messages).toHaveLength(1);
+    expect(changed).toEqual([id]);
+    // Another room's number is that room's.
+    expect((await call("POST", `/rooms/${other}/messages`, { text: "另一个群" }, key)).status).toBe(201);
+    // Without one, as before: each its own.
+    const plain = await call("POST", `/rooms/${id}/messages`, { text: "再说一句" });
+    expect(plain.status).toBe(201);
+    expect(plain.body.message.seq).toBe(2);
+    expect(plain.body.message.cid).toBeUndefined();
+    expect((await call("POST", `/rooms/${id}/messages`, { text: "x" }, { "idempotency-key": "short" })).status).toBe(400);
+    expect((await call("POST", `/rooms/${id}/messages`, { text: "x" }, { "idempotency-key": "has space in it" })).status).toBe(400);
+    // Deleted since: sent again it stays deleted, not said a second time.
+    store.deleteMessage(id, 1);
+    const late = await call("POST", `/rooms/${id}/messages`, { text: "@daemon 先看接口" }, key);
+    expect(late.status).toBe(200);
+    expect(late.body.message).toMatchObject({ seq: 1, deleted: { by: "you" } });
+    expect(store.messages(id)).toHaveLength(2);
+  });
+
+  it("is known by its number after the service starts again, and only the user's", () => {
+    const dir = home();
+    const store = new RoomStore(dir);
+    const id = store.create({ name: "r" }).id;
+    store.seat(id, { terminal: "t1", was: was("lead") });
+    store.post(id, { from: "you", text: "一句", cid: "mac-0001-abcd" });
+    store.post(id, { from: "lead", text: "收到", cid: "mac-0002-abcd" });
+    expect(new RoomStore(dir).sentAs(id, "mac-0001-abcd")).toMatchObject({ seq: 1, text: "一句", cid: "mac-0001-abcd" });
+    expect(new RoomStore(dir).sentAs(id, "mac-0002-abcd")).toBeNull();
+    expect(new RoomStore(dir).sentAs(id, "mac-0003-abcd")).toBeNull();
+  });
+});
+
 describe("rooms for the screens", () => {
   it("says a terminal's state in the room's words", () => {
     expect(seatState(null)).toBe("exited");
