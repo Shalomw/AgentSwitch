@@ -548,7 +548,7 @@ enum DesignPreview {
                                                          appearance: appearance)
         if let height { window.setContentSize(NSSize(width: SettingsWindowController.contentSize.width, height: height)) }
         try await settle()
-        try checkSidebar(window)
+        if InterfaceLook.current.isClassic { try checkSidebar(window) }
         if tab == .pairing && pressGenerate && model.pairingSession.pairing == nil {
             await model.pairingSession.start(model: model)
             try await settle()

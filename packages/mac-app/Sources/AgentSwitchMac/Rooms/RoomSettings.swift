@@ -56,6 +56,7 @@ struct RoomSettingsView: View {
     @Environment(AppModel.self) private var model
     /// The window is open and not covered: the rooms' settings are read again each time it is (review #2521).
     @Environment(\.onScreen) private var onScreen
+    @Environment(\.interfaceLook) private var look
     /// The node whose rooms' settings are shown; empty: this Mac.
     @State private var node = ""
     @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
@@ -67,40 +68,70 @@ struct RoomSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker("Layout", selection: $layoutWord) {
-                    ForEach(RoomLayout.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                }
-                Picker("Timeline", selection: $timelineWord) {
-                    Text("Stack").tag("stack")
-                    Text("Table (Beta)").tag("table")
+                if look.isClassic {
+                    Picker("Layout", selection: $layoutWord) {
+                        ForEach(RoomLayout.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                    Picker("Timeline", selection: $timelineWord) {
+                        Text("Stack").tag("stack")
+                        Text("Table (Beta)").tag("table")
+                    }
+                } else {
+                    LabeledContent("Layout") {
+                        PixelDropdownMenu(options: RoomLayout.allCases.map { ($0.title, $0.rawValue) }, selection: $layoutWord, minWidth: 210)
+                    }
+                    LabeledContent("Timeline") {
+                        PixelDropdownMenu(options: [("Stack", "stack"), ("Table (Beta)", "table")], selection: $timelineWord, minWidth: 210)
+                    }
                 }
             } header: {
                 SectionLabel("Messages")
             }
             Section {
-                Picker("Style", selection: $typingWord) {
-                    ForEach(RoomTypingStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                if look.isClassic {
+                    Picker("Style", selection: $typingWord) {
+                        ForEach(RoomTypingStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                } else {
+                    LabeledContent("Style") {
+                        PixelDropdownMenu(options: RoomTypingStyle.allCases.map { ($0.title, $0.rawValue) }, selection: $typingWord, minWidth: 180)
+                    }
                 }
                 if RoomTypingStyle.load(typingWord) != .off {
                     LabeledContent("Preview") {
                         TypingMark(style: RoomTypingStyle.load(typingWord))
                             .padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look.panel))
+                            .background {
+                                if look.isClassic {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Look.panel)
+                                } else {
+                                    Rectangle().fill(Look.ground).overlay(Rectangle().strokeBorder(Look.line, lineWidth: 1))
+                                }
+                            }
                     }
                 }
             } header: {
                 SectionLabel("Typing")
             }
             Section {
-                Picker("Order", selection: $topicWord) {
-                    ForEach(RoomTopicOrder.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                if look.isClassic {
+                    Picker("Order", selection: $topicWord) {
+                        ForEach(RoomTopicOrder.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.radioGroup)
+                    // Where they are found (user #833: 开2还是开4还是同时开放到设置里).
+                    Picker("Find Topics In", selection: $entryWord) {
+                        ForEach(RoomTopicEntry.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.radioGroup)
+                } else {
+                    LabeledContent("Order") {
+                        PixelRadioGroup(options: RoomTopicOrder.allCases.map { ($0.title, $0.rawValue) }, selection: $topicWord)
+                    }
+                    LabeledContent("Find Topics In") {
+                        PixelRadioGroup(options: RoomTopicEntry.allCases.map { ($0.title, $0.rawValue) }, selection: $entryWord)
+                    }
                 }
-                .pickerStyle(.radioGroup)
-                // Where they are found (user #833: 开2还是开4还是同时开放到设置里).
-                Picker("Find Topics In", selection: $entryWord) {
-                    ForEach(RoomTopicEntry.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                }
-                .pickerStyle(.radioGroup)
                 Text("Sidebar：频道列表最上面的 Topics，一页看完所有群里你关注的话题，能直接回复\nChannel Bar：群顶部的「话题」按钮，在右侧列出这个群的全部话题")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } header: {
@@ -108,7 +139,7 @@ struct RoomSettingsView: View {
             }
             safeguard
         }
-        .formStyle(.grouped)
+        .settingsForm()
         .task { await model.nodes.refresh(model) }
         // Read on showing, on another node picked, and whenever the window is seen again: closed and opened, the
         // window is kept and its page with it (review #2521), and the phone may have changed them meanwhile.
@@ -130,10 +161,17 @@ struct RoomSettingsView: View {
         let mine = holder.shown == node
         Section {
             if !model.nodes.nodes.isEmpty {
-                Picker("Node", selection: $node) {
-                    Text("This Mac").tag("")
-                    ForEach(model.nodes.nodes) { peer in
-                        Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                if look.isClassic {
+                    Picker("Node", selection: $node) {
+                        Text("This Mac").tag("")
+                        ForEach(model.nodes.nodes) { peer in
+                            Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                        }
+                    }
+                } else {
+                    LabeledContent("Node") {
+                        let choices = [("This Mac", "")] + model.nodes.nodes.map { ($0.name + ($0.state == .online ? "" : " · Offline"), $0.id) }
+                        PixelDropdownMenu(options: choices, selection: $node, minWidth: 180)
                     }
                 }
             }
@@ -143,15 +181,23 @@ struct RoomSettingsView: View {
                 Text("这个节点的服务版本较旧，更新后才能在这里设置")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             } else if let picked = holder.picked {
-                Picker("Rewind", selection: Binding(get: { picked }, set: { one in
+                let rewindBinding = Binding(get: { picked }, set: { one in
                     // The node's client as it is clicked (review #2303).
                     let client = model.client(on: node.isEmpty ? nil : node)
                     holder.set(one, on: node) { try await client.setRoomSettings(safeguardRewind: one) }
-                })) {
-                    ForEach(RoomSettings.SafeguardRewind.allCases, id: \.self) { Text($0.word).tag($0) }
+                })
+                if look.isClassic {
+                    Picker("Rewind", selection: rewindBinding) {
+                        ForEach(RoomSettings.SafeguardRewind.allCases, id: \.self) { Text($0.word).tag($0) }
+                    }
+                    .pickerStyle(.radioGroup)
+                    .disabled(holder.saving)
+                } else {
+                    LabeledContent("Rewind") {
+                        PixelRadioGroup(options: RoomSettings.SafeguardRewind.allCases.map { ($0.word, $0) }, selection: rewindBinding)
+                            .disabled(holder.saving)
+                    }
                 }
-                .pickerStyle(.radioGroup)
-                .disabled(holder.saving)
                 Text(picked.says)
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else if holder.problem == nil {

@@ -328,7 +328,7 @@ struct NodeChoice: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(state.node.map { "@ \($0.name)" } ?? ownName).foregroundStyle(state.node == nil ? Look.ink2 : Color.signal)
-                    Text("▾").foregroundStyle(Look.ink2)
+                    LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 9).foregroundStyle(Look.ink2)
                 }
                 .mono(12)
                 .lineLimit(1)
@@ -569,13 +569,20 @@ struct ViewSwitch: View {
     let toggle: () -> Void
     @Environment(\.interfaceLook) private var look
 
+    /// Equal fixed segment width in Pixel mode so toggling Simple <-> Terminal never shifts layout (#2715).
+    private static let pixelSegmentWidth: CGFloat = 68
+
     var body: some View {
         HStack(spacing: look.isClassic ? 2 : 0) {
             part("Simple", symbol: "text.alignleft", on: simple)
+            if !look.isClassic {
+                Rectangle().fill(Look.line).frame(width: 1, height: 20)
+            }
             part("Terminal", symbol: "terminal", on: !simple)
         }
         .padding(look.isClassic ? 2 : 0)
-        .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0, style: .continuous).fill(look.isClassic ? Look.hover : Color.clear))
+        .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0, style: .continuous).fill(look.isClassic ? Look.hover : Look.ground))
+        .clipped()
         .overlay(Rectangle().strokeBorder(look.isClassic ? Color.clear : Look.line, lineWidth: 1))
         .fixedSize()
     }
@@ -593,12 +600,15 @@ struct ViewSwitch: View {
                     .background(RoundedRectangle(cornerRadius: Look.controlRadius - 2, style: .continuous).fill(on ? Look.ground : Color.clear)
                         .shadow(color: .black.opacity(on ? 0.08 : 0), radius: 1, y: 0.5))
                 } else {
-                    // Quiet beside the bar's icons (user #619: 太突兀): the view shown a step raised in the bar's own
-                    // greys, not reversed out in ink.
-                    Text(word).font(.system(size: 11, weight: on ? .medium : .regular, design: .monospaced))
-                        .foregroundStyle(on ? Look.ink : Look.faint)
-                        .padding(.horizontal, 6).frame(height: 18)
+                    // Fixed equal width and constant weight: selection changes surface + bottom signal bar only (zero jump).
+                    Text(word)
+                        .font(.system(size: 11, weight: .regular, design: .monospaced))
+                        .foregroundStyle(on ? Look.ink : Look.ink2)
+                        .frame(width: Self.pixelSegmentWidth, height: 20)
                         .background(on ? Look.raised : Color.clear)
+                        .overlay(alignment: .bottom) {
+                            if on { Rectangle().fill(Color.signal).frame(height: 2) }
+                        }
                 }
             }
             .contentShape(Rectangle())
@@ -650,41 +660,49 @@ struct ToolbarPixelButton: View {
     }
 }
 
-/// A shaded picture as a menu's label in the pixel look: a menu draws its label as an image, so a Canvas would come
-/// out blank; the same cells (1 pt, the hard shadow a cell down and right) drawn into an image, in a bar button's frame.
+/// A flat 1-pt `PixelIcon` rendered into an `NSImage` for SwiftUI `Menu` labels (which cannot draw `Canvas` directly).
 struct PixelMenuLabel: View {
-    let sprite: ShadedSprite
+    let icon: PixelIcon
+    var size: NSSize = NSSize(width: 28, height: 24)
     @Environment(\.colorScheme) private var scheme
+
+    init(icon: PixelIcon, size: NSSize = NSSize(width: 28, height: 24)) {
+        self.icon = icon
+        self.size = size
+    }
+
+    init(sprite: ShadedSprite, size: NSSize = NSSize(width: 28, height: 24)) {
+        self.icon = PixelIcon.standing(for: [], shaded: sprite) ?? .more
+        self.size = size
+    }
 
     var body: some View {
         let dark = scheme == .dark
-        let cells = sprite.cells(dark: dark)
-        let size = NSSize(width: 28, height: 24)
-        let x0 = ((size.width - CGFloat(sprite.width + 1)) / 2).rounded(.down), y0 = ((size.height - CGFloat(sprite.height + 1)) / 2).rounded(.down)
+        let base = NSColor.rgb(dark ? 0xACA9A2 : 0x524E48)
+        let muted = base.withAlphaComponent(0.42)
+        let cells = icon.cells
+        let x0 = ((size.width - CGFloat(icon.width)) / 2).rounded(.down)
+        let y0 = ((size.height - CGFloat(icon.height)) / 2).rounded(.down)
         let image = NSImage(size: size, flipped: true) { _ in
-            NSColor.rgb(dark ? 0x2C2A28 : 0xCFC9BC).withAlphaComponent(0.85).setFill()
-            for c in cells { NSRect(x: x0 + CGFloat(c.x + 1), y: y0 + CGFloat(c.y + 1), width: 1, height: 1).fill() }
-            for c in cells { NSColor.rgb(c.rgb).withAlphaComponent(0.85).setFill(); NSRect(x: x0 + CGFloat(c.x), y: y0 + CGFloat(c.y), width: 1, height: 1).fill() }
+            for c in cells {
+                (c.primary ? base : muted).setFill()
+                NSRect(x: x0 + CGFloat(c.x), y: y0 + CGFloat(c.y), width: 1, height: 1).fill()
+            }
             return true
         }
         Image(nsImage: image).frame(width: size.width, height: size.height).contentShape(Rectangle())
     }
 }
 
-/// A bar button's ground in the pixel look: nothing; a faint square under the pointer; while on, a pressed key — a
-/// square a step darker with a 1 pt shade along its top and left.
+/// A bar button's ground in the pixel look: clear at rest, `Look.hover` under pointer, `Look.raised` + `1 pt Look.line` when active.
 struct PixelKeySeat: View {
     let on: Bool
     let hovering: Bool
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle().fill(Color(white: 0.5).opacity(on ? 0.24 : hovering ? 0.14 : 0))
-            if on {
-                Rectangle().fill(Color.black.opacity(0.22)).frame(height: 1)
-                Rectangle().fill(Color.black.opacity(0.22)).frame(width: 1)
-            }
-        }
+        Rectangle()
+            .fill(on ? Look.raised : hovering ? Look.hover : Color.clear)
+            .overlay(Rectangle().strokeBorder(on ? Look.line : Color.clear, lineWidth: 1))
     }
 }
 

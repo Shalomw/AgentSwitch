@@ -52,7 +52,7 @@ struct RoomSearchResults: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        Text("\(model.found.count) 条").font(.system(size: 11.5)).foregroundStyle(Look.faint).padding(.horizontal, 14).padding(.vertical, 6)
+                        Text(verbatim: "\(model.found.count) 条").font(.system(size: 11.5)).foregroundStyle(Look.faint).padding(.horizontal, 14).padding(.vertical, 6)
                         ForEach(model.found) { message in result(message, q: q) }
                     }
                 }
@@ -74,9 +74,15 @@ struct RoomSearchResults: View {
                     Text(TimeText.at(m.date)).mono(11).foregroundStyle(Look.faint)
                     if let n = m.task { Text("T\(n)").mono(11).foregroundStyle(Look.ink2) }
                     // What it answers (user #554: 当前的方案好像都直接忽略掉了引用来源).
-                    if let r = m.replyTo { Text("↩ #\(r)").mono(11).foregroundStyle(Look.faint) }
+                    if let r = m.replyTo {
+                        HStack(spacing: 3) {
+                            LookGlyph(icon: .reply, symbol: "arrowshape.turn.up.left", size: 10)
+                            Text(verbatim: "#\(r)")
+                        }
+                        .mono(11).foregroundStyle(Look.faint)
+                    }
                     Spacer()
-                    Text("#\(m.seq)").mono(11).foregroundStyle(Look.faint)
+                    Text(verbatim: "#\(m.seq)").mono(11).foregroundStyle(Look.faint)
                 }
                 if open {
                     RoomMessageText(text: m.text, handles: Set(room.seats.map(\.handle)))
@@ -222,12 +228,21 @@ struct RoomAvatarSheet: View {
                 .help("你在所有房间里显示的名字。留空就是 You。成员照样用 @you 叫你，@ 这个名字也行。")
                 .padding(.horizontal, 16).padding(.top, 12)
             }
-            Picker("", selection: $classicTab) {
-                Text("Pixel").tag(false)
-                Text("Classic").tag(true)
+            if look.isClassic {
+                Picker("", selection: $classicTab) {
+                    Text("Pixel").tag(false)
+                    Text("Classic").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 16).padding(.top, 12)
+            } else {
+                PixelSegmentedSwitch(
+                    options: [("Pixel", false), ("Classic", true)],
+                    selection: $classicTab,
+                    segmentWidth: 74
+                )
+                .padding(.horizontal, 16).padding(.top, 12)
             }
-            .pickerStyle(.segmented).labelsHidden().fixedSize().padding(.horizontal, 16).padding(.top, 12)
-            Text(classicTab ? "经典外观用的头像：一个表情，底色可选。" : "像素外观用的头像：小像素脸，或 16×16 的像素人物（DiceBear Pixel Art，CC0）。")
+            Text(classicTab ? "经典外观用的头像：一个表情，底色可选" : "像素外观用的头像：16×16 方块角色与像素人物，或 5×5 小像素脸")
                 .font(.system(size: 12)).foregroundStyle(Look.faint).padding(.horizontal, 16).padding(.top, 8)
             ScrollView {
                 if let lib = model.avatarLibrary {
@@ -258,19 +273,19 @@ struct RoomAvatarSheet: View {
     private func pixel(_ lib: RoomAvatarLibrary) -> some View {
         let now = seat?.avatar?.pixel?.id
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Faces").mono(11.5).foregroundStyle(Look.ink2)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(lib.faces) { f in
-                    cell(now == f.id) { model.setAvatar(["pixel": ["id": f.id]]) } content: {
-                        RoomFacePattern(face: RoomFace(rows: f.rows, color: f.color), cell: 6, color: Color.faces[RoomFace(rows: f.rows, color: f.color).colorIndex])
-                    }
-                }
-            }
-            Text("Characters").mono(11.5).foregroundStyle(Look.ink2).padding(.top, 4)
+            Text("Characters").mono(11.5).foregroundStyle(Look.ink2)
             LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(lib.art) { a in
                     cell(now == a.id) { model.setAvatar(["pixel": ["id": a.id]]) } content: {
                         RoomGridAvatar(pixel: .grid(id: a.id, palette: a.palette.map { UInt32($0, radix: 16) ?? 0 }, rows: a.rows), side: 36)
+                    }
+                }
+            }
+            Text("Faces").mono(11.5).foregroundStyle(Look.ink2).padding(.top, 4)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(lib.faces) { f in
+                    cell(now == f.id) { model.setAvatar(["pixel": ["id": f.id]]) } content: {
+                        RoomFacePattern(face: RoomFace(rows: f.rows, color: f.color), cell: 6, color: Color.faces[RoomFace(rows: f.rows, color: f.color).colorIndex])
                     }
                 }
             }
@@ -339,7 +354,7 @@ struct RoomWordsSheet: View {
                     Text("Regex").font(.system(size: 12.5)).foregroundStyle(Look.ink).onTapGesture { regex.toggle() }
                 }
                 .fixedSize().help("Regular Expression")
-                Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+                LookGlyph(icon: .arrowRight, symbol: "arrow.right", size: 11).foregroundStyle(.tertiary)
                 TextField("", text: $replace, prompt: Text("Replacement (Empty: Hash)")).textFieldStyle(.roundedBorder)
                 Button {
                     let v = value, r = replace, x = regex

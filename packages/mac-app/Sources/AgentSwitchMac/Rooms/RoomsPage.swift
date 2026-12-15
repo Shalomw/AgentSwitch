@@ -484,16 +484,18 @@ private struct RoomGroupHead: View {
 
     var body: some View {
         Button { folded.toggle() } label: {
-            HStack(spacing: 6) {
-                LookGlyph(glyph: folded ? "▸" : "▾", symbol: folded ? "chevron.right" : "chevron.down", size: 9).foregroundStyle(Look.faint).frame(width: 10)
+            HStack(spacing: look.isClassic ? 6 : 8) {
+                LookGlyph(glyph: folded ? "▸" : "▾", symbol: folded ? "chevron.right" : "chevron.down", size: 9)
+                    .foregroundStyle(Look.ink2)
+                    .frame(width: look.isClassic ? 10 : 14)
                 PartLabel(title)
                 Spacer(minLength: 4)
                 if count > 0 {
                     if look.isClassic {
-                        Text("\(count)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(hot ? Color.white : Look.ink2)
+                        Text(verbatim: "\(count)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(hot ? Color.white : Look.ink2)
                             .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17).background(Capsule().fill(hot ? Color.waiting : Look.raised))
                     } else {
-                        Text("[\(count)]").code(11.5).foregroundStyle(hot ? Color.waiting : Look.ink2)
+                        Text(verbatim: "[\(count)]").code(11.5).foregroundStyle(hot ? Color.waiting : Look.ink2)
                     }
                 }
             }
@@ -514,8 +516,12 @@ private struct RoomMentionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("@").font(.system(size: 14, weight: .regular, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Color.waiting).frame(width: 14)
+            HStack(alignment: look.isClassic ? .firstTextBaseline : .top, spacing: 8) {
+                if look.isClassic {
+                    Text("@").font(.system(size: 14, weight: .regular)).foregroundStyle(Color.waiting).frame(width: 14)
+                } else {
+                    PixelIconView(icon: .at, color: Color.waiting).frame(width: 14, height: 18)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.room).mono(13, weight: look.isClassic ? .semibold : .regular).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
                     Text(item.line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
@@ -553,9 +559,11 @@ private struct RoomListRow: View {
             // is the row's help.
             HStack(spacing: 8) {
                 if room.desk {
-                    LookGlyph(glyph: "◆", symbol: "person.crop.circle.badge.checkmark", size: 12).foregroundStyle(current ? Color.signal : Look.ink2).help("调度台：你和调度说话的地方")
+                    LookGlyph(glyph: "◆", symbol: "person.crop.circle.badge.checkmark", size: 12).foregroundStyle(current ? Color.signal : Look.ink2).frame(width: 14).help("调度台：你和调度说话的地方")
+                } else if look.isClassic {
+                    Text("#").font(.system(size: 15, weight: .regular)).foregroundStyle(current ? Look.ink : Look.faint).frame(width: 14)
                 } else {
-                    Text("#").font(.system(size: 15, weight: .regular, design: look.isClassic ? .default : .monospaced)).foregroundStyle(current ? Look.ink : Look.faint).frame(width: 14)
+                    PixelIconView(icon: .hash, color: current ? Look.ink : Look.faint).frame(width: 14)
                 }
                 Text(room.name).mono(13, weight: look.isClassic ? (fresh || current ? .semibold : .medium) : .regular)
                     .foregroundStyle(fresh || current ? Look.ink : Look.ink2).lineLimit(1).truncationMode(.tail)
@@ -596,11 +604,11 @@ private struct RoomListRow: View {
     @ViewBuilder
     private var count: some View {
         if look.isClassic {
-            Text("\(room.unread)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(room.forYou ? Color.white : Look.ink2)
+            Text(verbatim: "\(room.unread)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(room.forYou ? Color.white : Look.ink2)
                 .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17)
                 .background(Capsule().fill(room.forYou ? Color.waiting : Look.raised))
         } else {
-            Text("[\(room.unread)]").code(11.5).foregroundStyle(room.forYou ? Color.waiting : Look.ink2)
+            Text(verbatim: "[\(room.unread)]").code(11.5).foregroundStyle(room.forYou ? Color.waiting : Look.ink2)
         }
     }
 }
@@ -929,14 +937,25 @@ private struct RoomView: View {
             if shown { model.topicList = false } else { model.openTopic = nil; model.topicList = true }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 13))
-                Text("话题").font(.system(size: 12.5, weight: .medium))
-                if open > 0 { Text("\(open)").font(.system(size: 11.5, weight: .semibold)).monospacedDigit() }
-                if news { Circle().fill(Color.signal).frame(width: 6, height: 6) }
+                if look.isClassic {
+                    Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 13))
+                    Text("话题").font(.system(size: 12.5, weight: .medium))
+                    if open > 0 { Text(verbatim: "\(open)").font(.system(size: 11.5, weight: .semibold)).monospacedDigit() }
+                    if news { Circle().fill(Color.signal).frame(width: 6, height: 6) }
+                } else {
+                    PixelIconView(icon: .topics)
+                    Text("话题").font(.system(size: 12, design: .monospaced))
+                    if open > 0 { Text(verbatim: "\(open)").font(.system(size: 11, design: .monospaced)).monospacedDigit().foregroundStyle(shown ? Color.signal : Look.ink2) }
+                    if news { Rectangle().fill(Color.signal).frame(width: 4, height: 4) }
+                }
             }
+            .fixedSize()
             .foregroundStyle(shown ? Color.signal : Look.ink)
-            .padding(.horizontal, 8).frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: look.isClassic ? 6 : 0, style: .continuous).fill(shown ? Color.signal.opacity(0.12) : Color.clear))
+            .padding(.horizontal, look.isClassic ? 8 : 7).frame(height: look.isClassic ? 26 : 24)
+            .background(RoundedRectangle(cornerRadius: look.isClassic ? 6 : 0, style: .continuous).fill(shown ? (look.isClassic ? Color.signal.opacity(0.12) : Look.raised) : Color.clear))
+            .overlay {
+                if shown, !look.isClassic { Rectangle().strokeBorder(Look.line, lineWidth: 1) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -948,9 +967,18 @@ private struct RoomView: View {
         // No tasks any more (user #837): the drawer of them is gone; the channel's topics are at its side (话题).
         let task: RoomTask? = nil
         return HStack(spacing: 10) {
-            Text("# " + room.room.name)
-                .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
+            if look.isClassic {
+                Text("# " + room.room.name)
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
+                    .fixedSize()
+            } else {
+                HStack(spacing: 6) {
+                    PixelIconView(icon: .hash, color: Look.ink2)
+                    Text(room.room.name)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Look.ink).lineLimit(1)
+                }
                 .fixedSize()
+            }
             if let task {
                 Text(["@" + (task.owner ?? "—"), RoomTaskLabel.stateWord(task.state)].joined(separator: " · ")).mono(12).foregroundStyle(Look.ink2).lineLimit(1)
                 if task.state == .blocked, let note = task.note { Text(note).font(.system(size: 12)).foregroundStyle(Color.waiting).lineLimit(1).truncationMode(.tail) }
@@ -973,18 +1001,28 @@ private struct RoomView: View {
             // The pixel look's two as the bar's icons are drawn (§9.1; user #622: 这两个图标太小).
             Button { model.searching = true } label: {
                 if look.isClassic { LookGlyph(glyph: "⌕", symbol: "magnifyingglass", size: 18).foregroundStyle(Look.ink).frame(width: 28, height: 28).contentShape(Rectangle()) }
-                else { PixelMenuLabel(sprite: .search) }
+                else { PixelIconView(icon: .search, color: Look.ink2).frame(width: 26, height: 24).contentShape(Rectangle()) }
             }
                 .buttonStyle(.plain).help("搜索\(task == nil ? "这个房间" : "这个任务")（⌘F）").keyboardShortcut("f", modifiers: .command)
             // The stage's switch, while something is on it (user #368).
             if !room.stage.isEmpty {
                 Button { model.stageShown.toggle() } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "rectangle.righthalf.inset.filled").font(.system(size: 14))
-                        Text("\(room.stage.count)").font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+                        if look.isClassic {
+                            Image(systemName: "rectangle.righthalf.inset.filled").font(.system(size: 14))
+                            Text(verbatim: "\(room.stage.count)").font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+                        } else {
+                            PixelIconView(icon: .side)
+                            Text(verbatim: "\(room.stage.count)").font(.system(size: 11, design: .monospaced)).monospacedDigit()
+                        }
                     }
-                    .foregroundStyle(model.stageShown ? Color.signal : Look.ink)
-                    .frame(height: 28).contentShape(Rectangle())
+                    .fixedSize()
+                    .foregroundStyle(model.stageShown ? Color.signal : Look.ink2)
+                    .padding(.horizontal, look.isClassic ? 4 : 7)
+                    .frame(height: look.isClassic ? 28 : 24)
+                    .background(!look.isClassic && model.stageShown ? Look.raised : Color.clear)
+                    .overlay { if !look.isClassic && model.stageShown { Rectangle().strokeBorder(Look.line, lineWidth: 1) } }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).help(model.stageShown ? "收起舞台" : "打开舞台：台上有 \(room.stage.count) 项")
             }
@@ -1026,7 +1064,7 @@ private struct RoomView: View {
                 }
             } label: {
                 if look.isClassic { LookGlyph(glyph: "⋯", symbol: "ellipsis", size: 18).foregroundStyle(Look.ink) }
-                else { PixelMenuLabel(sprite: .more) }
+                else { PixelMenuLabel(icon: .more, size: NSSize(width: 26, height: 24)) }
             }
             .menuStyle(.borderlessButton)
             .tint(Look.ink)
@@ -1541,7 +1579,7 @@ private struct RoomMembers: View {
             HStack(spacing: 8) {
                 PartLabel("Members")
                 Spacer()
-                Text("\(room.sessions.count + 1)").mono(11.5).foregroundStyle(Look.ink2)
+                Text(verbatim: "\(room.sessions.count + 1)").mono(11.5).foregroundStyle(Look.ink2)
                 Button { model.open(.add) } label: { BracketLabel(word: "Add") }.buttonStyle(BracketButtonStyle(size: 12))
             }
             .padding(.horizontal, 12)

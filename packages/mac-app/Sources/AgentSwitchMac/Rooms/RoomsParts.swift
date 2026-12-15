@@ -354,17 +354,26 @@ struct RoomMessageRow: View {
         }
         .overlay(alignment: .topTrailing) {
             if hovering {
-                HStack(spacing: 8) {
-                    Text("#\(message.seq)").mono(11).foregroundStyle(Look.faint)
-                    Button { actions.reply(message.seq) } label: { LookGlyph(glyph: "↩", symbol: "arrowshape.turn.up.left", size: 13) }
+                HStack(spacing: look.isClassic ? 8 : 4) {
+                    Text(verbatim: "#\(message.seq)").mono(11).foregroundStyle(Look.faint).monospacedDigit()
+                        .padding(.trailing, look.isClassic ? 0 : 4)
+                    Button { actions.reply(message.seq) } label: {
+                        LookGlyph(glyph: "↩", symbol: "arrowshape.turn.up.left", size: 13)
+                            .frame(width: look.isClassic ? nil : 20, height: look.isClassic ? nil : 20)
+                            .contentShape(Rectangle())
+                    }
                         .buttonStyle(.plain).foregroundStyle(Look.ink2).help("Reply")
                     // Its talk at the side, not in the room's (user #568).
                     if let openTopic = actions.openTopic, !message.deleted {
-                        Button { openTopic(message.topic ?? message.seq) } label: { LookGlyph(glyph: "≡", symbol: "bubble.left.and.text.bubble.right", size: 13) }
+                        Button { openTopic(message.topic ?? message.seq) } label: {
+                            LookGlyph(glyph: "≡", symbol: "bubble.left.and.text.bubble.right", size: 13)
+                                .frame(width: look.isClassic ? nil : 20, height: look.isClassic ? nil : 20)
+                                .contentShape(Rectangle())
+                        }
                             .buttonStyle(.plain).foregroundStyle(Look.ink2).help("Reply in Topic")
                     }
                 }
-                .padding(.trailing, 14).padding(.top, row.continues ? 1 : 9)
+                .padding(.trailing, 14).padding(.top, row.continues ? 1 : 7)
             }
         }
         .contentShape(Rectangle())
@@ -394,12 +403,20 @@ struct RoomMessageRow: View {
                 Text(seat?.isUser == true ? youWord : message.from).mono(13, weight: .semibold).foregroundStyle(Look.ink)
             }
             .buttonStyle(.plain)
-            if let agent = seat?.card?.agent { AgentSprite(harness: agent).scaleEffect(0.8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+            if let agent = seat?.card?.agent {
+                AgentSprite(harness: agent)
+                    .scaleEffect(look.isClassic ? 0.8 : 1)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            }
             Text(TimeText.at(message.date)).mono(11.5).foregroundStyle(Look.faint)
             if let quoted {
                 // The message answered, in the head's line instead of one of its own (the tighter layouts).
                 Button { actions.jump(quoted.seq) } label: {
-                    Text("↩ \(quoted.from == Room.you ? youWord : quoted.from) #\(quoted.seq)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
+                    HStack(spacing: 4) {
+                        LookGlyph(icon: .reply, symbol: "arrowshape.turn.up.left", size: 10)
+                        Text(verbatim: "\(quoted.from == Room.you ? youWord : quoted.from) #\(quoted.seq)").font(.system(size: 11.5, design: look.isClassic ? .default : .monospaced))
+                    }
+                    .foregroundStyle(Look.faint)
                 }
                 .buttonStyle(.plain)
                 .help(quoted.deleted ? "跳到 #\(quoted.seq)" : "跳到 #\(quoted.seq)：" + RoomText.quoteHead(quoted.text, handles: handles))
@@ -1109,7 +1126,7 @@ struct RoomFailedBox: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(Color.failed)
+            LookGlyph(icon: .warning, symbol: "exclamationmark.triangle.fill", size: 13).foregroundStyle(Color.failed)
             VStack(alignment: .leading, spacing: 2) {
                 Text("上一轮出错结束").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.failed)
                 Text(failed.line).font(.system(size: 11.5)).foregroundStyle(Look.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(failed.line)
@@ -1304,8 +1321,8 @@ struct RoomAnswersLink: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 4) {
-                Image(systemName: "arrowshape.turn.up.left").font(.system(size: 9.5, weight: .semibold))
-                Text("\(count) 条回复").mono(11)
+                LookGlyph(icon: .reply, symbol: "arrowshape.turn.up.left", size: 10)
+                Text(verbatim: "\(count) 条回复").mono(11)
             }
             .foregroundStyle(hovering ? Color.signal : Look.faint)
         }

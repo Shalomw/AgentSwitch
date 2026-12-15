@@ -427,7 +427,7 @@ struct ClashNodesCard: View {
                     ForEach(shown) { node in
                         HStack(spacing: 8) {
                             Button { actions.setNodeOff(node.name, !node.off) } label: {
-                                Image(systemName: node.off ? "square" : "checkmark.square.fill").foregroundStyle(node.off ? Look.ink2 : Color.signal)
+                                LookChoice(on: !node.off, multi: true, size: 12).foregroundStyle(node.off ? Look.ink2 : Color.signal)
                             }
                             .buttonStyle(.plain)
                             .disabled(!view.ownRules && !node.off)
@@ -579,9 +579,9 @@ private struct ClashNodeRow: View {
             Spacer()
             Text(delay).monospacedDigit().foregroundStyle(delay == "Timeout" ? Color.waiting : Look.ink2)
             Group {
-                Button { move(-1) } label: { Image(systemName: "chevron.up") }.disabled(first).help("Move Up")
-                Button { move(1) } label: { Image(systemName: "chevron.down") }.disabled(last).help("Move Down")
-                Button(action: remove) { Image(systemName: "minus.circle") }.help("Remove")
+                Button { move(-1) } label: { LookGlyph(icon: .chevronUp, symbol: "chevron.up", size: 11) }.disabled(first).help("Move Up")
+                Button { move(1) } label: { LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 11) }.disabled(last).help("Move Down")
+                Button(action: remove) { LookGlyph(icon: .close, symbol: "minus.circle", size: 11) }.help("Remove")
             }
             .buttonStyle(.plain)
             .foregroundStyle(Look.ink2)
@@ -722,7 +722,7 @@ private struct ClashRadio: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: chosen ? "largecircle.fill.circle" : "circle").foregroundStyle(chosen ? Color.signal : Look.ink2)
+            LookChoice(on: chosen, multi: false, size: 12).foregroundStyle(chosen ? Color.signal : Look.ink2)
         }
         .buttonStyle(.plain)
     }
@@ -783,7 +783,7 @@ struct ClashDirectCard: View {
                 HStack {
                     Text(item).code(12.5)
                     Spacer()
-                    Button { change { $0.removeAll { $0 == item } } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).foregroundStyle(Look.ink2).help("Remove")
+                    Button { change { $0.removeAll { $0 == item } } } label: { LookGlyph(icon: .close, symbol: "minus.circle", size: 11) }.buttonStyle(.plain).foregroundStyle(Look.ink2).help("Remove")
                 }
                 .clashRow()
             }
@@ -821,7 +821,8 @@ struct ClashCheckCard: View {
         ClashCard {
             ForEach(rows ?? []) { row in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: row.ok == true ? "checkmark.circle" : row.ok == false ? "xmark.circle" : "circle.dotted")
+                    LookGlyph(icon: row.ok == true ? .check : row.ok == false ? .close : .clock,
+                              symbol: row.ok == true ? "checkmark.circle" : row.ok == false ? "xmark.circle" : "circle.dotted", size: 12)
                         .foregroundStyle(row.ok == true ? Color.ok : row.ok == false ? Color.failed : Look.faint)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {

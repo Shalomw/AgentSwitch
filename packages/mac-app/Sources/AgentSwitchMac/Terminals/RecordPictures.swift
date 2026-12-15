@@ -223,7 +223,7 @@ struct RecordDraftStrip: View {
                             .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 4 : 0))
                             .framed(Look.line, radius: look.isClassic ? 4 : 0)
                     }
-                    Text("#\(file.number)").mono(Look.size(11.5, look), weight: .semibold).foregroundStyle(Look.ink).padding(.leading, file.thumbnail == nil ? 5 : 0)
+                    Text(verbatim: "#\(file.number)").mono(Look.size(11.5, look), weight: .semibold).foregroundStyle(Look.ink).padding(.leading, file.thumbnail == nil ? 5 : 0)
                     // May hold a password (docs/files-v0.md §4): asked about as it came in, marked while it is here.
                     if file.sensitive {
                         LookGlyph(glyph: "!", symbol: "exclamationmark.triangle.fill", size: 11.5).foregroundStyle(Color.waiting).help("可能含有密码或密钥。")

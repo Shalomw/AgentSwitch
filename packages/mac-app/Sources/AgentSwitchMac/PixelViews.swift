@@ -9,22 +9,59 @@ import SwiftUI
 // for the square, the system's spinner, a plain small title, a thin bar for the meter (ClassicViews.swift). The pages
 // are the same in both looks; only these parts differ.
 
+/// A flat 1-pt pixel icon from the Pixel Design System v2 bitmap table (`PixelIcon`).
+/// Draws `#` cells at full tint and `:` cells at 42% tint, with zero shadow and integer pixel edges.
+/// When `color` is nil, inherits the enclosing `.foregroundStyle(...)`.
+struct PixelIconView: View {
+    let icon: PixelIcon
+    var cell: CGFloat = 1
+    var color: Color? = nil
+
+    var body: some View {
+        let width = CGFloat(icon.width) * cell
+        let height = CGFloat(icon.height) * cell
+        let cells = icon.cells
+        Canvas { context, _ in
+            let primaryShading: GraphicsContext.Shading = color.map { .color($0) } ?? .foreground
+            var primaryPath = Path()
+            var secondaryPath = Path()
+            for c in cells {
+                let rect = CGRect(x: CGFloat(c.x) * cell, y: CGFloat(c.y) * cell, width: cell, height: cell)
+                if c.primary {
+                    primaryPath.addRect(rect)
+                } else {
+                    secondaryPath.addRect(rect)
+                }
+            }
+            if !secondaryPath.isEmpty {
+                var muted = context
+                muted.opacity = 0.42
+                muted.fill(secondaryPath, with: primaryShading)
+            }
+            if !primaryPath.isEmpty {
+                context.fill(primaryPath, with: primaryShading)
+            }
+        }
+        .frame(width: width, height: height)
+        .accessibilityHidden(true)
+    }
+}
+
 /// A 1-bit sprite on whole-point cells, in the foreground style; in the classic look the line icon that stands for it,
-/// in the same frame.
+/// in the same frame. In the pixel look uses the flat 1-pt `PixelIcon` table (zero bevels, zero shadows).
 struct PixelSprite: View {
     let rows: [String]
     var pixel: CGFloat = 2
     var color: Color = .primary
-    /// Set where the pixel look draws the sprite's shaded picture instead (docs/ui-v0.md §9: the rail, the bar, a lock,
-    /// an agent's mark): how strongly — 1 for the one in use or under the pointer, less for the others.
+    /// Retained for call-site compatibility; Pixel v2 uses flat `PixelIconView` in `color`.
     var strength: Double? = nil
-    /// The shaded picture's hard shadow, a cell down and right.
+    /// Retained for call-site compatibility.
     var shadow = true
-    /// The shaded picture's cell in points (drawn as a whole number of pixels).
+    /// Retained for call-site compatibility.
     var cell: CGFloat = 1.5
-    /// The shaded picture, where it is not the one that stands for `rows` (the small lock).
+    /// Optional `ShadedSprite` hint used to select the matching `PixelIcon` (e.g. `.lockSmall`, `.search`, `.more`).
     var picture: ShadedSprite? = nil
-    /// The ground the shaded picture sits on, where it is not the window's (a panel that is always dark).
+    /// Retained for call-site compatibility.
     var onDark: Bool? = nil
     @Environment(\.interfaceLook) private var look
 
@@ -33,18 +70,25 @@ struct PixelSprite: View {
         Group {
             if look.isClassic, let icon = ClassicIcon(rows: rows) {
                 icon.view(in: size, color: color).frame(width: size.width, height: size.height)
-            } else if !look.isClassic, let strength, let picture = picture ?? ShadedSprite.standing(for: rows) {
-                ShadedSpriteView(sprite: picture, strength: strength, shadow: shadow, cell: cell, onDark: onDark)
+            } else if !look.isClassic, rows == PixelArt.square || rows == PixelArt.hollow {
+                let side: CGFloat = pixel == 2 ? 6 : max(4, (size.width * 0.75).rounded())
+                if rows == PixelArt.hollow {
+                    Rectangle()
+                        .strokeBorder(color, lineWidth: 1)
+                        .frame(width: side, height: side)
+                } else {
+                    Rectangle()
+                        .fill(color)
+                        .frame(width: side, height: side)
+                }
+            } else if !look.isClassic, let icon = PixelIcon.standing(for: rows, shaded: picture) {
+                PixelIconView(icon: icon, cell: 1, color: color)
             } else {
                 let lit = PixelArt.sprite(rows)
-                // A status square is a small key: a light edge above and left, a dark one below and right (§9). A
-                // hollow one is the key's empty seat: dark above and left, light below and right.
-                let key = rows == PixelArt.square, seat = rows == PixelArt.hollow
                 Canvas { context, _ in
                     for cell in lit {
                         context.fill(Path(CGRect(x: CGFloat(cell.x) * pixel, y: CGFloat(cell.y) * pixel, width: pixel, height: pixel)), with: .color(color))
                     }
-                    if key || seat { context.keyEdges(side: size.width, edge: max(1, pixel / 2), raised: key) }
                 }
                 .frame(width: size.width, height: size.height)
             }
@@ -96,18 +140,16 @@ extension GraphicsContext {
     }
 }
 
-/// A status square of any size as a small key: its colour, and the key's edges.
+/// A flat pixel status square (zero 3D bevels in Pixel v2).
 struct KeySquare: View {
     let color: Color
-    var side: CGFloat = 8
+    var side: CGFloat = 6
 
     var body: some View {
-        Canvas { context, _ in
-            context.fill(Path(CGRect(x: 0, y: 0, width: side, height: side)), with: .color(color))
-            context.keyEdges(side: side, edge: 1, raised: true)
-        }
-        .frame(width: side, height: side)
-        .accessibilityHidden(true)
+        Rectangle()
+            .fill(color)
+            .frame(width: side, height: side)
+            .accessibilityHidden(true)
     }
 }
 
@@ -164,10 +206,19 @@ struct ProfileDot: View {
 
     var body: some View {
         let fill = Color.profile(color)
-        Group { if look.isClassic { Circle().fill(fill) } else { Rectangle().fill(fill) } }
-            .frame(width: side, height: side)
-            .shadow(color: fill.opacity(0.8), radius: side * 0.45)
-            .accessibilityHidden(true)
+        if look.isClassic {
+            Circle()
+                .fill(fill)
+                .frame(width: side, height: side)
+                .shadow(color: fill.opacity(0.8), radius: side * 0.45)
+                .accessibilityHidden(true)
+        } else {
+            let pxSide = min(side, 5)
+            Rectangle()
+                .fill(fill)
+                .frame(width: pxSide, height: pxSide)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -223,9 +274,9 @@ struct SectionLabel: View {
             Text(ClassicWords.word(text, in: look)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).textCase(nil)
         } else {
             Text("// \(text)")
-                .font(.system(size: 10.5, design: .monospaced))
-                .tracking(1.4)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11, design: .monospaced))
+                .tracking(0.5)
+                .foregroundStyle(Look.faint)
                 .textCase(nil)
         }
     }

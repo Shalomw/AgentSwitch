@@ -20,7 +20,7 @@ struct FilesNewMenu: View {
                 if look.isClassic {
                     Image(systemName: "plus").font(.system(size: 12)).foregroundStyle(Look.ink2).frame(width: 24, height: 22)
                 } else {
-                    Text("+").font(.system(size: 13, design: .monospaced)).foregroundStyle(Look.ink2).frame(width: 22, height: 22)
+                    PixelMenuLabel(icon: .plus, size: NSSize(width: 22, height: 22))
                 }
             }
             .contentShape(Rectangle())

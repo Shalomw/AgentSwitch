@@ -59,7 +59,8 @@ struct NodesView: View {
                 Footer("要让手机或另一个节点使用这台 Mac：Show Pairing Code，要让这台 Mac 使用另一个节点：在那个节点上生成配对码，复制它的链接，然后 Pair With a Link")
             }
         }
-        .formStyle(.grouped)
+        .settingsForm()
+        .pixelSettingsRefresh(help: "Refresh") { Task { await reload() } }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { Task { await reload() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }.help("Refresh")
@@ -113,6 +114,7 @@ struct NodesView: View {
 ///         `This Mac Uses It                                    (on)`
 ///         `It Uses This Mac                                    (on)`
 private struct NodeRowView: View {
+    @Environment(\.interfaceLook) private var look
     @State private var updating = false
     let row: NodeRow
     let busy: Bool
@@ -126,7 +128,11 @@ private struct NodeRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 22)
+                if look.isClassic {
+                    Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 22)
+                } else {
+                    PixelIconView(icon: .settingsNodes, color: Look.ink2).frame(width: 22)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.name)
                     Text(row.line).font(.caption).foregroundStyle(row.node?.state == .revoked ? Color.attention : Color.secondary)
@@ -156,12 +162,17 @@ private struct NodeRowView: View {
         .padding(.vertical, 2)
     }
 
-    private func direction(_ label: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
-        HStack(spacing: 8) {
-            Text(label).font(.callout).foregroundStyle(.secondary)
+    private func direction(_ label: String, on: Bool, set: @escaping @MainActor (Bool) -> Void) -> some View {
+        let binding = Binding(get: { on }, set: { value in MainActor.assumeIsolated { set(value) } })
+        return HStack(spacing: 8) {
+            Text(label).font(look.isClassic ? .callout : .system(size: 11.5, design: .monospaced)).foregroundStyle(look.isClassic ? .secondary : Look.ink2)
             Spacer(minLength: 12)
-            if !on { Text("Off").font(.caption).foregroundStyle(.tertiary) }
-            Toggle(label, isOn: Binding(get: { on }, set: set)).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(busy)
+            if !on { Text("Off").font(.caption).foregroundStyle(look.isClassic ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Look.faint)) }
+            if look.isClassic {
+                Toggle(label, isOn: binding).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(busy)
+            } else {
+                Toggle("", isOn: binding).labelsHidden().accessibilityLabel(label).disabled(busy)
+            }
         }
         .padding(.leading, 34)
     }
@@ -269,6 +280,7 @@ struct PairWithLinkSheet: View {
 
 /// `Files  [Home Folder ▾]`, and under `Selected Folders` each folder with `−`, then `Add Folder…`.
 private struct FilesScopeRows: View {
+    @Environment(\.interfaceLook) private var look
     let scope: FileScope
     let busy: Bool
     let set: (FileScope) -> Void
@@ -276,32 +288,57 @@ private struct FilesScopeRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text("Files").font(.callout).foregroundStyle(.secondary)
+                Text("Files").font(look.isClassic ? .callout : .system(size: 11.5, design: .monospaced)).foregroundStyle(look.isClassic ? .secondary : Look.ink2)
                 Spacer(minLength: 12)
-                Picker("Files", selection: Binding(get: { scope.mode }, set: { choose($0) })) {
-                    ForEach(FileScope.Mode.allCases, id: \.self) { Text(FileScope.word($0)).tag($0) }
+                if look.isClassic {
+                    Picker("Files", selection: Binding(get: { scope.mode }, set: { choose($0) })) {
+                        ForEach(FileScope.Mode.allCases, id: \.self) { Text(FileScope.word($0)).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                } else {
+                    PixelDropdownMenu(
+                        options: FileScope.Mode.allCases.map { (FileScope.word($0), $0) },
+                        selection: Binding(get: { scope.mode }, set: { choose($0) }),
+                        minWidth: 160
+                    )
                 }
-                .labelsHidden()
-                .fixedSize()
             }
             if scope.mode == .folders {
                 ForEach(scope.folders, id: \.self) { folder in
                     HStack(spacing: 6) {
-                        Image(systemName: "folder").foregroundStyle(.secondary)
+                        LookGlyph(icon: .folder, symbol: "folder", size: 12).foregroundStyle(look.isClassic ? .secondary : Look.ink2)
                         Text(DisplayPath.short(folder, home: NSHomeDirectory())).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
-                        Button { set(FileScope(mode: .folders, folders: scope.folders.filter { $0 != folder })) } label: { Image(systemName: "minus") }
+                        Button { set(FileScope(mode: .folders, folders: scope.folders.filter { $0 != folder })) } label: {
+                            LookGlyph(icon: .minus, symbol: "minus", size: 11).foregroundStyle(look.isClassic ? Color.brand : Look.ink2)
+                        }
                             .buttonStyle(.borderless)
                             .help("Remove")
                     }
                     .padding(.leading, 16)
                 }
-                Button("Add Folder…") {
-                    let more = Self.chooseFolders()
-                    if !more.isEmpty { set(FileScope(mode: .folders, folders: scope.folders + more.filter { !scope.folders.contains($0) })) }
+                if look.isClassic {
+                    Button("Add Folder…") {
+                        let more = Self.chooseFolders()
+                        if !more.isEmpty { set(FileScope(mode: .folders, folders: scope.folders + more.filter { !scope.folders.contains($0) })) }
+                    }
+                    .buttonStyle(.link)
+                    .padding(.leading, 16)
+                } else {
+                    Button {
+                        let more = Self.chooseFolders()
+                        if !more.isEmpty { set(FileScope(mode: .folders, folders: scope.folders + more.filter { !scope.folders.contains($0) })) }
+                    } label: {
+                        Text("Add Folder…")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .underline(true, color: Look.faint)
+                            .foregroundStyle(Look.ink2)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 16)
+                    .padding(.top, 2)
                 }
-                .buttonStyle(.link)
-                .padding(.leading, 16)
             }
         }
         .padding(.leading, 34)

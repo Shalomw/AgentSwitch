@@ -192,7 +192,7 @@ private struct FoldersButton: View {
                     HStack(spacing: 6) {
                         Text(TerminalTree.tilde(folder)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
-                        Button { model.sessionFolder("forget", folder) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Look.ink2).frame(width: 18, height: 18).contentShape(Rectangle()) }
+                        Button { model.sessionFolder("forget", folder) } label: { LookGlyph(icon: .close, symbol: "xmark", size: 11).foregroundStyle(Look.ink2).frame(width: 18, height: 18).contentShape(Rectangle()) }
                             .buttonStyle(.plain)
                             .help(title == "Hidden" ? "Show Again" : "No Longer Show")
                     }
@@ -268,7 +268,7 @@ private struct FilterLine: View {
 
 private extension FilterLine {
     func word(_ text: String, on: Bool) -> some View {
-        Text(text).font(look.isClassic ? .system(size: 11, weight: on ? .semibold : .medium) : .system(size: 11.5, weight: on ? .bold : .regular, design: .monospaced))
+        Text(text).font(look.isClassic ? .system(size: 11, weight: on ? .semibold : .medium) : .system(size: 11.5, weight: .regular, design: .monospaced))
             .foregroundStyle(on ? (look.isClassic ? Color.signal : Look.ink) : Look.ink2)
             .padding(.horizontal, look.isClassic ? 3 : 1)
             // One line whatever the column's width: narrow, the word was broken in two ("Recen / t", 2026-11-22).
@@ -337,7 +337,7 @@ private struct FolderLine: View {
             if hovering, !folder.found {
                 Button { model.showCreate(folder: folder.cwd) } label: {
                     Group {
-                        if look.isClassic { Image(systemName: "plus").font(.system(size: 10.5, weight: .semibold)) } else { Text("+").font(.system(size: 12.5, design: .monospaced)) }
+                        if look.isClassic { Image(systemName: "plus").font(.system(size: 10.5, weight: .semibold)) } else { PixelIconView(icon: .plus) }
                     }
                     .foregroundStyle(Look.ink2)
                     .frame(width: 20, height: 20)
@@ -386,7 +386,8 @@ private struct FolderLine: View {
                 Image(systemName: "folder").font(.system(size: 11.5)).foregroundStyle(Look.ink2)
             }
         } else {
-            Text(folder.closed ? "▸" : "▾").font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Look.faint).frame(width: 2 * ListLook.ch, alignment: .leading)
+            PixelIconView(icon: folder.closed ? .chevronRight : .chevronDown, color: Look.ink2)
+                .frame(width: 2 * ListLook.ch, alignment: .leading)
         }
     }
 
@@ -418,8 +419,11 @@ private struct FolderLine: View {
                         .background(Capsule().fill(folder.waiting ? Color.waiting : Color.ok))
                 } else {
                     // Amber and blinking while one waits for you (it may be folded away).
-                    Text("▪\(folder.live)").font(.system(size: 11, design: .monospaced)).foregroundStyle(folder.waiting ? Color.waiting : Color.ok)
-                        .blinks(folder.waiting)
+                    HStack(spacing: 4) {
+                        Rectangle().fill(folder.waiting ? Color.waiting : Color.ok).frame(width: 5, height: 5)
+                        Text(verbatim: "\(folder.live)").font(.system(size: 11, design: .monospaced)).foregroundStyle(folder.waiting ? Color.waiting : Color.ok)
+                    }
+                    .blinks(folder.waiting)
                 }
             }
             if folder.sessions > 0 {
@@ -529,7 +533,7 @@ private struct TerminalRow: View {
             }
         } actions: {
             Button { model.close(terminal) } label: {
-                Group { if look.isClassic { Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold)) } else { Text("×").font(.system(size: 12.5, design: .monospaced)) } }
+                Group { if look.isClassic { Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold)) } else { PixelIconView(icon: .close) } }
                     .foregroundStyle(Look.ink2).frame(width: 20, height: 20).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -574,7 +578,7 @@ private struct TerminalRow: View {
                 Text(ClassicWords.word("Exited", in: look)).font(.system(size: 11, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Look.faint)
             }
         default:
-            AgentSprite(harness: terminal.harness).opacity(0.75)
+            AgentSprite(harness: terminal.harness).opacity(look.isClassic ? 0.75 : 1)
         }
     }
 
@@ -759,7 +763,7 @@ private struct SessionRow: View {
     /// Its agent, and when it was last written.
     private var rowMeta: some View {
         HStack(spacing: look.isClassic ? 6 : 8) {
-            AgentSprite(harness: session.harness).opacity(0.75)
+            AgentSprite(harness: session.harness).opacity(look.isClassic ? 0.75 : 1)
             Text(opening ? "Opening" : session.active ? ClassicWords.word("Busy", in: look) : TerminalListText.age(since: session.updatedAt, classic: look.isClassic))
                 .font(.system(size: 11, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Look.faint)
         }
@@ -847,9 +851,18 @@ private struct MoreRow: View {
         RowFrame(twig: twig, depth: depth) {
             if look.isClassic { Image(systemName: all ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Look.faint) }
         } name: {
-            Text(look.isClassic ? (all ? "Less" : "\(hidden) More") : all ? "▴ Less" : "▸ \(hidden) More")
-                .font(look.isClassic ? .system(size: 13) : .system(size: 12.5, design: .monospaced))
-                .foregroundStyle(look.isClassic ? Look.ink2 : Look.faint)
+            if look.isClassic {
+                Text(all ? "Less" : "\(hidden) More")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Look.ink2)
+            } else {
+                HStack(spacing: 4) {
+                    PixelIconView(icon: all ? .chevronUp : .chevronRight, color: Look.faint)
+                    Text(verbatim: all ? "Less" : "\(hidden) More")
+                }
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(Look.faint)
+            }
         } meta: { EmptyView() } actions: { EmptyView() }
         .onTapGesture { model.toggleMore(cwd) }
     }

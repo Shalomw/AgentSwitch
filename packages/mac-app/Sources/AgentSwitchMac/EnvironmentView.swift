@@ -84,7 +84,8 @@ struct EnvironmentView: View {
                 if let note = model.loginPath?.note { Footer("无法从登录 shell 读取 PATH：\(note)") }
             }
         }
-        .formStyle(.grouped)
+        .settingsForm()
+        .pixelSettingsRefresh(help: "Check Again", disabled: model.detecting) { model.detectEnvironment() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { model.detectEnvironment() } label: { Label("Check Again", systemImage: "arrow.clockwise") }

@@ -50,6 +50,22 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .storage: return "internaldrive"
         }
     }
+
+    var pixelIcon: PixelIcon {
+        switch self {
+        case .pairing: return .settingsPairing
+        case .nodes: return .settingsNodes
+        case .redaction: return .settingsRedaction
+        case .agents: return .settingsAgents
+        case .profiles: return .settingsProfiles
+        case .addons: return .settingsAddons
+        case .environment: return .settingsEnv
+        case .general: return .settingsGeneral
+        case .desk: return .settingsDesk
+        case .channels: return .settingsChannels
+        case .storage: return .settingsStorage
+        }
+    }
 }
 
 /// Opens the settings window from a view (the window is AppKit-owned, not a SwiftUI scene).
@@ -165,12 +181,21 @@ final class SettingsWindowController {
                                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                       backing: .buffered, defer: false)
         window.appearance = appearance
+        let classic = InterfaceLook.current.isClassic
         let controller = NSHostingController(rootView: root)
-        controller.sceneBridgingOptions = [.title, .toolbars]
-        window.toolbar = NSToolbar(identifier: "settings")
+        controller.sceneBridgingOptions = classic ? [.title, .toolbars] : [.title]
+        if classic {
+            window.toolbar = NSToolbar(identifier: "settings")
+            window.toolbarStyle = .unified
+            window.titlebarAppearsTransparent = false
+            window.titleVisibility = .visible
+        } else {
+            window.toolbar = nil
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+        }
         window.contentViewController = controller
         window.title = "AgentSwitch Settings"
-        window.toolbarStyle = .unified
         window.setContentSize(contentSize)
         window.isReleasedWhenClosed = false
         return window
@@ -221,8 +246,26 @@ final class SettingsWindowController {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(SettingsNavigation.self) private var navigation
+    @Environment(\.interfaceLook) private var look
+    @State private var pixelBar = SettingsPixelBar()
 
     var body: some View {
+        Group {
+            if look.isClassic {
+                classicBody
+            } else {
+                pixelBody
+            }
+        }
+        .background(WindowTitle(title: navigation.tab.title, classic: look.isClassic))
+        .frame(minWidth: 720, minHeight: 480)
+        .tint(.brand)
+        .sheet(isPresented: wizardShown) {
+            SetupWizardView().environment(model).environment(navigation)
+        }
+    }
+
+    private var classicBody: some View {
         NavigationSplitView {
             List(selection: selection) {
                 ForEach(SettingsTab.allCases) { tab in
@@ -245,12 +288,40 @@ struct SettingsView: View {
             .toolbar { ToolbarKeeper() }
         }
         .navigationTitle(navigation.tab.title)
-        .background(WindowTitle(title: navigation.tab.title))
-        .frame(minWidth: 720, minHeight: 480)
-        .tint(.brand)
-        .sheet(isPresented: wizardShown) {
-            SetupWizardView().environment(model).environment(navigation)
+    }
+
+    private var pixelBody: some View {
+        HStack(spacing: 0) {
+            PixelSettingsSidebar(selected: navigation.tab, agentUpdates: model.agentUpdateCount) { tab in
+                pixelBar.refreshAction = nil
+                navigation.select(tab)
+            }
+            HairRule(color: Look.line, vertical: true)
+            VStack(spacing: 0) {
+                ZStack {
+                    WindowDragArea()
+                    HStack(spacing: 8) {
+                        Text(navigation.tab.title)
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Look.ink)
+                        Spacer(minLength: 8)
+                        if let action = pixelBar.refreshAction {
+                            PixelSettingsRefreshButton(action: action)
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                }
+                .frame(height: 44)
+                HairRule(color: Look.line)
+                ErrorBanner()
+                page(navigation.tab)
+                    .id(navigation.tab)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Look.ground)
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .environment(\.settingsPixelBar, pixelBar)
     }
 
     private var wizardShown: Binding<Bool> {
@@ -292,15 +363,119 @@ private struct ToolbarKeeper: ToolbarContent {
     private var nothing: some View { Color.clear.frame(width: 1, height: 1).accessibilityHidden(true) }
 }
 
-/// The page title in the toolbar, as System Settings does (the hosting controller does not bridge a split view's title).
+/// The Pixel Settings left navigation sidebar (`Look.deck`, 11×11 pixel icons, sharp signal selection bar, `[n]` badge).
+private struct PixelSettingsSidebar: View {
+    let selected: SettingsTab
+    let agentUpdates: Int
+    let choose: (SettingsTab) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            WindowDragArea().frame(height: 44)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(SettingsTab.allCases) { tab in
+                        PixelSettingsSidebarRow(
+                            tab: tab,
+                            current: tab == selected,
+                            badge: tab == .agents ? agentUpdates : 0
+                        ) { choose(tab) }
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 12)
+            }
+            .scrollIndicators(.never)
+        }
+        .frame(width: 184)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Look.deck)
+    }
+}
+
+private struct PixelSettingsSidebarRow: View {
+    let tab: SettingsTab
+    let current: Bool
+    let badge: Int
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                PixelIconView(icon: tab.pixelIcon, color: current || hovering ? Look.ink : Look.ink2)
+                    .frame(width: 14, alignment: .center)
+                Text(tab.title)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(current || hovering ? Look.ink : Look.ink2)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if badge > 0 {
+                    Text(verbatim: "[\(badge)]")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(Color.waiting)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 28)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(current ? Look.raised : hovering ? Look.hover : Color.clear)
+            .overlay(alignment: .leading) {
+                if current { Rectangle().fill(Color.signal).frame(width: 2) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+}
+
+private struct PixelSettingsRefreshButton: View {
+    let action: SettingsPixelBar.Action
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action.run) {
+            PixelIconView(icon: .refresh, color: action.disabled ? Look.faint : hovering ? Look.ink : Look.ink2)
+                .frame(width: 26, height: 24)
+                .background(hovering && !action.disabled ? Look.hover : Color.clear)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(action.disabled)
+        .onHover { hovering = $0 }
+        .help(action.help)
+        .accessibilityLabel(action.help)
+    }
+}
+
+/// The page title in the toolbar, as System Settings does, and live chrome switch when toggling Pixel <-> Classic.
 private struct WindowTitle: NSViewRepresentable {
     let title: String
+    let classic: Bool
 
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ view: NSView, context: Context) {
         let title = title
-        DispatchQueue.main.async { view.window?.title = title }
+        let classic = classic
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            window.title = title
+            if classic {
+                if window.toolbar == nil {
+                    window.toolbar = NSToolbar(identifier: "settings")
+                    window.toolbarStyle = .unified
+                }
+                if window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = false }
+                if window.titleVisibility != .visible { window.titleVisibility = .visible }
+            } else {
+                if window.toolbar != nil { window.toolbar = nil }
+                if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+                if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+            }
+        }
     }
 }
 
@@ -312,7 +487,7 @@ struct ErrorBanner: View {
         if let message = model.errorMessage {
             VStack(spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.attention)
+                    LookGlyph(icon: .warning, symbol: "exclamationmark.triangle.fill", size: 12).foregroundStyle(Color.attention)
                     Text(message).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     Button("Close") { model.errorMessage = nil }.controlSize(.small)
                 }

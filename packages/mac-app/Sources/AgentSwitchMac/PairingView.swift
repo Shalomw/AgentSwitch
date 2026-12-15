@@ -56,7 +56,7 @@ struct PairingView: View {
                     .textSelection(.enabled)
                 }
             }
-            .formStyle(.grouped)
+            .settingsForm()
         }
     }
 }
@@ -65,6 +65,7 @@ struct PairingView: View {
 struct PairingCodeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.onScreen) private var onScreen
+    @Environment(\.interfaceLook) private var look
     /// Return presses 生成配对码; off inside the wizard, where Return is 继续.
     var returnGenerates = true
 
@@ -73,7 +74,11 @@ struct PairingCodeView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 24) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12).fill(.white)
+                if look.isClassic {
+                    RoundedRectangle(cornerRadius: 12).fill(.white)
+                } else {
+                    Rectangle().fill(.white)
+                }
                 if let qr = session.qr {
                     Image(decorative: qr, scale: 1).interpolation(.none).resizable().padding(12)
                 } else {
@@ -81,7 +86,13 @@ struct PairingCodeView: View {
                 }
             }
             .frame(width: 184, height: 184)
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
+            .overlay {
+                if look.isClassic {
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08))
+                } else {
+                    Rectangle().strokeBorder(Look.line, lineWidth: 1)
+                }
+            }
             VStack(alignment: .leading, spacing: 12) {
                 if let pairing = session.pairing {
                     // Steps as the countdown's second turns, until it says Expired; still while the window is not seen
@@ -100,18 +111,38 @@ struct PairingCodeView: View {
                         Text("生成后使用 iPhone 扫描").foregroundStyle(.secondary)
                     }
                 }
-                HStack(spacing: 8) {
-                    Button(session.pairing == nil ? "Generate" : "Regenerate") { Task { await session.start(model: model) } }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(returnGenerates ? .defaultAction : nil)
-                        .disabled(session.busy)
-                    if session.pairing != nil {
-                        Button("Copy Link") { session.copyLink() }
-                            .help("仅复制到这台 Mac，不同步到其他设备；配对码过期时自动清除")
-                        Button("Copy for Another Mac") { session.copyLink(shared: true) }
-                            .help("经通用剪贴板同步到登录同一 Apple ID 的设备，供另一台 Mac 粘贴；配对码过期时自动清除")
+                if look.isClassic {
+                    HStack(spacing: 8) {
+                        Button(session.pairing == nil ? "Generate" : "Regenerate") { Task { await session.start(model: model) } }
+                            .buttonStyle(.borderedProminent)
+                            .keyboardShortcut(returnGenerates ? .defaultAction : nil)
+                            .disabled(session.busy)
+                        if session.pairing != nil {
+                            Button("Copy Link") { session.copyLink() }
+                                .help("仅复制到这台 Mac，不同步到其他设备；配对码过期时自动清除")
+                            Button("Copy for Another Mac") { session.copyLink(shared: true) }
+                                .help("经通用剪贴板同步到登录同一 Apple ID 的设备，供另一台 Mac 粘贴；配对码过期时自动清除")
+                        }
+                        if session.busy { ProgressView().controlSize(.small) }
                     }
-                    if session.busy { ProgressView().controlSize(.small) }
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button(session.pairing == nil ? "Generate" : "Regenerate") { Task { await session.start(model: model) } }
+                                .buttonStyle(PixelSettingsButtonStyle(prominent: true))
+                                .keyboardShortcut(returnGenerates ? .defaultAction : nil)
+                                .disabled(session.busy)
+                            if session.pairing != nil {
+                                Button("Copy Link") { session.copyLink() }
+                                    .help("仅复制到这台 Mac，不同步到其他设备；配对码过期时自动清除")
+                            }
+                            if session.busy { ProgressView().controlSize(.small) }
+                        }
+                        if session.pairing != nil {
+                            Button("Copy for Another Mac") { session.copyLink(shared: true) }
+                                .help("经通用剪贴板同步到登录同一 Apple ID 的设备，供另一台 Mac 粘贴；配对码过期时自动清除")
+                        }
+                    }
                 }
             }
             Spacer(minLength: 0)

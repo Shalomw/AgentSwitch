@@ -70,7 +70,7 @@ struct RoomTasksSheet: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 RoomTaskStateChip(state: state.rawValue)
-                Text("\(mine.count)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
+                Text(verbatim: "\(mine.count)").font(.system(size: 11.5)).foregroundStyle(Look.faint)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -110,7 +110,7 @@ struct RoomTasksSheet: View {
                 }
                 Spacer(minLength: 2)
                 if let info {
-                    Image(systemName: "bubble.left").font(.system(size: 9.5)).foregroundStyle(Look.faint)
+                    LookGlyph(icon: .topicInline, symbol: "bubble.left", size: 10).foregroundStyle(Look.faint)
                     Text("\(info.replies)").font(.system(size: 11)).foregroundStyle(Look.faint)
                     if info.unseen { Circle().fill(Color.signal).frame(width: 6, height: 6) }
                 }

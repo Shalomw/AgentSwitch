@@ -96,7 +96,7 @@ struct RoomSearchFilters: View {
     private func chip(_ text: String, clear: @escaping () -> Void) -> some View {
         HStack(spacing: 4) {
             Text(text).font(.system(size: 12, weight: .medium))
-            Button(action: clear) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }.buttonStyle(.plain)
+            Button(action: clear) { LookGlyph(icon: .close, symbol: "xmark", size: 10) }.buttonStyle(.plain)
         }
         .foregroundStyle(Color.signal)
         .padding(.horizontal, 8).padding(.vertical, 3)
@@ -140,9 +140,9 @@ struct RoomPictureViewer: View {
                         if item.seq > 0 {
                             Text(item.from == Room.you ? youWord : "@\(item.from)").font(.system(size: 12.5, weight: .semibold))
                             Text(TimeText.at(item.at)).font(.system(size: 12))
-                            Button("#\(item.seq)") { model.viewing = nil; model.go(to: item.seq) }.buttonStyle(.plain).font(.system(size: 12)).help("跳到这条消息")
+                            Button { model.viewing = nil; model.go(to: item.seq) } label: { Text(verbatim: "#\(item.seq)") }.buttonStyle(.plain).font(.system(size: 12)).help("跳到这条消息")
                         }
-                        Text("\(set.index + 1) / \(set.items.count)").font(.system(size: 12).monospacedDigit())
+                        Text(verbatim: "\(set.index + 1) / \(set.items.count)").font(.system(size: 12).monospacedDigit())
                     }
                     .foregroundStyle(.white.opacity(0.85))
                 }

@@ -140,10 +140,18 @@ struct FilesHeadButton: View {
                     .frame(width: 24, height: 22)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Look.raised.opacity(hovering ? 1 : 0)))
             } else {
-                Text(glyph).font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(hovering ? Look.ground : Look.ink2)
-                    .frame(width: 22, height: 22)
-                    .background(hovering ? Look.ink : Color.clear)
+                let resolved = PixelIcon.forGlyph(glyph, symbol: symbol) ?? (glyph == "▁" ? .preview : nil)
+                Group {
+                    if let resolved {
+                        PixelIconView(icon: resolved)
+                            .opacity(glyph == "▁" ? 0.55 : 1)
+                    } else {
+                        Text(glyph).font(.system(size: 13, design: .monospaced))
+                    }
+                }
+                .foregroundStyle(hovering ? Look.ground : Look.ink2)
+                .frame(width: 22, height: 22)
+                .background(hovering ? Look.ink : Color.clear)
             }
         }
         .contentShape(Rectangle())
@@ -190,7 +198,7 @@ private struct FilesMoreMenu: View {
                 if look.isClassic {
                     Image(systemName: "ellipsis").font(.system(size: 12)).foregroundStyle(Look.ink2).frame(width: 24, height: 22)
                 } else {
-                    Text("⋯").font(.system(size: 13, design: .monospaced)).foregroundStyle(Look.ink2).frame(width: 22, height: 22)
+                    PixelMenuLabel(icon: .more, size: NSSize(width: 22, height: 22))
                 }
             }
             .contentShape(Rectangle())

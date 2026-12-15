@@ -65,7 +65,7 @@ struct RailToggle: View {
                 if look.isClassic {
                     Image(systemName: state.railHidden ? "chevron.right.2" : "chevron.left.2").font(.system(size: 10.5, weight: .medium))
                 } else {
-                    Text(state.railHidden ? "»" : "«").font(.system(size: 13, design: .monospaced))
+                    PixelIconView(icon: state.railHidden ? .expand : .collapse)
                 }
             }
             .foregroundStyle(hovering ? Look.ink : Look.ink2)

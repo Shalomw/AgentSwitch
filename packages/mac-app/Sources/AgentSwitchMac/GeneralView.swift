@@ -8,6 +8,7 @@ import SwiftUI
 struct GeneralView: View {
     @Environment(AppModel.self) private var model
     @Environment(SettingsNavigation.self) private var navigation
+    @Environment(\.interfaceLook) private var look
     @State private var local = ""
     @State private var remote = ""
     @State private var opencode = ""
@@ -31,27 +32,60 @@ struct GeneralView: View {
         Form {
             ReleaseUpdateSection()
             Section {
-                Picker("Appearance", selection: $appearance) {
-                    ForEach(InterfaceLook.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                Picker("Pages", selection: Binding(get: { pagesFollow }, set: { pagesFollow = $0; NotificationCenter.default.post(name: MainPage.followSystemChanged, object: nil) })) {
-                    Text("Follow System").tag(true)
-                    Text("Always Dark").tag(false)
-                }
-                .pickerStyle(.segmented)
-                // The conversation's text, a point at a time (docs/ui-v0.md §8 “字号调节”).
-                LabeledContent("Text Size") {
-                    HStack(spacing: 8) {
-                        Text("A").font(.system(size: 11)).foregroundStyle(.secondary)
-                        Slider(value: Binding(get: { Double(TextScale.shared.step) }, set: { TextScale.shared.set(Int($0.rounded())) }),
-                               in: Double(TextSize.steps.lowerBound)...Double(TextSize.steps.upperBound), step: 1)
-                            .frame(width: 170)
-                            .accessibilityLabel("Text Size")
-                        Text("A").font(.system(size: 17)).foregroundStyle(.secondary)
-                        Text(TextSize.label(prose: Double(Look.proseBase(InterfaceLook.load(appearance))), step: TextScale.shared.step))
-                            .monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
-                        Button("Reset") { TextScale.shared.set(0) }.disabled(TextScale.shared.step == 0)
+                if look.isClassic {
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(InterfaceLook.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    Picker("Pages", selection: Binding(get: { pagesFollow }, set: { pagesFollow = $0; NotificationCenter.default.post(name: MainPage.followSystemChanged, object: nil) })) {
+                        Text("Follow System").tag(true)
+                        Text("Always Dark").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    // The conversation's text, a point at a time (docs/ui-v0.md §8 “字号调节”).
+                    LabeledContent("Text Size") {
+                        HStack(spacing: 8) {
+                            Text("A").font(.system(size: 11)).foregroundStyle(.secondary)
+                            Slider(value: Binding(get: { Double(TextScale.shared.step) }, set: { TextScale.shared.set(Int($0.rounded())) }),
+                                   in: Double(TextSize.steps.lowerBound)...Double(TextSize.steps.upperBound), step: 1)
+                                .frame(width: 170)
+                                .accessibilityLabel("Text Size")
+                            Text("A").font(.system(size: 17)).foregroundStyle(.secondary)
+                            Text(TextSize.label(prose: Double(Look.proseBase(InterfaceLook.load(appearance))), step: TextScale.shared.step))
+                                .monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
+                            Button("Reset") { TextScale.shared.set(0) }.disabled(TextScale.shared.step == 0)
+                        }
+                    }
+                } else {
+                    LabeledContent("Appearance") {
+                        PixelSegmentedSwitch(
+                            options: InterfaceLook.allCases.map { ($0.label, $0.rawValue) },
+                            selection: $appearance,
+                            segmentWidth: 90
+                        )
+                    }
+                    LabeledContent("Pages") {
+                        PixelSegmentedSwitch(
+                            options: [("Follow System", true), ("Always Dark", false)],
+                            selection: Binding(get: { pagesFollow }, set: { pagesFollow = $0; NotificationCenter.default.post(name: MainPage.followSystemChanged, object: nil) }),
+                            segmentWidth: 114
+                        )
+                    }
+                    LabeledContent("Text Size") {
+                        HStack(spacing: 8) {
+                            Text("A").font(.system(size: 10, design: .monospaced)).foregroundStyle(Look.faint).fixedSize()
+                            PixelTickSlider(
+                                range: TextSize.steps,
+                                value: Binding(get: { TextScale.shared.step }, set: { TextScale.shared.set($0) }),
+                                width: 112
+                            )
+                            Text("A").font(.system(size: 14, design: .monospaced)).foregroundStyle(Look.ink2).fixedSize()
+                            Text(TextSize.label(prose: Double(Look.proseBase(InterfaceLook.load(appearance))), step: TextScale.shared.step))
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .monospacedDigit().foregroundStyle(Look.ink2).frame(width: 56, alignment: .trailing)
+                            Button("Reset") { TextScale.shared.set(0) }.disabled(TextScale.shared.step == 0)
+                        }
+                        .fixedSize()
                     }
                 }
             } header: {
@@ -61,8 +95,18 @@ struct GeneralView: View {
             }
 
             Section {
-                Picker("Open Folders In", selection: $editor) {
-                    ForEach(CodeEditor.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                if look.isClassic {
+                    Picker("Open Folders In", selection: $editor) {
+                        ForEach(CodeEditor.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                    }
+                } else {
+                    LabeledContent("Open Folders In") {
+                        PixelDropdownMenu(
+                            options: CodeEditor.allCases.map { ($0.label, $0.rawValue) },
+                            selection: $editor,
+                            minWidth: 180
+                        )
+                    }
                 }
             } header: {
                 SectionLabel("Terminals")
@@ -100,9 +144,15 @@ struct GeneralView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Footer("更改远程端口后，局域网内的 iPhone 自动发现新端口；在局域网外使用的 iPhone 需重新扫码")
                     Button("Reset") { fill(.defaults) }
-                    Button("Save & Restart") { if let draft { save(draft) } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!portProblems.isEmpty || draft == model.ports)
+                    if look.isClassic {
+                        Button("Save & Restart") { if let draft { save(draft) } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!portProblems.isEmpty || draft == model.ports)
+                    } else {
+                        Button("Save & Restart") { if let draft { save(draft) } }
+                            .buttonStyle(PixelSettingsButtonStyle(prominent: true))
+                            .disabled(!portProblems.isEmpty || draft == model.ports)
+                    }
                 }
             }
 
@@ -184,7 +234,7 @@ struct GeneralView: View {
                     .textSelection(.enabled)
             }
         }
-        .formStyle(.grouped)
+        .settingsForm()
         .onAppear { fill(model.ports) }
         .onChange(of: model.ports) { _, ports in fill(ports) }
         .task(id: model.daemonReady) {

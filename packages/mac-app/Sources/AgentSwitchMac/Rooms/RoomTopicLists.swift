@@ -43,7 +43,7 @@ struct RoomTopicsEntryRow: View {
                 Spacer(minLength: 4)
                 if count > 0 {
                     if look.isClassic {
-                        Text("\(count)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white)
+                        Text(verbatim: "\(count)").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white)
                             .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 17).background(Capsule().fill(Color.signal))
                     } else {
                         Text("[\(count)]").code(11.5).foregroundStyle(Color.signal)
@@ -158,7 +158,7 @@ private struct RoomTopicCard: View {
                 }
                 if topic.closed {
                     HStack(spacing: 3) {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 10.5)).foregroundStyle(Color.ok)
+                        LookGlyph(icon: .check, symbol: "checkmark.circle.fill", size: 11).foregroundStyle(Color.ok)
                         Text("已结").font(.system(size: 11.5)).foregroundStyle(Look.ink2)
                     }
                 }
@@ -277,20 +277,20 @@ struct RoomTopicListPanel: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("话题").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink)
-                Text("\(items.count)").font(.system(size: 12)).foregroundStyle(Look.faint)
+                Text(verbatim: "\(items.count)").font(.system(size: 12, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Look.faint)
                 Spacer(minLength: 4)
-                Button { model.topicList = false } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.faint) }
+                Button { model.topicList = false } label: { LookGlyph(icon: .close, symbol: "xmark", size: 12).foregroundStyle(Look.faint) }
                     .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("收起话题列表")
             }
             .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 8)
             HStack(spacing: 6) {
                 ForEach(Filter.allCases, id: \.self) { f in
                     Button { filter = f } label: {
-                        Text(f.title).font(.system(size: 11.5, weight: filter == f ? .semibold : .regular))
+                        Text(f.title).font(.system(size: 11.5, weight: look.isClassic && filter == f ? .semibold : .regular, design: look.isClassic ? .default : .monospaced))
                             .foregroundStyle(filter == f ? Look.ink : Look.ink2)
                             .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(Capsule().fill(filter == f ? Look.raised : Color.clear))
-                            .overlay(Capsule().strokeBorder(filter == f ? Look.line : Color.clear, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: look.isClassic ? 999 : 0, style: .continuous).fill(filter == f ? Look.raised : Color.clear))
+                            .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 999 : 0, style: .continuous).strokeBorder(filter == f ? Look.line : Color.clear, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -324,7 +324,7 @@ struct RoomTopicListPanel: View {
     private func section(_ title: String, _ count: Int) -> some View {
         HStack(spacing: 6) {
             PartLabel(title)
-            Text("\(count)").font(.system(size: 11)).foregroundStyle(Look.faint)
+            Text(verbatim: "\(count)").font(.system(size: 11, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Look.faint)
         }
         .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 2)
     }
@@ -361,7 +361,11 @@ private struct RoomTopicListRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 8) {
-                Circle().fill(news ? Color.signal : Color.clear).frame(width: 7, height: 7).padding(.top, 6)
+                if look.isClassic {
+                    Circle().fill(news ? Color.signal : Color.clear).frame(width: 7, height: 7).padding(.top, 6)
+                } else {
+                    Rectangle().fill(news ? Color.signal : Color.clear).frame(width: 5, height: 5).padding(.top, 6)
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(.system(size: 13, weight: news ? .semibold : .regular)).foregroundStyle(item.info.closed == nil ? Look.ink : Look.ink2)
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
@@ -374,7 +378,7 @@ private struct RoomTopicListRow: View {
                             // Said in the room, every one of it (the panel's 群里 on each).
                             RoomAsideLabel(word: "群里", help: "一串回复：每条都在群里说的，大家都看得到")
                         } else if item.info.following, item.task == nil {
-                            Image(systemName: "bell.fill").font(.system(size: 9)).foregroundStyle(Look.faint)
+                            LookGlyph(icon: .bellFilled, symbol: "bell.fill", size: 10).foregroundStyle(Look.faint)
                         }
                         Text(line).font(.system(size: 11.5)).foregroundStyle(Look.faint).lineLimit(1).truncationMode(.tail)
                     }

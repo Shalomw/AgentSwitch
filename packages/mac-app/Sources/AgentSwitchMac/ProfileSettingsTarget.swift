@@ -11,18 +11,32 @@ extension EnvironmentValues {
 
 struct ProfilesSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
     @State private var node = ""
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Picker("Node", selection: $node) {
-                    Text("This Mac").tag("")
-                    ForEach(model.nodes.nodes) { peer in
-                        Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+            HStack(spacing: 10) {
+                if look.isClassic {
+                    Picker("Node", selection: $node) {
+                        Text("This Mac").tag("")
+                        ForEach(model.nodes.nodes) { peer in
+                            Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                        }
                     }
+                } else {
+                    Text("Node").font(.system(size: 12, design: .monospaced)).foregroundStyle(Look.ink2)
+                    PixelDropdownMenu(
+                        options: [("This Mac", "")] + model.nodes.nodes.map { ($0.name + ($0.state == .online ? "" : " · Offline"), $0.id) },
+                        selection: $node,
+                        minWidth: 180
+                    )
                 }
                 Spacer()
-            }.padding()
+            }
+            .padding(.horizontal, look.isClassic ? 16 : 24)
+            .padding(.vertical, look.isClassic ? 16 : 12)
+            .background(look.isClassic ? Color.clear : Look.ground)
+            if !look.isClassic { HairRule(color: Look.line) }
             if !node.isEmpty {
                 Text("正在管理所选节点的配置；旧节点需先升级，才能使用远程账号设置与健康检查")
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
@@ -38,19 +52,33 @@ struct ProfilesSettingsView: View {
 /// 设置 › Agents with the node whose installs are shown (agents-v0 §12): this Mac's, or another node's through its app.
 struct AgentsSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
     @State private var node = ""
     var body: some View {
         VStack(spacing: 0) {
             if !model.nodes.nodes.isEmpty {
-                HStack {
-                    Picker("Node", selection: $node) {
-                        Text("This Mac").tag("")
-                        ForEach(model.nodes.nodes) { peer in
-                            Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                HStack(spacing: 10) {
+                    if look.isClassic {
+                        Picker("Node", selection: $node) {
+                            Text("This Mac").tag("")
+                            ForEach(model.nodes.nodes) { peer in
+                                Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                            }
                         }
+                    } else {
+                        Text("Node").font(.system(size: 12, design: .monospaced)).foregroundStyle(Look.ink2)
+                        PixelDropdownMenu(
+                            options: [("This Mac", "")] + model.nodes.nodes.map { ($0.name + ($0.state == .online ? "" : " · Offline"), $0.id) },
+                            selection: $node,
+                            minWidth: 180
+                        )
                     }
                     Spacer()
-                }.padding()
+                }
+                .padding(.horizontal, look.isClassic ? 16 : 24)
+                .padding(.vertical, look.isClassic ? 16 : 12)
+                .background(look.isClassic ? Color.clear : Look.ground)
+                if !look.isClassic { HairRule(color: Look.line) }
             }
             AgentsView()
                 .environment(\.profileNodeID, node.isEmpty ? nil : node)
@@ -64,22 +92,36 @@ struct AgentsSettingsView: View {
 /// — its switches and its words; its logs stay on it.
 struct RedactionSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
     @State private var node: String
     /// `node`: the one shown first (the design preview's); empty: this Mac.
     init(node: String = "") { _node = State(initialValue: node) }
     var body: some View {
         VStack(spacing: 0) {
             if !model.nodes.nodes.isEmpty {
-                HStack {
-                    Picker("Node", selection: $node) {
-                        Text("This Mac").tag("")
-                        ForEach(model.nodes.nodes) { peer in
-                            Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                HStack(spacing: 10) {
+                    if look.isClassic {
+                        Picker("Node", selection: $node) {
+                            Text("This Mac").tag("")
+                            ForEach(model.nodes.nodes) { peer in
+                                Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                            }
                         }
+                        .fixedSize()
+                    } else {
+                        Text("Node").font(.system(size: 12, design: .monospaced)).foregroundStyle(Look.ink2)
+                        PixelDropdownMenu(
+                            options: [("This Mac", "")] + model.nodes.nodes.map { ($0.name + ($0.state == .online ? "" : " · Offline"), $0.id) },
+                            selection: $node,
+                            minWidth: 180
+                        )
                     }
-                    .fixedSize()
                     Spacer()
-                }.padding()
+                }
+                .padding(.horizontal, look.isClassic ? 16 : 24)
+                .padding(.vertical, look.isClassic ? 16 : 12)
+                .background(look.isClassic ? Color.clear : Look.ground)
+                if !look.isClassic { HairRule(color: Look.line) }
                 if !node.isEmpty {
                     Text("正在设置所选节点的替换：开关和替换词都是那个节点的，日志留在那个节点上，这里不显示")
                         .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)

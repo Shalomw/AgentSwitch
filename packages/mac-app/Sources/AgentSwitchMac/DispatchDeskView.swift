@@ -7,6 +7,7 @@ import SwiftUI
 /// working instructions, and a new one in its place. Saved, it runs: started, or the same conversation resumed.
 struct DispatchDeskView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
     @State private var desk: DispatchDesk?
     @State private var draft: DispatchDesk.Settings?
     @State private var models: RoomModels?
@@ -28,16 +29,42 @@ struct DispatchDeskView: View {
                     Footer("调度是一个普通会话，在「调度台」房间里等你说话：你说要做什么，它开房间、拉人或开新会话、写任务表、向你汇报，它不写代码，打开后一直在，结束了会自动恢复成同一个对话")
                 }
                 Section {
-                    Picker("Agent", selection: Binding(get: { draft.agent }, set: { v in update { $0.agent = v; $0.profile = nil; $0.model = nil } })) {
-                        ForEach(Self.agents, id: \.0) { Text($0.1).tag($0.0) }
-                    }
-                    Picker("Profile", selection: Binding(get: { draft.profile ?? "" }, set: { v in update { $0.profile = v.isEmpty ? nil : v; $0.model = nil } })) {
-                        Text("Current").tag("")
-                        ForEach(profiles, id: \.id) { Text($0.elsewhere ? "\($0.name) · \($0.host ?? "")" : $0.name).tag($0.id) }
-                    }
-                    Picker("Model", selection: Binding(get: { draft.model ?? "" }, set: { v in update { $0.model = v.isEmpty ? nil : v } })) {
-                        Text("Default").tag("")
-                        ForEach(modelChoices) { Text($0.name).tag($0.id) }
+                    if look.isClassic {
+                        Picker("Agent", selection: Binding(get: { draft.agent }, set: { v in update { $0.agent = v; $0.profile = nil; $0.model = nil } })) {
+                            ForEach(Self.agents, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        Picker("Profile", selection: Binding(get: { draft.profile ?? "" }, set: { v in update { $0.profile = v.isEmpty ? nil : v; $0.model = nil } })) {
+                            Text("Current").tag("")
+                            ForEach(profiles, id: \.id) { Text($0.elsewhere ? "\($0.name) · \($0.host ?? "")" : $0.name).tag($0.id) }
+                        }
+                        Picker("Model", selection: Binding(get: { draft.model ?? "" }, set: { v in update { $0.model = v.isEmpty ? nil : v } })) {
+                            Text("Default").tag("")
+                            ForEach(modelChoices) { Text($0.name).tag($0.id) }
+                        }
+                    } else {
+                        LabeledContent("Agent") {
+                            PixelDropdownMenu(
+                                options: Self.agents.map { ($0.1, $0.0) },
+                                selection: Binding(get: { draft.agent }, set: { v in update { $0.agent = v; $0.profile = nil; $0.model = nil } }),
+                                minWidth: 180
+                            )
+                        }
+                        LabeledContent("Profile") {
+                            let choices = [("Current", "")] + profiles.map { ($0.elsewhere ? "\($0.name) · \($0.host ?? "")" : $0.name, $0.id) }
+                            PixelDropdownMenu(
+                                options: choices,
+                                selection: Binding(get: { draft.profile ?? "" }, set: { v in update { $0.profile = v.isEmpty ? nil : v; $0.model = nil } }),
+                                minWidth: 180
+                            )
+                        }
+                        LabeledContent("Model") {
+                            let choices = [("Default", "")] + modelChoices.map { ($0.name, $0.id) }
+                            PixelDropdownMenu(
+                                options: choices,
+                                selection: Binding(get: { draft.model ?? "" }, set: { v in update { $0.model = v.isEmpty ? nil : v } }),
+                                minWidth: 180
+                            )
+                        }
                     }
                 } header: {
                     SectionLabel("Who Dispatches")
@@ -45,12 +72,25 @@ struct DispatchDeskView: View {
                     Footer("换了 agent、配置或模型，保存后正在跑的调度不受影响；点「Replace」让它先写交接，再按新的设置开一个新的")
                 }
                 Section {
-                    Picker("Permissions", selection: binding(\.mode)) {
-                        Text("Bypass").tag("bypass")
-                        Text("Auto").tag("auto")
-                        Text("Ask").tag("manual")
+                    if look.isClassic {
+                        Picker("Permissions", selection: binding(\.mode)) {
+                            Text("Bypass").tag("bypass")
+                            Text("Auto").tag("auto")
+                            Text("Ask").tag("manual")
+                        }
+                        Stepper("Sessions It May Start: \(draft.maxStarted)", value: binding(\.maxStarted), in: 1...16)
+                    } else {
+                        LabeledContent("Permissions") {
+                            PixelDropdownMenu(
+                                options: [("Bypass", "bypass"), ("Auto", "auto"), ("Ask", "manual")],
+                                selection: binding(\.mode),
+                                minWidth: 180
+                            )
+                        }
+                        LabeledContent("Sessions It May Start") {
+                            PixelStepper(value: binding(\.maxStarted), range: 1...16)
+                        }
                     }
-                    Stepper("Sessions It May Start: \(draft.maxStarted)", value: binding(\.maxStarted), in: 1...16)
                 } header: {
                     SectionLabel("What It May Do")
                 } footer: {
@@ -74,13 +114,20 @@ struct DispatchDeskView: View {
                 HStack {
                     Spacer()
                     Button("Revert") { self.draft = desk.settings }.disabled(draft == desk.settings || saving)
-                    Button("Save") { save() }.keyboardShortcut(.defaultAction).disabled(draft == desk.settings || saving)
+                    if look.isClassic {
+                        Button("Save") { save() }.keyboardShortcut(.defaultAction).disabled(draft == desk.settings || saving)
+                    } else {
+                        Button("Save") { save() }
+                            .buttonStyle(PixelSettingsButtonStyle(prominent: true))
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(draft == desk.settings || saving)
+                    }
                 }
             } else {
                 Text(problem ?? (model.daemonReady ? "Loading" : "Service Not Ready")).foregroundStyle(problem == nil ? Color.secondary : Color.red)
             }
         }
-        .formStyle(.grouped)
+        .settingsForm()
         .task(id: model.daemonReady) {
             guard model.daemonReady else { return }
             while !Task.isCancelled {

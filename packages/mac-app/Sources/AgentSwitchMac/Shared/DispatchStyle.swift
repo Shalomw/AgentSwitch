@@ -12,8 +12,8 @@ import SwiftUI
 /// The page's colours, dark / light (ui-v0 §7.3; the panel and raised greys from the demo).
 enum Look {
     static let ground = Color(nsColor: .dispatchGround)
-    static let ink = Color(nsColor: .dynamic(light: 0x151413, dark: 0xE9E6DF, classicLight: 0x1D1D1F, classicDark: 0xEDEDF0, name: "AgentSwitchDispatchInk"))
-    static let ink2 = Color(nsColor: .dynamic(light: 0x5F5B54, dark: 0x8D8A84, classicLight: 0x6E6E73, classicDark: 0xA2A2A8, name: "AgentSwitchDispatchInk2"))
+    static let ink = Color(nsColor: .dynamic(light: 0x151413, dark: 0xECEAE4, classicLight: 0x1D1D1F, classicDark: 0xEDEDF0, name: "AgentSwitchDispatchInk"))
+    static let ink2 = Color(nsColor: .dynamic(light: 0x524E48, dark: 0xACA9A2, classicLight: 0x6E6E73, classicDark: 0xA2A2A8, name: "AgentSwitchDispatchInk2"))
     static let faint = Color.inkDim
     static let line = Color(nsColor: .barEdge)
     /// A card's ground.
@@ -252,16 +252,34 @@ struct LookWord: View {
     var body: some View { Text(ClassicWords.word(word, in: look)) }
 }
 
-/// A character the pixel look uses as a mark (`›`, `×`, `▸`), or the system symbol that stands for it in the classic one.
+/// A mark that draws a crisp `PixelIcon` in the pixel look and an SF Symbol in the classic look.
 struct LookGlyph: View {
     let glyph: String
     let symbol: String
     var size: CGFloat = 12
+    var icon: PixelIcon? = nil
     @Environment(\.interfaceLook) private var look
+
+    init(glyph: String = "", symbol: String, size: CGFloat = 12, icon: PixelIcon? = nil) {
+        self.glyph = glyph
+        self.symbol = symbol
+        self.size = size
+        self.icon = icon
+    }
+
+    init(icon: PixelIcon, symbol: String, size: CGFloat = 12) {
+        self.glyph = ""
+        self.symbol = symbol
+        self.size = size
+        self.icon = icon
+    }
 
     var body: some View {
         if look.isClassic {
             Image(systemName: symbol).font(.system(size: size * 0.82, weight: .semibold))
+        } else if let resolved = icon ?? PixelIcon.forGlyph(glyph, symbol: symbol) {
+            let cell: CGFloat = size >= 22 ? 2 : 1
+            PixelIconView(icon: resolved, cell: cell)
         } else {
             Text(glyph).font(.system(size: size, design: .monospaced))
         }

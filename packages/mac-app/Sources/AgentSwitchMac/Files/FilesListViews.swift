@@ -72,7 +72,13 @@ struct FilesList: View {
             }
         }
         if let level = files.levels[root], level.more > 0 {
-            Text("▸ \(level.more.formatted()) More").font(.system(size: 11, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Look.faint).padding(.horizontal, 12).padding(.vertical, 4)
+            HStack(spacing: 4) {
+                if !look.isClassic { PixelIconView(icon: .chevronRight, color: Look.faint) }
+                Text(verbatim: look.isClassic ? "▸ \(level.more) More" : "\(level.more) More")
+            }
+            .font(.system(size: 11, design: look.isClassic ? .default : .monospaced))
+            .foregroundStyle(Look.faint)
+            .padding(.horizontal, 12).padding(.vertical, 4)
         }
     }
 }
@@ -205,7 +211,8 @@ private struct PixelTreeRow: View {
         HStack(spacing: 0) {
             Text(row.twig).foregroundStyle(Look.line)
             if entry.isFolder && !entry.locked {
-                Text(row.open ? "▾" : "▸").foregroundStyle(Look.ink2)
+                PixelIconView(icon: row.open ? .chevronDown : .chevronRight, color: Look.ink2)
+                    .frame(width: ListLook.ch, height: 12)
                     .contentShape(Rectangle())
                     .onTapGesture { files.twist(row.path, all: NSEvent.modifierFlags.contains(.option)) }
             } else {
@@ -245,7 +252,8 @@ private struct PixelFolderRow: View {
             Spacer(minLength: 8)
             PixelMeta(entry: entry, wide: files.width >= 300)
             if entry.isFolder, !entry.locked {
-                Text("›").foregroundStyle(Look.faint).padding(.leading, 8).contentShape(Rectangle()).onTapGesture { files.open(path) }
+                PixelIconView(icon: .chevronRight, color: Look.faint)
+                    .padding(.leading, 8).contentShape(Rectangle()).onTapGesture { files.open(path) }
             }
         }
         .font(.system(size: 12.5, design: .monospaced))

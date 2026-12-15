@@ -34,7 +34,7 @@ struct RoomTopicClosedRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(Color.ok)
+                LookGlyph(icon: .check, symbol: "checkmark.circle.fill", size: 12).foregroundStyle(Color.ok)
                 if let task = peek.task {
                     Text(task.title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Look.ink2).lineLimit(1).fixedSize()
                 } else {
@@ -44,8 +44,8 @@ struct RoomTopicClosedRow: View {
                 }
                 Text("结论：" + conclusion).font(.system(size: 12.5)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                 Spacer(minLength: 6)
-                Text("\(peek.replies) 条回复 · 已结").font(.system(size: 11.5)).foregroundStyle(Look.faint).fixedSize()
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Look.faint)
+                Text(verbatim: "\(peek.replies) 条回复 · 已结").font(.system(size: 11.5)).foregroundStyle(Look.faint).fixedSize()
+                LookGlyph(icon: .chevronRight, symbol: "chevron.right", size: 10).foregroundStyle(Look.faint)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous).fill(Color.ok.opacity(0.07)))
@@ -84,12 +84,16 @@ struct RoomTaskStateChip: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(Self.colour(state)).frame(width: 7, height: 7)
-            Text(Self.word(state)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Look.ink)
-            if menu { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Look.faint) }
+            if look.isClassic {
+                Circle().fill(Self.colour(state)).frame(width: 7, height: 7)
+            } else {
+                Rectangle().fill(Self.colour(state)).frame(width: 6, height: 6)
+            }
+            Text(Self.word(state)).font(.system(size: 11.5, weight: .medium, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Look.ink)
+            if menu { LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 9).foregroundStyle(Look.faint) }
         }
         .padding(.horizontal, 7).padding(.vertical, 2.5)
-        .background(Capsule().fill(Self.colour(state).opacity(0.13)))
+        .background(RoundedRectangle(cornerRadius: look.isClassic ? 999 : 0, style: .continuous).fill(Self.colour(state).opacity(0.13)))
         .fixedSize()
     }
 }
@@ -131,13 +135,13 @@ struct RoomTopicFooter: View {
                             .overlay(Circle().stroke(Look.panel, lineWidth: look.isClassic ? 1.5 : 0))
                     }
                 }
-                Text("\(peek.replies) 条回复").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.signal).fixedSize()
+                Text(verbatim: "\(peek.replies) 条回复").font(.system(size: 12, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Color.signal).fixedSize()
                 if peek.unread > 0 {
-                    Text("\(peek.unread) 条新").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white)
-                        .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.signal))
+                    Text(verbatim: "\(peek.unread) 条新").font(.system(size: 10.5, weight: .bold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(.white)
+                        .padding(.horizontal, 5).padding(.vertical, 1).background(RoundedRectangle(cornerRadius: look.isClassic ? 999 : 0, style: .continuous).fill(Color.signal))
                 }
                 Text("最后 @\(peek.last) · \(peek.lastAt)").font(.system(size: 11.5)).foregroundStyle(Look.faint).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Look.faint)
+                LookGlyph(icon: .chevronRight, symbol: "chevron.right", size: 10).foregroundStyle(Look.faint)
             }
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: look.isClassic ? 8 : 0, style: .continuous).fill(Look.raised.opacity(look.isClassic ? 0.7 : 1)))
@@ -193,7 +197,7 @@ struct RoomFromTopicLine: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 5) {
-                Image(systemName: "arrow.turn.down.right").font(.system(size: 9.5, weight: .semibold))
+                LookGlyph(icon: .arrowTurnDownRight, symbol: "arrow.turn.down.right", size: 10)
                 Text("回复了话题「\(title)」· 同时发到群").font(.system(size: 11.5)).lineLimit(1)
             }
             .foregroundStyle(Look.faint)
@@ -310,7 +314,7 @@ struct RoomTopicPanel: View {
             HStack(spacing: 8) {
                 // Opened from the channel's list: back to it (user #833).
                 if model.topicList {
-                    Button { model.openTopic = nil } label: { Image(systemName: "chevron.left").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.ink2) }
+                    Button { model.openTopic = nil } label: { LookGlyph(icon: .back, symbol: "chevron.left", size: 12).foregroundStyle(Look.ink2) }
                         .buttonStyle(.plain).help("回到话题列表")
                 }
                 Text("话题").mono(12, weight: .semibold).foregroundStyle(Look.faint)
@@ -320,7 +324,7 @@ struct RoomTopicPanel: View {
                     let following = peek?.following ?? false
                     Button { model.followTopic(!following) } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: following ? "bell.fill" : "bell").font(.system(size: 10.5))
+                            LookGlyph(icon: following ? .bellFilled : .bell, symbol: following ? "bell.fill" : "bell", size: 11)
                             Text(following ? "已关注" : "关注").font(.system(size: 11.5))
                         }
                         .foregroundStyle(Look.ink2)
@@ -332,7 +336,7 @@ struct RoomTopicPanel: View {
                     Button { model.closingTopic.toggle(); conclusion = "" } label: { Text("结束").font(.system(size: 11.5)).foregroundStyle(Look.ink2) }
                         .buttonStyle(.plain).help("写一句结论，结束这个话题：群里只留一行")
                 }
-                Button { model.openTopic = nil } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.faint) }
+                Button { model.openTopic = nil } label: { LookGlyph(icon: .close, symbol: "xmark", size: 12).foregroundStyle(Look.faint) }
                     .buttonStyle(.plain).keyboardShortcut(.cancelAction).help("关上话题")
             }
             if let task = room.tasks.first(where: { $0.topic == head }) ?? room.tasks.first(where: { $0.topic == n }) {
@@ -381,7 +385,7 @@ struct RoomTopicPanel: View {
                     ForEach(room.sessions, id: \.handle) { seat in Button("交给 @\(seat.handle)") { model.track(topic: n, owner: seat.handle) } }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "plus.circle").font(.system(size: 11))
+                        LookGlyph(icon: .plusCircle, symbol: "plus.circle", size: 11)
                         Text("设状态").font(.system(size: 11.5))
                     }
                     .foregroundStyle(Look.ink2)
@@ -410,7 +414,7 @@ struct RoomTopicPanel: View {
 
     private func closedLine(_ closed: RoomTopicInfo.Closed) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Color.ok)
+            LookGlyph(icon: .check, symbol: "checkmark.circle.fill", size: 11).foregroundStyle(Color.ok)
             Text("已结：" + closed.text).font(.system(size: 12)).foregroundStyle(Look.ink2).lineLimit(2)
             Spacer(minLength: 4)
             Button { model.closeTopic("") } label: { Text("重新打开").font(.system(size: 11.5)).foregroundStyle(Color.signal) }.buttonStyle(.plain)
@@ -455,9 +459,16 @@ struct RoomTopicPanel: View {
                     .grounded(Look.raised, radius: Look.controlRadius)
                     .framed(Look.line, radius: Look.controlRadius)
                 Button { model.sendInTopic() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
-                        .foregroundStyle(model.canSendInTopic ? Color.signal : Look.faint)
-                        .frame(height: Self.boxHeight)
+                    if look.isClassic {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
+                            .foregroundStyle(model.canSendInTopic ? Color.signal : Look.faint)
+                            .frame(height: Self.boxHeight)
+                    } else {
+                        PixelIconView(icon: .send, color: model.canSendInTopic ? Look.ground : Look.faint)
+                            .frame(width: 26, height: Self.boxHeight)
+                            .background(model.canSendInTopic ? Look.ink : Look.raised)
+                            .overlay(Rectangle().strokeBorder(model.canSendInTopic ? Color.clear : Look.line, lineWidth: 1))
+                    }
                 }
                 .buttonStyle(.plain).disabled(!model.canSendInTopic)
             }

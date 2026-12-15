@@ -39,7 +39,8 @@ struct RedactionView: View {
                 ProgressView()
             }
         }
-        .formStyle(.grouped)
+        .settingsForm()
+        .pixelSettingsRefresh(help: "Refresh") { Task { await load() } }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { Task { await load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }.help("Refresh")
@@ -90,7 +91,7 @@ struct RedactionView: View {
                     Text("Regex").font(.callout).onTapGesture { regex.toggle() }
                 }
                 .fixedSize().help("Regular Expression")
-                Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+                LookGlyph(icon: .arrowRight, symbol: "arrow.right", size: 11).foregroundStyle(.tertiary)
                 TextField("", text: $replace, prompt: Text("Replacement (Empty: Hash)"))
                 Button("Add") { Task { await add(value, replace, room: nil) } }
                     .disabled(value.trimmingCharacters(in: .whitespaces).count < 3)
@@ -105,7 +106,7 @@ struct RedactionView: View {
     private func wordRow(_ w: RedactWord, remove: @escaping () -> Void) -> some View {
         HStack(spacing: 10) {
             Text(w.shown).font(.body.monospaced()).lineLimit(1).truncationMode(.middle)
-            Image(systemName: "arrow.right").foregroundStyle(.tertiary)
+            LookGlyph(icon: .arrowRight, symbol: "arrow.right", size: 11).foregroundStyle(.tertiary)
             Text(w.replace ?? "Hash").foregroundStyle(w.replace == nil ? .secondary : .primary).lineLimit(1)
             if w.isRegex { Text("Regex").font(.caption).foregroundStyle(.secondary) }
             if !w.restore { Text("Replace Only").font(.caption).foregroundStyle(.orange) }

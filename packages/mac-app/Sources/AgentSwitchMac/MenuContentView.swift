@@ -11,6 +11,7 @@ struct MenuContentView: View {
     @Environment(\.showSettings) private var showSettings
     @Environment(\.showMainWindow) private var showMainWindow
     @Environment(\.quitApp) private var quitApp
+    @Environment(\.interfaceLook) private var look
     @AppStorage(DockPresence.alwaysShowKey) private var alwaysShowInDock = true
 
     static let width: CGFloat = 320
@@ -114,9 +115,14 @@ struct MenuContentView: View {
                     StatusMark(level: item.level).frame(width: 10)
                     Text(item.text).mono(12)
                     Spacer(minLength: 8)
-                    Button(item.action) { showSettings(.environment) }
-                    .controlSize(.small)
-                    .mono(11)
+                    if look.isClassic {
+                        Button(item.action) { showSettings(.environment) }
+                            .controlSize(.small)
+                            .mono(11)
+                    } else {
+                        Button(item.action) { showSettings(.environment) }
+                            .buttonStyle(PixelSettingsButtonStyle())
+                    }
                 }
             }
         }
@@ -128,13 +134,18 @@ struct MenuContentView: View {
     /// version back by itself if the new one does not start.
     private func update(_ built: String) -> some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: 10, height: 1)
+            if look.isClassic { Color.clear.frame(width: 10, height: 1) }
             Text("New Build · \(TimeText.build(built))").mono(11).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 8)
-            Button("Install…") { model.askToInstallUpdate(built) }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .mono(11)
+            if look.isClassic {
+                Button("Install…") { model.askToInstallUpdate(built) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .mono(11)
+            } else {
+                Button("Install…") { model.askToInstallUpdate(built) }
+                    .buttonStyle(PixelSettingsButtonStyle(prominent: true))
+            }
         }
     }
 

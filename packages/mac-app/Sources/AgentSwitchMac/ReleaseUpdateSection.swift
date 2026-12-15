@@ -6,6 +6,7 @@ import SwiftUI
 /// service (the flow a remote node's update sheet uses), installed only after the user confirms.
 struct ReleaseUpdateSection: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
     @State private var state: NodeReleaseUpdate?
     @State private var busy = false
     @State private var problem: String?
@@ -40,9 +41,15 @@ struct ReleaseUpdateSection: View {
                         .disabled(busy || downloading || installing)
                 }
                 if state?.phase == "ready", state?.staged != nil {
-                    Button("Install \(state?.staged ?? "")…") { confirm = true }.disabled(busy || installing)
+                    if look.isClassic {
+                        Button("Install \(state?.staged ?? "")…") { confirm = true }.disabled(busy || installing)
+                    } else {
+                        Button("Install \(state?.staged ?? "")…") { confirm = true }
+                            .buttonStyle(PixelSettingsButtonStyle(prominent: true))
+                            .disabled(busy || installing)
+                    }
                 }
-                Link("View Releases…", destination: ReleaseCheck.releasesURL)
+                PixelSettingsLink(title: "View Releases…", destination: ReleaseCheck.releasesURL)
             }
             if let line { Text(line.text).foregroundStyle(line.bad ? Color.red : Color.secondary) }
             if let checkedAt, problem == nil { Text("检查于 " + checkedAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary) }

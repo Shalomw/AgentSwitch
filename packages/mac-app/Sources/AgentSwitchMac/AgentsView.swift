@@ -169,7 +169,11 @@ struct AgentsView: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .settingsForm()
+        .pixelSettingsRefresh(help: profilesOnly ? "Refresh" : "Check Now", disabled: board.checking) {
+            if profilesOnly { Task { await loadProfiles() } }
+            else { act(AgentsAction(.check)) }
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -969,10 +973,15 @@ private struct ApiKeyFields: View {
 
 /// A colour's swatch for a menu (a menu draws pictures, not views): a filled dot, in the colour as this appearance has it.
 enum ProfileSwatch {
-    static func image(_ color: ProfileColor, side: CGFloat = 10) -> NSImage {
+    static func image(_ color: ProfileColor, side: CGFloat = 10, classic: Bool = InterfaceLook.current.isClassic) -> NSImage {
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
             NSColor(Color.profile(color)).setFill()
-            NSBezierPath(ovalIn: rect).fill()
+            if classic {
+                NSBezierPath(ovalIn: rect).fill()
+            } else {
+                let inset = max(1, (side - 8) / 2)
+                NSBezierPath(rect: rect.insetBy(dx: inset, dy: inset)).fill()
+            }
             return true
         }
         image.isTemplate = false
@@ -983,6 +992,7 @@ enum ProfileSwatch {
 /// One agent's profiles: a row each, the current one marked; a new one, and one removed (not `Default`).
 struct ProfilesSection: View {
     @Environment(\.profileNodeID) private var profileNodeID
+    @Environment(\.interfaceLook) private var look
     let agent: ProfileAgent
     let profiles: AgentProfiles
     let error: String?
@@ -1107,7 +1117,10 @@ struct ProfilesSection: View {
                             Button("Proxy…") { proxy(profile) }
                             Menu {
                                 rowMenu(profile)
-                            } label: { Image(systemName: "ellipsis") }
+                            } label: {
+                                if look.isClassic { Image(systemName: "ellipsis") }
+                                else { PixelMenuLabel(icon: .more, size: NSSize(width: 22, height: 22)) }
+                            }
                             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width: 22)
                             .help("More").accessibilityLabel("More")
                         }
@@ -1136,12 +1149,28 @@ struct ProfilesSection: View {
             if profiles.creatable { Button("New Profile…", action: add) }
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
         } header: {
-            Text("\(agent.title) Profiles")
+            AgentSectionHeader(harness: agent.id, title: "\(agent.title) Profiles")
         }
         .confirmationDialog("重置 Default 的身份信息？", isPresented: $resettingIdentity) {
             Button("Reset Identity", role: .destructive) { resetIdentity?() }
         } message: {
             Text("删除 ~/.claude.json 的 userID、machineID 和 oauthAccount，并清除钥匙串中 Default 的登录凭据；其他配置和历史记录保留，之后需重新登录 Claude Code，请先退出使用 Default 的 Claude Code")
+        }
+    }
+}
+
+/// `// Claude Code` with its 11×11 CLI pixel mark in Pixel mode; plain `SectionLabel` in Classic mode.
+private struct AgentSectionHeader: View {
+    let harness: String
+    let title: String
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if !look.isClassic {
+                PixelIconView(icon: PixelIcon.agent(for: harness), color: Look.ink2)
+            }
+            SectionLabel(title)
         }
     }
 }
@@ -1204,7 +1233,7 @@ private struct AgentSection: View {
             // A pinned version on its way has no line of its own yet.
             if let job, !rows.contains(where: { $0.id == job.row }) {
                 HStack(spacing: 10) {
-                    Image(systemName: "circle").font(.system(size: 14)).foregroundStyle(.secondary).opacity(0.3)
+                    LookChoice(on: false, multi: false, size: 12).foregroundStyle(Look.faint).opacity(0.45)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(job.source.title)
                         Text(job.version ?? "").foregroundStyle(.secondary).monospacedDigit()
@@ -1215,7 +1244,7 @@ private struct AgentSection: View {
                 .padding(.vertical, 2)
             }
         } header: {
-            SectionLabel(agent.title)
+            AgentSectionHeader(harness: agent.rawValue, title: agent.title)
         } footer: {
             HStack(alignment: .firstTextBaseline) {
                 if let note { Footer(note) } else { Spacer() }
@@ -1255,7 +1284,7 @@ private struct AgentExtraSection: View {
     var body: some View {
         Section {
             HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "circle").font(.system(size: 14)).foregroundStyle(.secondary).opacity(0.3)
+                LookChoice(on: false, multi: false, size: 12).foregroundStyle(Look.faint).opacity(0.45)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("Stable")
@@ -1283,7 +1312,7 @@ private struct AgentExtraSection: View {
             }
             .padding(.vertical, 2)
         } header: {
-            SectionLabel(extra.title)
+            AgentSectionHeader(harness: extra.id, title: extra.title)
         }
     }
 }
@@ -1328,9 +1357,8 @@ private struct InstallRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             Button(action: use) {
-                Image(systemName: used ? "circle.inset.filled" : "circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(used ? Color.brand : Color.secondary)
+                LookChoice(on: used, multi: false, size: 12)
+                    .foregroundStyle(used ? Color.brand : Look.faint)
             }
             .buttonStyle(.plain)
             .disabled(!install.selectable)
@@ -1387,7 +1415,7 @@ private struct MissingRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "circle").font(.system(size: 14)).foregroundStyle(.secondary).opacity(0.3)
+            LookChoice(on: false, multi: false, size: 12).foregroundStyle(Look.faint).opacity(0.45)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(source.title)
@@ -1448,7 +1476,7 @@ private struct LeftoversRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "circle").font(.system(size: 14)).hidden()
+            LookChoice(on: false, multi: false, size: 12).hidden()
             Text("Old Versions").foregroundStyle(.secondary)
             Text(leftovers.versions.joined(separator: " · ")).mono(12).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 12)

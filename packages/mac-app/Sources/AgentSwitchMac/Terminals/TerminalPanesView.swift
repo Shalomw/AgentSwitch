@@ -270,7 +270,7 @@ struct PaneHeader: View {
                 Button { model.openInEditor(info) } label: {
                     Group {
                         if look.isClassic { Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: 10, weight: .medium)) }
-                        else { Text("</>").font(.system(size: 10.5, weight: .bold, design: .monospaced)) }
+                        else { PixelIconView(icon: .code) }
                     }
                     .foregroundStyle(Look.ink2)
                     .frame(width: 22, height: 20).contentShape(Rectangle())
@@ -297,7 +297,7 @@ struct PaneHeader: View {
             // The other view of the session is on ⌘⇧E and in the status bar: its button here is gone (user #471).
             if !model.zoomed {
                 Button { model.closePane(pane) } label: {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).foregroundStyle(Look.faint)
+                    LookGlyph(icon: .close, symbol: "xmark", size: 11).foregroundStyle(Look.faint)
                         .frame(width: 20, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -61,14 +61,15 @@ struct RoomStagePanel: View {
                 ForEach(room.stage) { item in
                     let on = item.id == shown?.id
                     HStack(spacing: 5) {
-                        Image(systemName: Self.symbol(item.kind)).font(.system(size: 10.5))
+                        LookGlyph(icon: Self.pixelIcon(item.kind), symbol: Self.symbol(item.kind), size: 11)
                         Text(item.title).font(.system(size: 12, weight: on ? .semibold : .regular)).lineLimit(1).frame(maxWidth: 160)
-                        Button { model.stageRemove(item.id) } label: { Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)) }
+                        Button { model.stageRemove(item.id) } label: { LookGlyph(icon: .close, symbol: "xmark", size: 10) }
                             .buttonStyle(.plain).foregroundStyle(Look.faint).help("从台上撤下")
                     }
                     .foregroundStyle(on ? Look.ink : Look.ink2)
                     .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: Look.controlRadius, style: .continuous).fill(on ? Look.raised : Color.clear))
+                    .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0, style: .continuous).fill(on ? Look.raised : Color.clear))
+                    .overlay { if !look.isClassic && on { Rectangle().strokeBorder(Look.line, lineWidth: 1) } }
                     .contentShape(Rectangle())
                     .onTapGesture { model.stageSelected = item.id }
                     .help("\(item.title) · \(item.whoPut)")
@@ -84,6 +85,14 @@ struct RoomStagePanel: View {
         case .tab: "globe"
         case .terminal: "terminal"
         case .file: "doc.text"
+        }
+    }
+
+    static func pixelIcon(_ kind: StageItem.Kind) -> PixelIcon {
+        switch kind {
+        case .tab: .globe
+        case .terminal: .terminalInline
+        case .file: .doc
         }
     }
 }

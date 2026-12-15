@@ -36,7 +36,7 @@ struct MainStatusBar: View {
                 service
                 if let phones = MainStatus.phones(model.devicesKnown ? model.devices : nil, online: model.remote?.onlineDevices,
                                                   remoteEnabled: model.remoteEnabled) {
-                    if look.isClassic { Rectangle().fill(Look.line).frame(width: 1, height: 12) } else { Text("│").foregroundStyle(Look.line) }
+                    Rectangle().fill(Look.line).frame(width: 1, height: 12)
                     Text(phones)
                 }
             }

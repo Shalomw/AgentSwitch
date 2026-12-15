@@ -153,7 +153,7 @@ struct StorageView: View {
             }
             if node == nil { macSection }
         }
-        .formStyle(.grouped)
+        .settingsForm()
         .disabled(clearing)
         .task {
             if let staged { report = staged; kept = stagedKept ?? [:]; return }

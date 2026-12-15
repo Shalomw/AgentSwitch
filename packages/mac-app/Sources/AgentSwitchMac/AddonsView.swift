@@ -8,6 +8,7 @@ import SwiftUI
 /// themselves. `Install MCP…` takes the agent's own command and runs it under the profiles chosen.
 struct AddonsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
     @State private var agent: ProfileAgent = AddonsView.firstAgent
     /// The agent the page opens on: Claude, but for the design preview's pictures of the others.
     static var firstAgent: ProfileAgent = .claude
@@ -38,17 +39,28 @@ struct AddonsView: View {
             } else if let data {
                 VStack(spacing: 0) {
                     // Six agents (user #567): a row of their own across the page — the profile column is too narrow.
-                    Picker("Agent", selection: $agent) {
-                        ForEach(Self.agents) { Text(AddonWords.agent($0.id)).tag($0) }
+                    if look.isClassic {
+                        Picker("Agent", selection: $agent) {
+                            ForEach(Self.agents) { Text(AddonWords.agent($0.id)).tag($0) }
+                        }
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
+                    } else {
+                        PixelSegmentedSwitch(
+                            options: Self.agents.map { (AddonWords.agent($0.id), $0) },
+                            selection: $agent,
+                            segmentWidth: 82
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
+                    if !look.isClassic { HairRule(color: Look.line) }
                     HStack(spacing: 0) {
                         profilePane(data).frame(width: 236)
-                        Divider()
+                        if look.isClassic { Divider() } else { HairRule(color: Look.line, vertical: true) }
                         content(data)
                     }
                 }
+                .background(look.isClassic ? Color.clear : Look.ground)
             } else if let problem {
                 EmptyPage(title: "Add-Ons: Unavailable", symbol: "exclamationmark.triangle", message: problem) {
                     Button("Retry") { Task { await load() } }
@@ -57,6 +69,7 @@ struct AddonsView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .pixelSettingsRefresh(help: "Reload", disabled: !model.daemonReady || busy) { Task { await load() } }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { Task { await load() } } label: { Label("Reload", systemImage: "arrow.clockwise") }
@@ -84,12 +97,21 @@ struct AddonsView: View {
         let shown = profiles.filter { profileFilter.isEmpty || $0.name.localizedCaseInsensitiveContains(profileFilter) }
         return VStack(alignment: .leading, spacing: 8) {
             TextField(profiles.count == 1 ? "Filter 1 Profile" : "Filter \(profiles.count) Profiles", text: $profileFilter).textFieldStyle(.roundedBorder)
-            HStack(spacing: 6) {
-                Button(profileFilter.isEmpty ? "Select All" : "Select Shown") { selected = Set(shown.map(\.id)) }
-                Button("Isolated") { selected = Set(shown.filter { $0.isolated == true }.map(\.id)) }
-                Button("None") { selected = [] }
+            if look.isClassic {
+                HStack(spacing: 6) {
+                    Button(profileFilter.isEmpty ? "Select All" : "Select Shown") { selected = Set(shown.map(\.id)) }
+                    Button("Isolated") { selected = Set(shown.filter { $0.isolated == true }.map(\.id)) }
+                    Button("None") { selected = [] }
+                }
+                .controlSize(.small)
+            } else {
+                HStack(spacing: 6) {
+                    Button(profileFilter.isEmpty ? "All" : "Shown") { selected = Set(shown.map(\.id)) }
+                    Button("Isolated") { selected = Set(shown.filter { $0.isolated == true }.map(\.id)) }
+                    Button("None") { selected = [] }
+                }
+                .buttonStyle(PixelSettingsButtonStyle())
             }
-            .controlSize(.small)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     ForEach(shown) { profile in
@@ -111,21 +133,37 @@ struct AddonsView: View {
     private func profileRow(_ profile: AgentProfile, count: Int?) -> some View {
         let on = selected.contains(profile.id)
         return HStack(spacing: 8) {
-            Toggle("Select \(profile.name)", isOn: Binding(get: { on }, set: { if $0 { selected.insert(profile.id) } else { selected.remove(profile.id) } }))
-                .toggleStyle(.checkbox).labelsHidden()
+            if look.isClassic {
+                Toggle("Select \(profile.name)", isOn: Binding(get: { on }, set: { if $0 { selected.insert(profile.id) } else { selected.remove(profile.id) } }))
+                    .toggleStyle(.checkbox).labelsHidden()
+            } else {
+                Button {
+                    if on { selected.remove(profile.id) } else { selected.insert(profile.id) }
+                } label: {
+                    LookChoice(on: on, multi: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Select \(profile.name)")
+            }
             Button { selected = [profile.id] } label: {
                 HStack(spacing: 8) {
                     AddonDot(profile: profile)
-                    Text(profile.name).lineLimit(1).truncationMode(.middle)
+                    Text(profile.name).mono(look.isClassic ? 13 : 12).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 4)
-                    if let count { Text("\(count) mcp").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(.tertiary) }
+                    if let count { Text("\(count) mcp").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(look.isClassic ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Look.faint)) }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).help(profile.name)
         }
         .padding(.horizontal, 6).frame(height: 26)
-        .background(RoundedRectangle(cornerRadius: 6).fill(on ? Color.brand.opacity(0.16) : Color.clear))
+        .background {
+            if look.isClassic {
+                RoundedRectangle(cornerRadius: 6).fill(on ? Color.brand.opacity(0.16) : Color.clear)
+            } else {
+                Rectangle().fill(on ? Color.brand.opacity(0.14) : Color.clear)
+            }
+        }
     }
 
     // MARK: What they have
@@ -143,7 +181,13 @@ struct AddonsView: View {
             HStack(spacing: 8) {
                 TextField("Search Add-Ons", text: $search).textFieldStyle(.roundedBorder).frame(width: 190)
                 Spacer()
-                if data.kinds.contains("mcp") { Button("Install MCP…") { installing = true }.buttonStyle(.borderedProminent).disabled(busy) }
+                if data.kinds.contains("mcp") {
+                    if look.isClassic {
+                        Button("Install MCP…") { installing = true }.buttonStyle(.borderedProminent).disabled(busy)
+                    } else {
+                        Button("Install MCP…") { installing = true }.buttonStyle(PixelSettingsButtonStyle(prominent: true)).disabled(busy)
+                    }
+                }
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
             if let note { noteLine(note) }
@@ -194,8 +238,21 @@ struct AddonsView: View {
                     if let one { singleRow(data.item(item.id, in: one.id) ?? item, profile: one) } else { manyRow(item, data, ids: ids) }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
+            .background {
+                if look.isClassic {
+                    RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04))
+                } else {
+                    Rectangle().fill(Look.panel)
+                }
+            }
+            .overlay {
+                if look.isClassic {
+                    RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+                } else {
+                    Rectangle().strokeBorder(Look.line, lineWidth: 1)
+                }
+            }
+            .lifted()
         }
     }
 
@@ -205,7 +262,7 @@ struct AddonsView: View {
                 if open.contains(item.id) { open.remove(item.id) } else { open.insert(item.id) }
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                    LookGlyph(icon: .chevronRight, symbol: "chevron.right", size: 10).foregroundStyle(.tertiary)
                         .rotationEffect(.degrees(open.contains(item.id) ? 90 : 0))
                     Text(item.name).font(.system(size: 12.5, design: .monospaced)).strikethrough(off).foregroundStyle(off ? .secondary : .primary).lineLimit(1)
                     Text(item.about ?? item.command ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
@@ -380,24 +437,37 @@ struct AddonsView: View {
     }
 }
 
-/// A profile's colour as a dot; `Default` has none and is a ring.
+/// A profile's colour as a dot (Classic) or flat square (Pixel); `Default` has none and is a ring / hollow square.
 private struct AddonDot: View {
     let profile: AgentProfile
+    @Environment(\.interfaceLook) private var look
 
     var body: some View {
-        if let tint = profile.tint { Circle().fill(Color.profile(tint)).frame(width: 9, height: 9) }
-        else { Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 9, height: 9) }
+        if look.isClassic {
+            if let tint = profile.tint { Circle().fill(Color.profile(tint)).frame(width: 9, height: 9) }
+            else { Circle().strokeBorder(Color.secondary, lineWidth: 1).frame(width: 9, height: 9) }
+        } else {
+            if let tint = profile.tint { Rectangle().fill(Color.profile(tint)).frame(width: 7, height: 7) }
+            else { Rectangle().strokeBorder(Look.faint, lineWidth: 1).frame(width: 7, height: 7) }
+        }
     }
 }
 
 private struct AddonTag: View {
     let text: String
     var tint: Color? = nil
+    @Environment(\.interfaceLook) private var look
 
     var body: some View {
-        Text(text).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(tint ?? .secondary)
+        Text(text).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(tint ?? (look.isClassic ? .secondary : Look.ink2))
             .padding(.horizontal, 6).frame(height: 17)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder((tint ?? Color.secondary).opacity(0.4), lineWidth: 0.5))
+            .overlay {
+                if look.isClassic {
+                    RoundedRectangle(cornerRadius: 4).strokeBorder((tint ?? Color.secondary).opacity(0.4), lineWidth: 0.5)
+                } else {
+                    Rectangle().strokeBorder((tint ?? Look.line), lineWidth: 1)
+                }
+            }
     }
 }
 

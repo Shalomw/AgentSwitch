@@ -412,7 +412,7 @@ struct RecordFold: View {
     var body: some View {
         Group {
             if look.isClassic { Image(systemName: open ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)) }
-            else { Text(open ? "▾" : "▸").font(.system(size: Look.size(11, look), design: .monospaced)) }
+            else { PixelIconView(icon: open ? .chevronDown : .chevronRight) }
         }
         .foregroundStyle(Look.faint)
         .frame(width: 11)
@@ -733,7 +733,7 @@ private struct RecordDock: View {
                             Group {
                                 if record.sending { BrailleSpinner() }
                                 else if look.isClassic { Image(systemName: stops ? "stop.fill" : "arrow.up").font(.system(size: stops ? 9 : 12, weight: .bold)) }
-                                else { Text(stops ? "■" : "↑").font(.system(size: stops ? 12 : 15, weight: .bold, design: .monospaced)) }
+                                else { PixelIconView(icon: stops ? .stop : .send) }
                             }
                             .foregroundStyle(record.canSend || stops ? (look.isClassic ? Color.white : Look.ground) : Look.faint)
                             .frame(width: look.isClassic ? 26 : 30, height: 26)
@@ -769,7 +769,7 @@ private struct RecordDock: View {
                             Group {
                                 if record.sending { BrailleSpinner() }
                                 else if look.isClassic { Image(systemName: stops ? "stop.fill" : "arrow.up").font(.system(size: stops ? 9 : 12, weight: .bold)) }
-                                else { Text(stops ? "■" : "↑").font(.system(size: stops ? 12 : 15, weight: .bold, design: .monospaced)) }
+                                else { PixelIconView(icon: stops ? .stop : .send) }
                             }
                             .foregroundStyle(record.canSend || stops ? (look.isClassic ? Color.white : Look.ground) : Look.faint)
                             .frame(width: look.isClassic ? 26 : 30, height: 26)
