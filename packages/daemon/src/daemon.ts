@@ -559,6 +559,13 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
       // Antigravity's turn that ended on an error: in its conversation's own file alone (sessions/agy.ts).
       // The latest error step, unless it is a turn you stopped (an `Interrupted` note of the record, not a failure).
       agyError: (conversation) => agyErrors(agyHome(), conversation, 1).find((e) => !e.cancelled) ?? null,
+      // Antigravity under an API-key profile stuck on `Loading...` (user #2575): probe its relay once per turn.
+      relayProbe: async ({ harness, profileId, baseUrl, signal, timeoutMs }) => {
+        const agent = PROFILE_AGENTS.find((a) => a === harness);
+        if (!agent) return true;
+        const said = await apiKeys.reach(agent, { ...(profileId ? { profile: profileId } : {}), baseUrl }, { signal, timeoutMs });
+        return !("unreachable" in said);
+      },
       mailNow: (id) => (roomKit.has(id) ? roomDelivery.duringTurn(id) : null),
       prompted: (id, prompt) => roomDelivery.userTyped(id, prompt),
       turnSaid: (id, said) => { if (roomKit.has(id)) roomDelivery.turnSaid(id, said); },

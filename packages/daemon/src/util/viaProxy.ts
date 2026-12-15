@@ -10,7 +10,7 @@ import { connect as tlsConnect } from "node:tls";
 /** Where the proxy is and what it asks for (a `ForwarderAddress` fits). */
 export type ProxyWay = { readonly server: string; readonly username: string; readonly password: string };
 
-export type ViaRequest = { readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly timeoutMs: number; readonly maxChars?: number };
+export type ViaRequest = { readonly method?: string; readonly headers?: Readonly<Record<string, string>>; readonly timeoutMs: number; readonly maxChars?: number; readonly signal?: AbortSignal | undefined };
 export type ViaAnswer = { readonly status: number; readonly body: string };
 
 const DEFAULT_MAX_CHARS = 1 << 20;
@@ -32,30 +32,52 @@ export function requestVia(url: URL, via: ProxyWay, o: ViaRequest): Promise<ViaA
   const auth = `Basic ${Buffer.from(`${via.username}:${via.password}`).toString("base64")}`;
   const method = o.method ?? "GET", headers = o.headers ?? {}, maxChars = o.maxChars ?? DEFAULT_MAX_CHARS;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("timed out")), o.timeoutMs);
-    const done = (p: Promise<ViaAnswer>) => p.then(resolve, reject).finally(() => clearTimeout(timer));
+    if (o.signal?.aborted) { reject(new Error("aborted")); return; }
+    let settled = false;
+    let active: { destroy(err?: Error): void } | null = null;
+    const onAbort = () => fail(new Error("aborted"));
+    const cleanup = () => { clearTimeout(timer); o.signal?.removeEventListener("abort", onAbort); };
+    const succeed = (ans: ViaAnswer) => { if (settled) return; settled = true; cleanup(); resolve(ans); };
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      active?.destroy(err);
+      reject(err);
+    };
+    const timer = setTimeout(() => fail(new Error("timed out")), o.timeoutMs);
+    timer.unref?.();
+    o.signal?.addEventListener("abort", onAbort, { once: true });
+    const done = (p: Promise<ViaAnswer>, after?: () => void) => p.then((ans) => { after?.(); succeed(ans); }, (err) => { after?.(); fail(err instanceof Error ? err : new Error(String(err))); });
     if (url.protocol === "http:") {
       const req = httpRequest({ host: proxy.hostname, port: proxy.port, method, path: url.href, timeout: o.timeoutMs, headers: { ...headers, host: url.host, "proxy-authorization": auth } }, (res) => done(read(res, maxChars)));
-      req.on("error", reject).on("timeout", () => req.destroy(new Error("timed out"))).end();
+      active = req;
+      req.on("error", fail).on("timeout", () => fail(new Error("timed out"))).end();
       return;
     }
     const port = url.port || "443";
     const tunnel = httpRequest({ host: proxy.hostname, port: proxy.port, method: "CONNECT", path: `${url.hostname}:${port}`, timeout: o.timeoutMs, headers: { host: `${url.hostname}:${port}`, "proxy-authorization": auth } });
-    tunnel.on("error", reject).on("timeout", () => tunnel.destroy(new Error("timed out")));
+    active = tunnel;
+    tunnel.on("error", fail).on("timeout", () => fail(new Error("timed out")));
     tunnel.on("connect", (res, socket) => {
-      if (res.statusCode !== 200) { socket.destroy(); reject(new Error(`the proxy answered ${res.statusCode}`)); return; }
+      if (settled) { socket.destroy(); return; }
+      if (res.statusCode !== 200) { socket.destroy(); fail(new Error(`the proxy answered ${res.statusCode}`)); return; }
+      socket.on("error", (err) => fail(err instanceof Error ? err : new Error(String(err))));
       // No `agent`: with one Node would open its own connection, past the tunnel (browser/exit.ts, 2026-10-14).
       const req = httpsRequest({ host: url.hostname, port, method, path: `${url.pathname}${url.search}`, headers: { ...headers, connection: "close" }, timeout: o.timeoutMs,
-        createConnection: () => tlsConnect({ socket, servername: url.hostname }) }, (r) => done(read(r, maxChars).finally(() => socket.destroy())));
-      req.on("error", (err) => { socket.destroy(); reject(err); }).on("timeout", () => req.destroy(new Error("timed out"))).end();
+        createConnection: () => tlsConnect({ socket, servername: url.hostname }) }, (r) => done(read(r, maxChars), () => socket.destroy()));
+      active = { destroy: (err) => { req.destroy(err); socket.destroy(); } };
+      req.on("error", (err) => { socket.destroy(); fail(err); }).on("timeout", () => fail(new Error("timed out"))).end();
     });
+    tunnel.end();
   });
 }
 
 /** `fetch` as far as a caller that reads `status`, `ok` and the body needs it, through `via`. */
-export function fetchVia(via: ProxyWay, timeoutMs: number): (url: string, init?: { headers?: Record<string, string>; method?: string }) => Promise<Response> {
+export function fetchVia(via: ProxyWay, timeoutMs: number, signal?: AbortSignal): (url: string, init?: { headers?: Record<string, string>; method?: string; signal?: AbortSignal }) => Promise<Response> {
   return async (url, init) => {
-    const { status, body } = await requestVia(new URL(url), via, { ...(init?.method ? { method: init.method } : {}), headers: init?.headers ?? {}, timeoutMs });
+    const sig = init?.signal && signal ? AbortSignal.any([signal, init.signal]) : (init?.signal ?? signal);
+    const { status, body } = await requestVia(new URL(url), via, { ...(init?.method ? { method: init.method } : {}), headers: init?.headers ?? {}, timeoutMs, ...(sig ? { signal: sig } : {}) });
     // A Response takes no body with these; nothing is lost, there is none.
     return new Response(status === 204 || status === 205 || status === 304 ? null : body, { status: status >= 200 && status <= 599 ? status : 502 });
   };

@@ -108,3 +108,48 @@ function readRetry(text: string, now: number): Omit<ScreenRetry, "said"> | null 
   const attempt = /(\d+)\s*(?:\/|of)\s*(\d+)/.exec(text);
   return { text: "Retrying", retryAt: at(now, when?.[1]), attempt: attempt ? `${attempt[1]}/${attempt[2]}` : null };
 }
+
+/** Antigravity CLI's waiting line while its request has had no response yet (seen on agy 1.5.31, user #2575): a
+ *  spinner glyph and `Loading...` right above its input box (optionally followed by a wrapped `└ Tip: ...` row). */
+const AGY_LOADING = /^[\u2800-\u28ff·•◦●✻✢✳✶✽*◐◑◒◓]\s+Loading(?:\.{3}|…)(?:\s*\([^)]*\))?$/u;
+const AGY_RULE = /^[─━]{4,}$/u;
+const AGY_INPUT = /^(?:[│|]\s*)?>(?:\s|$)/u;
+const AGY_TIP = /^(?:[└⎿]\s*)?Tip:\s/iu;
+const LOADING_ROWS = 20;
+
+/** True when Antigravity's screen currently stands on its `Loading...` row (nothing answered yet, no retry row).
+ *  Reads above the input box (`────` / `> ...` / `────` / status line) when present, passing over a trailing `Tip:`
+ *  (which may wrap over several rows on a narrow screen). */
+export function agyLoadingOnScreen(lines: readonly string[]): boolean {
+  const said = lines.map((l) => l.trim()).filter(Boolean).slice(-LOADING_ROWS);
+  if (!said.length) return false;
+  let end = said.length;
+  for (let bottom = said.length - 1; bottom >= Math.max(0, said.length - 5); bottom--) {
+    if (!AGY_RULE.test(said[bottom]!)) continue;
+    for (let top = bottom - 2; top >= Math.max(0, bottom - 10); top--) {
+      if (!AGY_RULE.test(said[top]!)) continue;
+      if (said.slice(top + 1, bottom).some((l) => AGY_INPUT.test(l))) { end = top; break; }
+    }
+    if (end !== said.length) break;
+  }
+  const content = said.slice(0, end);
+  if (!content.length) return false;
+  let target = content[content.length - 1]!;
+  for (let i = content.length - 1; i >= Math.max(0, content.length - 5); i--) {
+    if (AGY_TIP.test(content[i]!)) { target = content[i - 1] ?? ""; break; }
+  }
+  return AGY_LOADING.test(target);
+}
+
+/** Host (with non-default port) of a relay `baseUrl`, stripping credentials and path. */
+export function relayHost(baseUrl: string): string {
+  try { return new URL(baseUrl).host || baseUrl; }
+  catch { return baseUrl; }
+}
+
+/** What the simple view says when an Antigravity API-key profile's relay did not answer (user #2575; no Chinese full
+ *  stop, user #1793). */
+export function agyRelayNotice(baseUrl: string, profileName: string | null): string {
+  const where = profileName?.trim() ? `Agents › Antigravity › ${profileName.trim()}` : "Agents › Antigravity";
+  return `中转地址 ${relayHost(baseUrl)} 没有回应，检查 ${where} 里的地址`;
+}

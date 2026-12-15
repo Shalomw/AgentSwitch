@@ -30,6 +30,8 @@ export class ApiKeyError extends Error {}
 /** What a key looks like at the least: one word, not a handful of characters. Vendors' and relays' keys differ. */
 const KEY = /^\S{8,400}$/;
 
+export type ProbeOptions = { readonly timeoutMs?: number | undefined; readonly signal?: AbortSignal | undefined };
+
 export type ApiKeysOptions = {
   readonly store: ApiKeyStore;
   /** The gate's answer for a ciphertext; absent without the gate: no key can be kept or handed over. */
@@ -37,7 +39,7 @@ export type ApiKeysOptions = {
   /** The models the address offers for this key (`listModels` by default); null when it would not say. */
   readonly models?: (agent: ProfileAgent, baseUrl: string | undefined, key: string, via?: ProxyWay | null) => Promise<readonly string[] | null>;
   /** What the address says when asked for its models (`probeModels` by default). */
-  readonly probe?: (agent: ProfileAgent, baseUrl: string | undefined, key: string, via?: ProxyWay | null) => Promise<ModelProbe>;
+  readonly probe?: (agent: ProfileAgent, baseUrl: string | undefined, key: string, via?: ProxyWay | null, opts?: ProbeOptions) => Promise<ModelProbe>;
   /** The way out of profile `id`'s own traffic (docs/profiles-v0.md §4): the forwarder of its proxy, through which its
    *  address is asked for the models — as the agent under it sends the key; null for one with no proxy (asked straight
    *  from here). Absent: always straight. A profile not made yet has no proxy yet: asked straight, once. */
@@ -49,7 +51,8 @@ export type ApiKeysOptions = {
 
 const MODELS_TIMEOUT_MS = 8_000;
 /** The fetch an address is asked with: straight, or through a profile's forwarder. */
-const fetching = (via: ProxyWay | null | undefined): typeof fetch => (via ? (fetchVia(via, MODELS_TIMEOUT_MS) as unknown as typeof fetch) : fetch);
+const fetching = (via: ProxyWay | null | undefined, timeoutMs = MODELS_TIMEOUT_MS): typeof fetch =>
+  (via ? (fetchVia(via, timeoutMs) as unknown as typeof fetch) : fetch);
 
 /** What an address said when asked for its models with a key: the models; that it refused the key (401, 403); that it
  *  has no list (404, or an answer without one); another status; or that it could not be reached at all. */
@@ -72,34 +75,38 @@ export const PAGE_NOT_API = "这个地址返回的是网页，不是 API。请�
 /** The models an address lists for a key — Anthropic's `GET /v1/models` (`x-api-key` and a bearer, as Claude Code sends
  *  the key), OpenAI's `GET <base>/models` — or what it said instead (the settings screen's model list and its
  *  connection test, `POST /profiles/models`). */
-export async function probeModels(agent: ProfileAgent, baseUrl: string | undefined, key: string, via: ProxyWay | null | typeof fetch = null): Promise<ModelProbe> {
-  const fetchImpl = typeof via === "function" ? via : fetching(via);
+export async function probeModels(agent: ProfileAgent, baseUrl: string | undefined, key: string, via: ProxyWay | null | typeof fetch = null, opts?: ProbeOptions): Promise<ModelProbe> {
+  const timeoutMs = opts?.timeoutMs ?? MODELS_TIMEOUT_MS;
+  const fetchImpl = typeof via === "function" ? via : fetching(via, timeoutMs);
   const base = (baseUrl ?? API_HOME[agent] ?? "").replace(/\/+$/, "");
   if (!base) return { unlisted: true };
-  const said = await probeAt(agent, base, key, fetchImpl);
+  const said = await probeAt(agent, base, key, fetchImpl, opts);
   // An OpenAI-style address written without its `/v1` (user #836: `https://relay.example/`): Codex adds `/responses` to
   // what it is given, which such a relay answers with its web page. Where the address gave no list and its path names
   // no version, the same with `/v1` is asked; a list there is the address to use.
   if (agent !== "claude-code" && agent !== "agy" && ("page" in said || "unlisted" in said || ("status" in said && said.status === 405)) && !/\/v\d+[a-z0-9]*$/i.test(new URL(base).pathname)) {
-    const again = await probeAt(agent, `${base}/v1`, key, fetchImpl);
+    const again = await probeAt(agent, `${base}/v1`, key, fetchImpl, opts);
     if ("models" in again) return { ...again, baseUrl: `${base}/v1` };
   }
   return said;
 }
 
-async function probeAt(agent: ProfileAgent, base: string, key: string, fetchImpl: typeof fetch): Promise<ModelProbe> {
+async function probeAt(agent: ProfileAgent, base: string, key: string, fetchImpl: typeof fetch, opts?: ProbeOptions): Promise<ModelProbe> {
   // Gemini's: `GET <base>/v1beta/models`, the key in `x-goog-api-key` as Antigravity sends it; `{ models: [{ name: "models/<id>" }] }`.
   const url = agent === "claude-code" ? `${base}/v1/models?limit=1000` : agent === "agy" ? `${base}/v1beta/models?pageSize=1000` : `${base}/models`;
-  const headers: Record<string, string> = agent === "claude-code" ? { "x-api-key": key, authorization: `Bearer ${key}`, "anthropic-version": "2023-06-01" }
+  const headers: Record<string, string> = !key ? {}
+    : agent === "claude-code" ? { "x-api-key": key, authorization: `Bearer ${key}`, "anthropic-version": "2023-06-01" }
     : agent === "agy" ? { "x-goog-api-key": key } : { authorization: `Bearer ${key}` };
+  const timeout = AbortSignal.timeout(opts?.timeoutMs ?? MODELS_TIMEOUT_MS);
+  const signal = opts?.signal ? AbortSignal.any([timeout, opts.signal]) : timeout;
   let res: Response;
   // No redirect is followed: node's fetch keeps `x-api-key` across one to another host (Authorization it drops), and
   // the key was sealed for this address alone. A 3xx is reported as the status it is.
-  try { res = await fetchImpl(url, { headers, redirect: "manual", signal: AbortSignal.timeout(MODELS_TIMEOUT_MS) }); }
+  try { res = await fetchImpl(url, { headers, redirect: "manual", signal }); }
   catch (err) { return { unreachable: (err as Error).message }; }
-  if (res.status === 401 || res.status === 403) return { refused: res.status };
-  if (res.status === 404) return { unlisted: true };
-  if (!res.ok) return { status: res.status };
+  if (res.status === 401 || res.status === 403) { void res.body?.cancel().catch(() => undefined); return { refused: res.status }; }
+  if (res.status === 404) { void res.body?.cancel().catch(() => undefined); return { unlisted: true }; }
+  if (!res.ok) { void res.body?.cancel().catch(() => undefined); return { status: res.status }; }
   let text: string;
   try { text = await res.text(); } catch { return { unlisted: true }; }
   // A page, not the API: by what it says it is, or by what it starts with.
@@ -234,6 +241,31 @@ export class ApiKeys {
     // The address answered (its list, or none): the models to choose from are the program's own names where it has them.
     if ("models" in said || "unlisted" in said) { const own = await this.o.own?.(agent).catch(() => null); if (own?.length) return { models: own, ...("unlisted" in said ? { unlisted: true as const } : {}) }; }
     return said;
+  }
+
+  /** Checks whether `baseUrl` answers at all for `agent` (terminals/host.ts stuck `Loading...`): sends the profile's
+   *  key through the profile's own proxy when the profile still points to the same site and its key opens, else asks
+   *  `baseUrl` without a key (never sending a key sealed for another site). Runs neither the program's own model list
+   *  nor any store write. */
+  async reach(agent: ProfileAgent, ask: { readonly profile?: string | undefined; readonly baseUrl?: string | undefined }, opts?: ProbeOptions): Promise<ModelProbe> {
+    if (opts?.signal?.aborted) return { unreachable: "aborted" };
+    let via: ProxyWay | null = null;
+    if (ask.profile) {
+      try { via = await this.way(agent, ask.profile); }
+      catch (err) { return { unreachable: (err as Error).message }; }
+    }
+    if (opts?.signal?.aborted) return { unreachable: "aborted" };
+    let plain = "";
+    if (ask.profile) {
+      const kept = this.o.store.apiOf(agent, ask.profile);
+      if (kept) {
+        try {
+          if (apiSite(agent, ask.baseUrl) === apiSite(agent, kept.baseUrl)) plain = await this.open(agent, kept.key, ask.baseUrl);
+        } catch { /* fall back to a keyless reachability probe for this terminal's address */ }
+      }
+    }
+    if (opts?.signal?.aborted) return { unreachable: "aborted" };
+    return (this.o.probe ?? probeModels)(agent, ask.baseUrl, plain, via, opts);
   }
 
   /** The key itself, for the agent of a terminal under `id` to send. */

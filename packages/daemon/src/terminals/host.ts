@@ -20,7 +20,7 @@ import { AGY_STATUS_EVENT, agyInputEmpty, agyStatus } from "./agy.js";
 import { attachHeld, endHeld, HoldError, startHeld, type HoldPlace, type Holding } from "./held.js";
 import { keySequence, replyBytes, type KeyContext } from "./keys.js";
 import { asksYesOrNo, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
-import { retryOnScreen, type ScreenRetry } from "./screenTrouble.js";
+import { agyLoadingOnScreen, agyRelayNotice, retryOnScreen, type ScreenRetry } from "./screenTrouble.js";
 import { setupOnScreen } from "./screenSetup.js";
 import { screenView } from "./screenView.js";
 import { agyMeter, CLAUDE_METER_EVENT, claudeMeter, type TerminalMeter } from "./meter.js";
@@ -336,6 +336,13 @@ export type TerminalHostOptions = {
   readonly sentRestMs?: number;
   /** How long Codex is given to turn its Daybreak switch after its command was typed (default 5 s). */
   readonly daybreakWaitMs?: number;
+  /** How long an Antigravity API-key terminal may stand on `Loading...` before its relay is probed (default 20 s). */
+  readonly relayWaitMs?: number;
+  /** Timeout for one relay probe (default 8 s). */
+  readonly relayTimeoutMs?: number;
+  /** Probes a terminal's API-key relay address when Antigravity stays on `Loading...` with no retry row; false means
+   *  the address did not answer at all (user #2575). */
+  readonly relayProbe?: (ask: { readonly harness: TerminalHarness; readonly profileId: string; readonly baseUrl: string; readonly signal: AbortSignal; readonly timeoutMs: number }) => Promise<boolean>;
   /** How long a permission request waits for a screen before the agent asks in the terminal itself (default 30 min). */
   readonly permissionTimeoutMs?: number;
   /** After SIGHUP, how long before SIGKILL (default 3 s). */
@@ -471,8 +478,8 @@ export type KeptTerminal = {
   readonly sessionByHook: boolean;
   readonly profile: Session["profile"];
   readonly browserKey: string | null;
-  /** What the service gave the program: its profile's forwarder (in `proxy`), its browser session. */
-  readonly given: { readonly proxy?: string; readonly browser?: { readonly session: string; readonly token: string; readonly key?: string } };
+  /** What the service gave the program: its profile's forwarder (in `proxy`), its browser session, its API relay. */
+  readonly given: { readonly proxy?: string; readonly apiBaseUrl?: string; readonly browser?: { readonly session: string; readonly token: string; readonly key?: string } };
   readonly hold: HoldPlace;
   readonly companion: Record<string, unknown> | null;
 };
@@ -519,7 +526,7 @@ const COMPACT_GRACE_MS = 1500;
 /** How long Claude Code's screen must look at rest, and its state have said "working", before the state is put right
  *  (`restingOnScreen`): longer than any pause between its working lines. */
 const RESTING_MS = 20_000;
-const DEFAULTS = { scrollback: 5000, snapshotScrollback: 1000, idleAfterMs: 3000, compactLookMs: 400, progressLookMs: 1000, choiceLookMs: 250, sentRestMs: 5000, permissionTimeoutMs: 30 * 60_000, killGraceMs: 3000, sizeReleaseMs: 3000 };
+const DEFAULTS = { scrollback: 5000, snapshotScrollback: 1000, idleAfterMs: 3000, compactLookMs: 400, progressLookMs: 1000, choiceLookMs: 250, sentRestMs: 5000, relayWaitMs: 20_000, relayTimeoutMs: 8_000, permissionTimeoutMs: 30 * 60_000, killGraceMs: 3000, sizeReleaseMs: 3000 };
 const MAX_TITLE = 200;
 /** A split escape sequence is held this long at most, and never more than this much of it. */
 const HOLD_MS = 50;
@@ -724,6 +731,8 @@ export type ScreenNotice = { readonly id: string; readonly text: string; readonl
 const MAX_NOTICES = 8;
 /** The one notice that says the agent is trying to reach its service again (`troubleLooks`). */
 const TROUBLE_NOTICE = "trouble";
+/** The one notice that says an Antigravity API-key profile's relay did not answer (`relayLooks`). */
+const RELAY_NOTICE = "relay";
 /** The one notice that says the agent is setting itself up on its screen — Claude Code, Antigravity, Codex (`setupLooks`). */
 const SETUP_NOTICE = "setup";
 const NOTICE_LOOKS_MS = [500, 1500];
@@ -1096,6 +1105,12 @@ class Session {
   trouble = "";
   /** The same line read for what it waits for (`retryOnScreen`); null when its screen says nothing of it. */
   retry: TerminalRetry | null = null;
+  /** The API-key profile's relay address this terminal was started with (`req.profile.api.baseUrl`); null if none. */
+  apiBaseUrl: string | null = null;
+  relayTimer: NodeJS.Timeout | null = null;
+  relayAbort: AbortController | null = null;
+  /** True once this turn has already probed `apiBaseUrl` (at most once per turn). */
+  relayProbed = false;
   choiceTimer: NodeJS.Timeout | null = null;
   /** Replies sent and not yet in its record (`replied`), the oldest first; the timer that gives them up at rest. */
   sent: SentReply[] = [];
@@ -1158,7 +1173,7 @@ export class TerminalHost {
   private readonly workListeners = new Set<(cwd: string) => void>();
   /** Each program's own commands, by its kind and path, as read off a terminal running it. */
   private readonly learned = new Map<string, readonly ListedCommand[]>();
-  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "turnSaid" | "turnByRoom" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "fellBack" | "agyError" | "modelGate">> & { now: () => number };
+  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "turnSaid" | "turnByRoom" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "fellBack" | "agyError" | "modelGate" | "relayProbe">> & { now: () => number };
   private helperChecked = false;
 
   constructor(private readonly opts: TerminalHostOptions) {
@@ -1173,6 +1188,8 @@ export class TerminalHost {
       choiceLookMs: opts.choiceLookMs ?? DEFAULTS.choiceLookMs,
       ownListMs: opts.ownListMs ?? OWN_LIST_MS,
       daybreakWaitMs: opts.daybreakWaitMs ?? DAYBREAK_WAIT_MS,
+      relayWaitMs: opts.relayWaitMs ?? DEFAULTS.relayWaitMs,
+      relayTimeoutMs: opts.relayTimeoutMs ?? DEFAULTS.relayTimeoutMs,
       permissionTimeoutMs: opts.permissionTimeoutMs ?? DEFAULTS.permissionTimeoutMs,
       sizeReleaseMs: opts.sizeReleaseMs ?? DEFAULTS.sizeReleaseMs,
       killGraceMs: opts.killGraceMs ?? DEFAULTS.killGraceMs,
@@ -1206,6 +1223,7 @@ export class TerminalHost {
     // (Only a pi whose extension is loaded can say it is through: one without is not waited for.)
     if (req.harness === "pi" && plan.hooks) { let done = () => {}; const through = new Promise<void>((r) => { done = r; }); s.starting = { through, done }; }
     s.profile = req.profile ? { id: req.profile.id, name: req.profile.name, ...(req.profile.exit ? { exit: req.profile.exit } : {}), ...(req.profile.color ? { color: req.profile.color } : {}) } : null;
+    s.apiBaseUrl = req.profile?.api?.baseUrl?.trim() || null;
     s.browserKey = req.profile?.browserKey ?? null;
     s.device = this.device(s);
     s.effort = req.effort ?? null;
@@ -1235,7 +1253,7 @@ export class TerminalHost {
     }
     let proc: Pty;
     s.program = plan.file;
-    s.given = { ...(req.profile?.proxy ? { proxy: req.profile.proxy } : {}), ...(plan.browser ? { browser: plan.browser } : {}) };
+    s.given = { ...(req.profile?.proxy ? { proxy: req.profile.proxy } : {}), ...(s.apiBaseUrl ? { apiBaseUrl: s.apiBaseUrl } : {}), ...(plan.browser ? { browser: plan.browser } : {}) };
     try {
       proc = await this.startProgram(s, plan.file, args, env);
     } catch (err) {
@@ -1363,7 +1381,7 @@ export class TerminalHost {
     const s = new Session(kept.id, kept.harness, kept.cwd, kept.model, kept.mode, kept.hookToken, kept.createdAt, kept.cols, kept.rows, this.o.scrollback);
     s.hooks = kept.hooks; s.acp = kept.acp === true; s.program = kept.program; s.effort = kept.effort; s.customName = kept.customName; s.givenName = kept.givenName;
     s.resumedFrom = kept.resumedFrom; s.forked = kept.forked; s.ownSessionId = kept.ownSessionId; s.sessionByHook = kept.sessionByHook;
-    s.profile = kept.profile; s.browserKey = kept.browserKey; s.given = kept.given; s.hold = kept.hold;
+    s.profile = kept.profile; s.apiBaseUrl = kept.given.apiBaseUrl?.trim() || null; s.browserKey = kept.browserKey; s.given = kept.given; s.hold = kept.hold;
     s.device = this.device(s);
     if (kept.harness === "codex") {
       s.term.parser.registerOscHandler(9, () => { s.attention = true; this.setStatus(s, "waiting"); return true; });
@@ -2073,7 +2091,10 @@ export class TerminalHost {
       this.opts.onSession?.(s.harness, sessionId, s.profile?.id ?? null);
       s.recordFile = null;
       // What its screen said to commands belongs with the record it was said beside, not a new one (`/clear`).
-      if (s.agentSessionId && s.notices.length) { s.notices = []; s.emit({ type: "notices", notices: [] }); }
+      if (s.agentSessionId) {
+        this.stopRelay(s, true);
+        if (s.notices.length) { s.notices = []; s.emit({ type: "notices", notices: [] }); }
+      }
     }
     s.agentSessionId = sessionId;
     if (!s.ownSessionId && (!s.resumedFrom || s.forked) && sessionId !== s.resumedFrom) s.ownSessionId = sessionId;
@@ -2263,6 +2284,7 @@ export class TerminalHost {
     s.listeners.clear();
     this.sessions.delete(id);
     if (s.idleTimer) clearTimeout(s.idleTimer);
+    this.stopRelay(s, true);
     s.term.dispose();
     this.unpersist(s);
     this.ended(id, true);
@@ -2288,6 +2310,7 @@ export class TerminalHost {
         s.companion?.detach?.();
         for (const pid of [...s.pending.keys()]) this.settle(s, pid, null);
         for (const t of [s.idleTimer, s.killTimer, s.heldTimer, s.suggestTimer, s.compactTimer, s.choiceTimer, s.sentTimer, s.progressTimer, s.daybreakTimer]) if (t) clearTimeout(t);
+        this.stopRelay(s, true);
         s.proc.detach();
         s.listeners.clear();
         this.sessions.delete(id);
@@ -2356,6 +2379,7 @@ export class TerminalHost {
   private lost(s: Session, replaced: boolean): void {
     console.error(`terminals: ${s.id} ${replaced ? "was taken up by a newer daemon" : "lost its holder"}; let go of here`);
     for (const t of [s.idleTimer, s.killTimer, s.heldTimer, s.suggestTimer, s.compactTimer, s.choiceTimer, s.sentTimer, s.progressTimer, s.daybreakTimer]) if (t) clearTimeout(t);
+    this.stopRelay(s, true);
     if (s.held) { const rest = s.held; s.held = ""; this.output(s, rest); }
     s.exitCode = 129;
     s.companion?.detach?.();
@@ -2680,6 +2704,7 @@ export class TerminalHost {
       s.choiceTimer = null;
       if (!this.sessions.has(s.id)) return;
       this.troubleLooks(s);
+      this.relayLooks(s);
       this.setupLooks(s);
       const read = this.choicesNow(s);
       // Opened by the person at its screen: where none stood, it came up right after they entered one of its commands
@@ -2724,6 +2749,59 @@ export class TerminalHost {
     const rest = s.notices.filter((n) => n.id !== SETUP_NOTICE);
     s.notices = (text ? [...rest, { id: SETUP_NOTICE, text, at: this.o.now() }] : rest).slice(-MAX_NOTICES);
     s.emit({ type: "notices", notices: [...s.notices] });
+  }
+
+  /** Antigravity under an API-key profile with a relay address (`api.baseUrl`): when a turn stands on `Loading...`
+   *  with no retry line for `relayWaitMs`, probes that address once for this turn; if it does not answer, puts up a
+   *  `relay` notice until the screen shows an answer or a retry line, the turn ends, or the terminal exits. */
+  private relayLooks(s: Session): void {
+    if (s.harness !== "agy" || s.acp || !s.apiBaseUrl || !this.opts.relayProbe) return;
+    if (s.status !== "working") { this.clearRelay(s, s.status === "idle" || s.status === "exited"); return; }
+    const lines = this.screenAll(s);
+    const stuck = !retryOnScreen(lines, this.o.now()) && agyLoadingOnScreen(lines);
+    if (!stuck) { this.clearRelay(s, false); return; }
+    if (s.relayProbed || s.relayTimer) return;
+    s.relayTimer = setTimeout(() => { s.relayTimer = null; void this.probeRelay(s); }, this.o.relayWaitMs);
+    s.relayTimer.unref();
+  }
+
+  private async probeRelay(s: Session): Promise<void> {
+    if (this.sessions.get(s.id) !== s || s.status !== "working" || s.relayProbed || !s.apiBaseUrl || !this.opts.relayProbe) return;
+    const before = this.screenAll(s);
+    if (retryOnScreen(before, this.o.now()) || !agyLoadingOnScreen(before)) return;
+    s.relayProbed = true;
+    const ac = new AbortController();
+    s.relayAbort = ac;
+    const baseUrl = s.apiBaseUrl;
+    let reachable = true;
+    try {
+      reachable = await this.opts.relayProbe({ harness: s.harness, profileId: s.profile?.id ?? "", baseUrl, signal: ac.signal, timeoutMs: this.o.relayTimeoutMs });
+    } catch { reachable = true; }
+    if (ac.signal.aborted || s.relayAbort !== ac) return;
+    s.relayAbort = null;
+    if (reachable || this.sessions.get(s.id) !== s || s.status !== "working") return;
+    const after = this.screenAll(s);
+    if (retryOnScreen(after, this.o.now()) || !agyLoadingOnScreen(after)) return;
+    this.setRelayNotice(s, agyRelayNotice(baseUrl, s.profile?.name ?? null));
+  }
+
+  private setRelayNotice(s: Session, text: string | null): void {
+    const had = s.notices.find((n) => n.id === RELAY_NOTICE);
+    if ((had?.text ?? null) === text) return;
+    const rest = s.notices.filter((n) => n.id !== RELAY_NOTICE);
+    s.notices = (text ? [...rest, { id: RELAY_NOTICE, text, at: this.o.now() }] : rest).slice(-MAX_NOTICES);
+    s.emit({ type: "notices", notices: [...s.notices] });
+  }
+
+  private stopRelay(s: Session, resetTurn: boolean): void {
+    if (s.relayTimer) { clearTimeout(s.relayTimer); s.relayTimer = null; }
+    if (s.relayAbort) { s.relayAbort.abort(); s.relayAbort = null; }
+    if (resetTurn) s.relayProbed = false;
+  }
+
+  private clearRelay(s: Session, resetTurn: boolean): void {
+    this.stopRelay(s, resetTurn);
+    this.setRelayNotice(s, null);
   }
 
   /** A person typed into terminal `id` from a screen (the API's input routes): `command`, a reply that is one of the
@@ -2801,6 +2879,9 @@ export class TerminalHost {
       s.notices = s.notices.filter((n) => n.id !== TROUBLE_NOTICE);
       s.emit({ type: "notices", notices: [...s.notices] });
     }
+    if (status === "idle" || status === "exited") this.clearRelay(s, true);
+    else if (status === "waiting") this.clearRelay(s, false);
+    else if (status === "working") this.relayLooks(s);
     s.emit({ type: "status", status });
     if (status === "idle" || status === "working") this.said(s);
     this.sentRests(s);

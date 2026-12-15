@@ -100,6 +100,11 @@ async function handle(line) {
   if (line === "retry") { process.stdout.write("\x1b[2J\x1b[H✻ Working…\r\n  ⎿  API Error (Connection error.) · Retrying in 5 seconds… (attempt 2/10)\r\n"); return; }
   if (line === "retry3") { process.stdout.write("\x1b[2J\x1b[H✻ Working…\r\n  ⎿  API Error (Connection error.) · Retrying in 9 seconds… (attempt 3/10)\r\n"); return; }
   if (line === "reached") { process.stdout.write("\x1b[2J\x1b[H✻ Working…\r\n"); return; }
+  // Antigravity CLI (1.5.31) waiting on a silent relay, animating its spinner, retrying, or answering (user #2575).
+  if (line === "agy-loading") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\n⣿  Loading...\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
+  if (line === "agy-loading-spin") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\n⣾  Loading...\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
+  if (line === "agy-retry") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\n⣿  Model unavailable (attempt 1/9), retrying in 2s...\r\n└ Tip: Use /diff to view uncommitted changes in your workspace.\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
+  if (line === "agy-answer") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\npong\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
   // Any agent: its window's title set to what follows (Grok says in its title what it does and that it waits).
   if (line.startsWith("title ")) { process.stdout.write(`\x1b]0;${line.slice(6)}\x07titled\r\n`); return; }
   // Claude Code's /btw: its question echoed over the bottom, the answer under it, the keys named once it is whole; Esc
