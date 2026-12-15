@@ -53,6 +53,14 @@ export function asksTrust(asked: ScreenChoices): boolean {
   return /\btrust\b/i.test(`${asked.title} ${asked.text ?? ""}`);
 }
 
+/** The list asks yes or no: whether to use a tool (Claude Code's `Yes` / `No, and tell Claude what to do differently`,
+ *  Codex's, Grok's `Yes, proceed` / `No, reject`, Antigravity's `Yes, run command` / `No, cancel`) or whether to trust
+ *  a folder. The agent's own question, never one the person opened, however soon after a command of theirs it comes
+ *  up (review #2604, #2630). */
+export function asksYesOrNo(asked: ScreenChoices): boolean {
+  return asksTrust(asked) || (asked.options.some((o) => /^yes\b/i.test(o.label)) && asked.options.some((o) => /^no\b/i.test(o.label)));
+}
+
 const CHOICE_ROW = /^\s*(?:[│|]\s*)?(?:([›❯>▶])\s+)?(\d{1,2})[.)]\s+(\S.*?)\s*(?:[│|]\s*)?$/u;
 /** A row of a list without numbers: its mark, or the room of one, then its words. */
 const PLAIN_ROW = /^(\s*(?:[│|]\s*)?)(?:([›❯>▶])(\s+)|(\s+))(\S.*?)\s*(?:[│|]\s*)?$/u;

@@ -19,7 +19,7 @@ import { grokCall, grokTitle } from "./grokHooks.js";
 import { AGY_STATUS_EVENT, agyInputEmpty, agyStatus } from "./agy.js";
 import { attachHeld, endHeld, HoldError, startHeld, type HoldPlace, type Holding } from "./held.js";
 import { keySequence, replyBytes, type KeyContext } from "./keys.js";
-import { asksTrust, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
+import { asksYesOrNo, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
 import { retryOnScreen, type ScreenRetry } from "./screenTrouble.js";
 import { setupOnScreen } from "./screenSetup.js";
 import { screenView } from "./screenView.js";
@@ -1088,7 +1088,7 @@ class Session {
   /** The list its screen shows to choose from (`choiceLooks`). */
   choices: ScreenChoices | null = null;
   /** When a person last entered one of its commands from a screen, or took a row of a list they opened (`byPerson`):
-   *  a list that comes up right after is theirs. */
+   *  a list that comes up right after is theirs. 0 once anything else was sent it. */
   commandAt = 0;
   /** What a person has typed on its input line so far, from a full keyboard (`byPerson`). */
   typedLine = "";
@@ -2088,13 +2088,15 @@ export class TerminalHost {
   async say(id: string, text: string): Promise<boolean> {
     const s = this.sessions.get(id);
     if (!s || s.status !== "idle" || s.pending.size || s.attention) return false;
-    if (s.companion?.say && await s.companion.say(text).catch(() => false)) return true;
-    if (s.acp) { this.write(id, replyBytes(text, true, true)); return true; }
+    // Given: a list its screen puts up next is its own, not one a command of the person's opened (`byPerson`).
+    if (s.companion?.say && await s.companion.say(text).catch(() => false)) { s.commandAt = 0; return true; }
+    if (s.acp) { s.commandAt = 0; this.write(id, replyBytes(text, true, true)); return true; }
     // Claude Code is woken by the program its turn's end left waiting (hookClient `wait`); typed in only when that
     // program is gone — ended by Claude Code, or lost while the service restarted (user #847: a member at rest across
     // an update was never woken, its messages said `idle: it gets the message now` and stayed `sent`).
     if (s.harness !== "codex" && s.harness !== "opencode" && s.harness !== "grok" && s.harness !== "agy" && s.harness !== "claude-code") return false;
     if (this.sessions.get(id) !== s || s.status !== "idle" || this.choicesNow(s) || !this.inputClear(s)) return false;
+    s.commandAt = 0;
     this.write(id, replyBytes(text, this.bracketedPaste(id), true));
     return true;
   }
@@ -2682,9 +2684,9 @@ export class TerminalHost {
       const read = this.choicesNow(s);
       // Opened by the person at its screen: where none stood, it came up right after they entered one of its commands
       // (`/model`) while it was not at work, or took a row of one they opened (Codex's models, then how hard the one
-      // taken thinks). One that stands keeps whose it is as its selection moves or it changes into the next. Its
-      // question whether to trust a folder is never theirs (review #2604, #2606).
-      const own = !!read && !asksTrust(read)
+      // taken thinks), and nothing else was sent it since. One that stands keeps whose it is as its selection moves or
+      // it changes into the next. What asks yes or no — a tool, a folder — is never theirs (review #2604, #2606, #2630).
+      const own = !!read && !asksYesOrNo(read)
         && (s.choices ? !!s.choices.own : s.status !== "working" && this.o.now() - s.commandAt <= this.o.ownListMs);
       const now: ScreenChoices | null = read && own ? { ...read, own: true } : read;
       if (JSON.stringify(now) === JSON.stringify(s.choices)) return;
@@ -2727,20 +2729,22 @@ export class TerminalHost {
   /** A person typed into terminal `id` from a screen (the API's input routes): `command`, a reply that is one of the
    *  agent's own commands; `took`, a row taken or Enter pressed; `data`, keystrokes from a full keyboard, read for a
    *  command entered (`/model` then Enter) and for Enter. A list its screen puts up right after a command, or after a
-   *  row of a list the person opened is taken, is theirs (`ScreenChoices.own`). Plain words sent, the mouse, the
-   *  arrow keys and the service's own typing (a room's message, a level asked for) open none. */
-  byPerson(id: string, input: { readonly command?: boolean; readonly took?: boolean; readonly data?: string }): void {
+   *  row of a list the person opened is taken, is theirs (`ScreenChoices.own`). The mouse, the arrow keys and the
+   *  service's own typing (a level asked for) open none; `plain`, words sent, Enter on anything else and a room's
+   *  message (`say`) end what a command opened: a list after them is the agent's (review #2630). */
+  byPerson(id: string, input: { readonly command?: boolean; readonly plain?: boolean; readonly took?: boolean; readonly data?: string }): void {
     const s = this.sessions.get(id);
     if (!s) return;
     const now = this.o.now();
     if (input.command) s.commandAt = now;
-    if (input.took && s.choices?.own) s.commandAt = now;
+    if (input.plain) s.commandAt = 0;
+    if (input.took) s.commandAt = s.choices?.own ? now : 0;
     if (input.data === undefined) return;
     // Its words, without what a key sends that is no character (the arrows, a paste's brackets, the mouse's reports).
     const text = input.data.replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|[\s\S])/gu, "");
     for (const ch of text) {
       if (ch === "\r" || ch === "\n") {
-        if (isAgentCommand(s.typedLine) || s.choices?.own) s.commandAt = now;
+        s.commandAt = isAgentCommand(s.typedLine) || s.choices?.own ? now : 0;
         s.typedLine = "";
       } else if (ch === "\x7f" || ch === "\b") s.typedLine = s.typedLine.slice(0, -1);
       else if (ch === "\x15" || ch === "\x03") s.typedLine = "";

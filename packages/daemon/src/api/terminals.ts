@@ -738,7 +738,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     if (host.get(id)?.status === "exited") return c.json({ error: `terminal ${id} has ended` }, 409);
     try {
       // One of the agent's own commands sent: a list its screen puts up next is the person's (`host.byPerson`, user #2547).
-      if (body.data.submit && isAgentCommand(text)) host.byPerson(id, { command: true });
+      // Words sent: one it puts up next is its own, whatever command came before (review #2630).
+      if (body.data.submit) host.byPerson(id, isAgentCommand(text) ? { command: true } : { plain: true });
       // One of the agent's own commands: what its screen says to it is told to the record's screens (it is in no record).
       if (body.data.submit && isAgentCommand(text)) host.commanded(id);
       const bracketed = host.bracketedPaste(id);
@@ -832,7 +833,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       const outside = body.data.keys.some((k) => { const m = CLICK.exec(k); return !!m && (Number(m[1]) >= ctx.cols || Number(m[2]) >= ctx.rows); });
       if (outside) return c.json({ error: "click outside the screen" }, 400);
       const bytes = body.data.keys.map((k) => keySequence(k, ctx)).join("");
-      // Enter on a list the person opened: the next list of it is theirs too.
+      // Enter on a list the person opened: the next list of it is theirs too. On anything else it ends what a command
+      // of theirs opened (review #2630).
       if (body.data.keys.includes("enter")) host.byPerson(id, { took: true });
       if (bytes) host.write(id, bytes);
     } catch (err) { return failed(c, err); }

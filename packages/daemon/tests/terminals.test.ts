@@ -900,6 +900,59 @@ describe("terminal host", () => {
     forYou();
   });
 
+  it("what asks yes or no, and a list after words or a room's message, is the agent's, however soon after a command of the person's (review #2630)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 30, ownListMs: 5000 });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "grok", cwd: tmpdir() });
+    await until(() => host.screenTail(info.id, 30).join("\n").includes("fake agent ready"));
+    const choices = () => host.get(info.id)!.choices;
+    const theirs = () => { expect(choices()!.own).toBe(true); expect(waitsForYou(host.get(info.id)!)).toBe(false); };
+    const forYou = () => { expect(choices()!.own).toBeUndefined(); expect(waitsForYou(host.get(info.id)!)).toBe(true); expect(seatState(host.get(info.id)!)).toBe("waiting"); };
+    // Its `/model` sent from the simple view, a model taken: theirs.
+    const model = async () => {
+      host.byPerson(info.id, { command: true });
+      host.write(info.id, "/model\r");
+      await until(() => choices() !== null);
+      theirs();
+      host.byPerson(info.id, { took: true });
+      host.choose(info.id, 0, choices()!.options[0]!.label);
+      await until(() => choices() === null);
+    };
+    const asked = async (line: string) => { host.write(info.id, `${line}\r`); await until(() => choices() !== null); forYou(); };
+    // Grok's question before a tool, the first thing after: it asks yes or no.
+    await model();
+    await asked("grokperm");
+    host.choose(info.id, 3, "No, reject (type to add feedback)");
+    await until(() => choices() === null);
+    // Words sent from the simple view, then a list of its own.
+    await model();
+    host.byPerson(info.id, { plain: true });
+    await asked("menu");
+    host.choose(info.id, 0, choices()!.options[0]!.label);
+    await until(() => choices() === null);
+    // The same typed on a full keyboard.
+    await model();
+    host.byPerson(info.id, { data: "go on\r" });
+    await asked("menu");
+    host.choose(info.id, 0, choices()!.options[0]!.label);
+    await until(() => choices() === null);
+    // A room's message given it.
+    await model();
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screenTail(info.id, 5).some((l) => /^❯\s*$/u.test(l)));
+    expect(await host.say(info.id, "from the room")).toBe(true);
+    await until(() => host.screenTail(info.id, 30).join("\n").includes("got: from the room"));
+    await asked("menu");
+    // Which lists ask yes or no.
+    const { asksYesOrNo } = await import("../src/terminals/screenChoices.js");
+    const list = (...labels: string[]) => ({ title: "Allow?", selected: 0, options: labels.map((label) => ({ label })) });
+    expect(asksYesOrNo(list("Yes", "Yes, allow all edits during this session (shift+tab)", "No, and tell Claude what to do differently (esc)"))).toBe(true);
+    expect(asksYesOrNo(list("Yes, run command", "No, cancel"))).toBe(true);
+    expect(asksYesOrNo({ title: "Do you trust the contents of this directory?", selected: 0, options: [{ label: "Proceed" }, { label: "Quit" }] })).toBe(true);
+    expect(asksYesOrNo(list("gpt-6-sol (current)", "gpt-6-luna", "Not now"))).toBe(false);
+    expect(asksYesOrNo(list("Yesterday's session", "Today's session"))).toBe(false);
+  });
+
   it("offers Claude Code's question about a folder — rows without numbers — and takes a row of it (2026-11-10)", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 30 });
     closers.push(() => host.closeAll());
@@ -1930,6 +1983,13 @@ describe("terminals over HTTP", () => {
     expect((await call("POST", `/terminals/${id}/input`, { text: "/model" })).status).toBe(200);
     await untilAsked(async () => (await info()).choices !== null);
     expect((await info()).choices.own).toBe(true);
+    // A row of it taken, then words sent from the simple view: the list that comes up after them is the agent's
+    // (review #2630).
+    await taken();
+    expect((await call("POST", `/terminals/${id}/input`, { text: "menu" })).status).toBe(200);
+    await untilAsked(async () => (await info()).choices !== null);
+    expect((await info()).choices.own).toBeUndefined();
+    expect(waitsForYou(await info())).toBe(true);
   });
 
   it("a terminal opens in any folder, the home folder too, and reads the local token; tasks keep their rules (2026-09-30)", async () => {
