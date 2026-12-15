@@ -260,4 +260,44 @@ final class ReadsInOrderTests: XCTestCase {
         let got = try await old.value
         XCTAssertEqual(got.0, "v0", "a 503 says nothing of what is there")
     }
+
+    /// Review #2725 (Android's #2652): a first reading of the rooms, read again as often as it may be and each time
+    /// overtaken by a later 304 for copy A, gives nothing it knows to be old — not B, not an old 404 read as a Mac
+    /// without Chat Room: nothing new, and nothing kept.
+    func testAReadStillOvertakenAfterItsTriesGivesNothingNew() async throws {
+        for (status, body) in [(200, #"{"rooms":[]}"#), (404, #"{"error":"not found"}"#)] {
+            let transport = FakeTransport { req, _ in
+                if req.value(forHTTPHeaderField: "If-None-Match") == "\"A\"" {
+                    return (Data(), HTTPURLResponse(url: req.url!, statusCode: 304, httpVersion: "HTTP/1.1", headerFields: ["ETag": "\"A\""])!)
+                }
+                await uncancelledSleep(.milliseconds(120))
+                return (Data(body.utf8), HTTPURLResponse(url: req.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                                         headerFields: ["ETag": "\"B\"", "Content-Type": "application/json"])!)
+            }
+            var built = AgentSwitchAPI(endpoints: RotatingEndpoints([lan]), transport: transport, token: "t")
+            built.cache = ResponseCache(folder: folder.appendingPathComponent("\(status)", isDirectory: true))
+            let api = built
+            let old = Task { try await api.rooms(etag: nil) }
+            // A page with copy A reads on, answered while each of the old one's readings is out.
+            let later = Task {
+                while !Task.isCancelled {
+                    _ = try? await api.rooms(etag: "\"A\"")
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+            }
+            let got: (list: RoomList, etag: String?)?
+            do { got = try await old.value } catch {
+                later.cancel()
+                return XCTFail("\(status): an old answer given as \(error)")
+            }
+            later.cancel()
+            _ = await later.value
+            XCTAssertNil(got, "\(status): nothing new — the page keeps what it shows")
+            XCTAssertEqual(transport.requests.filter { $0.value(forHTTPHeaderField: "If-None-Match") == nil }.count, 3,
+                           "\(status): read whole three times, then let go")
+            XCTAssertNil(api.cache?.load(["rooms"]), "\(status): B not kept")
+            let things = await api.order?.kept
+            XCTAssertEqual(things, 0)
+        }
+    }
 }

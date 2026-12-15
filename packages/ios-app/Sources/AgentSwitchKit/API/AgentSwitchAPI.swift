@@ -173,8 +173,11 @@ public struct AgentSwitchAPI: Sendable {
                 let sent = req.value(forHTTPHeaderField: "If-None-Match")
                 switch await order.end(n, key: thing, cacheKey: kept, sent: sent, result, save: { cache?.save($0, for: path) }) {
                 case .use(let outcome): return try outcome.get()
-                // Read again and again, each time overtaken: its own answer, at the third.
-                case .again where again == 2: return try result.get()
+                // Read again and again, each time overtaken (review #2725): what it brought is known to be old and is
+                // not given, whatever its asker had — not an old 200 over a newer copy, not an old 404 read as a Mac
+                // without Chat Room. A 304, nothing new: a page keeps what it shows, and one with nothing yet reads on
+                // its next turn.
+                case .again where again == 2: return Self.nothingNew(req)
                 // Read whole, with no If-None-Match, on the connection there is now (review #2699 ①): another address
                 // or none, stopped — then nothing goes.
                 case .again:
@@ -196,6 +199,12 @@ public struct AgentSwitchAPI: Sendable {
             cache.save(answer.data, for: path)
         }
         return (answer.data, answer.response)
+    }
+
+    /// A read's answer when what came is known to be old: a 304 with nothing in it.
+    static func nothingNew(_ req: URLRequest) -> ReadCoalescer.Answer {
+        let url = req.url ?? URL(string: "about:blank")!
+        return ReadCoalescer.Answer(data: Data(), response: HTTPURLResponse(url: url, statusCode: 304, httpVersion: "HTTP/1.1", headerFields: nil)!)
     }
 
     /// What a read asks for: its path and query as they go out, the address aside.
