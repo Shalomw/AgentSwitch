@@ -120,16 +120,21 @@ final class RoomsStore {
         let mine = topicsOrder.ask()
         // The renames taken before the read (review #2388): a rename while it is on its way makes the name it says old.
         let renames = YourName.renames(mac)
-        guard let got = try? await api.followedTopics(etag: topicsEtag), turn.isNow(asked) else { return }
-        // Late (review #2392): begun before a rename on the phone, or asked before a read already taken (a rename on
-        // the Mac between them) — its topics, their version and the name they say are older than what is here, and
-        // are dropped whole.
-        guard YourName.renames(mac) == renames, topicsOrder.take(mine) else { return }
-        topics = got.topics
-        topicsEtag = got.etag
+        // What the read is weighed against: "unchanged" (304) says these are still so (review #2395).
+        let had = (topics: topics, etag: topicsEtag)
+        let got: (topics: [RoomFollowedTopic], etag: String?)?
+        do { got = try await api.followedTopics(etag: had.etag) } catch { return }
+        // Late (review #2392): for a Mac before, begun before a rename on the phone, or asked before a read already
+        // taken (a rename on the Mac between them) — its topics, their version and the name they say are older than
+        // what is here, and are dropped whole.
+        guard turn.isNow(asked), YourName.renames(mac) == renames, topicsOrder.take(mine) else { return }
+        // Unchanged since it was asked: what was here then stands, though an earlier read's answer came in between.
+        let now = got ?? had
+        if topics != now.topics { topics = now.topics }
+        topicsEtag = now.etag
         // The name the user goes by, as the topics' faces say it (lead #2362): the page names the user by it before any
         // room of this Mac has been opened.
-        if let name = RoomFollowedTopic.yourName(in: got.topics) { YourName.note(name, mac: mac, since: renames) }
+        if let name = RoomFollowedTopic.yourName(in: now.topics) { YourName.note(name, mac: mac, since: renames) }
     }
 
     /// The followed topics read again: the Topics page shown or pulled.
