@@ -1968,6 +1968,16 @@ export class TerminalHost {
         const line = error || "这一轮出错结束";
         // Classify on the raw text before `errorNote` strips JSON fields or truncates.
         const classify = [shown, extra].filter(Boolean).join(" ");
+        // Unified rule for duplicate StopFailure at rest (lead #2839, review #2837, #2838):
+        // - Once this turn has settled with no new working turn since, drop any further `StopFailure` wholesale.
+        // - While this turn's auto-retry is waiting (`pending`, `sending`, `awaiting-start`), drop duplicate transient
+        //   `StopFailure`s wholesale too; only an explicit non-transient error falls through to cancel waiting.
+        if (s.status === "idle") {
+          if (s.turnSeq === s.retrySettledTurnSeq) return null;
+          if (s.retryTicket !== null && s.retryTicket.turnSeq === s.turnSeq && s.retryTicket.phase !== "running" && isTransientTurnError(classify)) {
+            return null;
+          }
+        }
         this.settleAll(s, "idle");
         this.noSubagents(s);
         this.turnEnded(s, false, line, true);
@@ -2801,7 +2811,9 @@ export class TerminalHost {
       s.retryTicket = null;
     }
     const hadFailed = Boolean(ticket?.pendingFailed) || extraFailed;
-    const settledTurn = ticket?.turnSeq ?? s.turnSeq;
+    // Always record the turn that actually just settled (`s.turnSeq`, which advanced if the retried turn started),
+    // not the earlier `ticket.turnSeq` from before retry (review #2837).
+    const settledTurn = s.turnSeq;
     const emitFailedOnce = (): void => {
       if (!hadFailed || s.retryFailedTurnSeq === settledTurn) return;
       s.retryFailedTurnSeq = settledTurn;
@@ -3371,14 +3383,9 @@ export class TerminalHost {
     else if (status === "working") this.relayLooks(s);
     if (status === "exited") this.stopAutoRetry(s, true);
     else if (status === "working") {
-      s.turnSeq += 1;
-      if (s.retryTicket?.phase === "awaiting-start") {
-        if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
-        s.retryTicket.phase = "running";
-      }
       // If a previous agy turn ended cleanly and was waiting on its second error look, settle that look BEFORE
-      // `cancelAutoRetry` releases `agyHolding`, so the new turn starts with a fresh retry budget when no error step
-      // was written and no stale `agyLook` timer lingers.
+      // incrementing `s.turnSeq` (and before `cancelAutoRetry` releases `agyHolding`), so settling records the
+      // previous turn's seq (not the new turn's), starts with a fresh retry budget, and clears stale `agyLook`.
       if (s.agyLook) { clearTimeout(s.agyLook); s.agyLook = null; }
       if ((s.agyPendingOk || s.agyPendingFailed || s.agyHolding) && s.agentSessionId && this.opts.agyError) {
         const e = this.opts.agyError(s.agentSessionId);
@@ -3399,6 +3406,11 @@ export class TerminalHost {
         s.agyPendingFailed = false;
         s.agyPendingMail = false;
         s.agyHolding = false;
+      }
+      s.turnSeq += 1;
+      if (s.retryTicket?.phase === "awaiting-start") {
+        if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
+        s.retryTicket.phase = "running";
       }
       this.cancelAutoRetry(s, false);
       s.codexTurnStartError = s.harness === "codex" && !s.acp ? codexErrorOnScreen(this.screenAll(s)) : null;

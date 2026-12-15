@@ -1104,13 +1104,16 @@ describe("TerminalHost automatic one-shot retry", () => {
     host.write(info.id, "\x1b[D");
     expect(failedCalls).toEqual([info.id]);
     expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    const beforeDup = host.lastTurn(info.id);
 
+    await sleep(30);
     await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
-    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    // Entire lastTurn (including `at` used by pusher.ts) must stay identical (review #2838).
+    expect(host.lastTurn(info.id)).toEqual(beforeDup);
     expect(failedCalls).toEqual([info.id]);
     await sleep(160);
     expect(retries()).toBe(0);
-    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(host.lastTurn(info.id)).toEqual(beforeDup);
 
     // 2. A genuinely new turn (new UserPromptSubmit) still gets its one-shot retry!
     host.write(info.id, "\x15setup-done\r");
@@ -1160,5 +1163,108 @@ describe("TerminalHost automatic one-shot retry", () => {
     expect(host.get(info.id)!.status).toBe("working");
     await hook("Stop", { last_assistant_message: "main done" });
     expect(host.lastTurn(info.id)).toMatchObject({ ok: true, line: "main done" });
+  });
+
+  it("ignores duplicate StopFailure after a retried turn succeeds or fails a second time (review #2837)", async () => {
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 50,
+      failed: (id) => failedCalls.push(id),
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. 503 -> auto-retry -> UserPromptSubmit("继续") -> Stop ok -> 30ms later duplicate 503 with NO new turn:
+    //    must keep ok: true, must NOT send a 2nd `继续`, and must NOT call opts.failed.
+    await hook("UserPromptSubmit", { prompt: "p1" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 1);
+    await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    await hook("Stop", { last_assistant_message: "all good" });
+    const afterOk = host.lastTurn(info.id);
+    expect(afterOk).toMatchObject({ ok: true, line: "all good" });
+    await sleep(30);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await sleep(120);
+    expect(host.lastTurn(info.id)).toEqual(afterOk);
+    expect(retries()).toBe(1);
+    expect(failedCalls).toEqual([]);
+
+    // 2. 503 -> auto-retry -> UserPromptSubmit("继续") -> 2nd failure (502) -> duplicate 503 with NO new turn:
+    //    opts.failed must stay 1 (not 2), entire lastTurn stays unchanged on the 502 error, and no extra retry.
+    await hook("UserPromptSubmit", { prompt: "p2" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 2);
+    await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    await hook("StopFailure", { last_assistant_message: "API Error: 502 Bad Gateway" });
+    expect(failedCalls).toEqual([info.id]);
+    const afterSecondFail = host.lastTurn(info.id);
+    expect(afterSecondFail?.line).toContain("502");
+    await sleep(30);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await sleep(120);
+    expect(failedCalls).toEqual([info.id]);
+    expect(host.lastTurn(info.id)).toEqual(afterSecondFail);
+    expect(retries()).toBe(2);
+
+    // 3. After auto-retry sent `继续` (before UserPromptSubmit arrives), duplicate 503 must NOT settle early or alter lastTurn (#2838).
+    await hook("UserPromptSubmit", { prompt: "reset" });
+    await hook("Stop", { last_assistant_message: "ok" });
+    await hook("UserPromptSubmit", { prompt: "p3" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 3);
+    const awaitingTurn = host.lastTurn(info.id);
+    expect(awaitingTurn?.retrying).toBe(true);
+    await sleep(30);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(host.lastTurn(info.id)).toEqual(awaitingTurn);
+    expect(failedCalls).toEqual([info.id]);
+    expect(liveSnapshot(host, Date.now()).ended).toEqual([]);
+    // Once UserPromptSubmit("继续") + Stop arrives, the retried turn completes cleanly!
+    await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    await hook("Stop", { last_assistant_message: "recovered" });
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true, line: "recovered" });
+    expect(failedCalls).toEqual([info.id]);
+
+    // 4. While still `pending` (before send), duplicate 503 keeps lastTurn unchanged, while an explicit non-transient 400 cancels (#2838, #2839).
+    await hook("UserPromptSubmit", { prompt: "p4" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    const pendingTurn = host.lastTurn(info.id);
+    expect(pendingTurn?.retrying).toBe(true);
+    await sleep(15);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(host.lastTurn(info.id)).toEqual(pendingTurn);
+    await hook("StopFailure", { last_assistant_message: "API Error: 400 Bad Request" });
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(host.lastTurn(info.id)?.line).toContain("400 Bad Request");
+    expect(failedCalls).toEqual([info.id, info.id]);
+    await sleep(120);
+    expect(retries()).toBe(3);
+
+    // 5. While `awaiting-start`, an explicit non-transient 400 still cancels waiting and reveals the error (#2839).
+    await hook("UserPromptSubmit", { prompt: "p5" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 4);
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+    await hook("StopFailure", { last_assistant_message: "API Error: 400 Bad Request" });
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(host.lastTurn(info.id)?.line).toContain("400 Bad Request");
+    expect(failedCalls).toEqual([info.id, info.id, info.id]);
+    // Duplicate 503 right after that 400 settled must also be dropped without changing lastTurn.
+    const settled400 = host.lastTurn(info.id);
+    await sleep(30);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(host.lastTurn(info.id)).toEqual(settled400);
+    expect(failedCalls).toEqual([info.id, info.id, info.id]);
   });
 });
