@@ -253,9 +253,10 @@ export function cutBeforeRefused(lines: readonly string[], room: string, refused
     // Another room's message handed after this one's last: the reply answered that room, not this one (a member
     // sitting in two; it goes back in that room's turn).
     if (d) return fromRead();
-    // What Claude Code says itself (its retry after a safeguard's stop, "continuing once with that noted") is not a
-    // prompt the user typed; one that only names a room's message is.
-    if (e.type === "user" && e.isMeta !== true && !/<task-notification|<system-reminder/.test(text)) return fromRead();
+    // What Claude Code says itself (its retry after a safeguard's stop, "continuing once with that noted"; a
+    // notification, a reminder it opens with) is not a prompt the user typed; one that only names a room's message, or
+    // has such a tag in its words, is (review #2312).
+    if (e.type === "user" && e.isMeta !== true && !/^\s*(?:\[Request interrupted[^\]\n]*\]\s*)*<(?:task-notification|system-reminder)>/.test(text)) return fromRead();
   }
   return fromRead();
 }
