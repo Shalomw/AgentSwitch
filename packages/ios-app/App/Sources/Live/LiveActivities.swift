@@ -24,15 +24,10 @@ final class LiveActivities: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return shownState }
         set { lock.lock(); shownState = newValue; lock.unlock() }
     }
-    /// Since when the summary has had nothing to show while the card was kept for the Mac to end.
-    private var emptyFrom: Date?
-    private var emptySince: Date? {
-        get { lock.lock(); defer { lock.unlock() }; return emptyFrom }
-        set { lock.lock(); emptyFrom = newValue; lock.unlock() }
-    }
-    /// How long a card kept for the Mac to end may stay with nothing to show before the app ends it itself (the Mac's
-    /// end lost, or the Mac gone).
-    static let keepFor: TimeInterval = 30
+    /// The activity the state last went to: another one is sent it though it is unchanged.
+    private var shownTo: String?
+    /// Which card is kept, and how long it has had nothing to show (`LiveCardKeeping`).
+    private var keeping = LiveCardKeeping()
     /// The activities whose token is being watched.
     private var watching: Set<String> = []
     private var tokenSink: (@Sendable (_ activity: String, _ token: Data?) -> Void)?
@@ -74,7 +69,7 @@ final class LiveActivities: @unchecked Sendable {
     }
 
     /// `keptByMac`: the card the Mac said it keeps, by its id. That one, nothing to show, is not ended here at once —
-    /// the Mac ends it (lead #2017); after `keepFor` with nothing to show the app ends it all the same. Any other (one
+    /// the Mac ends it (lead #2017); after `LiveCardKeeping.keepFor` with nothing to show the app ends it all the same. Any other (one
     /// of the app's own without a token, one the Mac has not yet said it keeps) the app ends (review #2036).
     func sync(_ summary: LiveState?, macName: String, alert: Alert? = nil, keptByMac: String? = nil) async {
         // The look rides with the state: the widget extension reads none of the app's settings (docs/ui-v0.md §8).
@@ -83,23 +78,27 @@ final class LiveActivities: @unchecked Sendable {
         guard enabled else { return }
         guard allowed else { Self.log.notice("Live Activities are off for this app in iOS settings"); return }
         let live = { Activity<AgentActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
-        // One summary: a second one (left from an earlier launch) goes.
-        for extra in live().dropFirst() { await extra.end(nil, dismissalPolicy: .immediate); ended(extra.id) }
-        let exists = !live().isEmpty
-        if let current = live().first { watch(current.id) }
+        // One summary: the one the Mac keeps, else the first; another (left from an earlier launch, or the app's own
+        // beside one the Mac started) goes (review #2060).
+        let kept = LiveCardKeeping.pick(live().map(\.id), keptByMac: keptByMac)
+        for extra in live() where extra.id != kept { await extra.end(nil, dismissalPolicy: .immediate); ended(extra.id) }
+        let current = live().first { $0.id == kept }
+        if let current { watch(current.id) }
         guard let state else {
-            let since = emptySince ?? Date()
-            emptySince = since
-            let keep = keptByMac != nil && live().first?.id == keptByMac
-            if exists && (!keep || Date().timeIntervalSince(since) >= Self.keepFor) { await endAll() }
+            let end = lock.withLock { keeping.endsWithNothing(current?.id, keptByMac: keptByMac, now: Date()) }
+            if end { await endAll() }
             shown = nil
             return
         }
-        emptySince = nil
-        guard state != shown || !exists else { return }
+        let unchanged = lock.withLock {
+            keeping.showing()
+            return current != nil && current?.id == shownTo && state == shownState
+        }
+        guard !unchanged else { return }
         shown = state
+        lock.withLock { shownTo = current?.id }
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(Self.staleAfter))
-        if let current = live().first {
+        if let current {
             if let alert {
                 await current.update(content, alertConfiguration: AlertConfiguration(title: LocalizedStringResource(stringLiteral: alert.title),
                                                                                      body: LocalizedStringResource(stringLiteral: alert.body), sound: .default))
@@ -118,6 +117,7 @@ final class LiveActivities: @unchecked Sendable {
                     started = try Activity.request(attributes: AgentActivityAttributes(macName: macName), content: content, pushType: nil)
                 }
                 Self.log.notice("Live Activity started: \(started.id, privacy: .public)")
+                lock.withLock { shownTo = started.id }
                 watch(started.id)
             } catch {
                 shown = nil   // try again on the next sync
