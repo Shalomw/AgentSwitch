@@ -37,8 +37,8 @@ struct SettingsView: View {
     @State private var path: [SettingsRoute] = SettingsView.initialPath
     /// What the Mac has of proxies; read again when coming back from one of their pages.
     @State private var proxies = ProxiesOverview()
-    /// The rooms' settings on the Mac (lead #2291).
-    @State private var roomSettings = RoomSettingsHolder()
+    /// The rooms' settings on the Mac (lead #2291): kept with the rooms, past this page (review #2331).
+    private var roomSettings: RoomSettingsHolder { model.rooms.settings }
 
     private static var initialPath: [SettingsRoute] {
         #if DEBUG
@@ -65,7 +65,10 @@ struct SettingsView: View {
             .refreshable { await loadProxies(); await loadRoomSettings() }
             // Back from a proxy's page: what it changed is on its row.
             // Another Mac: none of this one's pages stay open (review #1149: Storage would clear the other's).
-            .onChange(of: model.profile?.fingerprint) { path = []; roomSettings.show(model.profile?.fingerprint) }
+            .onChange(of: model.profile?.fingerprint) {
+                path = []
+                if let mac = model.profile?.fingerprint { roomSettings.show(mac) }
+            }
             .onChange(of: path) { old, new in
                 if new.isEmpty, !old.isEmpty { Task { await loadProxies() } }
             }
@@ -171,7 +174,7 @@ struct SettingsView: View {
             return
         }
         guard connected else { return }
-        await roomSettings.load(api, mac: mac)
+        await roomSettings.load(mac) { try await api.roomSettings() }
     }
 
     private var connected: Bool {

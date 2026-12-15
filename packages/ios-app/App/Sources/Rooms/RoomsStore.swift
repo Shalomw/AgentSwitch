@@ -21,6 +21,9 @@ final class RoomsStore {
     @ObservationIgnored let turn = MacTurn()
     /// The Mac the list is from, by its fingerprint: whose name the user goes by in the widget's copy.
     @ObservationIgnored var mac: String?
+    /// The rooms' own settings on the Mac (lead #2291), as 设置 shows and sets them: here, past its views (review
+    /// #2331), by the same turn.
+    @ObservationIgnored private(set) lazy var settings = RoomSettingsHolder(turn: turn)
     /// The Retries pressed on members' failed turns (review #1238): kept here, not on a card, so a card opened again
     /// does not send `continue` twice; by Mac, so kept across a switch.
     var retries = RetryLedger()

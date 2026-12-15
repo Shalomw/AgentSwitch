@@ -29,4 +29,96 @@ final class RoomSettingsTests: XCTestCase {
         let later = try JSONDecoder().decode(RoomSettings.self, from: Data(#"{"safeguardRewind":"someday"}"#.utf8))
         XCTAssertEqual(later.safeguardRewind, .stop)
     }
+
+    // MARK: - the holder (review #2329, #2330, #2331)
+
+    private struct Refused: Error {}
+
+    /// An answer held back till opened.
+    @MainActor private final class Gate<T: Sendable> {
+        private var waiting: CheckedContinuation<T, Error>?
+        var isWaiting: Bool { waiting != nil }
+        func wait() async throws -> T { try await withCheckedThrowingContinuation { waiting = $0 } }
+        func open(_ value: T) { waiting?.resume(returning: value); waiting = nil }
+        func fail(_ error: Error) { waiting?.resume(throwing: error); waiting = nil }
+        func reached() async { while waiting == nil { await Task.yield() } }
+    }
+
+    /// To B and back to A while A's change is on its way: A's next turn waits for it and reads after it, and its
+    /// failure — a turn before — goes nowhere (review #2329: a 401 then marked the new connection unauthorized).
+    @MainActor func testAChangeOnItsWayIsWaitedForAndItsFailureIsNotTheNewTurns() async {
+        let turn = MacTurn(), holder = RoomSettingsHolder(turn: turn)
+        await holder.load("A") { RoomSettings(safeguardRewind: .stop) }
+        let put = Gate<RoomSettings>()
+        var failures = 0
+        holder.set(.fallback, on: "A", write: { try await put.wait() }, failed: { _ in failures += 1 })
+        XCTAssertEqual(holder.setting, .fallback)
+        await put.reached()
+        turn.next()
+        holder.show("B")
+        XCTAssertNil(holder.settings)
+        XCTAssertNil(holder.setting, "B has none on its way")
+        turn.next()
+        var read = 0
+        let reading = Task { await holder.load("A") { read += 1; return RoomSettings(safeguardRewind: .fallback) } }
+        await Task.yield()
+        XCTAssertEqual(holder.setting, .fallback, "A's change still on its way: nothing else to pick")
+        XCTAssertEqual(read, 0, "read only once it lands")
+        put.fail(Refused())
+        await reading.value
+        XCTAssertEqual(failures, 0, "a turn before: not said")
+        XCTAssertNil(holder.problem)
+        XCTAssertEqual(read, 1)
+        XCTAssertEqual(holder.settings?.safeguardRewind, .fallback)
+    }
+
+    /// A reading of A from before going to B and back comes after this turn's: not taken.
+    @MainActor func testAReadingFromATurnBeforeIsNotTaken() async {
+        let turn = MacTurn(), holder = RoomSettingsHolder(turn: turn)
+        let slow = Gate<RoomSettings?>()
+        let first = Task { await holder.load("A") { try await slow.wait() } }
+        await slow.reached()
+        turn.next()
+        holder.show("B")
+        turn.next()
+        await holder.load("A") { RoomSettings(safeguardRewind: .fallback) }
+        slow.open(RoomSettings(safeguardRewind: .stop))
+        await first.value
+        XCTAssertEqual(holder.settings?.safeguardRewind, .fallback)
+    }
+
+    /// Review #2330: a Mac that had none (404), then fails otherwise (503): said, not hidden; then read: as it is.
+    @MainActor func testOnlyA404Hides() async {
+        let holder = RoomSettingsHolder(turn: MacTurn())
+        await holder.load("A") { nil }
+        XCTAssertTrue(holder.unsupported)
+        await holder.load("A") { throw Refused() }
+        XCTAssertFalse(holder.unsupported)
+        XCTAssertNotNil(holder.problem)
+        XCTAssertNil(holder.settings)
+        await holder.load("A") { RoomSettings() }
+        XCTAssertNil(holder.problem)
+        XCTAssertEqual(holder.settings, RoomSettings())
+    }
+
+    /// One change at a time on a Mac; one that failed is said, and the next that works clears it.
+    @MainActor func testOneChangeAtATime() async {
+        let holder = RoomSettingsHolder(turn: MacTurn())
+        await holder.load("A") { RoomSettings() }
+        let put = Gate<RoomSettings>()
+        var writes = 0, failures = 0
+        holder.set(.fallback, on: "A", write: { writes += 1; return try await put.wait() }, failed: { _ in failures += 1 })
+        holder.set(.fallback, on: "A", write: { writes += 1; return RoomSettings(safeguardRewind: .fallback) })
+        await put.reached()
+        XCTAssertEqual(writes, 1)
+        put.fail(Refused())
+        while holder.setting != nil { await Task.yield() }
+        XCTAssertEqual(failures, 1)
+        XCTAssertNotNil(holder.problem)
+        XCTAssertEqual(holder.settings?.safeguardRewind, .stop, "as it was")
+        holder.set(.fallback, on: "A", write: { RoomSettings(safeguardRewind: .fallback) })
+        while holder.setting != nil { await Task.yield() }
+        XCTAssertEqual(holder.settings?.safeguardRewind, .fallback)
+        XCTAssertNil(holder.problem)
+    }
 }
