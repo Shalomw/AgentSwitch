@@ -29,8 +29,8 @@ const NON_TRANSIENT: readonly RegExp[] = [
   // Context length / token / payload limits.
   /\b(?:context[_\s-]?(?:length(?:[_\s-]?exceeded)?|window(?:[_\s-]?exceeded)?|limit(?:[_\s-]?exceeded)?|too\s+long)|prompt\s+is\s+too\s+long|maximum\s+context|too\s+many\s+tokens?|token[_\s-]?limit(?:[_\s-]?exceeded)?|max[_\s-]?output[_\s-]?tokens?|request\s+too\s+large|payload\s+too\s+large|input\s+is\s+too\s+long)\b/i,
   // User interrupts / cancellations (Esc, Ctrl-C, aborted turn): explicit `by (the) user` always wins even when paired
-  // with `connection/socket/stream aborted` (review #2825); bare `aborted` excludes network/socket/stream aborts.
-  /\b(?:(?:aborted|cancel(?:led|ed)|stopped|interrupted)\s+by\s+(?:the\s+)?user|interrupted|(?<!\b(?:connection|socket|stream)\s+)aborted|context\s+cancel(?:led|ed)|user[_\s-]cancel(?:led|ed)|operation\s+(?:was\s+)?cancel(?:led|ed)|step\s+interrupted|turn[_\s-]?aborted|client\s+closed\s+request)\b/i,
+  // with `connection/socket/stream aborted` (review #2825); bare `aborted`/`cancelled` exclude network/socket/stream aborts.
+  /\b(?:(?:aborted|cancel(?:led|ed)|stopped|interrupted)\s+by\s+(?:the\s+)?user|interrupted|(?<!\b(?:connection|socket|stream)\s+)(?:aborted|cancel(?:led|ed))|context\s+cancel(?:led|ed)|user[_\s-]cancel(?:led|ed)|operation\s+(?:was\s+)?cancel(?:led|ed)|step\s+interrupted|turn[_\s-]?aborted|client\s+closed\s+request)\b/i,
 ];
 
 /** Transient API connection/network/server-overload failures eligible for a single automatic retry. */
@@ -45,12 +45,20 @@ const TRANSIENT: readonly RegExp[] = [
   /\b(?:internal\s+error\s+encountered|internal\s+server\s+error|bad\s+gateway|service\s+unavailable|server[_\s-]?error|server\s+had\s+an\s+error|api\s+overloaded|overloaded(?:_error)?|temporarily\s+unavailable|model\s+unavailable|model\s+unreachable|upstream\s+(?:error|connect\s+error|unavailable)|status:\s*(?:internal|unavailable|deadline_exceeded))\b/i,
 ];
 
+/** True when `raw` explicitly names a non-transient error (4xx, auth, quota/rate-limit, context length, user interrupt,
+ *  refused permission); empty or bare `unknown` errors return false (review #2848). */
+export function isExplicitNonTransientTurnError(raw: string): boolean {
+  const text = raw.trim();
+  if (!text) return false;
+  return NON_TRANSIENT.some((re) => re.test(text));
+}
+
 /** True only when `raw` clearly names a transient API connection/network/5xx/overload failure, and matches none of the
  *  non-transient exclusions (4xx, auth, quota/rate-limit, context length, user interrupt, refused permission). */
 export function isTransientTurnError(raw: string): boolean {
   const text = raw.trim();
   if (!text) return false;
-  if (NON_TRANSIENT.some((re) => re.test(text))) return false;
+  if (isExplicitNonTransientTurnError(text)) return false;
   return TRANSIENT.some((re) => re.test(text));
 }
 

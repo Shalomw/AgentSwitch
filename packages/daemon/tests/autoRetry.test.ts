@@ -14,7 +14,7 @@ import { seatLive, seatView } from "../src/api/rooms.js";
 import { RoomDelivery } from "../src/rooms/delivery.js";
 import { RoomStore, type Seat } from "../src/rooms/store.js";
 import type { AcpSpec } from "../src/terminals/acpDriver.js";
-import { AUTO_RETRY_NOTICE_ID, AUTO_RETRY_NOTICE_TEXT, AUTO_RETRY_TEXT, codexErrorOnScreen, isTransientTurnError, isUserTyping } from "../src/terminals/autoRetry.js";
+import { AUTO_RETRY_NOTICE_ID, AUTO_RETRY_NOTICE_TEXT, AUTO_RETRY_TEXT, codexErrorOnScreen, isExplicitNonTransientTurnError, isTransientTurnError, isUserTyping } from "../src/terminals/autoRetry.js";
 import { TerminalHost, type Companion, type CompanionLink, type Launcher, type TerminalEvent } from "../src/terminals/host.js";
 import { ACP_DRIVER, HOOK_SCRIPT } from "../src/terminals/launch.js";
 
@@ -1266,5 +1266,87 @@ describe("TerminalHost automatic one-shot retry", () => {
     await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
     expect(host.lastTurn(info.id)).toEqual(settled400);
     expect(failedCalls).toEqual([info.id, info.id, info.id]);
+  });
+
+  it("keeps retry wait intact on empty or bare unknown StopFailure during pending/awaiting-start, while first bare unknown still fails immediately (review #2848)", async () => {
+    expect(isExplicitNonTransientTurnError("")).toBe(false);
+    expect(isExplicitNonTransientTurnError("unknown")).toBe(false);
+    expect(isExplicitNonTransientTurnError("503 Service Unavailable")).toBe(false);
+    expect(isExplicitNonTransientTurnError("400 Bad Request")).toBe(true);
+    expect(isExplicitNonTransientTurnError("rate_limit")).toBe(true);
+    expect(isExplicitNonTransientTurnError("permission_denied")).toBe(true);
+    expect(isExplicitNonTransientTurnError("cancelled")).toBe(true);
+    expect(isExplicitNonTransientTurnError("aborted by user")).toBe(true);
+
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 60,
+      failed: (id) => failedCalls.push(id),
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. Baseline: first StopFailure with empty payload or bare error="unknown" fails immediately and does NOT retry.
+    await hook("UserPromptSubmit", { prompt: "u0" });
+    await hook("StopFailure", { error: "unknown" });
+    expect(failedCalls).toEqual([info.id]);
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: false, line: "unknown" });
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    await hook("UserPromptSubmit", { prompt: "u1" });
+    await hook("StopFailure", {});
+    expect(failedCalls).toEqual([info.id, info.id]);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    await sleep(110);
+    expect(retries()).toBe(0);
+
+    // 2. 503 -> pending -> empty StopFailure AND error="unknown": must NOT overwrite 503, call failed, expose /live, or unblock say; retry proceeds!
+    await hook("UserPromptSubmit", { prompt: "p1" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    const pendingTurn = host.lastTurn(info.id);
+    expect(pendingTurn?.retrying).toBe(true);
+    await sleep(15);
+    await hook("StopFailure", {});
+    await hook("StopFailure", { error: "unknown" });
+    expect(host.lastTurn(info.id)).toEqual(pendingTurn);
+    expect(failedCalls).toEqual([info.id, info.id]);
+    expect(liveSnapshot(host, Date.now()).ended).toEqual([]);
+    expect(await host.say(info.id, "room-msg")).toBe(false);
+    await until(() => retries() === 1);
+
+    // 3. 503 -> awaiting-start -> empty StopFailure AND error="unknown": must keep waiting intact and block host.say!
+    const awaitingTurn = host.lastTurn(info.id);
+    expect(awaitingTurn?.retrying).toBe(true);
+    await sleep(20);
+    await hook("StopFailure", {});
+    await hook("StopFailure", { error: "unknown" });
+    expect(host.lastTurn(info.id)).toEqual(awaitingTurn);
+    expect(failedCalls).toEqual([info.id, info.id]);
+    expect(liveSnapshot(host, Date.now()).ended).toEqual([]);
+    expect(await host.say(info.id, "room-msg")).toBe(false);
+    // Retried turn completes cleanly once working hook arrives.
+    await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    await hook("Stop", { last_assistant_message: "recovered" });
+    expect(host.lastTurn(info.id)).toMatchObject({ ok: true, line: "recovered" });
+    expect(failedCalls).toEqual([info.id, info.id]);
+
+    // 4. Real Claude Code 400 (`error: "unknown"` paired with `last_assistant_message: "API Error: 400 ..."`) still cancels waiting.
+    await hook("UserPromptSubmit", { prompt: "p2" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 2);
+    await hook("StopFailure", { error: "unknown", last_assistant_message: "API Error: 400 bench: request refused (E400)" });
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(host.lastTurn(info.id)?.line).toContain("400 bench: request refused");
+    expect(failedCalls).toEqual([info.id, info.id, info.id]);
+    expect(liveSnapshot(host, Date.now()).ended.some((e) => e.id === info.id)).toBe(true);
   });
 });

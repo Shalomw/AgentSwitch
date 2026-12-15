@@ -21,7 +21,7 @@ import { attachHeld, endHeld, HoldError, startHeld, type HoldPlace, type Holding
 import { keySequence, replyBytes, type KeyContext } from "./keys.js";
 import { asksYesOrNo, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
 import { agyLoadingOnScreen, agyRelayNotice, retryOnScreen, type ScreenRetry } from "./screenTrouble.js";
-import { AUTO_RETRY_DELAY_MS, AUTO_RETRY_HARNESSES, AUTO_RETRY_NOTICE_ID, AUTO_RETRY_NOTICE_TEXT, AUTO_RETRY_TEXT, codexErrorOnScreen, isTransientTurnError, isUserTyping } from "./autoRetry.js";
+import { AUTO_RETRY_DELAY_MS, AUTO_RETRY_HARNESSES, AUTO_RETRY_NOTICE_ID, AUTO_RETRY_NOTICE_TEXT, AUTO_RETRY_TEXT, codexErrorOnScreen, isExplicitNonTransientTurnError, isTransientTurnError, isUserTyping } from "./autoRetry.js";
 import { setupOnScreen } from "./screenSetup.js";
 import { screenView } from "./screenView.js";
 import { agyMeter, CLAUDE_METER_EVENT, claudeMeter, type TerminalMeter } from "./meter.js";
@@ -1968,13 +1968,14 @@ export class TerminalHost {
         const line = error || "这一轮出错结束";
         // Classify on the raw text before `errorNote` strips JSON fields or truncates.
         const classify = [shown, extra].filter(Boolean).join(" ");
-        // Unified rule for duplicate StopFailure at rest (lead #2839, review #2837, #2838):
+        // Unified rule for duplicate StopFailure at rest (lead #2839, review #2837, #2838, #2848):
         // - Once this turn has settled with no new working turn since, drop any further `StopFailure` wholesale.
-        // - While this turn's auto-retry is waiting (`pending`, `sending`, `awaiting-start`), drop duplicate transient
-        //   `StopFailure`s wholesale too; only an explicit non-transient error falls through to cancel waiting.
+        // - While this turn's auto-retry is waiting (`pending`, `sending`, `awaiting-start`), drop duplicate/empty/
+        //   unknown `StopFailure`s wholesale; only an explicit non-transient error (4xx, auth, quota, refusal, user
+        //   interrupt) falls through to cancel waiting and report the failure once.
         if (s.status === "idle") {
           if (s.turnSeq === s.retrySettledTurnSeq) return null;
-          if (s.retryTicket !== null && s.retryTicket.turnSeq === s.turnSeq && s.retryTicket.phase !== "running" && isTransientTurnError(classify)) {
+          if (s.retryTicket !== null && s.retryTicket.turnSeq === s.turnSeq && s.retryTicket.phase !== "running" && !isExplicitNonTransientTurnError(classify)) {
             return null;
           }
         }
