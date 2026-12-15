@@ -284,6 +284,12 @@ object RoomWords {
         if (youName != seat.name) youName = seat.name
     }
 
+    /** Another Mac (or none): what the last one called the user is not this one's, until it says. */
+    fun forgetYou() {
+        RoomYou.name = null
+        youName = null
+    }
+
     /** What is shown where "You" was: the user's name, or "You". */
     val you: String get() = youName?.takeIf { it.isNotBlank() } ?: "You"
 

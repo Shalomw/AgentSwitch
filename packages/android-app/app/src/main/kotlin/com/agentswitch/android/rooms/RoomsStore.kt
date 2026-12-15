@@ -235,6 +235,8 @@ class RoomsStore {
         followedRead = false
         followedKnown = false
         said.reset()
+        // The name the user goes by is the Mac's (user #2355): known again from this one's topics or rooms.
+        RoomWords.forgetYou()
         liveUnsupported = false
         avatars = null
         attentionTracker.reset()
