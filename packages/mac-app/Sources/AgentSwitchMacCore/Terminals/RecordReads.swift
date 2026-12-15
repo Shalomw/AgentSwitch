@@ -27,6 +27,8 @@ public final class RecordReads {
         let current: @MainActor () -> Bool = { [weak self] in self?.round == mine }
         Task { [weak self] in
             repeat {
+                // Started over before it began (another session at once, the pane put away): nothing read (review #2573).
+                guard self?.round == mine else { return }
                 self?.again = false
                 await read(current)
             } while self?.round == mine && self?.again == true

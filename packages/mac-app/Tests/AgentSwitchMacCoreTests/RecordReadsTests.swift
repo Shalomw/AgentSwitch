@@ -65,6 +65,20 @@ final class RecordReadsTests: XCTestCase {
         XCTAssertEqual(pages.started, ["A", "B"])
     }
 
+    /// The auditor's (#2573): followed and stopped in the same breath — nothing is read for it.
+    func testStartedOverBeforeItBeganNothingIsRead() async {
+        let reads = RecordReads(), pages = Pages()
+        reads.ask(pages.reading("P"))
+        reads.restart()
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(pages.started, [])
+        reads.ask(pages.reading("B"))
+        await until(pages.open("B"))
+        pages.letThrough("B")
+        await until(pages.took["B"] == true)
+        XCTAssertEqual(pages.started, ["B"])
+    }
+
     func testAnAskingOfTheRoundBeforeDoesNotReadAgainAfterIt() async {
         let reads = RecordReads(), pages = Pages()
         reads.ask(pages.reading("A"))
