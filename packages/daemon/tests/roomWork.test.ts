@@ -1154,7 +1154,14 @@ describe("a session's avatar, its own in every room (2026-11-24)", () => {
     expect((await mine(other.id)).classic.emoji).toBe("🦉");
     await call("PUT", `/rooms/${room.id}/seats/you/avatar`, { classic: null });
     expect((await mine(room.id)).classic).toBeNull();
-    expect((await call("GET", "/rooms/avatars")).body.art).toHaveLength(96);
+    const art = (await call("GET", "/rooms/avatars")).body.art;
+    expect(art).toHaveLength(120);
+    expect(art[0].id).toBe("v1");
+    expect(art[23].id).toBe("c8");
+    // Original 16x16 voxel character library (v1-v8, a1-a8, c1-c8) is selectable and listed first.
+    expect((await say("api2", "room_info", { show: "avatars", room: room.id })).text).toContain("v1–v8");
+    expect((await say("api2", "room_update", { what: "avatar", room: room.id, pixel: "a4" })).text).toContain("changed in every room");
+    expect(store.avatarOf(store.get(room.id).seats.find((s) => s.handle === "api")!)?.pixel).toMatchObject({ kind: "grid", id: "a4" });
   });
 });
 

@@ -37,7 +37,8 @@ export const EMOJI: readonly string[] = [
 ];
 
 /** The library as an agent reads it: short. */
-export const LIBRARY_SAYS = `Pixel look: f1–f${FACES.length} (small faces), p1–p${PIXEL_ART.length} (pixel characters), or draw your own 5×5 face (rows: five strings of # and ., color 0–9). Classic look: e1–e${EMOJI.length} (${EMOJI.slice(0, 12).join("")}…), or any one emoji; bg 0–9 is its ground's colour.`;
+const DICEBEAR_COUNT = PIXEL_ART.filter((a) => a.id.startsWith("p")).length;
+export const LIBRARY_SAYS = `Pixel look: v1–v8 / a1–a8 / c1–c8 (voxel characters), p1–p${DICEBEAR_COUNT} (pixel characters), f1–f${FACES.length} (small faces), or draw your own 5×5 face (rows: five strings of # and ., color 0–9). Classic look: e1–e${EMOJI.length} (${EMOJI.slice(0, 12).join("")}…), or any one emoji; bg 0–9 is its ground's colour.`;
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** One emoji, one grapheme: a pictograph, with its variation and joiners. */
