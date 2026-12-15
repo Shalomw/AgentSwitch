@@ -286,12 +286,20 @@ struct RoomPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .hidesTabBarWhenPushed(tabTitle == nil)
         .navigationDestination(item: $openTopic) { n in topicPage(n) }
-        .onChange(of: openTopic) { _, n in if n == nil { topicFocus = nil } }
+        // The box's keyboard put away as a page goes over the room (user #2115): left up, the box got its focus back as
+        // the room came back, the keyboard up over it and the box underneath.
+        .onChange(of: openTopic) { _, n in if n == nil { topicFocus = nil } else { putKeyboardAway() } }
         .navigationDestination(isPresented: $topicList) { topicListPage }
+        .onChange(of: topicList) { _, on in if on { putKeyboardAway() } }
         .environment(\.roomPictureZoom, pictureZoom)
         .fullScreenCover(item: $viewing) { set in
             if let detail = model.detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
         }
+    }
+
+    private func putKeyboardAway() {
+        writing = false
+        Keyboard.dismiss()
     }
 
     /// The numbers a `#n` may name here (lead #1582): up to the room's last, none of those known deleted.
