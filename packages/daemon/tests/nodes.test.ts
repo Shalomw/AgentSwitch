@@ -121,6 +121,13 @@ describe.runIf(existsSync(SYSTEM_OPENSSL))("two nodes", () => {
     expect((await b.local("GET", "/nodes/Studio/me")).status).toBe(200);   // by name, while one node has it
     expect((await b.local("GET", "/nodes/studio/sessions/folders?x=1")).status).toBe(404);   // the route and its query went through: the other node watches no sessions
     expect((await b.local("GET", "/nodes/studio/rooms")).body).toEqual({ rooms: [] });
+    // A message sent again with its number through this node is the one already said there (lead #2490, review #2504).
+    const room = (await b.local("POST", `/nodes/${id}/rooms`, { name: "r" })).body.room as { id: string };
+    const say = () => b.raw("POST", `/nodes/${id}/rooms/${room.id}/messages`, { headers: { "content-type": "application/json", "idempotency-key": "laptop-0001-abcd" }, body: JSON.stringify({ text: "一句" }) });
+    expect((await say()).status).toBe(201);
+    const again = await say();
+    expect(again.status).toBe(200);
+    expect(await again.json()).toMatchObject({ message: { seq: 1, cid: "laptop-0001-abcd" }, repeated: true });
     // A terminal started there from here, and its stream followed through this node.
     const created = await b.local("POST", `/nodes/${id}/terminals`, { harness: "claude-code", cwd: workDir() });
     expect(created.status).toBe(201);

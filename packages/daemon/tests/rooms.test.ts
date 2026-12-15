@@ -329,6 +329,9 @@ describe("the user's message sent again (lead #2490)", () => {
     expect(new RoomStore(dir).sentAs(id, "mac-0001-abcd")).toMatchObject({ seq: 1, text: "一句", cid: "mac-0001-abcd" });
     expect(new RoomStore(dir).sentAs(id, "mac-0002-abcd")).toBeNull();
     expect(new RoomStore(dir).sentAs(id, "mac-0003-abcd")).toBeNull();
+    // A member's with the same number before it does not hide the user's (review #2505).
+    store.post(id, { from: "you", text: "同号", cid: "mac-0002-abcd" });
+    expect(new RoomStore(dir).sentAs(id, "mac-0002-abcd")).toMatchObject({ seq: 3, from: "you", text: "同号" });
   });
 });
 

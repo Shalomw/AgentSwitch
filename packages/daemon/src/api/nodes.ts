@@ -24,7 +24,7 @@ export const NODE_ERROR_HEADER = "x-agentswitch-node-error";
 
 const NEEDS_KEY = { error: `the nodes key is needed (${NODES_KEY_HEADER})` } as const;
 /** What a caller's request carries on to the node. Its `Authorization` is this node's own token and stays here. */
-const REQUEST_HEADERS = ["accept", "content-type", "content-length", "if-none-match", "range", "last-event-id"] as const;
+const REQUEST_HEADERS = ["accept", "content-type", "content-length", "if-none-match", "range", "last-event-id", "idempotency-key"] as const;
 const RESPONSE_HEADERS = ["content-type", "content-length", "etag", "cache-control", "content-disposition", "last-modified", "retry-after", "accept-ranges", "content-range"] as const;
 /** Until the node starts to answer; with something sent along (JSON) longer. */
 const HEAD_TIMEOUT_MS = 30_000;
