@@ -36,6 +36,10 @@ final class LiveRenderTests: XCTestCase {
         ("roomsWaiting", chat(message: false, waits: true)),
         ("roomsOnly", LiveState(rows: [], running: 0, waiting: 0, rooms: Array(chat(message: false, waits: false).roomList))),
         ("message", chat(message: true, waits: false)),
+        // The message on show is read already (user #2440: then a red bubble beside the camera, not a count).
+        ("messageRead", read(chat(message: true, waits: false))),
+        // Two-digit counts and more unread than the badge holds: the widest the right of the camera gets.
+        ("roomsMany", many(chat(message: false, waits: true))),
         // As the Mac's capsule (user #2012): a minute after the last turn ended, how each did; one on show by itself.
         ("ended", LiveState(rows: [], running: 0, waiting: 0, ended: ends)),
         ("endedRooms", LiveState(rows: [], running: 0, waiting: 0, rooms: Array(chat(message: false, waits: false).roomList), ended: ends)),
@@ -73,6 +77,22 @@ final class LiveRenderTests: XCTestCase {
                               needsYou: true, doing: "Allow?", seat: .init(room: "r1", roomName: "接口联调", face: web)), at: 0)
         }
         return LiveState(rows: rows, running: 2, waiting: waits ? 1 : 0, rooms: [launch, docsRoom, release], message: message ? launch : nil)
+    }
+
+    /// The same rooms with nothing unread; the first one's message on show.
+    static func read(_ state: LiveState) -> LiveState {
+        let rooms = state.roomList.map {
+            LiveState.Room(id: $0.id, name: $0.name, forYou: $0.forYou, questions: $0.questions, working: $0.working, last: $0.last, faces: $0.faces)
+        }
+        return LiveState(rows: state.rows, running: state.running, waiting: state.waiting, rooms: rooms, message: rooms.first)
+    }
+
+    /// The same rooms with many unread and many asking; twelve at work and ten waiting.
+    static func many(_ state: LiveState) -> LiveState {
+        let rooms = state.roomList.map {
+            LiveState.Room(id: $0.id, name: $0.name, unread: 40, forYou: $0.forYou, questions: 3, working: $0.working, last: $0.last, faces: $0.faces)
+        }
+        return LiveState(rows: state.rows, running: 12, waiting: 10, rooms: rooms)
     }
 
     private func renderDir() throws -> URL {

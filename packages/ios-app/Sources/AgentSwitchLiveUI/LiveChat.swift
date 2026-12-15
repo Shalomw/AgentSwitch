@@ -108,19 +108,23 @@ struct LiveRoomPicture: View {
 struct LiveBadge: View {
     let count: Int
     var hot = true
+    /// Its height, and its width at one digit: a room's row's; the tally's a little less, as high as the card's title
+    /// line it sits in (LiveRenderTests' lock screen height).
+    var side: CGFloat = 17
 
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: 11, weight: .bold)).monospacedDigit()
+            .font(.system(size: side * 11 / 17, weight: .bold)).monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, count > 9 ? 5 : 0)
-            .frame(minWidth: 17, minHeight: 17)
+            .padding(.horizontal, count > 9 ? side * 5 / 17 : 0)
+            .frame(minWidth: side, minHeight: side)
             .background(Capsule().fill(hot ? LiveLook.unreadRed : Color.white.opacity(0.22)))
     }
 }
 
-/// Right of the camera with the rooms on: how many wait for you and how many run, and a red dot while something is
-/// unread.
+/// Right of the camera with the rooms on: how many wait for you and how many run, and how many are unread as a chat
+/// app's red badge; a red bubble while a message is on show and nothing is unread. Never a lone red dot there: by the
+/// camera it reads as the phone's own light that the camera is on (user #2440).
 struct ChatTally: View {
     let state: LiveState
 
@@ -140,8 +144,10 @@ struct ChatTally: View {
                     Text("\(state.running)")
                 }
             }
-            if state.unread > 0 || state.message != nil {
-                Circle().fill(LiveLook.unreadRed).frame(width: 8, height: 8)
+            if state.unread > 0 {
+                LiveBadge(count: state.unread, side: 15)
+            } else if state.message != nil {
+                Image(systemName: "bubble.left.fill").font(.system(size: 13)).foregroundStyle(LiveLook.unreadRed)
             } else if waiting == 0 && state.running == 0 {
                 Image(systemName: "bubble.left.fill").font(.system(size: 11)).foregroundStyle(LiveLook.faint)
             }
@@ -232,6 +238,19 @@ struct EndMark: View {
         Image(systemName: end.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
             .font(.system(size: side * 0.78)).foregroundStyle(LiveLook.ended(end, classic: classic))
             .frame(width: side, height: side)
+            .accessibilityLabel(end.ok ? "Done" : "Incomplete")
+    }
+}
+
+/// How a turn ended beside the camera: a tick in green, `!` in red. Not a dot of its colour, which there reads as the
+/// phone's own light that the camera or the microphone is on (user #2440).
+struct EndGlyph: View {
+    let end: LiveState.End
+    @Environment(\.liveClassic) private var classic
+
+    var body: some View {
+        Image(systemName: end.ok ? "checkmark" : "exclamationmark")
+            .font(.system(size: 13, weight: .heavy)).foregroundStyle(LiveLook.ended(end, classic: classic))
             .accessibilityLabel(end.ok ? "Done" : "Incomplete")
     }
 }

@@ -355,10 +355,10 @@ public struct IslandCompactTrailing: View {
     public var body: some View {
         let classic = state.isClassic
         Group {
-            // As the capsule's: how a turn ended in its colour, while one is on show or all of them are over.
+            // As the capsule's: how a turn ended in its colour, while one is on show or all of them are over; a tick or
+            // `!`, not a dot (user #2440).
             if state.message == nil, let end = LiveLook.end(state), state.rows.isEmpty || state.result != nil {
-                StateDot(color: LiveLook.ended(end, classic: classic), classic: classic)
-                    .accessibilityLabel(end.ok ? "Done" : "Incomplete")
+                EndGlyph(end: end)
             } else if state.chat {
                 ChatTally(state: state)
             } else if state.running + state.waiting > 1 {
