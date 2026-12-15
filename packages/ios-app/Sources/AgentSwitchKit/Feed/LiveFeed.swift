@@ -101,16 +101,42 @@ public struct LiveFeed: Decodable, Sendable, Equatable {
         }
     }
 
+    /// A terminal's turn that ended in the last minute (the service's `ended`): its last answer, or what went wrong —
+    /// not one a room's message started and that ended well (the room's reply tells of it; the service leaves it out).
+    public struct End: Decodable, Sendable, Equatable, Identifiable {
+        public let id: String
+        public let title: String
+        /// The agent's last answer, or what went wrong.
+        public let line: String
+        public let ok: Bool
+        public let at: Date
+        public init(id: String, title: String, line: String, ok: Bool, at: Date) {
+            self.id = id; self.title = title; self.line = line; self.ok = ok; self.at = at
+        }
+        private enum CodingKeys: String, CodingKey { case id, title, line, ok, at }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+            line = (try? c.decodeIfPresent(String.self, forKey: .line)) ?? ""
+            ok = try c.decode(Bool.self, forKey: .ok)
+            at = Date(timeIntervalSince1970: try c.decode(Double.self, forKey: .at) / 1000)
+        }
+    }
+
     /// This Mac's rooms, the ones waiting on the user first (the service's order).
     public let rooms: [Room]
     /// Terminal id → the room it sits in.
     public let seats: [String: Seat]
+    /// This Mac's terminals' turns that ended in the last minute, the latest first (the service's order).
+    public let ended: [End]
     /// The service's clock when it answered.
     public let now: Date
 
-    public init(rooms: [Room], seats: [String: Seat] = [:], now: Date) {
+    public init(rooms: [Room], seats: [String: Seat] = [:], ended: [End] = [], now: Date) {
         self.rooms = rooms
         self.seats = seats
+        self.ended = ended
         self.now = now
     }
 
@@ -141,7 +167,19 @@ public struct LiveFeed: Decodable, Sendable, Equatable {
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case rows, rooms, now }
+    /// An end as it is sent, with the node it is of.
+    private struct SentEnd: Decodable {
+        let end: End?
+        let own: Bool
+        private enum CodingKeys: String, CodingKey { case node }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            own = !c.contains(.node) || ((try? c.decodeNil(forKey: .node)) ?? false)
+            end = try? End(from: decoder)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey { case rows, rooms, ended, now }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -150,6 +188,7 @@ public struct LiveFeed: Decodable, Sendable, Equatable {
         for line in lines where line.own && (line.kind ?? "terminal") == "terminal" { if let seat = line.seat { seats[line.id] = seat } }
         self.seats = seats
         rooms = ((try? c.decodeIfPresent([Sent].self, forKey: .rooms)) ?? []).filter(\.own).compactMap(\.room)
+        ended = ((try? c.decodeIfPresent([SentEnd].self, forKey: .ended)) ?? []).filter(\.own).compactMap(\.end)
         now = ((try? c.decodeIfPresent(Double.self, forKey: .now)) ?? nil).map { Date(timeIntervalSince1970: $0 / 1000) } ?? Date()
     }
 

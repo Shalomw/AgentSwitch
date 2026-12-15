@@ -28,6 +28,12 @@ public enum LiveLook {
     // The classic look's (docs/ui-v0.md §8): the system's status colours and its blue for what is at work.
     public static func waiting(in classic: Bool) -> Color { classic ? Color(red: 1, green: 0.62, blue: 0.04) : waiting }
     public static func busy(in classic: Bool) -> Color { classic ? Color(red: 0.04, green: 0.52, blue: 1) : busy }
+    /// A turn that ended well, and one that did not (the app's Theme.done and Theme.failed, dark).
+    public static func done(in classic: Bool) -> Color { classic ? Color(red: 0x30 / 255, green: 0xD1 / 255, blue: 0x58 / 255) : Color(red: 0x9B / 255, green: 0xE2 / 255, blue: 0x2D / 255) }
+    public static func failed(in classic: Bool) -> Color { classic ? Color(red: 1, green: 0x45 / 255, blue: 0x3A / 255) : Color(red: 1, green: 0x4A / 255, blue: 0x3D / 255) }
+    public static func ended(_ end: LiveState.End, classic: Bool) -> Color { end.ok ? done(in: classic) : failed(in: classic) }
+    /// The end the island speaks of: the one on show, else the latest of the last minute's.
+    public static func end(_ state: LiveState) -> LiveState.End? { state.result ?? state.endedList.first }
     /// The card's ground: near black; a dark grey in the classic look.
     public static func background(_ state: LiveState) -> Color {
         state.isClassic ? Color(red: 0.17, green: 0.17, blue: 0.19).opacity(0.86) : background
@@ -38,6 +44,7 @@ public enum LiveLook {
         switch state.phase {
         case .needsYou: return waiting(in: classic)
         case .running: return busy(in: classic)
+        case .result, .ended: return end(state).map { ended($0, classic: classic) } ?? text
         case .chat, .message: return text
         }
     }
@@ -50,6 +57,8 @@ public enum LiveLook {
         case .running: return classic ? "Working" : "Busy"
         case .chat: return "Rooms"
         case .message: return "Message"
+        // As the Mac's capsule says it.
+        case .result, .ended: return end(state)?.ok == false ? "Incomplete" : "Done"
         }
     }
 
@@ -167,6 +176,7 @@ public struct LiveMark: View {
         let end: Color? = switch state.phase {
         case .needsYou: LiveLook.waiting
         case .running: LiveLook.busy
+        case .result, .ended: LiveLook.end(state).map { LiveLook.ended($0, classic: false) }
         case .chat, .message: nil
         }
         // A whole number of pixels a cell: 3 in the island (17 pt with the shadow, clear of the 37 pt circle's edge),
@@ -298,80 +308,10 @@ struct Tally: View {
     }
 }
 
-/// `└─` and what it is doing, or what it asks (amber).
-struct StepLine: View {
-    let text: String
-    let asks: Bool
-    let lines: Int
-    var size: CGFloat = 14
-    @Environment(\.liveClassic) private var classic
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            // The tree's corner is the pixel look's; the classic one says the step plainly.
-            if !classic { Text("└─").font(LiveLook.mono(size - 1)).foregroundStyle(LiveLook.faint) }
-            Text(text).font(.system(size: size)).foregroundStyle(asks ? LiveLook.waiting(in: classic) : LiveLook.secondary)
-                .lineLimit(lines).frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
 /// One point high, solid (2026-10-03, user: 分割线也别弄虚线了，改成实线吧，看着累人; two on, two off before).
 struct HairRule: View {
     var body: some View {
         LiveLook.rule.frame(height: 1).accessibilityHidden(true)
-    }
-}
-
-/// Who works on the lead row: the terminal's agent by its mark and name.
-struct Worker: View {
-    let row: LiveState.Row
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let model = row.model, let harness = LiveArt.harness(named: model) {
-                LiveSprite(harness: harness)
-            }
-            if let model = row.model { Text(model).lineLimit(1) }
-        }
-    }
-}
-
-/// The way in when something waits for you: a bracket button on amber with a key cap's darker lower edge. `linked`
-/// false draws it without its link, for a picture of the island (a renderer cannot draw a link).
-struct OpenButton: View {
-    let link: URL
-    var linked = true
-    @Environment(\.liveClassic) private var classic
-
-    var body: some View {
-        Group {
-            if linked { Link(destination: link) { face } } else { face }
-        }
-        .padding(.bottom, 3)
-    }
-
-    /// `[ Open ]` on amber with a key's lower edge; a round button in the accent in the classic look.
-    @ViewBuilder private var face: some View {
-        if classic {
-            Text("Open").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 16).padding(.vertical, 5)
-                .background(Capsule().fill(LiveLook.busy(in: true)))
-        } else {
-            pixelFace
-        }
-    }
-
-    private var pixelFace: some View {
-        Text("[ Open ]").font(LiveLook.mono(13, .semibold)).foregroundStyle(.black)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            // Square (§7: hard edges), drawn as rectangles: a plain colour background comes out rounded here.
-            .background {
-                ZStack {
-                    Rectangle().fill(LiveLook.waitingEdge).offset(y: 3)
-                    Rectangle().fill(LiveLook.waiting)
-                }
-            }
     }
 }
 
@@ -384,8 +324,8 @@ public struct IslandCompactLeading: View {
 
     public var body: some View {
         Group {
-            // Who spoke or is at work (user #418), else the app's mark.
-            if state.chat, let face = state.face {
+            // Who spoke or is at work (user #418), else the app's mark — in how a turn ended while that is on show.
+            if state.chat, state.phase != .result, state.phase != .ended, let face = state.face {
                 LiveAvatar(avatar: face, side: 21)
             } else {
                 LiveMark(state: state, pixel: LiveLook.islandPixel)
@@ -415,7 +355,11 @@ public struct IslandCompactTrailing: View {
     public var body: some View {
         let classic = state.isClassic
         Group {
-            if state.chat {
+            // As the capsule's: how a turn ended in its colour, while one is on show or all of them are over.
+            if state.message == nil, let end = LiveLook.end(state), state.rows.isEmpty || state.result != nil {
+                StateDot(color: LiveLook.ended(end, classic: classic), classic: classic)
+                    .accessibilityLabel(end.ok ? "Done" : "Incomplete")
+            } else if state.chat {
                 ChatTally(state: state)
             } else if state.running + state.waiting > 1 {
                 Tally(state: state)
@@ -483,21 +427,10 @@ public struct IslandBottom: View {
         VStack(alignment: .leading, spacing: 0) {
             if let message = state.message {
                 MessageBanner(room: message, linked: linked)
-            } else if state.chat {
+            } else if let result = state.result {
+                ResultBanner(end: result, linked: linked)
+            } else {
                 ChatList(state: state, island: true, linked: linked)
-            } else if let lead = state.lead {
-                Text(lead.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(LiveLook.text).lineLimit(1)
-                StepLine(text: lead.step, asks: lead.needsYou, lines: 2).padding(.top, 3)
-                HairRule().padding(.top, 12).padding(.bottom, 10)
-                HStack(spacing: 8) {
-                    Worker(row: lead)
-                    if let others = LiveLook.others(state) { Text("· \(others)").lineLimit(1) }
-                    Spacer(minLength: 4)
-                    if lead.needsYou { OpenButton(link: lead.link, linked: linked) }
-                }
-                .font(LiveLook.mono(12, classic: state.isClassic))
-                .foregroundStyle(LiveLook.faint)
-                .frame(minHeight: 26)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -546,25 +479,10 @@ public struct LockScreenCard: View {
             HairRule().padding(.top, 11).padding(.bottom, 9)
             if let message = state.message {
                 MessageBanner(room: message, linked: linked)
-            } else if state.chat {
-                ChatList(state: state, island: false, linked: linked)
+            } else if let result = state.result {
+                ResultBanner(end: result, linked: linked)
             } else {
-            VStack(alignment: .leading, spacing: 9) {
-                ForEach(state.rows.prefix(LiveLook.lockEntries)) { row in
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 8) {
-                            RowGlyph(color: LiveLook.waiting(in: classic), busy: !row.needsYou)
-                            Text(row.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(LiveLook.text).lineLimit(1)
-                            Spacer(minLength: 4)
-                            if let model = row.model, let harness = LiveArt.harness(named: model) {
-                                LiveSprite(harness: harness)
-                            }
-                            LiveClock(since: row.startedAt, width: 48).font(LiveLook.mono(13, .medium, classic: classic)).foregroundStyle(LiveLook.secondary)
-                        }
-                        StepLine(text: row.step, asks: row.needsYou, lines: 1, size: 13).padding(.leading, 20)
-                    }
-                }
-            }
+                ChatList(state: state, island: false, linked: linked)
             }
         }
         .padding(.horizontal, 16)

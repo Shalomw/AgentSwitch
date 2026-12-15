@@ -26,6 +26,10 @@ final class LiveStateFixtureTests: XCTestCase {
         /// Rows of another node, as the service passes them on (the phone leaves them out).
         var foreign: [String] = []
         var message: String?
+        /// `GET /live`'s `ended`, as the service sends them (another node's with its `node`).
+        var ended: [String] = []
+        /// The terminal whose turn's end is on show by itself.
+        var result: String?
         var now: Int64 = LiveStateFixtureTests.now
         var classic = false
         var drawn = Drawn.none
@@ -85,7 +89,7 @@ final class LiveStateFixtureTests: XCTestCase {
         let waiting = rows.filter(\.needsYou).count
         let open = terminals.filter { $0.status != .exited }.count
         return #"{"rows":[\#((rows.map(\.json) + c.foreign).joined(separator: ","))],"running":\#(rows.count - waiting),"waiting":\#(waiting),"#
-            + #""ended":[],"open":\#(open),"now":\#(c.now)"# + (c.rooms.map { #","rooms":\#($0)"# } ?? "") + "}"
+            + #""ended":[\#(c.ended.joined(separator: ","))],"open":\#(open),"now":\#(c.now)"# + (c.rooms.map { #","rooms":\#($0)"# } ?? "") + "}"
     }
 
     static func quoted(_ s: String) throws -> String {
@@ -101,6 +105,12 @@ final class LiveStateFixtureTests: XCTestCase {
 
     static func said(_ seq: Int, from: String, text: String, at: Int64, toYou: Bool = false, face: String = "null", avatar: String = "null") -> String {
         #"{"seq":\#(seq),"from":"\#(from)","text":"\#(text)","toYou":\#(toYou),"at":\#(at),"face":\#(face),"avatar":\#(avatar)}"#
+    }
+
+    /// A turn's end as `GET /live` sends it (daemon src/api/live.ts `terminalEnds`).
+    static func end(_ id: String, title: String, line: String, ok: Bool = true, at: Int64, node: String? = nil) -> String {
+        (node.map { #"{"node":{"id":"\#($0)","name":"studio-mini"},"# } ?? "{")
+            + #""kind":"terminal","id":"\#(id)","title":"\#(title)","line":"\#(line)","ok":\#(ok),"at":\#(at)}"#
     }
 
     static func member(_ handle: String, face: String = "null", avatar: String = "null") -> String {
@@ -190,6 +200,29 @@ final class LiveStateFixtureTests: XCTestCase {
                                            activity: #"{"tool":"Bash","target":"bash -lc 'echo hi\nsecond line'","note":null}"#) + "]",
                  rooms: ("[" + room("r-t", name: "👩‍👩‍👧‍👦家庭群👨‍👩‍👧组名很长很长很长很长很长很长", unread: 1,
                                                last: said(7, from: "a-very-long-handle-name", text: #"  **好**\t了\n第二行\u0007 密码是 enc:v1:AAAAAAAAAAAAAAAAAAAA== 收到\n\n[AgentSwitch sealed the credentials …]"#, at: ago(10), face: faceB)) + "]")),
+            Case(name: "ended", about: "Nothing at work nor waiting: the turns that ended in the last minute by the service's clock, the latest first, three kept — one at 59 s on, one 61 s ago off, another node's left out; the texts cut as a row's; the rooms under them.",
+                 terminals: "[" + terminal("t-idle", status: "idle") + "]",
+                 rooms: "[" + room("r3", name: "三", working: 1) + "]",
+                 ended: [end("t-a", title: "api-refactor", line: "改好了登录接口，测试都过了。" + long, at: ago(5)),
+                         end("t-b", title: "notes", line: "这一轮出错结束", ok: false, at: ago(20)),
+                         end("t-far", title: "far", line: "别的 Mac 上的", at: ago(8), node: "n2"),
+                         end("t-c", title: "docs", line: "目录改成两级了", at: ago(40)),
+                         end("t-d", title: "edge", line: "第 59 秒还在", at: ago(59)),
+                         end("t-e", title: "gone", line: "第 61 秒已收", at: ago(61))]),
+            Case(name: "ended-edge", about: "The last end at 59.999 s still on; nothing else: the card stays.",
+                 ended: [end("t-d", title: "edge", line: "第 59 秒还在", at: ago(59, ms: 999))]),
+            Case(name: "ended-gone", about: "The last end past the minute (60.001 s): no state (null) — the card ends.",
+                 ended: [end("t-e", title: "gone", line: "过了一分钟", at: ago(60, ms: 1))]),
+            Case(name: "ended-under-running", about: "One at work again within the minute: no ends listed, the card goes on as a row's.",
+                 terminals: "[" + terminal("t-a", name: "api-refactor", status: "working", since: ago(3), activity: bash) + "]",
+                 ended: [end("t-b", title: "notes", line: "这一轮已完成", at: ago(10))]),
+            Case(name: "result", about: "A turn's end on show by itself (a terminal's own turn ended, or any that went wrong): the rooms' counts only under it; the ends listed as nothing is at work.",
+                 rooms: busyRooms,
+                 ended: [end("t-b", title: "notes", line: "构建失败：缺少依赖 left-pad", ok: false, at: ago(2)), end("t-c", title: "docs", line: "目录改成两级了", at: ago(40))],
+                 result: "t-b", classic: true, drawn: .all),
+            Case(name: "result-under-waiting", about: "A terminal waits for you: no end on show, no ends listed.",
+                 terminals: "[" + terminal("t-ask", name: "fix-login", status: "waiting", since: ago(100), permissions: ask) + "]",
+                 ended: [end("t-b", title: "notes", line: "构建失败", ok: false, at: ago(2))], result: "t-b"),
             Case(name: "budget-pictures", about: "Over a small budget with the pictures' names: the same without them.",
                  terminals: "[" + terminal("t-api", harness: "codex", name: "api", status: "working", since: ago(200), activity: bash) + "]",
                  rooms: busyRooms, seats: seats, foreign: far, classic: true, drawn: .all, budget: 1_000),
@@ -197,6 +230,10 @@ final class LiveStateFixtureTests: XCTestCase {
                  terminals: "[" + terminal("t-x", name: long, status: "working", since: ago(9), activity: #"{"tool":"Bash","target":"\#(long)","note":null}"#) + "]",
                  rooms: ("[" + room("r-long", name: long, unread: 1, last: said(1, from: "api", text: long, at: ago(5), face: faceA)) + "]"),
                  budget: 700),
+            Case(name: "budget-ended", about: "Over even at an eighth with ends and one on show: the end on show gone with the message, each end's name and how it ended, its line empty.",
+                 rooms: ("[" + room("r-1", name: long, unread: 1, last: said(1, from: "api", text: long, at: ago(5))) + "]"),
+                 ended: [end("t-1", title: long, line: long, ok: false, at: ago(3)), end("t-2", title: long, line: long, at: ago(9)), end("t-3", title: long, line: long, at: ago(19))],
+                 result: "t-1", budget: 380),
             Case(name: "budget-bare", about: "Over even at an eighth: each terminal's name and whether it waits, each room's counts, and fewer rooms and terminals till it fits.",
                  terminals: "[" + [
                     terminal("t-1", name: long, status: "working", since: ago(9), activity: bash),
@@ -240,6 +277,18 @@ final class LiveStateFixtureTests: XCTestCase {
         let states = try Self.cases.map { try Self.made($0).state }
         XCTAssertNil(states[0], "empty")
         XCTAssertTrue(states.contains { $0?.message != nil }, "a message on show")
+        let byName = Dictionary(uniqueKeysWithValues: try Self.cases.map { ($0.name, try Self.made($0).state) })
+        XCTAssertEqual(byName["ended"]??.endedList.map(\.id), ["t-a", "t-b", "t-c"], "the latest three of this Mac's within the minute")
+        XCTAssertEqual(byName["ended"]??.phase, .ended)
+        XCTAssertEqual(byName["ended-edge"]??.endedList.map(\.id), ["t-d"], "59.999 s: on")
+        XCTAssertNil(byName["ended-gone"] ?? nil, "60.001 s: the card ends")
+        XCTAssertEqual(byName["ended-under-running"]??.endedList, [], "at work again: no ends")
+        XCTAssertEqual(byName["result"]??.phase, .result)
+        XCTAssertEqual(byName["result"]??.roomList.allSatisfy { $0.name.isEmpty && $0.last == nil }, true, "counts only under it")
+        XCTAssertNil(byName["result-under-waiting"]??.result, "not over a terminal waiting")
+        let tight = try XCTUnwrap(byName["budget-ended"] ?? nil)
+        XCTAssertNil(tight.result)
+        XCTAssertTrue(tight.endedList.allSatisfy { $0.line.isEmpty } && !tight.endedList.isEmpty, "bare ends")
         XCTAssertTrue(states.contains { $0?.roomList.contains { $0.faces.contains { $0.pic != nil } } == true }, "pictures named")
         XCTAssertTrue(states.contains { $0?.roomList.contains { $0.faces.contains { $0.pic == nil && $0.bits != nil } } == true }, "faces as bits")
         let bare = try XCTUnwrap(states.last.flatMap { $0 })
@@ -258,7 +307,7 @@ final class LiveStateFixtureTests: XCTestCase {
         case .all: Array(all.keys)
         case .only(let handles): all.filter { handles.contains($0.value.handle) }.map(\.key)
         }
-        let state = LiveSummary.state(terminals: terminals, feed: feed, message: message, now: Date(milliseconds: c.now), classic: c.classic,
+        let state = LiveSummary.state(terminals: terminals, feed: feed, message: message, result: c.result, now: Date(milliseconds: c.now), classic: c.classic,
                                       drawn: Set(drawn), budget: c.budget)?.looking(classic: c.classic)
         return (state, drawn.sorted())
     }
@@ -281,6 +330,7 @@ final class LiveStateFixtureTests: XCTestCase {
             "drawn": [\(try drawn.map(quoted).joined(separator: ", "))],
             "budget": \(c.budget),
             "message": \(try c.message.map(quoted) ?? "null"),
+            "result": \(try c.result.map(quoted) ?? "null"),
             "terminals": \(c.terminals),
             "live": \(try live(c))
           },

@@ -1,0 +1,15 @@
+{
+  "about": "A terminal waits for you: no end on show, no ends listed.",
+  "input": {
+    "now": 1765402400250,
+    "classic": false,
+    "drawn": [],
+    "budget": 3800,
+    "message": null,
+    "result": "t-b",
+    "terminals": [{"id":"t-ask","harness":"claude-code","cwd":"/w/t-ask","name":"fix-login","status":"waiting","createdAt":1765398800250,"lastOutputAt":1765402395250,"statusSince":1765402300250,"permissions":[{"id":"p1","tool":"Bash","summary":"Bash: rm -rf build && make","at":1765402305125,"questions":[]}]}],
+    "live": {"rows":[{"id":"t-ask","kind":"terminal","title":"fix-login","step":"Bash: rm -rf build && make","doing":"Allow?","model":"Claude Code","agent":"claude-code","startedAt":1765402305125,"needsYou":true,"ask":{"kind":"permission","id":"p1","tool":"Bash","target":"","where":"/w/t-ask"}}],"running":0,"waiting":1,"ended":[{"kind":"terminal","id":"t-b","title":"notes","line":"构建失败","ok":false,"at":1765402398250}],"open":1,"now":1765402400250}
+  },
+  "bytes": 186,
+  "state": "{\"rows\":[{\"doing\":\"Allow?\",\"id\":\"t-ask\",\"model\":\"Claude Code\",\"needsYou\":true,\"startedAt\":787095105.125,\"step\":\"Bash: rm -rf build && make\",\"title\":\"fix-login\"}],\"running\":0,\"waiting\":1}"
+}

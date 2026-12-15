@@ -1,0 +1,15 @@
+{
+  "about": "One at work again within the minute: no ends listed, the card goes on as a row's.",
+  "input": {
+    "now": 1765402400250,
+    "classic": false,
+    "drawn": [],
+    "budget": 3800,
+    "message": null,
+    "result": null,
+    "terminals": [{"id":"t-a","harness":"claude-code","cwd":"/w/t-a","name":"api-refactor","status":"working","createdAt":1765398800250,"lastOutputAt":1765402395250,"statusSince":1765402397250,"activity":{"tool":"Bash","target":"npm test -- --watch=false","note":null},"permissions":[]}],
+    "live": {"rows":[{"id":"t-a","kind":"terminal","title":"api-refactor","step":"运行 npm test -- --watch=false","doing":"Run","model":"Claude Code","agent":"claude-code","startedAt":1765402397250,"needsYou":false,"ask":null}],"running":1,"waiting":0,"ended":[{"kind":"terminal","id":"t-b","title":"notes","line":"这一轮已完成","ok":true,"at":1765402390250}],"open":1,"now":1765402400250}
+  },
+  "bytes": 190,
+  "state": "{\"rows\":[{\"doing\":\"Run\",\"id\":\"t-a\",\"model\":\"Claude Code\",\"needsYou\":false,\"startedAt\":787095197.25,\"step\":\"运行 npm test -- --watch=false\",\"title\":\"api-refactor\"}],\"running\":1,\"waiting\":0}"
+}

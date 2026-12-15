@@ -36,6 +36,20 @@ final class LiveRenderTests: XCTestCase {
         ("roomsWaiting", chat(message: false, waits: true)),
         ("roomsOnly", LiveState(rows: [], running: 0, waiting: 0, rooms: Array(chat(message: false, waits: false).roomList))),
         ("message", chat(message: true, waits: false)),
+        // As the Mac's capsule (user #2012): a minute after the last turn ended, how each did; one on show by itself.
+        ("ended", LiveState(rows: [], running: 0, waiting: 0, ended: ends)),
+        ("endedRooms", LiveState(rows: [], running: 0, waiting: 0, rooms: Array(chat(message: false, waits: false).roomList), ended: ends)),
+        ("result", LiveState(rows: [], running: 0, waiting: 0, rooms: chat(message: false, waits: false).roomList.map {
+            LiveState.Room(id: $0.id, name: "", unread: $0.unread, forYou: $0.forYou, questions: $0.questions, working: $0.working)
+        }, ended: ends, result: ends[1])),
+        ("resultRunning", LiveState(rows: Array(chat(message: false, waits: false).rows), running: 2, waiting: 0, result: ends[0])),
+    ]
+
+    /// Turns that ended: made-up terminals.
+    static let ends: [LiveState.End] = [
+        .init(id: "a", title: "api-refactor", line: "登录接口改好了，测试都过了，字段名改成了驼峰，错误码也对过一遍。", ok: true, at: now.addingTimeInterval(-5)),
+        .init(id: "b", title: "notes", line: "构建失败：缺少依赖 left-pad，npm install 之后再试", ok: false, at: now.addingTimeInterval(-20)),
+        .init(id: "c", title: "docs", line: "目录改成两级了", ok: true, at: now.addingTimeInterval(-40)),
     ]
 
     /// The rooms on the island (user #418): made-up rooms and members.
@@ -80,6 +94,9 @@ final class LiveRenderTests: XCTestCase {
     func testTheWordsAreInTitleCase() {
         let state = { (name: String) in Self.states.first { $0.0 == name }!.1 }
         XCTAssertEqual(["running3", "needsYou"].map { LiveLook.word(state($0)) }, ["Busy", "Waiting"])
+        // How it ended, as the Mac's capsule says it: the latest of the minute, or the one on show.
+        XCTAssertEqual(["ended", "result", "resultRunning"].map { LiveLook.word(state($0)) }, ["Done", "Incomplete", "Done"])
+        XCTAssertEqual(["ended", "endedRooms", "result", "resultRunning"].map { state($0).phase }, [.ended, .needsYou, .result, .result], "a question in a room is over an end")
         XCTAssertEqual(LiveLook.others(state("running3")), "+2 More")
         XCTAssertNil(LiveLook.others(state("routing")))
     }
@@ -132,7 +149,12 @@ final class LiveRenderTests: XCTestCase {
                                   last: .init(from: "abcdefghijkl", text: String(repeating: "很长的一句话，", count: 15).prefix(100).description,
                                               at: Self.now, face: face), faces: [face, face, face, face])
         let longest = LiveState(rows: [], running: 9, waiting: 9, rooms: [long, long], message: long)
-        let states = Self.states + [("longest", longest)]
+        // The longest end the phone sends (LiveSummary's 28-character title, 60-character line).
+        let end = LiveState.End(id: "e9", title: String(repeating: "长", count: 28), line: String(repeating: "很长的一句话，", count: 9).prefix(60).description,
+                                ok: false, at: Self.now)
+        let longestEnd = LiveState(rows: [], running: 0, waiting: 0, rooms: [long, long], ended: [end, end, end], result: end)
+        let longestEnded = LiveState(rows: [], running: 0, waiting: 0, rooms: [long, long], ended: [end, end, end])
+        let states = Self.states + [("longest", longest), ("longestEnd", longestEnd), ("longestEnded", longestEnded)]
         for (name, state) in states + states.map({ ("\($0.0)-classic", $0.1.looking(classic: true)) }) {
             for stale in [false, true] {
                 let card = LockScreenCard(state: state, mac: "Studio Mac", stale: stale, linked: false).frame(width: LiveLook.lockWidth)

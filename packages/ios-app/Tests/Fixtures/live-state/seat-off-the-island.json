@@ -6,6 +6,7 @@
     "drawn": ["54b3662c8ae4"],
     "budget": 3800,
     "message": null,
+    "result": null,
     "terminals": [{"id":"t-quiet","harness":"claude-code","cwd":"/w/t-quiet","name":"weekly","status":"working","createdAt":1765398800250,"lastOutputAt":1765402395250,"statusSince":1765402330250,"activity":{"tool":"Edit","target":"/w/api/src/login.ts","note":"改登录"},"permissions":[]}],
     "live": {"rows":[{"id":"t-quiet","kind":"terminal","title":"weekly","step":"修改 /w/api/src/login.ts","doing":"Edit","model":"Claude Code","agent":"claude-code","startedAt":1765402330250,"needsYou":false,"ask":null,"seat":{"room":"r-quiet","roomName":"周报","handle":"weekly","face":{"rows":["..#..",".###.","#####","#.#.#",".#.#."],"color":0},"avatar":{"pixel":{"kind":"grid","id":"p1","palette":["611c17","ab7c51","f2e6c9"],"rows":["0.1.","1221","0110"]},"classic":null}}}],"running":1,"waiting":0,"ended":[],"open":1,"now":1765402400250,"rooms":[{"id":"r-quiet","name":"周报","unread":0,"forYou":false,"questions":0,"working":0,"last":{"seq":2,"from":"you","text":"好","toYou":false,"at":1765395200250,"face":null,"avatar":null},"faces":[]}]}
   },

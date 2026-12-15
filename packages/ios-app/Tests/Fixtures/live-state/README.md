@@ -13,11 +13,12 @@ What the phone makes for the Live Activity from what the service sends, one case
 - `input.drawn`: the pictures the phone has drawn (`look.pictures` of `POST /push/register`), by name.
 - `input.budget`: the bytes a state may take (3800 unless a case makes it smaller to reach the cuts).
 - `input.message`: the room whose message is on show, or null.
+- `input.result`: the terminal whose turn's end is on show by itself (looked up in `live.ended`), or null.
 - `input.terminals`: `GET /terminals`' `terminals`: what the phone makes its rows of.
 - `input.live`: `GET /live` whole — its `rows` made of the same terminals as the service makes them (`liveSnapshot`,
   `terminalRow`: the waiting first, then the newest; the clock from the permission's time, else `statusSince`, else
   the last output; the agent as the service names it), each with its `seat`, another node's rows passed on; `running`,
-  `waiting`, `open`, `now`, `rooms`. The phone reads only `seat` of a row; the rest of it is for the service's port.
+  `waiting`, `ended` (this Mac's and another node's turns that ended, as the service sends them), `open`, `now`, `rooms`. The phone reads only `seat` of a row; the rest of it is for the service's port.
 - `bytes`: what the budget counts — the state's JSON as Swift's `JSONEncoder` writes it, in UTF-8.
 - `state`: that JSON, with its keys sorted; null where there is no state.
 
@@ -25,8 +26,12 @@ What the phone makes for the Live Activity from what the service sends, one case
 
 - A row's `model` is the agent as the phone names it: an agent neither knows goes by its id capitalized
   (`some-agent` → `Some-agent`, `question-and-tools.json`), where the service's row says the id as it is.
-- A message on show (`input.message`) is the phone's alone: the service pushes none, so those two cases are for the
-  phone's side.
+- A message on show (`input.message`) and an end on show (`input.result`) are pushed by the Mac too (lead #1947,
+  #2017): never while a terminal waits; the rooms under either are counts only; at the shortest cut both go.
+- The ends (`ended`, lead #2019) are this Mac's only (no `node`), and only where no terminal is at work or waits; kept
+  by the service's clock `live.now`, not `input.now`: while `!(at < now - 60000)` (`ended-edge.json`, `ended-gone.json`);
+  the latest first, three at most; a title cut as a row's (28), a line as a step (60, after the same `readable` as a
+  step); `bare` empties each line.
 - Dates are seconds since 2001-01-01: `ms / 1000 - 978307200`, in that order, as doubles. Swift and JavaScript write a
   double the same way here (shortest form; no exponent at these sizes).
 - `JSONEncoder` writes `/` as `\/`; other characters, emoji and CJK included, are written as they are.

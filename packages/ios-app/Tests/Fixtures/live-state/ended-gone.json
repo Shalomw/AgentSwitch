@@ -1,0 +1,15 @@
+{
+  "about": "The last end past the minute (60.001 s): no state (null) — the card ends.",
+  "input": {
+    "now": 1765402400250,
+    "classic": false,
+    "drawn": [],
+    "budget": 3800,
+    "message": null,
+    "result": null,
+    "terminals": [],
+    "live": {"rows":[],"running":0,"waiting":0,"ended":[{"kind":"terminal","id":"t-e","title":"gone","line":"过了一分钟","ok":true,"at":1765402340249}],"open":0,"now":1765402400250}
+  },
+  "bytes": null,
+  "state": null
+}

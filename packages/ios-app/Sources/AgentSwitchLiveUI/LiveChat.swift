@@ -195,9 +195,51 @@ struct MessageBanner: View {
     }
 }
 
-/// The list with the rooms on: what waits for you, then the rooms, then what is at work — two at most, on the lock
-/// screen as in the island (each is 160 pt high at most; three cut the lock screen's title line, user #445); a room is never
-/// crowded out by terminals, nor are they all by rooms.
+/// A turn's end by itself for a few seconds (user #2012, lead #2017: as the Mac's capsule pops a result): how it ended,
+/// the terminal's name, and the agent's last answer or what went wrong.
+struct ResultBanner: View {
+    let end: LiveState.End
+    let linked: Bool
+    @Environment(\.liveClassic) private var classic
+
+    var body: some View {
+        LiveTap(link: end.link, linked: linked) {
+            HStack(alignment: .top, spacing: 11) {
+                EndMark(end: end, side: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(end.ok ? "完成了" : "出错了").font(.system(size: 12, weight: .medium)).foregroundStyle(LiveLook.ended(end, classic: classic))
+                        Spacer(minLength: 4)
+                        Text(end.at, style: .time).font(.system(size: 11.5)).foregroundStyle(LiveLook.faint)
+                    }
+                    Text(end.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(LiveLook.text).lineLimit(1)
+                    Text(end.line).font(.system(size: 13.5)).foregroundStyle(LiveLook.secondary).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// How a turn ended, as a round mark: a tick in green, `!` in red.
+struct EndMark: View {
+    let end: LiveState.End
+    let side: CGFloat
+    @Environment(\.liveClassic) private var classic
+
+    var body: some View {
+        Image(systemName: end.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+            .font(.system(size: side * 0.78)).foregroundStyle(LiveLook.ended(end, classic: classic))
+            .frame(width: side, height: side)
+            .accessibilityLabel(end.ok ? "Done" : "Incomplete")
+    }
+}
+
+/// The card's list, as the Mac's capsule card (user #2012): how the last minute's turns ended (nothing at work nor
+/// waiting then), what waits for you, the rooms, what is at work — two at most, on the lock screen as in the island (each
+/// is 160 pt high at most; three cut the lock screen's title line, user #445); a room is never crowded out by terminals,
+/// nor are they all by rooms.
 struct ChatList: View {
     let state: LiveState
     /// The expanded island: a little tighter.
@@ -205,9 +247,10 @@ struct ChatList: View {
     let linked: Bool
 
     enum Entry: Identifiable {
-        case asks(LiveState.Row), room(LiveState.Room), runs(LiveState.Row)
+        case ended(LiveState.End), asks(LiveState.Row), room(LiveState.Room), runs(LiveState.Row)
         var id: String {
             switch self {
+            case .ended(let e): return "e:\(e.id)"
             case .asks(let r): return "a:\(r.id)"
             case .room(let r): return "r:\(r.id)"
             case .runs(let r): return "t:\(r.id)"
@@ -215,21 +258,27 @@ struct ChatList: View {
         }
     }
 
-    /// The first few of each, in order: at most one waiting and one at work beside the rooms, the rest to the rooms.
+    /// The first few of each, in order: at most one end, one waiting and one at work beside the rooms, the rest to the
+    /// rooms. (Ends come only with nothing at work nor waiting.)
     static func entries(_ state: LiveState, limit: Int = 3) -> [Entry] {
         let waiting = state.rows.filter(\.needsYou)
         let running = state.rows.filter { !$0.needsYou }
         let rooms = state.roomList
-        let asks = min(waiting.count, rooms.isEmpty ? limit : 1)
-        let roomCount = min(rooms.count, max(limit - asks - (running.isEmpty ? 0 : 1), limit > asks ? 1 : 0))
-        let runs = min(running.count, limit - asks - roomCount)
-        return waiting.prefix(asks).map(Entry.asks) + rooms.prefix(roomCount).map(Entry.room) + running.prefix(runs).map(Entry.runs)
+        let ended = state.endedList
+        let ends = min(ended.count, rooms.isEmpty ? limit : 1)
+        let asks = min(waiting.count, rooms.isEmpty ? limit - ends : 1)
+        let first = ends + asks
+        let roomCount = min(rooms.count, max(limit - first - (running.isEmpty ? 0 : 1), limit > first ? 1 : 0))
+        let runs = min(running.count, limit - first - roomCount)
+        return ended.prefix(ends).map(Entry.ended) + waiting.prefix(asks).map(Entry.asks) + rooms.prefix(roomCount).map(Entry.room)
+            + running.prefix(max(0, runs)).map(Entry.runs)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: island ? 8 : 10) {
             ForEach(Self.entries(state, limit: island ? 2 : LiveLook.lockEntries)) { entry in
                 switch entry {
+                case .ended(let end): endLine(end)
                 case .asks(let row): rowLine(row, asks: true)
                 case .room(let room): roomLine(room)
                 case .runs(let row): rowLine(row, asks: false)
@@ -275,6 +324,26 @@ struct ChatList: View {
                         BusyDot(classic: classic)
                     }
                     LiveClock(since: row.startedAt, width: 44).font(.system(size: 11)).foregroundStyle(LiveLook.faint)
+                }
+            }
+        }
+    }
+
+    /// A turn that ended (the Mac's capsule's): how, the terminal's name, the agent's last answer or what went wrong.
+    private func endLine(_ end: LiveState.End) -> some View {
+        LiveTap(link: end.link, linked: linked) {
+            HStack(alignment: .center, spacing: 10) {
+                EndMark(end: end, side: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(end.title).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(LiveLook.text).lineLimit(1)
+                        Text(end.ok ? "完成了" : "出错了").font(.system(size: 12)).foregroundStyle(LiveLook.ended(end, classic: state.isClassic)).fixedSize()
+                        Spacer(minLength: 4)
+                        Text(end.at, style: .time).font(.system(size: 11)).foregroundStyle(LiveLook.faint)
+                    }
+                    if !end.line.isEmpty {
+                        Text(end.line).font(.system(size: 12.5)).foregroundStyle(LiveLook.secondary).lineLimit(1)
+                    }
                 }
             }
         }

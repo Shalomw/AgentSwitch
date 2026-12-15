@@ -122,8 +122,25 @@ public struct LiveState: Codable, Hashable, Sendable {
         public var link: URL { LiveLink.room(id) }
     }
 
-    /// `message`: a room's new message for you on show by itself; `chat`: rooms only, nothing at work.
-    public enum Phase: String, Sendable { case running, needsYou, chat, message }
+    /// A terminal's turn that ended in the last minute (user #2012: as the Mac's capsule): its name, the agent's last
+    /// answer or what went wrong, and when.
+    public struct End: Codable, Hashable, Sendable, Identifiable {
+        public let id: String
+        public let title: String
+        public let line: String
+        public let ok: Bool
+        public let at: Date
+        public init(id: String, title: String, line: String, ok: Bool, at: Date) {
+            self.id = id; self.title = title; self.line = line; self.ok = ok; self.at = at
+        }
+
+        /// Where a tap on it goes: the terminal.
+        public var link: URL { LiveLink.terminal(id) }
+    }
+
+    /// `message`: a room's new message for you on show by itself; `result`: a turn's end on show by itself; `ended`:
+    /// nothing at work, the turns that ended in the last minute; `chat`: rooms only, nothing at work.
+    public enum Phase: String, Sendable { case running, needsYou, chat, message, result, ended }
 
     public let rows: [Row]
     /// Terminals at work.
@@ -140,8 +157,14 @@ public struct LiveState: Codable, Hashable, Sendable {
     /// A room's new message for the user, shown by itself for a few seconds (user #340, #418): the island is asked to
     /// expand for it. Never while a terminal waits for you.
     public let message: Room?
+    /// The turns that ended in the last minute, the latest first, at most three (lead #2019): only where nothing is at
+    /// work nor waits — the card stays a minute after the last one ends, saying how each ended. Nil where there are none.
+    public let ended: [End]?
+    /// A turn's end shown by itself for a few seconds as a message is (lead #2017: a turn the user began in a terminal,
+    /// or any that went wrong). Never while a terminal waits for you.
+    public let result: End?
 
-    private enum CodingKeys: String, CodingKey { case rows, running, waiting, classic, rooms, message }
+    private enum CodingKeys: String, CodingKey { case rows, running, waiting, classic, rooms, message, ended, result }
     private enum Sealed: String, CodingKey { case v }
 
     /// The keys a sealed state is opened with (tests); the keychain's where none are given.
@@ -165,23 +188,30 @@ public struct LiveState: Codable, Hashable, Sendable {
         classic = try c.decodeIfPresent(Bool.self, forKey: .classic)
         rooms = try c.decodeIfPresent([Room].self, forKey: .rooms)
         message = try c.decodeIfPresent(Room.self, forKey: .message)
+        ended = try c.decodeIfPresent([End].self, forKey: .ended)
+        result = try c.decodeIfPresent(End.self, forKey: .result)
     }
 
-    public init(rows: [Row], running: Int, waiting: Int, classic: Bool? = nil, rooms: [Room] = [], message: Room? = nil) {
+    public init(rows: [Row], running: Int, waiting: Int, classic: Bool? = nil, rooms: [Room] = [], message: Room? = nil,
+                ended: [End] = [], result: End? = nil) {
         self.rows = rows
         self.running = running
         self.waiting = waiting
         self.classic = classic
         self.rooms = rooms.isEmpty ? nil : rooms
         self.message = message
+        self.ended = ended.isEmpty ? nil : ended
+        self.result = result
     }
 
     /// The same state, drawn in the classic look or the pixel one.
     public func looking(classic: Bool) -> LiveState {
-        LiveState(rows: rows, running: running, waiting: waiting, classic: classic ? true : nil, rooms: roomList, message: message)
+        LiveState(rows: rows, running: running, waiting: waiting, classic: classic ? true : nil, rooms: roomList, message: message,
+                  ended: endedList, result: result)
     }
 
     public var roomList: [Room] { rooms ?? [] }
+    public var endedList: [End] { ended ?? [] }
     /// Questions in the rooms waiting for the user's answer.
     public var questions: Int { roomList.reduce(0) { $0 + $1.questions } }
     public var unread: Int { roomList.reduce(0) { $0 + $1.unread } }
@@ -191,10 +221,15 @@ public struct LiveState: Codable, Hashable, Sendable {
     /// Whether it is drawn in the classic look.
     public var isClassic: Bool { classic == true }
 
+    /// Which one the island speaks of (lead #2019): a message, a turn's end on show, what waits, what is at work, what
+    /// ended, the rooms.
     public var phase: Phase {
         if message != nil { return .message }
+        if result != nil { return .result }
         if waiting > 0 || questions > 0 { return .needsYou }
-        return rows.isEmpty && !roomList.isEmpty ? .chat : .running
+        if !rows.isEmpty { return .running }
+        if !endedList.isEmpty { return .ended }
+        return roomList.isEmpty ? .running : .chat
     }
     /// The row the island expands to: the one waiting for you, else the newest.
     public var lead: Row? { rows.first }
@@ -209,7 +244,7 @@ public struct LiveState: Codable, Hashable, Sendable {
     }
 
     /// Where a tap on the whole activity goes: the message's room, the lead terminal, else the first room.
-    public var link: URL? { message?.link ?? lead?.link ?? roomList.first?.link }
+    public var link: URL? { message?.link ?? result?.link ?? lead?.link ?? endedList.first?.link ?? roomList.first?.link }
 }
 
 /// The members' chosen avatars as pictures, for the activity (user #432: 灵动岛上的头像要和群里的一样): ActivityKit's 4 KB

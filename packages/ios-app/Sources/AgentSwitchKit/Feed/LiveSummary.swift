@@ -16,23 +16,28 @@ public enum LiveSummary {
     /// `classic`: the look the members' chosen avatars are drawn in (`picture`); `drawn`: the pictures the app has in the
     /// app group — only those are named (none without a group: the faces as before), unless the state would be over
     /// `budget` bytes with them.
-    public static func state(terminals: [TerminalInfo], feed: LiveFeed? = nil, message: LiveFeed.Room? = nil, now: Date = Date(), classic: Bool = false,
-                             drawn: Set<String> = [], budget: Int = maxBytes) -> LiveState? {
+    ///
+    /// With nothing at work nor waiting, the turns that ended in the last minute (the service's `ended`, by its clock;
+    /// lead #2019): the card stays a minute after the last one ends. `result`: a terminal whose turn's end is shown by
+    /// itself, as a message is — never over a terminal waiting for you.
+    public static func state(terminals: [TerminalInfo], feed: LiveFeed? = nil, message: LiveFeed.Room? = nil, result: String? = nil, now: Date = Date(),
+                             classic: Bool = false, drawn: Set<String> = [], budget: Int = maxBytes) -> LiveState? {
         // Over the budget (review #977, #1004): without the pictures' names, the faces as bits and letters; then the texts
         // shorter and shorter.
         var look = Look(classic: classic, drawn: drawn)
         while true {
-            guard let state = state(terminals: terminals, feed: feed, message: message, now: now, look: look) else { return nil }
+            guard let state = state(terminals: terminals, feed: feed, message: message, result: result, now: now, look: look) else { return nil }
             if bytes(state, classic: classic) <= budget { return state }
             // Still over at an eighth (review #1064, #1106): what is there, without the faces, the steps and the words
-            // said — the rooms named (under a message on show they were counts only), and fewer till it fits.
+            // said — the rooms named (under a message or an end on show they were counts only), and fewer till it fits.
             if look.shorter >= 3 {
-                let named = state.message == nil ? state : self.state(terminals: terminals, feed: feed, message: nil, now: now, look: look) ?? state
+                let named = state.message == nil && state.result == nil ? state
+                    : self.state(terminals: terminals, feed: feed, message: nil, result: nil, now: now, look: look) ?? state
                 var least = bare(named)
                 while bytes(least, classic: classic) > budget, !least.rows.isEmpty || !least.roomList.isEmpty {
                     least = least.roomList.count >= least.rows.count && !least.roomList.isEmpty
-                        ? LiveState(rows: least.rows, running: least.running, waiting: least.waiting, rooms: Array(least.roomList.dropLast()))
-                        : LiveState(rows: Array(least.rows.dropLast()), running: least.running, waiting: least.waiting, rooms: least.roomList)
+                        ? LiveState(rows: least.rows, running: least.running, waiting: least.waiting, rooms: Array(least.roomList.dropLast()), ended: least.endedList)
+                        : LiveState(rows: Array(least.rows.dropLast()), running: least.running, waiting: least.waiting, rooms: least.roomList, ended: least.endedList)
                 }
                 return least
             }
@@ -40,22 +45,38 @@ public enum LiveSummary {
         }
     }
 
-    /// The least a state says: each terminal's name and whether it waits, each room's counts.
+    /// The least a state says: each terminal's name and whether it waits, each room's counts, each end's name and how
+    /// it ended.
     static func bare(_ state: LiveState) -> LiveState {
         LiveState(rows: state.rows.map { LiveState.Row(id: $0.id, title: $0.title, step: "", model: nil, startedAt: $0.startedAt, needsYou: $0.needsYou) },
                   running: state.running, waiting: state.waiting,
-                  rooms: state.roomList.map { LiveState.Room(id: $0.id, name: $0.name, unread: $0.unread, forYou: $0.forYou, questions: $0.questions, working: $0.working) })
+                  rooms: state.roomList.map { LiveState.Room(id: $0.id, name: $0.name, unread: $0.unread, forYou: $0.forYou, questions: $0.questions, working: $0.working) },
+                  ended: state.endedList.map { LiveState.End(id: $0.id, title: $0.title, line: "", ok: $0.ok, at: $0.at) })
     }
 
-    static func state(terminals: [TerminalInfo], feed: LiveFeed?, message: LiveFeed.Room?, now: Date, look: Look) -> LiveState? {
+    static func state(terminals: [TerminalInfo], feed: LiveFeed?, message: LiveFeed.Room?, result: String?, now: Date, look: Look) -> LiveState? {
         let rows = terminals.filter { $0.waitsForYou || $0.status == .working }.map { row($0, seat: feed?.seats[$0.id], look: look) }
         let ordered = rows.sorted { ($0.needsYou ? 0 : 1, $1.startedAt) < ($1.needsYou ? 0 : 1, $0.startedAt) }
         let waiting = rows.filter(\.needsYou).count
         let shown = waiting == 0 ? message.map { room($0, text: messageChars, look: look) } : nil
-        // Under a message on show only the rooms' counts are drawn: what they said waits for the next update.
-        let rooms = (feed?.islandRooms(now: now) ?? []).prefix(maxRooms).map { room($0, text: lastChars, counts: shown != nil, look: look) }
-        guard !rows.isEmpty || !rooms.isEmpty || shown != nil else { return nil }
-        return LiveState(rows: Array(ordered.prefix(maxRows)), running: rows.count - waiting, waiting: waiting, rooms: Array(rooms), message: shown)
+        let popped = waiting == 0 ? result.flatMap { id in feed?.ended.first { $0.id == id } }.map { end($0, look: look) } : nil
+        // Under a message or an end on show only the rooms' counts are drawn: what they said waits for the next update.
+        let rooms = (feed?.islandRooms(now: now) ?? []).prefix(maxRooms).map { room($0, text: lastChars, counts: shown != nil || popped != nil, look: look) }
+        // The last minute's ends by the service's clock, once nothing is at work nor waits (lead #2019).
+        let ended = rows.isEmpty ? (feed.map { feed in feed.ended.filter { !($0.at < feed.now.addingTimeInterval(-endedFor)) } } ?? [])
+            .sorted { $0.at > $1.at }.prefix(maxEnded).map { end($0, look: look) } : []
+        guard !rows.isEmpty || !rooms.isEmpty || shown != nil || popped != nil || !ended.isEmpty else { return nil }
+        return LiveState(rows: Array(ordered.prefix(maxRows)), running: rows.count - waiting, waiting: waiting, rooms: Array(rooms), message: shown,
+                         ended: ended, result: popped)
+    }
+
+    /// How long a turn's end stays on the card (the service's ENDED_MS).
+    public static let endedFor: TimeInterval = 60
+    static let maxEnded = 3
+
+    /// An end as the activity carries it: its name and its line short.
+    static func end(_ end: LiveFeed.End, look: Look) -> LiveState.End {
+        LiveState.End(id: end.id, title: clip(end.title, look.chars(titleChars)), line: clip(MessageDisplay.readable(end.line), look.chars(stepChars)), ok: end.ok, at: end.at)
     }
 
     /// What a state may take as the app sends it (its look with it): ActivityKit takes 4096 bytes at most.

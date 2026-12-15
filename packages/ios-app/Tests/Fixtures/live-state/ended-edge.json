@@ -1,0 +1,15 @@
+{
+  "about": "The last end at 59.999 s still on; nothing else: the card stays.",
+  "input": {
+    "now": 1765402400250,
+    "classic": false,
+    "drawn": [],
+    "budget": 3800,
+    "message": null,
+    "result": null,
+    "terminals": [],
+    "live": {"rows":[],"running":0,"waiting":0,"ended":[{"kind":"terminal","id":"t-d","title":"edge","line":"第 59 秒还在","ok":true,"at":1765402340251}],"open":0,"now":1765402400250}
+  },
+  "bytes": 132,
+  "state": "{\"ended\":[{\"at\":787095140.2509999,\"id\":\"t-d\",\"line\":\"第 59 秒还在\",\"ok\":true,\"title\":\"edge\"}],\"rows\":[],\"running\":0,\"waiting\":0}"
+}
