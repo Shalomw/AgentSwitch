@@ -135,7 +135,10 @@ struct AgentSwitchApp: App {
             case .background:
                 lock.lockIfEnabled(); model.inFront = false; model.wentBehind = true; model.sceneBehind = true
                 model.holdForCard(); model.tellFront()
-            case .active: model.inFront = true; model.sceneBehind = false; model.resume(); model.tellFront()
+            case .active:
+                model.inFront = true; model.sceneBehind = false; model.resume(); model.tellFront()
+                // lead #2363: what the card's extension left in the app group, into the app's own log.
+                Task.detached(priority: .utility) { LiveTrail.relay() }
             default: model.inFront = false
             }
         }

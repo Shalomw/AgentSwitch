@@ -9,6 +9,10 @@ import WidgetKit
 /// are only placed.
 @main
 struct AgentSwitchWidgets: WidgetBundle {
+    init() {
+        LiveLog.draw("extension started")
+    }
+
     var body: some Widget {
         AgentLiveActivity()
         ChannelsWidget()
@@ -18,20 +22,25 @@ struct AgentSwitchWidgets: WidgetBundle {
 struct AgentLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentActivityAttributes.self) { context in
-            LockScreenCard(state: context.state, mac: context.attributes.macName, stale: context.isStale)
-                // Dark on any wallpaper: the views are drawn for it.
-                .activityBackgroundTint(LiveLook.background(context.state))
-                .activitySystemActionForegroundColor(.white)
-                .widgetURL(LiveLook.link(context.state))
+            // lead #2361: which state each drawing is given, and when SwiftUI asks for the card's body.
+            let _ = LiveLog.drawing("lock screen", context.state, stale: context.isStale)
+            Logged(part: "lock screen") {
+                LockScreenCard(state: context.state, mac: context.attributes.macName, stale: context.isStale)
+            }
+            // Dark on any wallpaper: the views are drawn for it.
+            .activityBackgroundTint(LiveLook.background(context.state))
+            .activitySystemActionForegroundColor(.white)
+            .widgetURL(LiveLook.link(context.state))
         } dynamicIsland: { context in
             let state = context.state
+            LiveLog.drawing("island", state, stale: context.isStale)
             // docs/design/implemented/island.html: the mark beside the camera, everything else aligned left below it.
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { IslandLeading(state: state) }
                 DynamicIslandExpandedRegion(.trailing) { IslandTrailing(state: state) }
                 DynamicIslandExpandedRegion(.bottom) { IslandBottom(state: state) }
             } compactLeading: {
-                IslandCompactLeading(state: state)
+                Logged(part: "island compact") { IslandCompactLeading(state: state) }
             } compactTrailing: {
                 IslandCompactTrailing(state: state)
             } minimal: {
@@ -40,5 +49,17 @@ struct AgentLiveActivity: Widget {
             .widgetURL(LiveLook.link(state))
             .keylineTint(LiveLook.tint(state))
         }
+    }
+}
+
+/// What it wraps, its body asked for noted in the log first (lead #2361): the card was drawn from the state the line
+/// before it names.
+private struct Logged<Content: View>: View {
+    let part: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let _ = LiveLog.draw("\(part): body")
+        content()
     }
 }

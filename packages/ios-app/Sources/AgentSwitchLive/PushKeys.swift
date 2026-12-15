@@ -61,15 +61,46 @@ public enum PushKeyStore {
         return g
     }
 
-    public static func load(group: String? = group) -> PushKeys? {
-        guard let group else { return nil }
+    /// What reading the keys came to: for the log (`LiveLog`), why there are none.
+    public enum Lookup: Sendable {
+        /// The bundle names no keychain group.
+        case noGroup
+        /// The keychain's answer where it gave nothing (-25300 none kept, -25308 the phone not unlocked since it
+        /// started, -34018 the group not in the entitlements).
+        case missing(OSStatus)
+        /// Kept but not readable as keys.
+        case unreadable
+        case found(PushKeys)
+
+        public var keys: PushKeys? {
+            if case .found(let keys) = self { return keys }
+            return nil
+        }
+
+        /// For the log: never the keys, only how many.
+        public var summary: String {
+            switch self {
+            case .noGroup: "no keychain group"
+            case .missing(let status): "keychain status \(status)"
+            case .unreadable: "keychain item unreadable"
+            case .found(let keys): "\(keys.all().count) key(s) in the keychain"
+            }
+        }
+    }
+
+    public static func lookup(group: String? = group) -> Lookup {
+        guard let group else { return .noGroup }
         var q = query(group)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return try? JSONDecoder().decode(PushKeys.self, from: data)
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        guard status == errSecSuccess, let data = out as? Data else { return .missing(status) }
+        guard let keys = try? JSONDecoder().decode(PushKeys.self, from: data) else { return .unreadable }
+        return .found(keys)
     }
+
+    public static func load(group: String? = group) -> PushKeys? { lookup(group: group).keys }
 
     @discardableResult
     public static func save(_ keys: PushKeys, group: String? = group) -> Bool {

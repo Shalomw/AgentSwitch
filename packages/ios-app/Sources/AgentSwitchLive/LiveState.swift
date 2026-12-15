@@ -175,10 +175,7 @@ public struct LiveState: Codable, Hashable, Sendable {
     /// it started) fails, and the card keeps the state before it.
     public init(from decoder: Decoder) throws {
         if try decoder.container(keyedBy: Sealed.self).contains(.v) {
-            let envelope = try PushSeal.Envelope(from: decoder)
-            let keys = decoder.userInfo[Self.keysKey] as? [Data] ?? PushKeyStore.load()?.all() ?? []
-            let plain = try PushSeal.open(envelope, keys: keys, purpose: .live)
-            self = try JSONDecoder().decode(LiveState.self, from: plain)
+            self = try Self.opening(decoder)
             return
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -190,6 +187,39 @@ public struct LiveState: Codable, Hashable, Sendable {
         message = try c.decodeIfPresent(Room.self, forKey: .message)
         ended = try c.decodeIfPresent([End].self, forKey: .ended)
         result = try c.decodeIfPresent(End.self, forKey: .result)
+    }
+
+    /// A sealed state opened, each step in the log (`LiveLog`, lead #2361).
+    private static func opening(_ decoder: Decoder) throws -> LiveState {
+        let started = Date()
+        func ms() -> Int { Int(Date().timeIntervalSince(started) * 1000) }
+        LiveLog.state("sealed: decoding")
+        var step = "envelope"
+        do {
+            let envelope = try PushSeal.Envelope(from: decoder)
+            step = "keys"
+            let keys: [Data]
+            if let given = decoder.userInfo[keysKey] as? [Data] {
+                keys = given
+                LiveLog.state("sealed: \(keys.count) key(s) given")
+            } else {
+                let lookup = PushKeyStore.lookup()
+                keys = lookup.keys?.all() ?? []
+                LiveLog.state("sealed: \(lookup.summary)")
+            }
+            let named = keys.contains { PushSeal.kid($0) == envelope.k }
+            LiveLog.state(named ? "sealed: its key is among them" : "sealed: its key is not among them")
+            step = "open"
+            let plain = try PushSeal.open(envelope, keys: keys, purpose: .live)
+            LiveLog.state("sealed: opened, \(plain.count) bytes")
+            step = "state"
+            let state = try JSONDecoder().decode(LiveState.self, from: plain)
+            LiveLog.state("sealed: decoded in \(ms()) ms, \(LiveLog.summary(state))")
+            return state
+        } catch {
+            LiveLog.stateFailed("sealed: at \(step) after \(ms()) ms: \(LiveLog.kind(error))")
+            throw error
+        }
     }
 
     public init(rows: [Row], running: Int, waiting: Int, classic: Bool? = nil, rooms: [Room] = [], message: Room? = nil,
