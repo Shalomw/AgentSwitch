@@ -406,7 +406,11 @@ export class RoomDelivery {
     const line = (w: { room: Room; message: Message }): string => {
       const words = [...w.message.text.replace(/\s+/g, " ").trim()];
       // One said in a topic is answered there, whatever the last one is (review #1962).
-      const topic = w.message.topic === undefined ? "" : ` [in topic #${w.message.topic}: answer there, room_post { topic: ${w.message.topic} }]`;
+      // A report (expects none) is not a question: only what adds to it goes there (review #1968).
+      const topic = w.message.topic === undefined ? ""
+        : w.message.expects === "none"
+          ? ` [in topic #${w.message.topic}: no reply expected; anything to add goes there, room_post { topic: ${w.message.topic} }]`
+          : ` [in topic #${w.message.topic}: answer there, room_post { topic: ${w.message.topic} }]`;
       return `  #${w.message.seq} from @${w.message.from}${w.room.id === last.room.id ? "" : ` in "${w.room.name}"`}: ${words.slice(0, 60).join("")}${words.length > 60 ? "…" : ""}${w.message.files?.length ? ` [${w.message.files.length} file${w.message.files.length === 1 ? "" : "s"}]` : ""}${topic}`;
     };
     const named = earlier.slice(-NAMED);

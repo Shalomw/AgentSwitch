@@ -90,6 +90,10 @@ describe("topics (user #568: 类似飞书的 topic 机制)", () => {
     const woken = delivery.atTurnEnd("t1")!;
     expect(woken).toContain("回调地址谁管？ [in topic #1: answer there, room_post { topic: 1 }]");
     expect(woken).toContain("Answer in the room, not the terminal");
+    // A report in a topic is not taken for a question (review #1968).
+    await kit.call("t2", "room_post", { text: "@lead 回调改好了", topic: 1, expects: "none" });
+    await kit.call("t2", "room_post", { text: "@lead 明早发版" });
+    expect(delivery.atTurnEnd("t1")!).toContain("回调改好了 [in topic #1: no reply expected; anything to add goes there, room_post { topic: 1 }]");
   });
 
   it("are read in their topic by a session, and the room's pages show their first message with how far they went", async () => {
