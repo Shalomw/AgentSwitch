@@ -257,6 +257,13 @@ struct RoomModelsSheet: View {
             .padding(.horizontal, 16).padding(.vertical, 12)
             .background(look.isClassic ? Color.clear : Look.raised)
             HairRule(color: Look.line)
+            // Beside the models (lead #2291): when a member the safeguard flagged goes back; left out by a service
+            // from before it.
+            if let settings = model.roomSettings {
+                RoomSafeguardRewind(model: model, picked: settings.safeguardRewind)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                HairRule(color: Look.line)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 Text("管理员会话拉起新会话时，每个配置下哪些模型能用。关掉的模型，管理员指定它会被拒绝，并被告知这个配置下能用哪些。只管由会话拉起来的会话；你自己开的不受影响。").font(.system(size: 12)).foregroundStyle(Look.faint).fixedSize(horizontal: false, vertical: true)
                 ScrollView {
@@ -291,6 +298,56 @@ struct RoomModelsSheet: View {
         }
         .frame(width: 720)
         .roomFloat()
+    }
+}
+
+/// When a member Claude's safeguard flagged goes back to before the room's message it was answering (user #2286): once
+/// the safeguard has stopped its reply, or as soon as Claude Code falls back to another model on the flag. One picked
+/// (`<x>` in the pixel look, ui-v0 §7.2), what it does said under them.
+private struct RoomSafeguardRewind: View {
+    @Bindable var model: RoomsModel
+    let picked: RoomSettings.SafeguardRewind
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("Safeguard Rewind").mono(12, weight: .semibold).foregroundStyle(Look.ink).padding(.top, 3)
+                .frame(width: 190, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) { ForEach(RoomSettings.SafeguardRewind.allCases, id: \.self) { one in choice(one) } }
+                Text(Self.says(picked)).font(.system(size: 12)).foregroundStyle(Look.faint).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    static func word(_ one: RoomSettings.SafeguardRewind) -> String {
+        switch one {
+        case .stop: "After Stop"
+        case .fallback: "On Fallback"
+        }
+    }
+
+    static func says(_ one: RoomSettings.SafeguardRewind) -> String {
+        switch one {
+        case .stop: "群成员的 Claude Code 被 safeguard 拦下这一轮之后，退回到它在回的那条群消息之前，那条消息不再送给它（默认）"
+        case .fallback: "群成员的 Claude Code 一因 safeguard 自动换模型，就停下并退回到它在回的那条群消息之前，用换之前的模型接着做；换不了模型的照旧在拦下之后退回"
+        }
+    }
+
+    private func choice(_ one: RoomSettings.SafeguardRewind) -> some View {
+        let on = picked == one
+        return Button { model.setSafeguardRewind(one) } label: {
+            HStack(spacing: 0) {
+                if !look.isClassic { Text(on ? "<x> " : "< > ").mono(11.5) }
+                Text(Self.word(one)).mono(11.5)
+            }
+            .foregroundStyle(on ? Look.ink : Look.faint)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .grounded(on && look.isClassic ? Look.raised : Color.clear, radius: 6)
+            .framed(Look.line, radius: look.isClassic ? 6 : 0)
+        }
+        .buttonStyle(.plain)
+        .help(Self.says(one))
     }
 }
 

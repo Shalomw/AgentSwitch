@@ -706,6 +706,9 @@ final class RoomsModel {
     var sheet: Sheet?
     /// Which models admins may use under which profile, read when its sheet opens.
     private(set) var adminModels: RoomModels?
+    /// The rooms' own settings (user #2286), read when the Models sheet opens; nil: not read yet, or a service from
+    /// before them (the sheet leaves them out).
+    private(set) var roomSettings: RoomSettings?
     /// What is in the room's shared folder, read when its sheet opens; nil: not read yet.
     private(set) var shared: RoomFiles?
     /// The sessions running on the node, for a sheet's list.
@@ -1498,6 +1501,25 @@ final class RoomsModel {
         Task { do { adminModels = try await client().roomModels() } catch { problem = Self.say(error) } }
     }
 
+    /// A service from before the rooms' settings answers 404: nothing to say, the sheet leaves them out.
+    func loadRoomSettings() {
+        guard !demo else { return }
+        Task { roomSettings = try? await client().roomSettings() }
+    }
+
+    /// When a member Claude's safeguard flagged goes back (user #2286): shown at once, put back if the service says no.
+    func setSafeguardRewind(_ value: RoomSettings.SafeguardRewind) {
+        guard let was = roomSettings, was.safeguardRewind != value else { return }
+        roomSettings?.safeguardRewind = value
+        guard !demo else { return }
+        Task {
+            do { roomSettings = try await client().setRoomSettings(safeguardRewind: value) } catch {
+                roomSettings = was
+                problem = Self.say(error)
+            }
+        }
+    }
+
     /// One model on or off, for sessions a session starts under one profile.
     func setAdminModel(_ model: String, on: Bool, agent: String, profile: RoomModels.Profile) {
         guard !demo else { return }
@@ -1706,7 +1728,12 @@ final class RoomsModel {
         self.sheet = sheet
         card = nil
         if sheet == .files { shared = demo ? RoomsDemo.files : nil; loadShared() }
-        if sheet == .models { if demo { adminModels = RoomsDemo.models }; loadAdminModels() }
+        if sheet == .models {
+            if demo { adminModels = RoomsDemo.models }
+            roomSettings = demo ? RoomSettings() : nil
+            loadAdminModels()
+            loadRoomSettings()
+        }
         if sheet == .words { wordsSaid = nil; roomWords = nil; loadRoomWords() }
         guard sheet == .new || sheet == .add, !demo else { return }
         Task {

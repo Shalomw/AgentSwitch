@@ -698,6 +698,26 @@ public struct RoomFiles: Decodable, Equatable, Sendable {
     }
 }
 
+/// The rooms' own settings, one set for all of a node's rooms (`GET /rooms/settings`).
+public struct RoomSettings: Decodable, Equatable, Sendable {
+    /// When a member Claude's safeguard flagged goes back to before the room's message it was answering (user #2286):
+    /// once the safeguard has stopped its reply (`stop`, as before), or as soon as Claude Code falls back to another model
+    /// on the flag (`fallback`), going on with the model it had.
+    public enum SafeguardRewind: String, Decodable, Equatable, Sendable, CaseIterable { case stop, fallback }
+
+    public var safeguardRewind: SafeguardRewind
+
+    public init(safeguardRewind: SafeguardRewind = .stop) { self.safeguardRewind = safeguardRewind }
+
+    private enum CodingKeys: String, CodingKey { case safeguardRewind }
+
+    /// A word this app does not know is the service's default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        safeguardRewind = (try? c.decodeIfPresent(SafeguardRewind.self, forKey: .safeguardRewind)) ?? .stop
+    }
+}
+
 /// Which models a session may start a session on, per profile (docs/chatroom-v0.md §6.2): every agent's models and
 /// profiles, and for each profile the models the user has turned off.
 public struct RoomModels: Decodable, Equatable, Sendable {
@@ -1528,6 +1548,14 @@ public extension DaemonClient {
     }
 
     func roomModels() async throws -> RoomModels { try decode(RoomModels.self, try await call("GET", "/rooms/models", timeout: 15)) }
+
+    /// The rooms' own settings (user #2286); a service from before them answers 404.
+    func roomSettings() async throws -> RoomSettings { try decode(RoomSettings.self, try await call("GET", "/rooms/settings", timeout: 10)) }
+
+    /// When a member the safeguard flagged goes back; the settings as they are now.
+    func setRoomSettings(safeguardRewind: RoomSettings.SafeguardRewind) async throws -> RoomSettings {
+        try decode(RoomSettings.self, try await call("PUT", "/rooms/settings", body: try JSONSerialization.data(withJSONObject: ["safeguardRewind": safeguardRewind.rawValue]), timeout: 10))
+    }
 
     /// The models turned off, under one profile of an agent, for sessions a session starts.
     func setRoomModels(off: [String], agent: String, profile: String) async throws {
