@@ -18,6 +18,25 @@ final class LiveEndNoticeTests: XCTestCase {
         XCTAssertTrue(LiveEndNotice.tells(end, inFront: false, cards: []))
     }
 
+    /// User #2235: a turn a room's message started is shown, not told — even gone wrong.
+    func testARoomsTurnIsNotTold() {
+        let failed = LiveFeed.End(id: "t1", title: "api", line: "构建失败", ok: false, at: at, byRoom: true)
+        XCTAssertFalse(LiveEndNotice.tells(failed, inFront: false, cards: []))
+    }
+
+    /// Lead #2238, review #2247: the card on show is the Mac's: it alerts for the end itself (several within 15 s as one).
+    func testNotWhereTheMacsCardAlerts() {
+        let atWork = LiveState(rows: [], running: 1, waiting: 0)
+        XCTAssertFalse(LiveEndNotice.tells(end, inFront: false, cards: [atWork], macCard: true))
+    }
+
+    func testByRoomAsTheMacSaysIt() throws {
+        let json = #"[{"kind":"terminal","id":"t1","title":"api","line":"x","ok":false,"at":1765400000250,"byRoom":true},"#
+            + #"{"kind":"terminal","id":"t2","title":"web","line":"y","ok":true,"at":1765400000250}]"#
+        let ends = try JSONDecoder().decode([LiveFeed.End].self, from: Data(json.utf8))
+        XCTAssertEqual(ends.map(\.byRoom), [true, false])
+    }
+
     /// Review #2064: the Mac pushed a start as work began, the phone never told it of that card, the turn ended — the
     /// Mac pushes no result to it, the card still says what was at work: told all the same.
     func testACardThatDoesNotCarryItDoesNotStopIt() {

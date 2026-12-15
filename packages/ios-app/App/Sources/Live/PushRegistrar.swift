@@ -406,58 +406,63 @@ extension AppModel {
     /// How long the app is kept awake behind for the Mac to keep its card.
     static let cardHoldFor: TimeInterval = 20
 
-    /// Tells the current Mac whether the app is in front (lead #2238, `PushFront`): `true` as it comes to the front, once
-    /// connected, and every `PushFront.every` while there; `false` once as it goes to the background, to the Mac told
-    /// `true` (another one since: that one's ends by itself within the minute). A moment inactive in front (Notification
-    /// Center, Face ID) is in front still. One telling at a time, in the order asked. Not to a Mac from before (404),
-    /// this launch.
+    /// Tells the current Mac whether the app is in front (lead #2238, `PushFront`): `true` as it comes to the front or
+    /// connects, and again once `PushFront.every` has gone since — not each time it is back from a moment inactive
+    /// (Notification Center, Face ID: in front still); `false` once as it goes to the background, to the Mac told `true`
+    /// (another one since: that one's ends by itself within the minute). One telling at a time: asked while one is on
+    /// its way, what is told next is worked out once it is back, as things are then (review #2249) — never a `true` gone
+    /// stale before a `false`. Not to a Mac from before (404), this launch.
     func tellFront() {
         guard PushTokens.enabled else { return }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "uiDemo") { return }
         #endif
+        // Time asked at once to say `false` behind, before a telling on its way is back.
+        if frontBehind, frontTold != nil, frontHold == nil { frontHold = BackgroundHold(name: "front") }
+        guard !frontTelling else { frontAsked = true; return }
+        frontTelling = true
+        Task { [weak self] in await self?.frontPass() }
+    }
+
+    /// Behind as the scene last said, or as the app was launched (for a push or a task, no scene change yet).
+    private var frontBehind: Bool { sceneBehind || UIApplication.shared.applicationState == .background }
+
+    private func frontPass() async {
         frontAgain?.cancel()
         frontAgain = nil
-        // As the scene last said, or as the app was launched (behind, for a push or a task, with no scene change yet).
-        let behind = sceneBehind || UIApplication.shared.applicationState == .background
-        let mac = profile?.fingerprint
-        if let told = frontTold, behind || told != mac {
-            frontTold = nil
-            if told == mac, let api {
-                let hold = BackgroundHold(name: "front")
-                frontInOrder { _ = try? await api.pushFront(false); hold.end() }
+        repeat {
+            frontAsked = false
+            let mac = profile?.fingerprint
+            if let told = frontTold, frontBehind || told.mac != mac {
+                frontTold = nil
+                if told.mac == mac, let api { _ = try? await api.pushFront(false) }
+                frontAsked = true   // looked at again: another Mac may be told `true` now
+                continue
             }
-        }
-        guard !behind, let mac, let api, connection.endpoint != nil, !frontUnknown.contains(mac) else { return }
-        // Counted as told as it goes: a `false` asked meanwhile follows it.
-        frontTold = mac
-        frontInOrder { [weak self] in
-            // Said again in a while; soon where it did not get there (a Mac that refused it — pushes off — not soon).
-            var wait = PushFront.every
+            guard !frontBehind, let mac, let api, connection.endpoint != nil, !frontUnknown.contains(mac) else { continue }
+            if let told = frontTold, Date() < told.again { continue }
+            // Counted as told as it goes: behind meanwhile, `false` follows it.
+            frontTold = (mac, Date().addingTimeInterval(PushFront.every))
             do {
                 if try await api.pushFront(true) == .unknown {
-                    self?.frontUnknown.insert(mac)
-                    if self?.frontTold == mac { self?.frontTold = nil }
-                    return
+                    frontUnknown.insert(mac)
+                    frontTold = nil
                 }
             } catch let error as APIError where error.isNetworkFailure {
-                wait = PushFront.retry
+                // Not there, perhaps: soon again. A Mac that refused it (pushes off) is not asked again soon.
+                frontTold = (mac, Date().addingTimeInterval(PushFront.retry))
             } catch {}
-            // Asked anew then, as things are.
-            guard let self, self.frontTold == mac else { return }
-            let delay = wait
-            self.frontAgain?.cancel()
-            self.frontAgain = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
+        } while frontAsked
+        frontTelling = false
+        frontHold?.end()
+        frontHold = nil
+        // Said again when it is due.
+        if let told = frontTold, !frontBehind {
+            frontAgain = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0.1, told.again.timeIntervalSinceNow)))
                 if !Task.isCancelled { self?.tellFront() }
             }
         }
-    }
-
-    /// After every telling asked before it.
-    private func frontInOrder(_ work: @escaping @MainActor () async -> Void) {
-        let before = frontTelling
-        frontTelling = Task { await before?.value; await work() }
     }
 
     /// A Mac removed: the key it knew is put aside (kept seven days, for what is still on its way), and at the next

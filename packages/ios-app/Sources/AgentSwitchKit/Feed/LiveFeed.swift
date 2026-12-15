@@ -110,10 +110,13 @@ public struct LiveFeed: Decodable, Sendable, Equatable {
         public let line: String
         public let ok: Bool
         public let at: Date
-        public init(id: String, title: String, line: String, ok: Bool, at: Date) {
-            self.id = id; self.title = title; self.line = line; self.ok = ok; self.at = at
+        /// A turn a room's message started (one gone wrong: one gone well is not among them, lead #2241): shown, not
+        /// told as a notification (user #2235).
+        public let byRoom: Bool
+        public init(id: String, title: String, line: String, ok: Bool, at: Date, byRoom: Bool = false) {
+            self.id = id; self.title = title; self.line = line; self.ok = ok; self.at = at; self.byRoom = byRoom
         }
-        private enum CodingKeys: String, CodingKey { case id, title, line, ok, at }
+        private enum CodingKeys: String, CodingKey { case id, title, line, ok, at, byRoom }
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             id = try c.decode(String.self, forKey: .id)
@@ -121,6 +124,7 @@ public struct LiveFeed: Decodable, Sendable, Equatable {
             line = (try? c.decodeIfPresent(String.self, forKey: .line)) ?? ""
             ok = try c.decode(Bool.self, forKey: .ok)
             at = Date(timeIntervalSince1970: try c.decode(Double.self, forKey: .at) / 1000)
+            byRoom = (try? c.decodeIfPresent(Bool.self, forKey: .byRoom)) == true
         }
     }
 

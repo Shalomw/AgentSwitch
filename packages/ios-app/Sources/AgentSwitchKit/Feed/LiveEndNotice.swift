@@ -6,13 +6,18 @@ import Foundation
 /// by itself or listed, the app's update or the Mac's push; asked once the app has updated its card and again after
 /// `wait`, for a card the Mac pushes. Rather twice now and then than not at all: a card that does not carry it does not
 /// stop the notification.
+///
+/// Since user #2235 only the user's own turns are told — one a room's message started is shown, not told — and not where
+/// the card on show is the one the current Mac keeps: the Mac alerts for the end on it, several within 15 s as one
+/// (lead #2238), and the app would ring a second time.
 public enum LiveEndNotice {
     /// How long the app waits for a card the Mac pushes before it tells of the end itself.
     public static let wait: TimeInterval = 4
 
-    /// After `wait`: the end told, the app in front or not, the cards on show then.
-    public static func tells(_ end: LiveFeed.End, inFront: Bool, cards: [LiveState]) -> Bool {
-        !inFront && !cards.contains { carries($0, end) }
+    /// After `wait`: the end told, the app in front or not, the cards on show then; `macCard`: one of them is the card
+    /// the current Mac keeps.
+    public static func tells(_ end: LiveFeed.End, inFront: Bool, cards: [LiveState], macCard: Bool = false) -> Bool {
+        !end.byRoom && !inFront && !macCard && !cards.contains { carries($0, end) }
     }
 
     /// The card says this end: on show by itself or listed, the same terminal's end at the same time.

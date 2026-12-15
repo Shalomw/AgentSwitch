@@ -68,12 +68,15 @@ final class AppModel {
     @ObservationIgnored private var liveEndsOver: Task<Void, Never>?
     /// The app kept awake behind till the current Mac keeps the card it started (`holdForCard`, lead #2145).
     @ObservationIgnored var cardHold: Task<Void, Never>?
-    /// The Mac last told the app is in front (`tellFront`, lead #2238), by its fingerprint; the next telling of it, the
-    /// one on its way; the Macs from before, that do not take it.
-    @ObservationIgnored var frontTold: String?
+    /// The Mac last told the app is in front (`tellFront`, lead #2238), by its fingerprint, and when to tell it again;
+    /// the next telling; one on its way, and another asked for meanwhile; the Macs from before, that do not take it; the
+    /// time asked of the system to say `false` behind.
+    @ObservationIgnored var frontTold: (mac: String, again: Date)?
     @ObservationIgnored var frontAgain: Task<Void, Never>?
-    @ObservationIgnored var frontTelling: Task<Void, Never>?
+    @ObservationIgnored var frontTelling = false
+    @ObservationIgnored var frontAsked = false
     @ObservationIgnored var frontUnknown: Set<String> = []
+    @ObservationIgnored var frontHold: BackgroundHold?
     /// The scene went to the background and has not come to the front since.
     @ObservationIgnored var sceneBehind = false
     /// Gone to the background since `resume` last ran (true at launch: the first time in front counts as back).
@@ -502,14 +505,20 @@ final class AppModel {
                 let name = terminals.terminals.first { $0.id == end.id }?.noticeName ?? end.title
                 // Both times by what the cards on show say (review #2083): a card that does not carry the end, there
                 // already, does not stop it.
+                // Only the user's own turns, with a sound (user #2235); none where the card on show is the one the Mac
+                // keeps — it alerts for them itself (lead #2238, review #2247).
                 let fronted = frontTimes
+                let macCard = { [weak self] () -> Bool in
+                    guard let self, let mac = self.profile?.fingerprint, let kept = self.pushRegistrar.keepsCard(mac) else { return false }
+                    return live.cardIDs.contains(kept)
+                }
                 Task { [weak self] in
                     await synced?.value
-                    guard let self, asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states) else { return }
+                    guard let self, asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macCard: macCard()) else { return }
                     try? await Task.sleep(for: .seconds(LiveEndNotice.wait))
                     guard asked == self.session, self.frontTimes == fronted,
-                          LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states) else { return }
-                    self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了", ring: !end.ok)
+                          LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macCard: macCard()) else { return }
+                    self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了")
                 }
             }
             guard let said = liveMessages.receive(feed, watching: inFront ? viewedRoom : nil) else {
