@@ -154,8 +154,8 @@ export class Pusher {
    *  #1941), or a turn's end: the card is left so until `until`, unless a terminal newly waits. */
   private readonly showing = new Map<string, { readonly made: string; readonly activity: string; readonly until: number }>();
   /** A turn's end new since it was looked at, to be on show on a phone's card by itself (user #2012, as on the Mac's
-   *  card): tried once, by the next push of the card. */
-  private readonly pops = new Map<string, { readonly made: string; readonly id: string }>();
+   *  card): tried once, by the next push of the card; taken out as that push goes. */
+  private readonly pops = new Map<string, { readonly made: string; readonly id: string; readonly ok: boolean }>();
   /** The rooms whose messages from others the island has not lit for yet, a phone's (user #2144, A) — those told it as a
    *  notification apart. */
   private readonly lights = new Map<string, { readonly made: string; readonly rooms: ReadonlySet<string> }>();
@@ -214,7 +214,12 @@ export class Pusher {
     for (const t of targets) {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
-      if (ended) this.pops.set(t.deviceId, { made: madeFor(t), id: ended });
+      // A turn's end new since: on show at the next push of the card — one gone wrong waiting for it not put off by one
+      // gone well after it (review #2168).
+      if (ended) {
+        const was = this.pops.get(t.deviceId), made = madeFor(t);
+        if (!(was?.made === made && !was.ok && ended.ok)) this.pops.set(t.deviceId, { made, ...ended });
+      }
       // A room's message from others not told this phone as a notification: the island lights for it (user #2144, A) —
       // without a sound, on a phone that has the silent one only (`QUIET_SOUND`).
       const lit = t.alerts.quiet !== true ? [] : said.filter((s) => !s.forYou || !t.alert || t.alerts.mentions === false).map((s) => s.room);
@@ -259,13 +264,14 @@ export class Pusher {
   /** The terminal whose turn's end came since the last look: the latest that went wrong, else the latest (`/live` lists
    *  them so; review #2030); none on the first look. A turn a room's message started and that went well is not among
    *  them: the room's reply tells of it. */
-  private newEnd(snap: LiveSnapshot): string | null {
+  private newEnd(snap: LiveSnapshot): { readonly id: string; readonly ok: boolean } | null {
     const ends = (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal");
     const seen = this.endsSeen;
     this.endsSeen = new Set(ends.map((e) => `${e.id}.${e.at}`));
     if (seen === null) return null;
     const fresh = ends.filter((e) => !seen.has(`${e.id}.${e.at}`));
-    return (fresh.find((e) => !e.ok) ?? fresh[0])?.id ?? null;
+    const end = fresh.find((e) => !e.ok) ?? fresh[0];
+    return end ? { id: end.id, ok: end.ok } : null;
   }
 
   /** What is new for this phone, after what waits to be told already (the oldest let go past QUEUED). */
@@ -426,10 +432,17 @@ export class Pusher {
     const told = pop && pop.made === made && snap.waiting === 0 && this.allowed(t) >= 1 ? fit(key, snap, t, now, null, pop.id) : null;
     const result = told?.state.result ? told : null;
     if (result) {
+      // Taken out as it goes: a turn's end that comes meanwhile is the next on show (review #2168: deleted as this one's
+      // answer came, it was never told). Put back to be tried again — not over a later one, unless this one went wrong
+      // and that one well.
+      this.pops.delete(t.deviceId);
       // Gone well: the island lit without a sound, where the phone has the silent one; else not lit — the card shows it.
       const alert = !result.state.result!.ok ? FAILED_ALERT : t.alerts.quiet === true ? RESULT_ALERT : undefined;
       const sent = await this.cardPush(t, relay, "activity", activity.handle, result.push(10, alert));
-      if (sent !== "again") this.pops.delete(t.deviceId);
+      if (sent === "again" && this.still(t)) {
+        const next = this.pops.get(t.deviceId);
+        if (!next || (next.ok && !pop!.ok)) this.pops.set(t.deviceId, pop!);
+      }
       if (sent === "sent" && this.still(t)) {
         // Its while from when the relay took it, as a message's (review #1955); the card as it is goes after it.
         const at = this.now();
@@ -458,7 +471,8 @@ export class Pusher {
     const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted!.push(10, light ? LIGHT_ALERT : undefined));
     if (sent !== "sent") return;
     keep({ json, at: now, marks: on, owed: false, lit: light ? now : was.lit });
-    if (light && this.still(t)) this.lights.delete(t.deviceId);
+    // Lit for what was owed as it went; what came while it was out is lit for with the next (review #2168).
+    if (light && this.still(t) && this.lights.get(t.deviceId) === owed) this.lights.delete(t.deviceId);
   }
 
   /** How many card pushes Apple allows the phone now: `BURST` at most, one more each `REFILL_MS`. */
@@ -486,14 +500,15 @@ export class Pusher {
     if (room?.last?.seq === undefined || room.last.seq !== a.seq) return "skipped";
     const fitted = fit(t.key!.secret, snap, t, this.now(), room.id);
     if (!fitted?.state.message) return "skipped";
+    const owed = this.lights.get(t.deviceId);
     const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted.push(10, MESSAGE_ALERT));
     if (sent === "sent" && this.still(t)) {
       // Its while from when the relay took it (review #1955: an answer late by more than that, and the card went back
-      // in the same look). The island lit: for what came before it too.
+      // in the same look). The island lit: for what came before it too — not for what came while it was out (#2168).
       const at = this.now();
       this.cards.set(t.deviceId, { made, activity: activity.id, json: JSON.stringify(fitted.state), at, marks: marks(snap, fitted.state), owed: true, lit: at });
       this.showing.set(t.deviceId, { made, activity: activity.id, until: at + MESSAGE_MS });
-      this.lights.delete(t.deviceId);
+      if (this.lights.get(t.deviceId) === owed) this.lights.delete(t.deviceId);
     }
     return sent;
   }

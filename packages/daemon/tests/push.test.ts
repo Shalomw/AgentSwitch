@@ -965,6 +965,110 @@ describe("what is pushed when", () => {
     expect([w.sent.at(-1)!.priority, aps(w.sent.at(-1)!).event]).toEqual([10, "end"]);
   });
 
+  it("a turn's end coming while the one on show is out is on show next, not dropped as that one's answer comes; one gone wrong waiting is not put off by one gone well after it (review #2168)", async () => {
+    // ① t1 gone well is out (its answer held two seconds); t2 goes wrong meanwhile, t3 still at work.
+    let hold: ((a: RelayAnswer) => void) | null = null, holdNext = true;
+    const w = world({ handles: { activity: true }, answer: (q) => { if (aps(q).alert && holdNext) { holdNext = false; return new Promise<RelayAnswer>((r) => { hold = r; }); } return { status: 200, body: { sent: true } }; } });
+    w.set([row("t1"), row("t2"), row("t3")]);
+    await w.pusher.look();
+    w.set([row("t2"), row("t3")]);
+    w.end("t1");
+    const out = w.pusher.look();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hold).not.toBeNull();
+    w.later(2_000);
+    w.set([row("t3")]);
+    w.end("t2", false);
+    await w.pusher.look();
+    hold!({ status: 200, body: { sent: true } });
+    await out;
+    expect(opened(w.sent[1]!).result).toMatchObject({ id: "t1", ok: true });
+    // t1 its while; then t2 by itself, with a sound.
+    w.later(MESSAGE_MS - 1);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    w.later(1);
+    await w.pusher.look();
+    expect([w.sent.length, opened(w.sent[2]!).result, aps(w.sent[2]!).alert]).toEqual([3, expect.objectContaining({ id: "t2", ok: false }), { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
+    // ② While t2 is on show, t4 goes wrong, then t5 goes well: t4 is on show next, not t5.
+    w.set([row("t3"), row("t4"), row("t5")]);
+    await w.pusher.look();
+    w.set([row("t3"), row("t5")]);
+    w.end("t4", false);
+    await w.pusher.look();
+    w.later(2_000);
+    w.set([row("t3")]);
+    w.end("t5");
+    await w.pusher.look();
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    // ③ t6 goes wrong; while its push is out t7 goes well, and the relay puts t6's off (503): t6 is tried again after
+    // the wait, not t7.
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    w.set([row("t3"), row("t6"), row("t7")]);
+    await w.pusher.look();
+    w.set([row("t3"), row("t7")]);
+    w.end("t6", false);
+    hold = null;
+    holdNext = true;
+    const put = w.pusher.look();
+    await new Promise((r) => setTimeout(r, 0));
+    w.later(1_000);
+    w.set([row("t3")]);
+    w.end("t7");
+    await w.pusher.look();
+    hold!({ status: 503, body: {} });
+    await put;
+    w.later(2_000);
+    await w.pusher.look();
+    const shown = w.sent.filter((r) => opened(r).result).map((r) => [(opened(r).result as { id: string }).id, (aps(r).alert as { sound?: string } | undefined)?.sound]);
+    expect(shown).toEqual([["t1", "silence.caf"], ["t2", "default"], ["t4", "default"], ["t6", "default"], ["t6", "default"]]);
+  });
+
+  it("the island lit while a light or a message on the card is out: what came meanwhile is lit for with the next, not taken as lit (review #2168)", async () => {
+    let hold: ((a: RelayAnswer) => void) | null = null;
+    const w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => aps(q).alert ? new Promise<RelayAnswer>((r) => { hold = r; }) : { status: 200, body: { sent: true } } });
+    const LIT = { title: "AgentSwitch", body: "有新消息", sound: "silence.caf" };
+    const release = async (out: Promise<void>) => { await new Promise((r) => setTimeout(r, 0)); const h = hold!; hold = null; h({ status: 200, body: { sent: true } }); await out; };
+    w.set([row("t1")]);
+    w.say({ from: "ios", to: ["lead"], text: "早先的" });
+    await w.pusher.look();
+    // A light out; a message from others comes meanwhile.
+    w.later(2_000);
+    w.say({ from: "ios", to: ["lead"], text: "收到" });
+    let out = w.pusher.look();
+    await new Promise((r) => setTimeout(r, 0));
+    w.later(2_000);
+    w.say({ from: "android", to: ["lead"], text: "我也收到" });
+    await w.pusher.look();
+    await release(out);
+    expect(w.sent.map((r) => aps(r).alert)).toEqual([undefined, LIT]);
+    w.later(LIGHT_MS - 2_000);
+    out = w.pusher.look();
+    await release(out);
+    expect([w.sent.length, aps(w.sent[2]!).alert]).toEqual([3, LIT]);
+    expect(opened(w.sent[2]!).rooms).toEqual([expect.objectContaining({ last: expect.objectContaining({ from: "android", text: "我也收到" }) })]);
+    // A message to the user out on the card; one from others meanwhile: lit for once its while is over and 15 s have gone.
+    w.later(LIGHT_MS);
+    w.say({ text: "改好了，看一下" });
+    out = w.pusher.look();
+    await new Promise((r) => setTimeout(r, 0));
+    w.later(2_000);
+    w.say({ from: "helper", to: ["lead"], text: "我看过了" });
+    await w.pusher.look();
+    await release(out);
+    expect([w.sent.length, opened(w.sent[3]!).message]).toEqual([4, expect.objectContaining({ id: "r1", last: expect.objectContaining({ text: "改好了，看一下" }) })]);
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[4]!).alert, opened(w.sent[4]!).message]).toEqual([5, undefined, undefined]);
+    w.later(LIGHT_MS - MESSAGE_MS);
+    out = w.pusher.look();
+    await release(out);
+    expect([w.sent.length, aps(w.sent[5]!).alert]).toEqual([6, LIT]);
+    expect(opened(w.sent[5]!).rooms).toEqual([expect.objectContaining({ last: expect.objectContaining({ from: "helper", text: "我看过了" }) })]);
+  });
+
   it("two turns end in one look: the one that went wrong is on show (review #2030)", async () => {
     const w = world({ handles: { activity: true } });
     w.set([row("t1"), row("t2")]);
