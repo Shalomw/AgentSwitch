@@ -329,6 +329,8 @@ export type TerminalHostOptions = {
   readonly progressLookMs?: number;
   /** How long after its screen drew it is read for a list to choose from. */
   readonly choiceLookMs?: number;
+  /** How soon after a person typed into it a list that comes up is theirs (`ScreenChoices.own`; default 3 s). */
+  readonly ownListMs?: number;
   /** How long a reply its record never took is still shown once the terminal is at rest. */
   readonly sentRestMs?: number;
   /** How long Codex is given to turn its Daybreak switch after its command was typed (default 5 s). */
@@ -724,6 +726,8 @@ const TROUBLE_NOTICE = "trouble";
 /** The one notice that says the agent is setting itself up on its screen — Claude Code, Antigravity, Codex (`setupLooks`). */
 const SETUP_NOTICE = "setup";
 const NOTICE_LOOKS_MS = [500, 1500];
+/** A list that comes up this soon after a person typed into the terminal is one they opened (`ScreenChoices.own`). */
+const OWN_LIST_MS = 3000;
 
 /** The lines `after` has that `before` had not, above the agent's input line: what a command printed. Each without
  *  its bullet; rules, the echo of what was typed and blank lines left out. */
@@ -1075,6 +1079,8 @@ class Session {
   learning = false;
   /** The list its screen shows to choose from (`choiceLooks`). */
   choices: ScreenChoices | null = null;
+  /** When a person last typed into it from a screen (`byPerson`): a list that comes up right after is theirs. */
+  personAt = 0;
   /** What its screen says of trying to reach its service again (`troubleOnScreen`); "" when it says nothing. */
   trouble = "";
   /** The same line read for what it waits for (`retryOnScreen`); null when its screen says nothing of it. */
@@ -1154,6 +1160,7 @@ export class TerminalHost {
       progressLookMs: opts.progressLookMs ?? DEFAULTS.progressLookMs,
       sentRestMs: opts.sentRestMs ?? DEFAULTS.sentRestMs,
       choiceLookMs: opts.choiceLookMs ?? DEFAULTS.choiceLookMs,
+      ownListMs: opts.ownListMs ?? OWN_LIST_MS,
       daybreakWaitMs: opts.daybreakWaitMs ?? DAYBREAK_WAIT_MS,
       permissionTimeoutMs: opts.permissionTimeoutMs ?? DEFAULTS.permissionTimeoutMs,
       sizeReleaseMs: opts.sizeReleaseMs ?? DEFAULTS.sizeReleaseMs,
@@ -2639,7 +2646,11 @@ export class TerminalHost {
       if (!this.sessions.has(s.id)) return;
       this.troubleLooks(s);
       this.setupLooks(s);
-      const now = this.choicesNow(s);
+      const read = this.choicesNow(s);
+      // Opened by the person at its screen: it came up right after they typed, while it was not at work — or it follows
+      // one they opened (Codex's `/model`: its models, then how hard the one taken thinks).
+      const own = !!read && (!!s.choices?.own || (s.status !== "working" && this.o.now() - s.personAt <= this.o.ownListMs));
+      const now: ScreenChoices | null = read && own ? { ...read, own: true } : read;
       if (JSON.stringify(now) === JSON.stringify(s.choices)) return;
       s.choices = now;
       s.emit({ type: "choices", choices: now });
@@ -2675,6 +2686,14 @@ export class TerminalHost {
     const rest = s.notices.filter((n) => n.id !== SETUP_NOTICE);
     s.notices = (text ? [...rest, { id: SETUP_NOTICE, text, at: this.o.now() }] : rest).slice(-MAX_NOTICES);
     s.emit({ type: "notices", notices: [...s.notices] });
+  }
+
+  /** A person typed into terminal `id` from a screen — keys, a reply, a row taken (the API's input routes): a list
+   *  its screen puts up right after is theirs (`ScreenChoices.own`). The service's own typing (a room's message, a
+   *  level asked for) is not theirs. */
+  byPerson(id: string): void {
+    const s = this.sessions.get(id);
+    if (s) s.personAt = this.o.now();
   }
 
   /** A screen takes row `pick` (from 0) of the list on the agent's screen, which must still read `label` there: the

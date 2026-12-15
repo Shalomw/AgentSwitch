@@ -42,6 +42,9 @@ export type ScreenChoices = {
   readonly selected: number;
   /** All that stands above the rows, a paragraph a line; absent when the title is all of it. */
   readonly text?: string;
+  /** Opened by the person at its screen (`/model` typed, the list came up right after): it waits on nobody else, so it
+   *  is no call for the user's hand — not 等你处理, no Live Activity, no push (user #2547). Set by the terminal host. */
+  readonly own?: true;
 };
 
 const CHOICE_ROW = /^\s*(?:[│|]\s*)?(?:([›❯>▶])\s+)?(\d{1,2})[.)]\s+(\S.*?)\s*(?:[│|]\s*)?$/u;

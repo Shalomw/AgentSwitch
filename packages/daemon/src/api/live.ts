@@ -287,8 +287,10 @@ export function subagentDoing(activity: { readonly tool: string; readonly target
 
 export function waitsForYou(t: TerminalInfo): boolean {
   // A list it put up on its own screen (trust this folder, a choice of its own) waits for the user as a permission does,
-  // once it is not at work — as the terminal host and a room's 等你处理 say it; the Mac pushes it as such (push v2).
-  return t.status !== "exited" && (t.status === "waiting" || t.permissions.length > 0 || (!!t.choices && t.status !== "working"));
+  // once it is not at work — as the terminal host and a room's 等你处理 say it; the Mac pushes it as such (push v2). One
+  // the person at its screen opened (`/model`) waits on nobody else (user #2547: 我正在切换模型，这时候告诉我这个终端需要
+  // 我接手来选择模型，就非常的不合理).
+  return t.status !== "exited" && (t.status === "waiting" || t.permissions.length > 0 || (!!t.choices && !t.choices.own && t.status !== "working"));
 }
 
 function terminalRow(t: TerminalInfo): LiveRow {

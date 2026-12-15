@@ -86,8 +86,9 @@ const LISTS_ONCE: ReadonlySet<string> = new Set(["codex", "opencode", "grok", "a
 export function seatState(info: TerminalInfo | null): SeatState {
   if (!info || info.status === "exited") return "exited";
   if (info.notices.some((n) => n.id === TROUBLE_NOTICE)) return "reconnecting";
-  // Its own screen asks something (a list to choose from: "trust this folder?" at its start): it needs the user.
-  if (info.choices && info.status !== "working") return "waiting";
+  // Its own screen asks something (a list to choose from: "trust this folder?" at its start): it needs the user — not a
+  // list the person at its screen opened (`/model`, user #2547).
+  if (info.choices && !info.choices.own && info.status !== "working") return "waiting";
   return info.status === "working" ? "busy" : info.status;
 }
 
@@ -202,7 +203,8 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       if (seat.kind !== "session" || seat.left !== undefined || !seat.terminal) continue;
       const info = host()?.get(seat.terminal) ?? null;
       if (!info || info.status === "exited") continue;
-      if (info.choices) items.push({ ...base, kind: trustYes(info) ? "trust" : "asks", handle: seat.handle, terminal: seat.terminal, text: info.choices.title, at: info.lastOutputAt });
+      // A list the person at its screen opened (`/model`) waits on nobody else (user #2547).
+      if (info.choices && !info.choices.own) items.push({ ...base, kind: trustYes(info) ? "trust" : "asks", handle: seat.handle, terminal: seat.terminal, text: info.choices.title, at: info.lastOutputAt });
       else if (info.status === "waiting") items.push({ ...base, kind: "permission", handle: seat.handle, terminal: seat.terminal, text: "", at: info.lastOutputAt });
     }
     for (const t of room.tasks) if (t.state === "blocked") items.push({ ...base, kind: "blocked", task: t.n, ...(t.topic === undefined ? {} : { topic: t.topic }), handle: t.owner ?? null, text: `${t.title}${t.note ? `：${t.note}` : ""}`, at: t.updatedAt });

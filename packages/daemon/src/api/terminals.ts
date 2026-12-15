@@ -112,6 +112,9 @@ const PASTE_GAP_MS = 150;
 /** A paired node typing into a terminal is one line in the audit this often, not one a keystroke. */
 const REMOTE_TYPING_AUDIT_MS = 60_000;
 const SUBMIT_AFTER_FILES_MS = 400;
+/** What a terminal screen sends that is no typing: mouse reports (SGR's and the old ones) and focus in or out. A list
+ *  that comes up after them is not one the person opened (`host.byPerson`). */
+const REPORTS_ONLY = /^(?:\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[M[\s\S]{3}|\x1b\[[IO])+$/;
 const Keys = z.object({ keys: z.array(z.union([z.enum(KEY_NAMES), z.string().regex(CLICK).transform((k) => k as KeyName)])).min(1).max(20) });
 /** `screen`: the asking screen's own id, which then owns the size (terminal-v0 §1). */
 const SCREEN_ID = /^[\w-]{1,64}$/;
@@ -737,6 +740,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     await host.takesInput(id);
     if (host.get(id)?.status === "exited") return c.json({ error: `terminal ${id} has ended` }, 409);
     try {
+      // A person's: a list its screen puts up next is theirs (`host.byPerson`, user #2547).
+      host.byPerson(id);
       // One of the agent's own commands: what its screen says to it is told to the record's screens (it is in no record).
       if (body.data.submit && isAgentCommand(text)) host.commanded(id);
       const bracketed = host.bracketedPaste(id);
@@ -815,7 +820,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     const id = c.req.param("id");
     const body = await parseBody(c, z.object({ pick: z.number().int().min(0).max(60), label: z.string().min(1).max(200) }));
     if (!body.ok) return c.json({ error: body.error }, 400);
-    try { host.choose(id, body.data.pick, body.data.label); } catch (err) { return failed(c, err); }
+    try { host.byPerson(id); host.choose(id, body.data.pick, body.data.label); } catch (err) { return failed(c, err); }
     audit.record({ terminal: id, action: "keys", via: via(c), detail: { choice: body.data.pick } });
     return c.json({ ok: true });
   });
@@ -830,6 +835,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       const outside = body.data.keys.some((k) => { const m = CLICK.exec(k); return !!m && (Number(m[1]) >= ctx.cols || Number(m[2]) >= ctx.rows); });
       if (outside) return c.json({ error: "click outside the screen" }, 400);
       const bytes = body.data.keys.map((k) => keySequence(k, ctx)).join("");
+      // Scrolling is no typing: a list that comes up then is not the person's.
+      if (bytes && !body.data.keys.every((k) => k.startsWith("wheel-"))) host.byPerson(id);
       if (bytes) host.write(id, bytes);
     } catch (err) { return failed(c, err); }
     // Scrolling is not an action worth a line each notch.
@@ -848,6 +855,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     const body = await parseBody(c, Raw);
     if (!body.ok) return c.json({ error: body.error }, 400);
     try {
+      if (!REPORTS_ONLY.test(body.data.data)) host.byPerson(id);
       host.write(id, body.data.data);
     } catch (err) { return failed(c, err); }
     if (remote) {
