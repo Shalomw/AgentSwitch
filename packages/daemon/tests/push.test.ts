@@ -397,7 +397,8 @@ describe("what is pushed when", () => {
     let now = 1_765_400_000_000;
     let rows: LiveRow[] = [];
     let ended: LiveEnd[] = [];
-    const messages = new Map<string, Message[]>([["r1", []]]);
+    const messages = new Map<string, Message[]>([["r1", []], ["r2", []]]);
+    const names: Record<string, string> = { r1: "开发组", r2: "测试组" };
     const settings = new PushSettings(home(), () => {});
     settings.set({ mode: o.mode ?? "relay", relay: RELAY, ...(o.pin ? { pin: o.pin } : {}) });
     const targets = targetsAt();
@@ -412,16 +413,16 @@ describe("what is pushed when", () => {
     const relays: string[] = [];
     const pins: (string | null)[] = [];
     const rooms: PushRooms = {
-      list: () => [{ id: "r1", name: "开发组" }],
+      list: () => [...messages.keys()].map((id) => ({ id, name: names[id]! })),
       messages: (id, q) => { const all = messages.get(id) ?? []; return q.after === undefined ? all.slice(-(q.limit ?? all.length)) : all.filter((m) => m.seq > q.after!).slice(0, q.limit); },
       forYou: (_id, m) => m.from !== "you" && m.to.includes("you"),
     };
-    // `rooms`: the room in GET /live as well, its last message the last said — while one from others is not read.
-    let readSeq = 0;
-    const live = (): NonNullable<LiveSnapshot["rooms"]> => {
-      const last = messages.get("r1")!.at(-1);
-      return o.rooms && last && messages.get("r1")!.some((m) => m.seq > readSeq && m.from !== "you") ? [{ id: "r1", name: "开发组", unread: 1, forYou: true, questions: 0, working: 0, last: { seq: last.seq, from: last.from, text: last.text, at: last.at, toYou: true, face: null, avatar: null }, faces: [] }] : [];
-    };
+    // `rooms`: each room in GET /live as well, its last message the last said — while one from others is not read.
+    const readSeq = new Map<string, number>();
+    const live = (): NonNullable<LiveSnapshot["rooms"]> => [...messages].flatMap(([id, all]) => {
+      const last = all.at(-1);
+      return o.rooms && last && all.some((m) => m.seq > (readSeq.get(id) ?? 0) && m.from !== "you") ? [{ id, name: names[id]!, unread: 1, forYou: true, questions: 0, working: 0, last: { seq: last.seq, from: last.from, text: last.text, at: last.at, toYou: true, face: null, avatar: null }, faces: [] }] : [];
+    });
     let taken = 0, broken = false;
     const snapshot = (): LiveSnapshot => {
       taken += 1;
@@ -447,9 +448,9 @@ describe("what is pushed when", () => {
       /** How often the snapshot was taken; `break`: it throws from now on (or not). */
       taken: () => taken,
       break: (b: boolean) => { broken = b; },
-      say: (m: Partial<Message>) => { const all = messages.get("r1")!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
+      say: (m: Partial<Message>, room = "r1") => { const all = messages.get(room)!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
       /** The user read the room (on the Mac, on the phone). */
-      read: () => { readSeq = messages.get("r1")!.length; },
+      read: (room = "r1") => { readSeq.set(room, messages.get(room)!.length); },
       /** The app started a card (`a1` with handle 2 unless said) and told this Mac of it. */
       card: (id = "a1", n = 2) => { targets.register("p1", { activity: { id, handle: handle(n) } }); },
     };
@@ -1044,7 +1045,11 @@ describe("what is pushed when", () => {
     await w.pusher.look();
     await release(out);
     expect(w.sent.map((r) => aps(r).alert)).toEqual([undefined, LIT]);
-    w.later(LIGHT_MS - 2_000);
+    // Its 15 s from when the relay took it.
+    w.later(LIGHT_MS - 1);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    w.later(1);
     out = w.pusher.look();
     await release(out);
     expect([w.sent.length, aps(w.sent[2]!).alert]).toEqual([3, LIT]);
@@ -1067,6 +1072,47 @@ describe("what is pushed when", () => {
     await release(out);
     expect([w.sent.length, aps(w.sent[5]!).alert]).toEqual([6, LIT]);
     expect(opened(w.sent[5]!).rooms).toEqual([expect.objectContaining({ last: expect.objectContaining({ from: "helper", text: "我看过了" }) })]);
+  });
+
+  it("the rooms a light is for are taken out as it goes: one that came meanwhile and was read is not lit for, nor the one lit for again; put back when the light did not go (review #2175)", async () => {
+    let hold: ((a: RelayAnswer) => void) | null = null, next: "hold" | "503" | "ok" = "hold";
+    const w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => {
+      if (!aps(q).alert || next === "ok") return { status: 200, body: { sent: true } };
+      if (next === "503") { next = "ok"; return { status: 503, body: {} }; }
+      next = "ok";
+      return new Promise<RelayAnswer>((r) => { hold = r; });
+    } });
+    const LIT = { title: "AgentSwitch", body: "有新消息", sound: "silence.caf" };
+    w.set([row("t1")]);
+    w.say({ from: "ios", to: ["lead"], text: "早先的" });
+    await w.pusher.look();
+    // ① r1 lit for, its push out; r2 says something meanwhile and is read before its turn: nothing more lit for — r1
+    // not again though it is unread still.
+    w.later(2_000);
+    w.say({ from: "ios", to: ["lead"], text: "开发组的" });
+    const out = w.pusher.look();
+    await new Promise((r) => setTimeout(r, 0));
+    w.later(1_000);
+    w.say({ from: "android", to: ["lead"], text: "测试组的" }, "r2");
+    await w.pusher.look();
+    w.read("r2");
+    hold!({ status: 200, body: { sent: true } });
+    await out;
+    expect(w.sent.map((r) => aps(r).alert)).toEqual([undefined, LIT]);
+    w.later(LIGHT_MS);
+    await w.pusher.look();
+    w.later(QUIET_MS);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    // ② A light the relay puts off (503): those rooms lit for once its wait is over, with what came meanwhile.
+    next = "503";
+    w.say({ from: "helper", to: ["lead"], text: "测试组又一条" }, "r2");
+    await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[2]!).alert]).toEqual([3, LIT]);
+    w.later(2_000);
+    await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[3]!).alert]).toEqual([4, LIT]);
+    expect(opened(w.sent[3]!).rooms).toEqual([expect.objectContaining({ id: "r1" }), expect.objectContaining({ id: "r2", last: expect.objectContaining({ text: "测试组又一条" }) })]);
   });
 
   it("two turns end in one look: the one that went wrong is on show (review #2030)", async () => {

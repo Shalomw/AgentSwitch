@@ -468,11 +468,20 @@ export class Pusher {
     const moved = was.owed || light || [...on].some((k) => !was.marks.has(k)) || [...was.marks].some((k) => !k.startsWith("e ") && !on.has(k));
     const due = moved || now - was.at >= (json === was.json ? REFRESH_MS : QUIET_MS);
     if (!due || this.allowed(t) < (moved ? 1 : RESERVE + 1)) return;
+    // Lit for the rooms owed now: taken out as it goes — what comes while it is out is lit for with the next (review
+    // #2168, #2175: merged with these, a room lit for was lit for again); put back with those if it did not go.
+    if (light) this.lights.delete(t.deviceId);
     const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted!.push(10, light ? LIGHT_ALERT : undefined));
-    if (sent !== "sent") return;
-    keep({ json, at: now, marks: on, owed: false, lit: light ? now : was.lit });
-    // Lit for what was owed as it went; what came while it was out is lit for with the next (review #2168).
-    if (light && this.still(t) && this.lights.get(t.deviceId) === owed) this.lights.delete(t.deviceId);
+    if (sent !== "sent") { if (light) this.owe(t, owed!); return; }
+    // Its 15 s from when the relay took it, as a message's and a turn's end's.
+    keep({ json, at: now, marks: on, owed: false, lit: light ? this.now() : was.lit });
+  }
+
+  /** Rooms the island was to light for, put back with any owed since: the push for them did not go. */
+  private owe(t: PushTarget, batch: { readonly made: string; readonly rooms: ReadonlySet<string> }): void {
+    const made = madeFor(t), since = this.lights.get(t.deviceId);
+    if (!this.still(t) || batch.made !== made) return;
+    this.lights.set(t.deviceId, { made, rooms: new Set([...batch.rooms, ...(since?.made === made ? since.rooms : [])]) });
   }
 
   /** How many card pushes Apple allows the phone now: `BURST` at most, one more each `REFILL_MS`. */
@@ -500,16 +509,18 @@ export class Pusher {
     if (room?.last?.seq === undefined || room.last.seq !== a.seq) return "skipped";
     const fitted = fit(t.key!.secret, snap, t, this.now(), room.id);
     if (!fitted?.state.message) return "skipped";
+    // The island lit for it lights for what came before it too: those rooms taken out as it goes, put back if it did not
+    // go; what comes while it is out is lit for with the next (review #2168, #2175).
     const owed = this.lights.get(t.deviceId);
+    this.lights.delete(t.deviceId);
     const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted.push(10, MESSAGE_ALERT));
     if (sent === "sent" && this.still(t)) {
       // Its while from when the relay took it (review #1955: an answer late by more than that, and the card went back
-      // in the same look). The island lit: for what came before it too — not for what came while it was out (#2168).
+      // in the same look).
       const at = this.now();
       this.cards.set(t.deviceId, { made, activity: activity.id, json: JSON.stringify(fitted.state), at, marks: marks(snap, fitted.state), owed: true, lit: at });
       this.showing.set(t.deviceId, { made, activity: activity.id, until: at + MESSAGE_MS });
-      if (this.lights.get(t.deviceId) === owed) this.lights.delete(t.deviceId);
-    }
+    } else if (owed) this.owe(t, owed);
     return sent;
   }
 
