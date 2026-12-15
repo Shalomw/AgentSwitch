@@ -227,23 +227,42 @@ private struct FilterLine: View {
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
-        HStack(spacing: look.isClassic ? 2 : 4) {
-            ForEach(model.filterAgents, id: \.self) { agent in
-                FilterMark(on: model.filter.agent == agent, help: "\(HarnessName.display(agent)) Only") {
-                    model.filter = model.filter.choosing(agent)
-                } label: { on in
-                    PixelSprite(rows: PixelArt.agents[agent] ?? PixelArt.agents["pi"]!, pixel: 2, color: on ? Look.ink : Look.ink2, strength: on ? 1 : 0.6, shadow: false)
-                }
+        // On one line while it fits; narrower (the list dragged in, many agents), `Recent` and `Active` go under the
+        // marks at the right — squeezed onto one line they were drawn over each other (user #2647).
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: spacing) {
+                marks
+                Spacer(minLength: 8)
+                words
             }
-            Spacer(minLength: 0)
-            FilterMark(on: model.filter.recent, help: "Open Terminals and Sessions of the Last \(TerminalListFilter.recentDays) Days") {
-                model.filter.recent.toggle()
-            } label: { on in word("Recent", on: on) }
-            FilterMark(on: model.filter.active, help: "Running Terminals and Sessions Being Written Now") {
-                model.filter.active.toggle()
-            } label: { on in word("Active", on: on) }
+            VStack(alignment: .trailing, spacing: 2) {
+                FlowLayout(spacing: spacing, lineSpacing: 2) { marks }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: spacing) { words }
+            }
         }
         .padding(EdgeInsets(top: 0, leading: look.isClassic ? 10 : 12, bottom: look.isClassic ? 4 : 3, trailing: look.isClassic ? 10 : 12))
+    }
+
+    private var spacing: CGFloat { look.isClassic ? 2 : 4 }
+
+    @ViewBuilder private var marks: some View {
+        ForEach(model.filterAgents, id: \.self) { agent in
+            FilterMark(on: model.filter.agent == agent, help: "\(HarnessName.display(agent)) Only") {
+                model.filter = model.filter.choosing(agent)
+            } label: { on in
+                PixelSprite(rows: PixelArt.agents[agent] ?? PixelArt.agents["pi"]!, pixel: 2, color: on ? Look.ink : Look.ink2, strength: on ? 1 : 0.6, shadow: false)
+            }
+        }
+    }
+
+    @ViewBuilder private var words: some View {
+        FilterMark(on: model.filter.recent, help: "Open Terminals and Sessions of the Last \(TerminalListFilter.recentDays) Days") {
+            model.filter.recent.toggle()
+        } label: { on in word("Recent", on: on) }
+        FilterMark(on: model.filter.active, help: "Running Terminals and Sessions Being Written Now") {
+            model.filter.active.toggle()
+        } label: { on in word("Active", on: on) }
     }
 }
 
