@@ -435,11 +435,19 @@ final class AppModel {
         let previous = liveSync
         // The card the current Mac said it keeps it ends itself, a minute after the last turn ended (lead #2017): the
         // app does not end that one before — whatever is said of the notifications (review #2023, #2036).
-        let kept = profile.flatMap { pushRegistrar.keepsCard($0.fingerprint) }
-        let behind = !inFront
-        liveSync = Task {
+        // Who keeps the card and whether the app is behind, read as the sync runs — not as it was queued (review #2164):
+        // one queued in front may run behind, or after the Mac took the card.
+        let asked = session
+        let owner: @Sendable () async -> LiveActivities.Owner = { [weak self] in
+            await MainActor.run {
+                guard let self else { return LiveActivities.Owner(kept: nil, behind: true) }
+                return LiveActivities.Owner(kept: self.profile.flatMap { self.pushRegistrar.keepsCard($0.fingerprint) }, behind: !self.inFront)
+            }
+        }
+        liveSync = Task { [weak self] in
             await previous?.value
-            await live.sync(state, macName: mac, alert: state?.message != nil ? alert : nil, keptByMac: kept, behind: behind)
+            guard let self, asked == self.session else { return }
+            await live.sync(state, macName: mac, alert: state?.message != nil ? alert : nil, owner: owner)
         }
     }
 
