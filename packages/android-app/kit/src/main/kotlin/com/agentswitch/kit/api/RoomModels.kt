@@ -759,10 +759,18 @@ object RoomText {
         fun flush() { if (plain.isNotEmpty()) { pieces += Piece.Text(plain.toString()); plain.setLength(0) } }
         val chars = text.codePoints().toArray()
         fun str(from: Int, to: Int) = String(chars, from, to - from)
+        val address = addresses(text, chars.size)
         var i = 0
         var before: Int? = null
         while (i < chars.size) {
             val c = chars[i]
+            // In an address (a link's target, a bare URL; review #2576, #2578): no `@name`, no `code` — it stays whole.
+            if (address[i]) {
+                plain.appendCodePoint(c)
+                before = c
+                i++
+                continue
+            }
             if (c == '`'.code) {
                 var end = i + 1
                 while (end < chars.size && chars[end] != '`'.code && chars[end] != '\n'.code) end++
@@ -795,6 +803,22 @@ object RoomText {
         }
         flush()
         return pieces
+    }
+
+    /** A link's target (`](…)`) and a bare `http(s)://…`: where an `@` or a backtick is part of an address. */
+    private val addressPattern = Regex("""\]\(\s*(<[^>\n]*>|[^\s)]+)|(?i)\b(?:https?|ftp)://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+""")
+
+    /** For each code point of [text], whether it stands in an address. */
+    private fun addresses(text: String, count: Int): BooleanArray {
+        val inside = BooleanArray(count)
+        if (!text.contains("](") && !text.contains("://")) return inside
+        for (m in addressPattern.findAll(text)) {
+            val range = m.groups[1]?.range ?: m.range
+            val from = text.codePointCount(0, range.first)
+            val to = from + text.codePointCount(range.first, range.last + 1)
+            for (k in from until minOf(to, count)) inside[k] = true
+        }
+        return inside
     }
 
     /** The names a room's messages may mention: its seats and `all`. */

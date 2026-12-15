@@ -154,7 +154,7 @@ object RoomMarkdown {
     fun message(text: String, handles: Set<String>?): List<RoomRun> {
         val pieces = RoomText.pieces(text, handles)
         if (pieces.none { it !is RoomText.Piece.Text }) return runs(text, lineStart = true).runs.map { RoomRun.Words(it) }
-        if (text.any { it.code in standIn until standIn + standIns }) return piecewise(pieces)
+        if (holdsStandIns(text)) return piecewise(pieces)
         val held = ArrayList<RoomText.Piece>()
         val source = StringBuilder()
         for (piece in pieces) {
@@ -175,8 +175,8 @@ object RoomMarkdown {
                 if (at !in held.indices) continue
                 if (i > from) out += RoomRun.Words(run.copy(text = run.text.substring(from, i)))
                 out += when (val piece = held[at]) {
-                    is RoomText.Piece.Mention -> RoomRun.Mention(piece.name, bold = run.bold, italic = run.italic)
-                    is RoomText.Piece.Code -> RoomRun.Code(piece.text, bold = run.bold, italic = run.italic, strikethrough = run.strikethrough)
+                    is RoomText.Piece.Mention -> RoomRun.Mention(piece.name, bold = run.bold, italic = run.italic, strikethrough = run.strikethrough, link = run.link)
+                    is RoomText.Piece.Code -> RoomRun.Code(piece.text, bold = run.bold, italic = run.italic, strikethrough = run.strikethrough, link = run.link)
                     is RoomText.Piece.Text -> RoomRun.Words(run.copy(text = piece.text))
                 }
                 from = i + 1
@@ -208,6 +208,19 @@ object RoomMarkdown {
     /** Private-use characters (U+E000…): what stands in the Markdown for a name or a code, one each. */
     private const val standIn = 0xE000
     private const val standIns = 0x1900
+
+    private val numericEntity = Regex("&#(?:[xX]([0-9a-fA-F]{1,8})|([0-9]{1,10}));")
+
+    /** The text has such a character itself, or writes one as `&#xE000;` / `&#57344;` (review #2577): read stretch by stretch. */
+    private fun holdsStandIns(text: String): Boolean {
+        val range = standIn.toLong() until (standIn + standIns).toLong()
+        if (text.any { it.code.toLong() in range }) return true
+        if (!text.contains("&#")) return false
+        return numericEntity.findAll(text).any { m ->
+            val value = m.groupValues[1].takeIf { it.isNotEmpty() }?.toLongOrNull(16) ?: m.groupValues[2].toLongOrNull()
+            value != null && value in range
+        }
+    }
 }
 
 /** A piece of a message as it is drawn (RoomMarkdown.message). */
@@ -215,11 +228,11 @@ sealed class RoomRun {
     /** Words with their Markdown looks. */
     data class Words(val run: InlineRun) : RoomRun()
 
-    /** A seat's `@name` (lower case, without the `@`), bold or italic as the words round it. */
-    data class Mention(val name: String, val bold: Boolean = false, val italic: Boolean = false) : RoomRun()
+    /** A seat's `@name` (lower case, without the `@`), with the looks of the words round it — a link's too, in its label. */
+    data class Mention(val name: String, val bold: Boolean = false, val italic: Boolean = false, val strikethrough: Boolean = false, val link: String? = null) : RoomRun()
 
-    /** A `code`, as typed between its backticks. */
-    data class Code(val text: String, val bold: Boolean = false, val italic: Boolean = false, val strikethrough: Boolean = false) : RoomRun()
+    /** A `code`, as typed between its backticks, with the looks of the words round it — a link's too, in its label. */
+    data class Code(val text: String, val bold: Boolean = false, val italic: Boolean = false, val strikethrough: Boolean = false, val link: String? = null) : RoomRun()
 }
 
 /**

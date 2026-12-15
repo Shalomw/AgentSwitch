@@ -104,4 +104,40 @@ class RoomComposeTests {
         // Stars inside the code stay in the code.
         assertEquals(listOf(RoomRun.Words(com.agentswitch.kit.feed.InlineRun("看 ")), RoomRun.Code("**x**")), RoomMarkdown.message("看 `**x**`", handles = null))
     }
+
+    /** Review #2576–#2578: links keep their targets whole and their labels' names and code; what writes a stand-in itself is read as before. */
+    @Test
+    fun linksAndEntitiesAroundNamesAndCode() {
+        val ios = setOf("ios", "docs", "you")
+        fun links(runs: List<RoomRun>) = runs.mapNotNull {
+            when (it) {
+                is RoomRun.Words -> it.run.link
+                is RoomRun.Code -> it.link
+                is RoomRun.Mention -> it.link
+            }
+        }
+        // A name in a link's target is part of the address, not a name.
+        assertEquals(listOf("https://example.org/@ios/doc"), links(RoomMarkdown.message("[docs](https://example.org/@ios/doc)", ios)))
+        assertEquals(listOf(RoomRun.Words(com.agentswitch.kit.feed.InlineRun("docs", link = "https://example.org/@ios/doc"))),
+            RoomMarkdown.message("[docs](https://example.org/@ios/doc)", ios))
+        // Code or a name as a link's label: still the link.
+        assertEquals(listOf(RoomRun.Code("abc", link = "https://example.org/")), RoomMarkdown.message("[`abc`](https://example.org/)", ios))
+        assertEquals(listOf(RoomRun.Mention("ios", link = "https://example.org/")), RoomMarkdown.message("[@ios](https://example.org/)", ios))
+        // A bare address with an @name in it is one link, whole.
+        val bare = RoomMarkdown.message("看 https://example.org/@ios/doc 和 @ios", ios)
+        assertEquals(listOf("https://example.org/@ios/doc"), links(bare).distinct())
+        assertEquals(RoomRun.Mention("ios"), bare.last())
+        // A stand-in written as an entity: read stretch by stretch, nothing drawn twice.
+        fun shown(runs: List<RoomRun>) = runs.joinToString("") {
+            when (it) {
+                is RoomRun.Words -> it.run.text
+                is RoomRun.Code -> "`${it.text}`"
+                is RoomRun.Mention -> "@${it.name}"
+            }
+        }
+        assertEquals(1, Regex("example").findAll(shown(RoomMarkdown.message("&#xE000; **`example`**", ios))).count())
+        assertEquals(1, Regex("@you").findAll(shown(RoomMarkdown.message("&#057344; **@you ping**", ios))).count())
+        // Struck through all along.
+        assertEquals(RoomRun.Mention("docs", strikethrough = true), RoomMarkdown.message("~~@docs 看一下~~", ios).first())
+    }
 }

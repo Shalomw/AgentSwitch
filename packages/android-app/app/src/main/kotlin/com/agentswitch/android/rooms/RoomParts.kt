@@ -69,6 +69,9 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.style.TextDecoration
 import com.agentswitch.kit.api.RoomRun
 import com.agentswitch.kit.feed.InlineRun
@@ -307,6 +310,13 @@ object RoomWords {
      * A message's text as it is drawn: `@names` of seats firm (the classic look: in the accent), the user's own on a
      * ground, `code` in the code font; the plain words' Markdown as it reads (RoomMarkdown), a link tapped to `onLink`.
      */
+    /** In a link's label (review #2576, #2578): tapped, it opens the link, as the words round it do. */
+    private fun AnnotatedString.Builder.linked(url: String?, onLink: (String) -> Unit, color: Color, body: AnnotatedString.Builder.() -> Unit) {
+        if (url == null) return body()
+        val link = LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))) { onLink(url) }
+        withLink(link) { body() }
+    }
+
     fun text(text: String, handles: Set<String>, classic: Boolean, ink: Color, base: Color, signal: Color, code: Color, onLink: (String) -> Unit = {}): AnnotatedString = buildAnnotatedString {
         val words = ArrayList<InlineRun>()
         fun flush() {
@@ -326,7 +336,7 @@ object RoomWords {
                         fontStyle = if (run.italic) FontStyle.Italic else null,
                         textDecoration = if (run.strikethrough) TextDecoration.LineThrough else null,
                     )
-                    withStyle(style) { append(run.text) }
+                    linked(run.link, onLink, signal) { withStyle(style) { append(run.text) } }
                 }
                 is RoomRun.Mention -> {
                     flush()
@@ -336,7 +346,8 @@ object RoomWords {
                     } else {
                         SpanStyle(fontFamily = Fonts.mono, fontSize = 14.sp, fontWeight = if (run.bold) FontWeight.Bold else FontWeight.SemiBold, color = if (me) base else ink, background = if (me) ink else Color.Unspecified)
                     }
-                    withStyle(style.copy(fontStyle = if (run.italic) FontStyle.Italic else null)) { append(if (me) " @${run.name} " else "@${run.name}") }
+                    val looks = style.copy(fontStyle = if (run.italic) FontStyle.Italic else null, textDecoration = if (run.strikethrough) TextDecoration.LineThrough else null)
+                    linked(run.link, onLink, signal) { withStyle(looks) { append(if (me) " @${run.name} " else "@${run.name}") } }
                 }
             }
         }
