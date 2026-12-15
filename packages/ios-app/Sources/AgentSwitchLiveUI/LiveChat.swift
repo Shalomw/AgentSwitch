@@ -140,8 +140,8 @@ struct TallyMark: View {
 
 /// With the rooms on: how many wait for you, how many run and how many are unread, each beside its mark; the red
 /// bubble alone while a message is on show and nothing is unread. `island`, right of the camera: the marks without
-/// their counts (user #2469) — the expanded island and the lock screen say how many — and what runs as a word, not a
-/// lone dot (user #2475), nothing beside the red bubble.
+/// their counts (user #2469) — the lock screen card's title line says how many, the expanded island each room's unread
+/// in its row (review #2481) — and what runs as a word, not a lone dot (user #2475), nothing beside the red bubble.
 struct ChatTally: View {
     let state: LiveState
     var island = false
