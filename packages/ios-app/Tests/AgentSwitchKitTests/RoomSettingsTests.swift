@@ -53,6 +53,18 @@ final class RoomSettingsTests: XCTestCase {
         XCTAssertEqual(transport.requests.filter { $0.httpMethod == "GET" }.count, 2)
     }
 
+    /// Review #2335: read by itself, it is still tried again where the first did not get through, as every read is.
+    func testAReadThatDidNotGetThroughIsTriedAgain() async throws {
+        let transport = FakeTransport { req, n in
+            if n == 0 { throw APIError.transport("timed out") }
+            return (Data(#"{"safeguardRewind":"fallback"}"#.utf8), httpResponse(req.url))
+        }
+        let api = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        let read = try await api.roomSettings()
+        XCTAssertEqual(read?.safeguardRewind, .fallback)
+        XCTAssertEqual(transport.requests.count, 2)
+    }
+
     // MARK: - the holder (review #2329, #2330, #2331)
 
     private struct Refused: Error {}

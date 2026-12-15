@@ -87,11 +87,12 @@ public struct AgentSwitchAPI: Sendable {
 
     // MARK: - plumbing
 
-    func get<T: Decodable>(_ path: [String], query: [URLQueryItem] = []) async throws -> T {
+    /// Tried twice where the first did not get through. `alone`: not shared with the same read on its way (`exchange`).
+    func get<T: Decodable>(_ path: [String], query: [URLQueryItem] = [], alone: Bool = false) async throws -> T {
         do {
-            return try await perform("GET", path, query: query, body: nil)
+            return try await perform("GET", path, query: query, body: nil, alone: alone)
         } catch APIError.transport {
-            return try await perform("GET", path, query: query, body: nil)
+            return try await perform("GET", path, query: query, body: nil, alone: alone)
         }
     }
 
@@ -121,8 +122,8 @@ public struct AgentSwitchAPI: Sendable {
     }
 
     func perform<T: Decodable>(_ method: String, _ path: [String], query: [URLQueryItem], body: Data?,
-                                       timeout: TimeInterval? = nil, contentType: String = "application/json") async throws -> T {
-        try Self.decode(try await exchange(method, path, query: query, body: body, timeout: timeout, contentType: contentType))
+                               timeout: TimeInterval? = nil, contentType: String = "application/json", alone: Bool = false) async throws -> T {
+        try Self.decode(try await exchange(method, path, query: query, body: body, timeout: timeout, contentType: contentType, alone: alone))
     }
 
     /// One request and its answer, as raw bytes. The wait grows with how slow the path is (LinkHealth); an ordinary
