@@ -228,6 +228,103 @@ class SlowNetworkTests {
         assertEquals(3, known.requests.size)
     }
 
+    /** Review #2651: a read asked once more goes to the address lent now, rebuilt; with none lent (stopped, no network), it does not go. */
+    @Test
+    fun aReadAskedAgainGoesWhereTheConnectionIsNow() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val transport = FakeTransport({ req, n ->
+            when (n) {
+                0 -> { gate.await(); versioned("v0") }
+                1 -> versioned("A", status = 304)
+                else -> versioned("A")
+            }
+        })
+        val other = lan.copy(host = "192.168.1.77")
+        var lent: APIEndpoint? = lan
+        val endpoints = object : EndpointProviding {
+            override suspend fun endpoint() = lent ?: throw APIError.Unreachable
+            override suspend fun reportFailure(endpoint: APIEndpoint) {}
+        }
+        val api = AgentSwitchAPI(endpoints = endpoints, transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        val whole = async { api.rooms(null) }
+        kotlinx.coroutines.yield()
+        lent = other
+        assertNull(api.rooms("A"))
+        gate.complete(Unit)
+        assertEquals("A", whole.await()?.second)
+        assertEquals(listOf("192.168.1.5", "192.168.1.77", "192.168.1.77"), transport.requests.map { it.host })
+
+        // Stopped meanwhile: nothing more goes out.
+        val gate2 = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val stopped = FakeTransport({ _, n -> if (n == 0) { gate2.await(); versioned("v0") } else versioned("A", status = 304) })
+        lent = lan
+        val api2 = AgentSwitchAPI(endpoints = endpoints, transport = stopped, token = "t")
+        api2.coalescer = ReadCoalescer()
+        val whole2 = async { runCatching { api2.rooms(null) } }
+        kotlinx.coroutines.yield()
+        assertNull(api2.rooms("A"))
+        lent = null
+        gate2.complete(Unit)
+        assertTrue(whole2.await().exceptionOrNull() is APIError.Unreachable)
+        assertEquals(2, stopped.requests.size)
+    }
+
+    /** Review #2652: asked again as often as it may be and still overtaken, a read gives nothing it knows to be old. */
+    @Test
+    fun aReadStillOvertakenAfterItsTriesLeavesThePageAsItIs() = runTest {
+        val gates = List(3) { kotlinx.coroutines.CompletableDeferred<Unit>() }
+        var whole = 0
+        val transport = FakeTransport({ req, _ ->
+            if (req.headers["If-None-Match"] == "A") versioned("A", status = 304)
+            else { gates[whole++].await(); versioned("v0") }
+        })
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        api.cache = ResponseCache(folder())
+        val old = async { api.rooms(null) }
+        for (gate in gates) {
+            kotlinx.coroutines.yield()
+            assertNull(api.rooms("A"))
+            gate.complete(Unit)
+        }
+        assertNull(old.await(), "unchanged: the page keeps what it has")
+        assertEquals(6, transport.requests.size)
+        assertNull(api.cache!!.load(listOf("rooms")), "nor is v0 kept")
+    }
+
+    /** Review #2655: a 304 that comes after another version came whole says the version asked about is the one again: read whole. */
+    @Test
+    fun aNotModifiedAfterAnotherVersionIsReadWhole() = runTest {
+        val gates = List(2) { kotlinx.coroutines.CompletableDeferred<Unit>() }
+        val transport = FakeTransport({ req, n ->
+            when (n) {
+                0 -> { gates[0].await(); versioned("B") }
+                1 -> { gates[1].await(); versioned("A", status = 304) }
+                else -> { assertNull(req.headers["If-None-Match"], "read whole"); versioned("A") }
+            }
+        })
+        var lent = lan.copy()
+        val endpoints = object : EndpointProviding {
+            override suspend fun endpoint() = lent
+            override suspend fun reportFailure(endpoint: APIEndpoint) {}
+        }
+        val api = AgentSwitchAPI(endpoints = endpoints, transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        api.cache = ResponseCache(folder())
+        val first = async { api.rooms("A") }
+        kotlinx.coroutines.yield()
+        lent = lan.copy()
+        val second = async { api.rooms("A") }
+        kotlinx.coroutines.yield()
+        gates[0].complete(Unit)
+        assertEquals("B", first.await()?.second)
+        gates[1].complete(Unit)
+        assertEquals("A", second.await()?.second, "not null: the page has B by now")
+        assertEquals(3, transport.requests.size)
+        assertTrue(String(api.cache!!.load(listOf("rooms"))!!.first).contains("\"A\""))
+    }
+
     /** Review #2623: what holds a late answer back is kept while it is out, however much else is read meanwhile — and not after. */
     @Test
     fun aLateAnswerIsHeldBackHoweverMuchElseIsRead() = runTest {

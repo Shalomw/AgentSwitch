@@ -108,26 +108,40 @@ class ReadCoalescer {
      * [asked]: the request's `If-None-Match`. [keep] is told the 2xx taken as the latest (under the lock, so a late
      * one cannot write over it).
      */
-    suspend fun read(key: String, resource: String, asked: String?, send: suspend () -> Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit = {}): Pair<ByteArray, HTTPResponse> =
+    suspend fun read(
+        key: String, resource: String, asked: String?,
+        send: suspend (again: Boolean, bare: Boolean) -> Pair<ByteArray, HTTPResponse>,
+        keep: (Pair<ByteArray, HTTPResponse>) -> Unit = {},
+    ): Pair<ByteArray, HTTPResponse> =
         run(key) { inOrder(resource, asked, send, keep) }
 
-    private suspend fun inOrder(resource: String, asked: String?, send: suspend () -> Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit): Pair<ByteArray, HTTPResponse> {
+    /** What a read's answer comes to: [answer] for its caller, or (null) it is asked once more — [bare]: without `If-None-Match`. */
+    private class Next(val answer: Pair<ByteArray, HTTPResponse>?, val bare: Boolean = false)
+
+    private suspend fun inOrder(
+        resource: String, asked: String?,
+        send: suspend (again: Boolean, bare: Boolean) -> Pair<ByteArray, HTTPResponse>,
+        keep: (Pair<ByteArray, HTTPResponse>) -> Unit,
+    ): Pair<ByteArray, HTTPResponse> {
         var again = 0
+        var asking = asked
         while (true) {
             val ticket = synchronized(lock) { (++sent).also { seen.getOrPut(resource) { Seen() }.out.add(it) } }
             try {
                 val answer = try {
-                    send()
+                    send(again > 0, asking == null && asked != null)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // Overtaken (review #2593): the later answer stands; with none this read can be given, it asks again.
                     if (!overtaken(resource, ticket)) throw e
-                    given(resource, asked)?.let { return it }
+                    given(resource, asking)?.let { return it }
                     if (again++ >= tries) throw e
                     continue
                 }
-                take(resource, ticket, asked, answer, keep, last = again >= tries)?.let { return it }
+                val next = take(resource, ticket, asking, answer, keep, last = again >= tries)
+                next.answer?.let { return it }
+                if (next.bare) asking = null
                 again += 1
             } finally {
                 synchronized(lock) {
@@ -145,17 +159,21 @@ class ReadCoalescer {
 
     private fun given(resource: String, asked: String?): Pair<ByteArray, HTTPResponse>? = synchronized(lock) { seen[resource]?.let { given(it, asked) } }
 
-    /** The answer [ticket]'s read gives; null: a later read was taken that this one cannot be given, so it asks again. */
-    private fun take(resource: String, ticket: Long, asked: String?, answer: Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit, last: Boolean): Pair<ByteArray, HTTPResponse>? =
+    /** What [ticket]'s read gives, or that it is asked once more. */
+    private fun take(
+        resource: String, ticket: Long, asked: String?, answer: Pair<ByteArray, HTTPResponse>,
+        keep: (Pair<ByteArray, HTTPResponse>) -> Unit, last: Boolean,
+    ): Next =
         synchronized(lock) {
             val s = seen.getOrPut(resource) { Seen() }
             val status = answer.second.statusCode
             val ok = status in 200..299 || status == 304
             if (ticket > s.ticket) {
-                if (!ok) return answer
-                s.ticket = ticket
-                s.latest = answer
+                if (!ok) return Next(answer)
                 if (status == 304) {
+                    // Another version came in whole while this was out (review #2655): what this one asked about is the
+                    // one again, and a page may have taken the other — read whole.
+                    if (!last && s.version != null && s.version != asked) return Next(null, bare = true)
                     if (asked == null || s.version != asked) s.whole = null
                     s.version = asked
                 } else {
@@ -163,18 +181,23 @@ class ReadCoalescer {
                     s.whole = answer
                     keep(answer)
                 }
-                return answer
+                s.ticket = ticket
+                s.latest = answer
+                return Next(answer)
             }
             // A later read was taken meanwhile: this one stands only when it says the same version.
             val version = s.version
             if (ok && version != null) {
-                if (status == 304 && asked == version) return answer
+                if (status == 304 && asked == version) return Next(answer)
                 if (status != 304 && answer.second.header("ETag") == version) {
                     if (s.whole == null) { s.whole = answer; keep(answer) }
-                    return answer
+                    return Next(answer)
                 }
             }
-            given(s, asked) ?: if (last) answer else null
+            given(s, asked)?.let { return Next(it) }
+            // Asked again as often as it may be, and still overtaken (review #2652): what it brought is known to be old,
+            // and is not given; as a 304 it leaves its caller with what it has.
+            if (last) Next(ByteArray(0) to HTTPResponse(304)) else Next(null)
         }
 
     /** What a read overtaken by [s]'s latest is given: that answer, or the whole answer of its version; null: neither fits. */

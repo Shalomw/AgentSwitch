@@ -218,17 +218,25 @@ class AgentSwitchAPI(
         val endpoint = endpoints.endpoint()
         val base = timeout ?: requestTimeout
         val wait = endpoints.timeout(base)
-        var req = request(method, endpoint, path, query, body, timeout = wait, contentType = contentType)
-        if (headers.isNotEmpty()) req = req.copy(headers = req.headers + headers)
+        fun built(to: APIEndpoint): HTTPRequest {
+            val made = request(method, to, path, query, body, timeout = wait, contentType = contentType)
+            return if (headers.isNotEmpty()) made.copy(headers = made.headers + headers) else made
+        }
+        val req = built(endpoint)
         val ordinary = base <= requestTimeout
-        val send: suspend () -> Pair<ByteArray, HTTPResponse> = {
+        // `again`: a read asked once more (ReadCoalescer) goes to the address lent now, as it is now — none when there is
+        // no network or the connection was stopped (review #2651). `bare`: without its `If-None-Match`.
+        val send: suspend (Boolean, Boolean) -> Pair<ByteArray, HTTPResponse> = { again, bare ->
+            val lent = if (again) endpoints.endpoint() else endpoint
+            val asked = if (again) built(lent) else req
+            val sent = if (bare) asked.copy(headers = asked.headers.filterKeys { !it.equals("If-None-Match", ignoreCase = true) }) else asked
             val start = System.nanoTime()
             try {
-                val answer = transport.send(req)
-                if (ordinary) endpoints.reportAnswer(endpoint, (System.nanoTime() - start) / 1e9)
+                val answer = transport.send(sent)
+                if (ordinary) endpoints.reportAnswer(lent, (System.nanoTime() - start) / 1e9)
                 answer
             } catch (error: APIError) {
-                if (error.isNetworkFailure) endpoints.reportFailure(endpoint)
+                if (error.isNetworkFailure) endpoints.reportFailure(lent)
                 throw error
             }
         }
@@ -236,7 +244,7 @@ class AgentSwitchAPI(
         val keeps = method == "GET" && cache != null && com.agentswitch.kit.storage.ResponseCache.keeps(path, query)
         val coalescer = coalescer
         if (method != "GET" || body != null || coalescer == null) {
-            val answer = send()
+            val answer = send(false, false)
             if (keeps && answer.second.statusCode == 200) cache?.save(answer.first, path)
             return answer
         }
