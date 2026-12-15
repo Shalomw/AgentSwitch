@@ -174,6 +174,13 @@ describe("an Antigravity terminal", () => {
     expect(agyStatus({ agent_state: "idle", cycle_mode: "auto" }, "bypass").mode).toBe("bypassPermissions");
     expect(agyStatus({ agent_state: "idle", cycle_mode: "plan" }, "manual").mode).toBe("plan");
     expect(agyStatus({ agent_state: "idle", cycle_mode: "accept-edits" }, "manual").mode).toBe("acceptEdits");
+    // 1.5.31 says no `cycle_mode` in the mode it was started in (user #2753: a bypass terminal was shown as "default").
+    expect(agyStatus({ agent_state: "idle" }, "bypass").mode).toBe("bypassPermissions");
+    expect(agyStatus({ agent_state: "working" }, "auto").mode).toBe("auto");
+    expect(agyStatus({ agent_state: "idle" }, "manual").mode).toBe("default");
+    expect(agyStatus({ agent_state: "initializing" }, "bypass").mode).toBeNull();
+    // Shift+Tab away from it and back again.
+    expect(agyStatus({ agent_state: "idle", cycle_mode: "plan" }, "bypass").mode).toBe("plan");
   });
 
   it("the hook program hands on what the service follows of its status line, never the account, and prints the model's name", async () => {

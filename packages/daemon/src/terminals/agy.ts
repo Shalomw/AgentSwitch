@@ -17,7 +17,9 @@
  *  - **How it asks.** Since 1.5.7 it starts in `auto`. Asking each time is its `default` mode, which has no `--mode`
  *    word: `agentMode: ""` with `toolPermission: "request-review"` in the same `--settings` (seen: it then asks before
  *    a command, a numbered list the simple view reads as it is). Not asking at all is `--dangerously-skip-permissions`,
- *    under which it still calls its mode `auto`.
+ *    under which it still calls its mode `auto`. Since 1.5.31 the status line has no `cycle_mode` at all in the mode
+ *    it was started in, whichever that is (seen 2026-12-16: Shift+Tab goes from there to `accept-edits`, to `plan`,
+ *    and back to none), so none is the mode it was started in.
  *  - **The folder question** is a plain list (`> Yes, I trust this folder` / `No, exit`); a yes adds the folder to
  *    `trustedWorkspaces` in its settings.json, which is where AgentSwitch's trusted folders are written before a start
  *    (trustedFolders.ts).
@@ -102,13 +104,14 @@ export type AgyStatus = {
 
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** `started`: how the terminal was started — under "bypass" its `auto` is asking nothing at all. */
+/** `started`: how the terminal was started — under "bypass" its `auto` is asking nothing at all, and no `cycle_mode`
+ *  (1.5.31) is the mode it was started in. */
 export function agyStatus(p: Readonly<Record<string, unknown>>, started: PermissionMode): AgyStatus {
   const said = text(p.agent_state);
   const asks = p.tool_confirmation_pending === true || said === "reviewing";
   const state: AgyState | null = asks ? "waiting" : said === "working" || said === "tool_use" ? "working" : said === "idle" ? "idle" : said === "error" ? "error" : null;
   const cycle = "cycle_mode" in p ? text(p.cycle_mode) : null;
-  const mode = cycle === null ? (state ? "default" : null)
+  const mode = cycle === null ? (state ? (started === "bypass" ? "bypassPermissions" : started === "auto" ? "auto" : "default") : null)
     : cycle === "auto" ? (started === "bypass" ? "bypassPermissions" : "auto")
     : cycle === "plan" ? "plan" : /^accept[-_]?edits$/i.test(cycle) ? "acceptEdits" : cycle === "" || cycle === "default" ? "default" : null;
   return { state, mode, title: text(p.conversation_title).replace(/\s+/g, " ").trim(), model: text(p.model).trim(), at: typeof p.at === "number" ? p.at : 0 };
