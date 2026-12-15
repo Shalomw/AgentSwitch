@@ -1007,7 +1007,7 @@ struct RoomMemberCard: View {
                             Button("\(t.name) · \(HarnessName.display(t.harness)) · \(DisplayPath.short(t.cwd, home: home))") { takeSeat(t.id) }
                         }
                     } label: { BracketLabel(word: "Give It a Session…") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(BracketButtonStyle()).fixedSize()
                         .padding(.top, 10)
                         .onAppear(perform: loadSessions)
                 } else if seat.state == .exited {
@@ -1031,28 +1031,35 @@ struct RoomMemberCard: View {
                     wide("Rename", fill: true, help: "改它在这个房间里的名字。") { renaming.toggle(); newName = seat.handle }
                     wide(seat.muted ? "Unmute" : "Mute", fill: true, help: "禁言：还能读、还能工作，但不能发消息、不能写置顶笔记。") { setMuted(!seat.muted) }
                     if let avatar { wide("Avatar", fill: true, help: "换它的头像：像素外观一个、经典外观一个，所有房间都一样。", action: avatar) }
-                    if !continueChoices.isEmpty, seat.state != .exited {
-                        Menu {
-                            Text("会传递旧上下文，换新会话 ID；当前进程结束，正在做的会中断。")
-                            ForEach(continueChoices) { profile in
-                                Button(ProfileWords.line(profile)) { continueAs(profile) }
-                            }
-                        } label: { BracketLabel(word: "Continue As") }
-                            .menuStyle(.button).menuIndicator(.hidden)
-                            .buttonStyle(BracketButtonStyle(size: 12, fill: true))
-                            .help("用另一个档案接着这个会话；在群里还是同一个成员。")
-                    }
-                    if let stage, seat.state != .exited {
-                        Menu {
-                            Button("Its Browser Tab") { stage(.tab) }
-                            Button("Its Terminal") { stage(.terminal) }
-                        } label: { BracketLabel(word: "Stage") }
-                            .menuStyle(.button).menuIndicator(.hidden)
-                            .buttonStyle(BracketButtonStyle(size: 12, fill: true))
-                            .help("放到群里的舞台上，大家一起看：它最近用的浏览器标签页（实时画面），或者它的终端。")
-                    }
                 }
                 .padding(.top, 12)
+                // The two that open a list, two to a row: `[ Continue As ]` is wider than a third of the card in the
+                // pixel look, and laid in the three it ran into `[ Stage ]` beside it (review #2734).
+                if seat.state != .exited, !continueChoices.isEmpty || stage != nil {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), alignment: .leading, spacing: 6) {
+                        if !continueChoices.isEmpty {
+                            Menu {
+                                Text("会传递旧上下文，换新会话 ID；当前进程结束，正在做的会中断。")
+                                ForEach(continueChoices) { profile in
+                                    Button(ProfileWords.line(profile)) { continueAs(profile) }
+                                }
+                            } label: { BracketLabel(word: "Continue As") }
+                                .menuStyle(.button).menuIndicator(.hidden)
+                                .buttonStyle(BracketButtonStyle(size: 12, fill: true))
+                                .help("用另一个档案接着这个会话；在群里还是同一个成员。")
+                        }
+                        if let stage {
+                            Menu {
+                                Button("Its Browser Tab") { stage(.tab) }
+                                Button("Its Terminal") { stage(.terminal) }
+                            } label: { BracketLabel(word: "Stage") }
+                                .menuStyle(.button).menuIndicator(.hidden)
+                                .buttonStyle(BracketButtonStyle(size: 12, fill: true))
+                                .help("放到群里的舞台上，大家一起看：它最近用的浏览器标签页（实时画面），或者它的终端。")
+                        }
+                    }
+                    .padding(.top, 6)
+                }
                 if renaming {
                     HStack(spacing: 6) {
                         RoomField(prompt: "New name in this room", text: $newName, submit: { if !newName.trimmingCharacters(in: .whitespaces).isEmpty { rename(newName) } })
