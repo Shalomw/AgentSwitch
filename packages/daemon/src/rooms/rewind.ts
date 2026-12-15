@@ -223,6 +223,9 @@ export function cutBeforeRefused(lines: readonly string[], room: string, refused
       }
       return cutAt(lines, first, room);
     }
+    // Another room's message handed after this one's last: the reply answered that room, not this one (a member
+    // sitting in two; it goes back in that room's turn).
+    if (/\[Room .+ · #\d+\]/.test(text)) return fromRead();
     // What Claude Code says itself (its retry after a safeguard's stop, "continuing once with that noted") is not a
     // prompt the user typed.
     if (e.type === "user" && e.isMeta !== true && !/\[Room |<task-notification|<system-reminder/.test(text)) return fromRead();

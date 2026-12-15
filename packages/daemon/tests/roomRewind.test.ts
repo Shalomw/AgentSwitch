@@ -71,6 +71,13 @@ describe("cutting a record", () => {
     expect(refusedLast([...lines.slice(0, 8), error("API Error: 529 overloaded")])).toBeNull();
   });
 
+  it("a refusal after another room's message is that room's, not one handed before it", () => {
+    const other = JSON.stringify({ type: "user", uuid: "o1", sessionId: S, timestamp: at(5), message: { role: "user", content: "<task-notification>\n[Room design · #9]\nFrom: @you (the user)\nTo: @api (you)\n10:05\n\nlook" } });
+    const both = [...lines.slice(0, 8), other, lines[8]!];
+    expect(cutBeforeRefused(both, "login", 9)).toBeNull();
+    expect(cutBeforeRefused(both, "design", 9)).toMatchObject({ line: 8, first: [9] });
+  });
+
   it("a refusal after a prompt the user typed is not the room's", () => {
     const typed = [...lines.slice(0, 8), JSON.stringify({ type: "user", uuid: "u9", message: { role: "user", content: "do this" } }), lines[8]!];
     expect(cutBeforeRefused(typed, "login", 9)).toBeNull();
