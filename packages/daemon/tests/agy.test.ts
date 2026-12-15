@@ -425,6 +425,11 @@ describe("the lists Antigravity draws on its screen", () => {
     expect(choicesOnScreen(bare(one), 100, "agy")).toEqual({ title: "Switch Model", selected: 0, options: [{ label: "Gemini 3.1 Pro", detail: "(current · 512K)" }] });
     // A search field under no such heading is left as it stands.
     expect(choicesOnScreen(bare(MODEL).map((l) => (l === "Switch Model" ? "Pick one" : l)), 100, "agy")?.title).not.toBe("Switch Model");
+    // The search field nearest over the hint is the one read, not one of a list left higher up (review #2678).
+    const left = bare(MODEL).map((l) => (l === "  Search:  " ? "  Search: old" : l));
+    expect(choicesOnScreen([...left, ...bare(one)], 100, "agy")).toEqual({ title: "Switch Model", selected: 0, options: [{ label: "Gemini 3.1 Pro", detail: "(current · 512K)" }] });
+    const other = ["Pick one", "", "  Search: pro", "          ────────────────────", "", "> hello", "", "Keyboard: ↑/↓ Navigate  enter Select  esc Go Back", "", "Gemini 3.1 Pro · low"];
+    expect(choicesOnScreen([...left, ...other], 100, "agy")).toBeNull();
     // A list of one elsewhere is still no list: a prompt with something typed after its mark reads the same.
     expect(choicesOnScreen(["────", "> hello", "────", "  ↑/↓ Navigate · enter Select"], 100, "agy")).toBeNull();
   });

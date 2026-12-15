@@ -69,6 +69,17 @@ describe("an agent's commands learned off its screen", () => {
     expect(logged().filter((l) => l.sent !== undefined).map((l) => l.sent)).toEqual(["/model", "/model"]);
   }, 20_000);
 
+  it("a poke while its list is walked is given, after the `/` is taken out: the `/` is not something the user left in its input (review #2640)", async () => {
+    const { host, id, logged } = await resting();
+    const learning = host.learnCommands(id);
+    await until(() => logged().some((l) => l.got?.includes("\x1b[B") || l.got?.includes("\x1bOB")));
+    expect(await host.poke(id, "hello")).toEqual({ given: true });
+    await learning;
+    await until(() => logged().some((l) => l.sent !== undefined));
+    expect(logged().filter((l) => l.sent !== undefined).map((l) => l.sent)).toEqual(["hello"]);
+    expect(host.commandsOf(id)).toBeNull();
+  }, 20_000);
+
   it("typed in just after the `/`, before its list is read: the same", async () => {
     const { host, id, logged } = await resting();
     const learning = host.learnCommands(id);

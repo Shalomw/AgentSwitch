@@ -997,6 +997,40 @@ describe("terminal host", () => {
     expect(choices()!.own).toBe(true);
   });
 
+  it("a list the person opened, left for a question that asks yes or no before it is read as gone: Enter or a row there is no row of theirs, and the list after is the agent's (review #2677)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 400, ownListMs: 5000 });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "grok", cwd: tmpdir() });
+    const screen = () => host.screenTail(info.id, 30).join("\n");
+    await until(() => screen().includes("fake agent ready"));
+    const choices = () => host.get(info.id)!.choices;
+    for (const answer of ["enter", "row"] as const) {
+      host.byPerson(info.id, { command: true });
+      host.write(info.id, "/model\r");
+      await until(() => choices()?.own === true);
+      host.byPerson(info.id, { took: true });
+      host.choose(info.id, 0, choices()!.options[0]!.label);
+      await until(() => screen().includes("Model changed") && !screen().includes("Select Model and Effort"));
+      // At once Grok's question before a tool, their list still read as up.
+      host.write(info.id, "grokperm\r");
+      await until(() => screen().includes("Yes, proceed"));
+      expect(choices()!.own).toBe(true);
+      if (answer === "enter") { host.byPerson(info.id, { data: "\r" }); host.write(info.id, "\r"); }
+      else { host.byPerson(info.id, { took: true }); host.choose(info.id, 3, "No, reject (type to add feedback)"); }
+      // The question as it stands, the user's.
+      expect(choices()).toMatchObject({ title: "Remove probe-file.txt as requested" });
+      expect(choices()!.own).toBeUndefined();
+      await until(() => screen().includes("permission:"));
+      // What it asks next is the user's too.
+      host.write(info.id, "menu\r");
+      await until(() => choices()?.title === "Select Model and Effort");
+      expect(choices()!.own).toBeUndefined();
+      expect(waitsForYou(host.get(info.id)!)).toBe(true);
+      host.choose(info.id, 0, choices()!.options[0]!.label);
+      await until(() => choices() === null);
+    }
+  });
+
   it("offers Claude Code's question about a folder — rows without numbers — and takes a row of it (2026-11-10)", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 30 });
     closers.push(() => host.closeAll());

@@ -2162,6 +2162,15 @@ export class TerminalHost {
   async poke(id: string, text: string, o: { stepMs?: number; waitMs?: number } = {}): Promise<{ readonly given: boolean; readonly why?: string }> {
     const s = this.sessions.get(id);
     if (!s || s.status === "exited") return { given: false, why: "它的终端已经结束" };
+    // Its commands being learned: the `/` in its input, and the list it opened, are the service's, not something the
+    // user left there. The learning stops and takes the `/` out; its input is looked at once it is drawn again
+    // (review #2640).
+    if (s.learning && !s.learnCut) {
+      this.learnCut(s);
+      const until = this.o.now() + 1000;
+      do await new Promise((r) => setTimeout(r, o.stepMs ?? 100));
+      while (this.sessions.get(id) === s && (s.status as string) !== "exited" && !this.inputClear(s) && this.o.now() < until);
+    }
     const asking = (): boolean => s.status === "waiting" || s.pending.size > 0 || s.attention || !!this.choicesNow(s);
     if (asking()) return { given: false, why: "它在等你回答或批准，先处理那个" };
     if (!this.inputClear(s)) return { given: false, why: "它的输入框里有没发出的字" };
@@ -2831,20 +2840,26 @@ export class TerminalHost {
     }
   }
 
-  /** A list the person opened stands on its screen now — not only as last read: Enter there takes a row of it. */
+  /** A list the person opened stands on its screen now — not only as last read: Enter there takes a row of it. Not
+   *  when what its screen shows now asks yes or no: their list was left for that question (review #2677). */
   private ownStands(s: Session): boolean {
-    return !!s.choices?.own && !!this.choicesNow(s);
+    if (!s.choices?.own) return false;
+    const now = this.choicesNow(s);
+    return !!now && !asksYesOrNo(now);
   }
 
   /** Something else than a row of the person's list was sent — words, Enter on another line, a room's message: no
    *  list that comes up next is theirs. One they opened that its screen no longer shows, though not yet read as gone
    *  (a look is due a moment after a draw), is gone now: else the next list would be read as that one changing into
-   *  the next and stay theirs (review #2630, #2658). One still on its screen stays theirs: the words went into it. */
+   *  the next and stay theirs (review #2630, #2658); so is one left for a question that asks yes or no, which is read
+   *  as it stands (review #2677). One still on its screen stays theirs: the words went into it. */
   private ownEnds(s: Session): void {
     s.commandAt = 0;
-    if (!s.choices?.own || this.choicesNow(s)) return;
-    s.choices = null;
-    s.emit({ type: "choices", choices: null });
+    if (!s.choices?.own) return;
+    const now = this.choicesNow(s);
+    if (now && !asksYesOrNo(now)) return;
+    s.choices = now;
+    s.emit({ type: "choices", choices: now });
   }
 
   /** A screen takes row `pick` (from 0) of the list on the agent's screen, which must still read `label` there: the

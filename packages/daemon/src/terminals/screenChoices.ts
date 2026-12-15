@@ -125,6 +125,8 @@ const AGY_EFFORT_ROWS = 12;
 const AGY_SEARCH = /^\s*Search:(?:\s|$)/u;
 /** The heading of Antigravity's `/model`, a row or two over its search field. */
 const AGY_MODELS = /^\s*Switch\s+Model\s*$/u;
+/** How far over the hint its search field may stand: its models and the rows of a narrow screen. */
+const AGY_PICKER_ROWS = 80;
 
 /** An Antigravity screen without the slider between a list and its hint (its `/model`), so that the rows stand right
  *  above the hint as in its other lists, and without the search field over them, so that what is asked is its heading
@@ -137,8 +139,13 @@ function withoutEffort(lines: readonly string[]): { readonly lines: readonly str
   for (let i = hint - 1; i >= 0 && hint - i <= AGY_EFFORT_ROWS; i--) {
     if (AGY_EFFORT.test(lines[i]!)) return { lines: [...lines.slice(0, i), ...lines.slice(hint)].filter((l) => !AGY_SEARCH.test(l)), models: true };
   }
-  const search = lines.findIndex((l, i) => i < hint && AGY_SEARCH.test(l) && lines.slice(Math.max(0, i - 3), i).some((h) => AGY_MODELS.test(h)));
-  return search < 0 ? { lines, models: false } : { lines: lines.filter((_, i) => i !== search), models: true };
+  // The search field nearest over the hint, under its own heading: not one of a list left higher up (review #2678).
+  for (let i = hint - 1; i >= 0 && hint - i <= AGY_PICKER_ROWS && !AGY_HINT.test(lines[i]!); i--) {
+    if (!AGY_SEARCH.test(lines[i]!)) continue;
+    if (!lines.slice(Math.max(0, i - 3), i).some((h) => AGY_MODELS.test(h))) break;
+    return { lines: lines.filter((_, j) => j !== i), models: true };
+  }
+  return { lines, models: false };
 }
 
 /** How many rows Antigravity's status line may take under a list's hint. */
