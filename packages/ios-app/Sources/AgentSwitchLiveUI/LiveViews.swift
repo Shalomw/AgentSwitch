@@ -279,18 +279,20 @@ public struct LiveClock: View {
     }
 }
 
-/// How many wait and how many run, by their marks (✋ 1 ■ 2, each in its colour).
+/// How many wait and how many run, by their marks (✋ 1 ■ 2, each in its colour). `island`, right of the camera: the
+/// marks alone (user #2469).
 struct Tally: View {
     let state: LiveState
+    var island = false
 
     var body: some View {
         let classic = state.isClassic
         HStack(spacing: 8) {
-            if state.waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: state.waiting) }
+            if state.waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: island ? nil : state.waiting) }
             if state.running > 0 {
                 HStack(spacing: 3) {
                     BusyDot(classic: classic)
-                    Text("\(state.running)")
+                    if !island { Text("\(state.running)") }
                 }
             }
         }
@@ -341,8 +343,8 @@ public struct IslandMinimal: View {
 }
 
 /// Compact island, right of the camera: what the one terminal is doing in a word (amber while it waits for you;
-/// 2026-10-01, user: 这个计时有点没用，换成更实用点的信息 — the clock stays in the expanded island), the counts when
-/// several run.
+/// 2026-10-01, user: 这个计时有点没用，换成更实用点的信息 — the clock stays in the expanded island); when
+/// several run or the rooms are on, their marks without counts (user #2469).
 public struct IslandCompactTrailing: View {
     let state: LiveState
     public init(state: LiveState) { self.state = state }
@@ -355,9 +357,9 @@ public struct IslandCompactTrailing: View {
             if state.message == nil, let end = LiveLook.end(state), state.rows.isEmpty || state.result != nil {
                 EndGlyph(end: end)
             } else if state.chat {
-                ChatTally(state: state)
+                ChatTally(state: state, island: true)
             } else if state.running + state.waiting > 1 {
-                Tally(state: state)
+                Tally(state: state, island: true)
             } else if let lead = state.lead {
                 Text(lead.doing ?? (lead.needsYou ? (classic ? "Needs You" : "Waiting") : (classic ? "Working" : "Busy")))
                     .font(LiveLook.mono(13, .medium, classic: classic)).lineLimit(1).fixedSize()
