@@ -416,6 +416,15 @@ describe("the lists Antigravity draws on its screen", () => {
     // Its search narrowed to one model: a list of one (review #2607).
     const one = [...MODEL.slice(0, 9), "  Search: pro", "          ────────────────────", "", "> Gemini 3.1 Pro    (current · 512K)", ...MODEL.slice(20)];
     expect(choicesOnScreen(one, 100, "agy")).toEqual({ title: "Switch Model", selected: 0, options: [{ label: "Gemini 3.1 Pro", detail: "(current · 512K)" }] });
+    // Without the slider (should a model with no levels draw none): its heading over its search field says what it is,
+    // many models or one (review #2633).
+    const bare = (screen: readonly string[]) => screen.filter((_, i, all) => { const effort = all.findIndex((x) => /^\s*Effort\s+◂/u.test(x)); return i < effort || i > effort + 3; });
+    expect(bare(MODEL)).toHaveLength(MODEL.length - 4);
+    expect(choicesOnScreen(bare(MODEL), 100, "agy")).toMatchObject({ title: "Switch Model", selected: 7 });
+    expect(choicesOnScreen(bare(MODEL), 100, "agy")?.options).toHaveLength(8);
+    expect(choicesOnScreen(bare(one), 100, "agy")).toEqual({ title: "Switch Model", selected: 0, options: [{ label: "Gemini 3.1 Pro", detail: "(current · 512K)" }] });
+    // A search field under no such heading is left as it stands.
+    expect(choicesOnScreen(bare(MODEL).map((l) => (l === "Switch Model" ? "Pick one" : l)), 100, "agy")?.title).not.toBe("Switch Model");
     // A list of one elsewhere is still no list: a prompt with something typed after its mark reads the same.
     expect(choicesOnScreen(["────", "> hello", "────", "  ↑/↓ Navigate · enter Select"], 100, "agy")).toBeNull();
   });
