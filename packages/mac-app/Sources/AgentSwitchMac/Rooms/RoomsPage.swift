@@ -1456,14 +1456,27 @@ private struct RoomWriter: View {
         }
     }
 
-    /// The members whose name begins with what is typed after `@`, and `all`.
     private var names: some View {
+        RoomNamesList(room: room, names: model.offered, index: model.offeredIndex) { model.take($0) }
+    }
+}
+
+/// The members whose name begins with what is typed after `@`, and `all`: over the room's box, or a topic's reply box.
+struct RoomNamesList: View {
+    let room: Room
+    let names: [String]
+    /// The one the keys are on.
+    let index: Int
+    let take: (String) -> Void
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("只有 @ 到的成员会被唤醒").font(.system(size: 11)).foregroundStyle(Look.faint).padding(.horizontal, 10).padding(.top, 2).padding(.bottom, 4)
-            ForEach(Array(model.offered.enumerated()), id: \.element) { index, handle in
-                let on = index == model.offeredIndex
+            ForEach(Array(names.enumerated()), id: \.element) { index, handle in
+                let on = index == self.index
                 let seat = room.seat(handle)
-                Button { model.take(handle) } label: {
+                Button { take(handle) } label: {
                     HStack(spacing: 9) {
                         if let state = seat?.state { SeatStateMark(state: state) } else { Color.clear.frame(width: 10, height: 10) }
                         Text("@\(handle)").mono(12.5)

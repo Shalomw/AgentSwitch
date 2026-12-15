@@ -444,8 +444,10 @@ struct RoomTopicPanel: View {
                 }
                 .buttonStyle(.plain)
                 .help(model.uploading > 0 ? "正在上传…" : "Attach Files")
-                ComposeField(text: $model.topicDraft, height: $draftHeight, focusRequests: 0, insert: nil, label: "Topic Reply", placeholder: "回复话题…",
-                             onSubmit: { model.sendInTopic() }, onFiles: { model.attach(urls: $0, to: .topic) },
+                // `@` offers the members, as the room's box does (user #2520).
+                ComposeField(text: $model.topicDraft, height: $draftHeight, focusRequests: model.topicFocusRequests, insert: nil, label: "Topic Reply",
+                             placeholder: "回复话题…  @ 唤醒成员", replace: model.topicReplace, onKey: { model.topicKey($0) },
+                             onCaret: { model.topicCaretMoved($0, $1) }, onSubmit: { model.sendInTopic() }, onFiles: { model.attach(urls: $0, to: .topic) },
                              onPasteAttachments: { model.pasteFromClipboard(to: .topic) }, onFocus: { _ in })
                     .frame(height: min(max(draftHeight, ComposeField.minHeight), ComposeField.maxHeight))
                     .padding(.horizontal, 10)
@@ -459,6 +461,17 @@ struct RoomTopicPanel: View {
                 }
                 .buttonStyle(.plain).disabled(!model.canSendInTopic)
             }
+            // The names over the box, their foot on its top edge (as over the room's box).
+            .overlay(alignment: .top) {
+                Color.clear.frame(maxWidth: .infinity).frame(height: 0)
+                    .overlay(alignment: .bottomLeading) {
+                        if !model.topicNames.names.isEmpty {
+                            RoomNamesList(room: room, names: model.topicNames.names, index: model.topicNames.index) { model.takeInTopic($0) }
+                                .padding(.leading, 30).padding(.bottom, 4)
+                        }
+                    }
+            }
+            .zIndex(model.topicNames.names.isEmpty ? 0 : 2)
             Toggle(isOn: $model.topicAlso) {
                 HStack(spacing: 6) {
                     Text("同时发送到群").font(.system(size: 12)).foregroundStyle(Look.ink)

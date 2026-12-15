@@ -160,6 +160,8 @@ final class RoomsModel {
             topicFiles = []
             topicAlso = false
             closingTopic = false
+            topicNames.close()
+            topicCaret = nil
             if openTopic != nil, !demo { Task { await loadTopic() } }
         }
     }
@@ -169,6 +171,11 @@ final class RoomsModel {
     /// The open topic whole: the message it hangs from, then its replies.
     private(set) var topicThread: [RoomMessage] = []
     var topicDraft = "" { didSet { if topicDraft != oldValue { topicEdits += 1 } } }
+    /// The names offered for the `@…` being typed in the reply box, where its caret is, and a name taken put in place.
+    private(set) var topicNames = RoomNameOffer()
+    @ObservationIgnored private var topicCaret: Int?
+    var topicReplace: ReplaceRequest?
+    var topicFocusRequests = 0
     /// Counts the changes to the reply's draft: an answer clears it only when it is the very one sent (review #1305).
     @ObservationIgnored private var topicEdits = 0
     /// Files and pictures going with the reply in the topic (user #707: 话题里不能粘贴图片).
@@ -281,6 +288,7 @@ final class RoomsModel {
         guard let id = selected, let head = topicHead, canSendInTopic else { return }
         let text = topicDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let also = topicAlso, sent = topicFiles
+        topicNames.close()
         // The draft it was written in: this node, this room, this opening of the topic (review #1299).
         let node = nodeId, opening = topicOpenings, edits = topicEdits, round = resets
         topicSending = true
@@ -677,8 +685,9 @@ final class RoomsModel {
         return room.seats.filter { !$0.isUser && $0.here && $0.state == .busy && !$0.elsewhere && $0.retrying == nil && $0.failed == nil && !$0.compacting }
     }
     /// The names offered for the `@…` being typed, and the one the keys are on.
-    private(set) var offered: [String] = []
-    private(set) var offeredIndex = 0
+    private(set) var names = RoomNameOffer()
+    var offered: [String] { names.names }
+    var offeredIndex: Int { names.index }
 
     // what floats
     /// The file shown in a preview (Quick Look) now.
@@ -890,39 +899,48 @@ final class RoomsModel {
     }
 
     private func typed() {
-        let at = min(caret ?? Int.max, (draft as NSString).length)
-        guard let room, let query = RoomText.mention(in: draft, caret: at)?.query else {
-            if !offered.isEmpty { offered = [] }
-            return
-        }
-        let next = RoomText.offered(query, in: room)
-        if next != offered { offered = next; offeredIndex = 0 }
+        names.typed(draft, caret: caret ?? Int.max, in: room)
     }
 
     /// The keys of the field while the names are offered: true when the list took the key.
     func key(_ key: ComposeKey) -> Bool {
-        guard !offered.isEmpty else {
+        guard !names.names.isEmpty else {
             if key == .escape, replyTo != nil { replyTo = nil; return true }
             return false
         }
-        switch key {
-        case .up: offeredIndex = (offeredIndex + offered.count - 1) % offered.count
-        case .down: offeredIndex = (offeredIndex + 1) % offered.count
-        case .tab, .enter: take(offered[offeredIndex])
-        case .escape: offered = []
-        }
+        if let handle = names.key(RoomNameOffer.Key(key)) { take(handle) }
         return true
     }
 
     func take(_ handle: String) {
-        let at = min(caret ?? Int.max, (draft as NSString).length)
-        if let range = RoomText.mention(in: draft, caret: at)?.range {
-            replace = ReplaceRequest(range: range, text: "@\(handle) ")
-        } else {
-            draft = RoomText.completing(draft, with: handle)
+        switch RoomNameOffer.taking(handle, in: draft, caret: caret) {
+        case .replace(let range, let text): replace = ReplaceRequest(range: range, text: text)
+        case .whole(let text): draft = text
         }
-        offered = []
+        names.close()
         focusRequests += 1
+    }
+
+    /// The topic's reply box as it is typed in (user #2520): the names after an `@` there, as in the room's box.
+    func topicCaretMoved(_ text: String, _ at: Int) {
+        guard text == topicDraft else { return }
+        topicCaret = at
+        topicNames.typed(topicDraft, caret: at, in: room)
+    }
+
+    func topicKey(_ key: ComposeKey) -> Bool {
+        guard !topicNames.names.isEmpty else { return false }
+        if let handle = topicNames.key(RoomNameOffer.Key(key)) { takeInTopic(handle) }
+        return true
+    }
+
+    func takeInTopic(_ handle: String) {
+        switch RoomNameOffer.taking(handle, in: topicDraft, caret: topicCaret) {
+        case .replace(let range, let text): topicReplace = ReplaceRequest(range: range, text: text)
+        case .whole(let text): topicDraft = text
+        }
+        topicNames.close()
+        topicFocusRequests += 1
     }
 
     func mention(_ handle: String) {
@@ -1262,7 +1280,7 @@ final class RoomsModel {
         guard canSend, let id = selected else { return }
         let text = draft, reply = replyTo, sent = files, task = draftTask
         // The names offered go with the press: open, they stand over the timeline, where the message flies from (review #950).
-        offered = []
+        names.close()
         sending = true
         let after = room?.messages.last?.seq ?? 0, shownAt = Date()
         let node = nodeId, edits = draftEdits, round = resets
@@ -1806,5 +1824,17 @@ extension EnvironmentValues {
     var youWord: String {
         get { self[YouWordKey.self] }
         set { self[YouWordKey.self] = newValue }
+    }
+}
+
+extension RoomNameOffer.Key {
+    /// Tab and Return take the name the keys are on; Esc puts the names away.
+    init(_ key: ComposeKey) {
+        switch key {
+        case .up: self = .up
+        case .down: self = .down
+        case .tab, .enter: self = .take
+        case .escape: self = .close
+        }
     }
 }
