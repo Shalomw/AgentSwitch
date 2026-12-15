@@ -153,8 +153,33 @@ object RoomMarkdown {
      */
     fun message(text: String, handles: Set<String>?): List<RoomRun> {
         val pieces = RoomText.pieces(text, handles)
-        if (pieces.none { it !is RoomText.Piece.Text }) return runs(text, lineStart = true).runs.map { RoomRun.Words(it) }
+        val plain = { runs(text, lineStart = true).runs.map { RoomRun.Words(it) } }
+        if (pieces.none { it !is RoomText.Piece.Text }) return plain()
         if (holdsStandIns(text)) return piecewise(pieces)
+        val drawn = withStandIns(pieces) ?: return piecewise(pieces)
+        // Where a link goes does not change with who sits in the room (review #2614, #2644): the links as the text reads
+        // with no names, one by one; any that differs (an address written with escapes or entities the names were taken
+        // out of), and the text is drawn as it reads, its names as words.
+        val read = plain()
+        return if (targets(drawn) == targets(read)) drawn else read
+    }
+
+    /** The links' targets in order, each once where it runs on over several pieces. */
+    private fun targets(runs: List<RoomRun>): List<String> {
+        val out = ArrayList<String?>()
+        for (run in runs) {
+            val link = when (run) {
+                is RoomRun.Words -> run.run.link
+                is RoomRun.Mention -> run.link
+                is RoomRun.Code -> run.link
+            }
+            if (out.lastOrNull() != link || out.isEmpty()) out += link
+        }
+        return out.filterNotNull()
+    }
+
+    /** The Markdown read across the names and the code, each a stand-in; null when there are more than there are stand-ins. */
+    private fun withStandIns(pieces: List<RoomText.Piece>): List<RoomRun>? {
         val held = ArrayList<RoomText.Piece>()
         val source = StringBuilder()
         for (piece in pieces) {
@@ -164,7 +189,7 @@ object RoomMarkdown {
                 source.append((standIn + held.size).toChar())
                 held += piece
             } else {
-                return piecewise(pieces)
+                return null
             }
         }
         val out = ArrayList<RoomRun>()

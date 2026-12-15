@@ -142,6 +142,16 @@ class RoomComposeTests {
             "(https://example.org/@ios/doc)",
             "**https://example.org/@ios/doc**",
             "`x` [docs](https://example.org/`@ios`/doc)",
+            // Review #2644: written with escapes or entities, read as the Markdown reads it.
+            "https://example.org/a\\_b/@ios/doc",
+            "https://example.org/a\\)/@ios/doc",
+            "https://example.org/a\\(/@ios/doc",
+            "https://example.org/a\\*b/@ios/doc",
+            "https://example.org/a\\[b\\]/@ios/doc",
+            "https&#58;//example.org/@ios",
+            "https\\://example.org/@ios",
+            "www&#46;example.org/@ios",
+            "看 https://example.org/a&amp;b/@ios/doc",
         )
         for (text in written) {
             val alone = links(RoomMarkdown.message(text, setOf("lead")))
