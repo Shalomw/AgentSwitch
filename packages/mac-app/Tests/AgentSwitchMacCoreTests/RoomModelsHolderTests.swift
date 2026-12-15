@@ -55,7 +55,7 @@ final class RoomModelsHolderTests: XCTestCase {
     private func turnOff(_ model: String, _ holder: RoomModelsHolder, on name: String = "",
                          write: @escaping @MainActor ([String]) async throws -> Void, read: @escaping @MainActor () async throws -> RoomModels,
                          failed: @escaping @MainActor (Error) -> Void = { _ in }) {
-        holder.set(on: name, agent: "claude-code", profile: "p", off: { now in
+        holder.set(on: name, agent: "claude-code", profile: "p", off: { _, now in
             now.off.contains(model) ? now.off : now.off + [model]
         }, write: write, read: read, failed: failed)
     }
@@ -73,9 +73,9 @@ final class RoomModelsHolderTests: XCTestCase {
 
         var sentA: [[String]] = []
         let shownModels = holder.list!.agents["claude-code"]!.models
-        holder.set(on: "b", agent: "claude-code", profile: "p", off: { _ in shownModels.map(\.id) }, write: b.write, read: b.read)
+        holder.set(on: "b", agent: "claude-code", profile: "p", off: { _, _ in shownModels.map(\.id) }, write: b.write, read: b.read)
         // Asked of a node not shown: not sent anywhere.
-        holder.set(on: "a", agent: "claude-code", profile: "p", off: { _ in ["a-opus"] }, write: { sentA.append($0) }, read: { self.list([]) })
+        holder.set(on: "a", agent: "claude-code", profile: "p", off: { _, _ in ["a-opus"] }, write: { sentA.append($0) }, read: { self.list([]) })
         await until(self.profile(holder)?.off.count == 2)
         XCTAssertEqual(b.sent, [["b-opus", "b-sonnet"]])
         XCTAssertEqual(sentA, [])
@@ -209,9 +209,20 @@ final class RoomModelsHolderTests: XCTestCase {
         await holder.load("", read: other.read).value
         other.gone = true
         turnOff("opus", holder, write: other.write, read: other.read, failed: { said.append($0) })
-        holder.set(on: "", agent: "claude-code", profile: "p", off: { _ in ["opus"] }, write: other.write, read: other.read, failed: { said.append($0) })
+        holder.set(on: "", agent: "claude-code", profile: "p", off: { _, _ in ["opus"] }, write: other.write, read: other.read, failed: { said.append($0) })
         await until(said.count == 3)
         XCTAssertEqual(other.sent, [])
+    }
+
+    /// The auditor's (#2719): Turn All Off clicked on [opus, sonnet] while the profile has haiku too by then — all three
+    /// go off, the profile's models as they stand when it is sent.
+    func testTurnAllOffTakesTheModelsAsTheyStand() async {
+        let holder = RoomModelsHolder(), mac = node(["opus", "sonnet"])
+        await holder.load("", read: mac.read).value
+        let later = node(["opus", "sonnet", "haiku"])
+        holder.set(on: "", agent: "claude-code", profile: "p", off: { entry, now in now.models(entry).map(\.id) }, write: mac.write, read: later.read)
+        await until(!mac.sent.isEmpty)
+        XCTAssertEqual(mac.sent, [["opus", "sonnet", "haiku"]])
     }
 
     /// The window opened again while a change is on its way: the list is read after it, and a read asked before a
@@ -219,7 +230,7 @@ final class RoomModelsHolderTests: XCTestCase {
     func testAReadWaitsForTheChangeOnItsWay() async {
         let holder = RoomModelsHolder(), write = Held<Void>(), read = Held<RoomModels>()
         await holder.load("") { self.list(["opus"]) }.value
-        holder.set(on: "", agent: "claude-code", profile: "p", off: { _ in ["opus"] }, write: { _ in try await write.call() }, read: { self.list(["opus"], off: ["opus"]) })
+        holder.set(on: "", agent: "claude-code", profile: "p", off: { _, _ in ["opus"] }, write: { _ in try await write.call() }, read: { self.list(["opus"], off: ["opus"]) })
         await until(write.open == 1)
         holder.clear()
         XCTAssertNil(holder.list)
@@ -238,7 +249,7 @@ final class RoomModelsHolderTests: XCTestCase {
         await holder.load("") { self.list(["opus"]) }.value
         let first = holder.load("", read: early.call)
         await until(early.open == 1)
-        holder.set(on: "", agent: "claude-code", profile: "p", off: { _ in ["opus"] }, write: { _ in }, read: { self.list(["opus"], off: ["opus"]) })
+        holder.set(on: "", agent: "claude-code", profile: "p", off: { _, _ in ["opus"] }, write: { _ in }, read: { self.list(["opus"], off: ["opus"]) })
         await until(self.profile(holder)?.off == ["opus"])
         early.answer(.success(list(["opus"])))
         await first.value

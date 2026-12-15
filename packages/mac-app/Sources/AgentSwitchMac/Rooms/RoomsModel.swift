@@ -1526,17 +1526,17 @@ final class RoomsModel {
     func setAdminModel(_ model: String, on: Bool, agent: String, profile: RoomModels.Profile) {
         guard !demo else { return }
         let client = client()
-        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { now in
+        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { _, now in
             on ? now.off.filter { $0 != model } : now.off.contains(model) ? now.off : now.off + [model]
         }, write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
            read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }
 
-    /// Every model of a profile on (`on`) or off at once.
-    func setAllAdminModels(on: Bool, agent: String, profile: RoomModels.Profile, models: [RoomModels.Model]) {
+    /// Every model of a profile on (`on`) or off at once: its models as they stand on the node when it is sent (review #2719).
+    func setAllAdminModels(on: Bool, agent: String, profile: RoomModels.Profile) {
         guard !demo else { return }
         let client = client()
-        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { _ in on ? [] : models.map(\.id) },
+        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { entry, now in on ? [] : now.models(entry).map(\.id) },
                   write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
                   read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }

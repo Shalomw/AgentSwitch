@@ -55,11 +55,12 @@ public final class RoomModelsHolder {
         }
     }
 
-    /// Change profile `profile` of agent `agent` on node `node`: `off` works out the models to have off from the profile
-    /// as it stands on the node — as the change before this one left it, else read first. `write` sends them, `read`
+    /// Change profile `profile` of agent `agent` on node `node`: `off` works out the models to have off from the agent
+    /// and the profile as they stand on the node — as the change before this one left them, else read first (Turn All
+    /// Off the profile's models as they are then, not as they were clicked: review #2719). `write` sends them, `read`
     /// reads the list. A profile no longer in the list is not written (the service would make it again with these
     /// models alone): the list as it is is shown, and it is said (review #2627).
-    public func set(on node: String, agent: String, profile: String, off: @escaping @MainActor (RoomModels.Profile) -> [String],
+    public func set(on node: String, agent: String, profile: String, off: @escaping @MainActor (RoomModels.Agent, RoomModels.Profile) -> [String],
                     write: @escaping @MainActor ([String]) async throws -> Void, read: @escaping @MainActor () async throws -> RoomModels,
                     failed: @escaping @MainActor (Error) -> Void = { _ in }) {
         guard shown == node else { return }
@@ -74,11 +75,11 @@ public final class RoomModelsHolder {
                 var from = left
                 if from == nil { from = try await read() }
                 guard let from else { return nil }
-                guard let now = from.agents[agent]?.profiles.first(where: { $0.id == profile }) else {
+                guard let entry = from.agents[agent], let now = entry.profiles.first(where: { $0.id == profile }) else {
                     if here() { self.list = from; failed(Gone()) }
                     return from
                 }
-                try await write(off(now))
+                try await write(off(entry, now))
                 let got = try await read()
                 // What the change left: taken while it is the node shown; a later change's or read's comes after it.
                 if here() { self.list = got }

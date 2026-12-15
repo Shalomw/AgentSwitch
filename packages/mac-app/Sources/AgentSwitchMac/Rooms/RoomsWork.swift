@@ -322,11 +322,11 @@ private struct RoomModelsRow: View {
                     Text(standing).font(.system(size: 11.5)).foregroundStyle(Look.faint).padding(.top, 2)
                 }
                 HStack(spacing: 6) {
-                    Button { model.setAllAdminModels(on: true, agent: agent, profile: profile, models: all) } label: { BracketLabel(word: "Turn All On") }
+                    Button { model.setAllAdminModels(on: true, agent: agent, profile: profile) } label: { BracketLabel(word: "Turn All On") }
                         .buttonStyle(BracketButtonStyle(size: look.isClassic ? 11 : 10.5))
                         .disabled(offCount == 0)
                         .help("这个配置下的模型全部打开")
-                    Button { model.setAllAdminModels(on: false, agent: agent, profile: profile, models: all) } label: { BracketLabel(word: "Turn All Off") }
+                    Button { model.setAllAdminModels(on: false, agent: agent, profile: profile) } label: { BracketLabel(word: "Turn All Off") }
                         .buttonStyle(BracketButtonStyle(size: look.isClassic ? 11 : 10.5))
                         .disabled(offCount == all.count)
                         .help("这个配置下的模型全部关掉")
