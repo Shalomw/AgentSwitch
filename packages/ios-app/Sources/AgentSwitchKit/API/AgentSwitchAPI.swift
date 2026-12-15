@@ -127,8 +127,10 @@ public struct AgentSwitchAPI: Sendable {
 
     /// One request and its answer, as raw bytes. The wait grows with how slow the path is (LinkHealth); an ordinary
     /// request's time is reported back, a long one's (an upload, a slow write) is not, as its time is the Mac's work.
+    /// `alone`: a read not shared with the same read already on its way (`coalescer`) — one that must say what is there
+    /// after a change, not what was before it (review #2333).
     func exchange(_ method: String, _ path: [String], query: [URLQueryItem], body: Data?, headers: [String: String] = [:],
-                  timeout: TimeInterval? = nil, contentType: String = "application/json") async throws -> (Data, HTTPURLResponse) {
+                  timeout: TimeInterval? = nil, contentType: String = "application/json", alone: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let endpoint = try await endpoints.endpoint()
         let base = timeout ?? requestTimeout
         let wait = await endpoints.timeout(base)
@@ -151,7 +153,7 @@ public struct AgentSwitchAPI: Sendable {
             }
         }
         let answer: ReadCoalescer.Answer
-        if method == "GET", body == nil, let coalescer {
+        if method == "GET", body == nil, !alone, let coalescer {
             answer = try await coalescer.run("\(req.url?.absoluteString ?? "")|\(headers.sorted { $0.key < $1.key })", send)
         } else {
             answer = try await send()

@@ -30,6 +30,29 @@ final class RoomSettingsTests: XCTestCase {
         XCTAssertEqual(later.safeguardRewind, .stop)
     }
 
+    /// Review #2333: a reading begun before a change, still on its way, is not shared with the one after it — that one
+    /// goes out by itself and says what is there now.
+    func testAReadingIsNotSharedWithOneBegunBefore() async throws {
+        let state = LockedBox("stop")
+        let transport = FakeTransport { req, _ in
+            if req.httpMethod == "PUT" { state.withLock { $0 = "fallback" }; return (Data(#"{"safeguardRewind":"fallback"}"#.utf8), httpResponse(req.url)) }
+            let now = state.value
+            try await Task.sleep(for: .milliseconds(300))
+            return (Data(#"{"safeguardRewind":"\#(now)"}"#.utf8), httpResponse(req.url))
+        }
+        var built = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "tok")
+        built.coalescer = ReadCoalescer()
+        let api = built
+        async let before = api.roomSettings()
+        try await Task.sleep(for: .milliseconds(50))
+        _ = try await api.setSafeguardRewind(.fallback)
+        let after = try await api.roomSettings()
+        let first = try await before
+        XCTAssertEqual(after?.safeguardRewind, .fallback)
+        XCTAssertEqual(first?.safeguardRewind, .stop)
+        XCTAssertEqual(transport.requests.filter { $0.httpMethod == "GET" }.count, 2)
+    }
+
     // MARK: - the holder (review #2329, #2330, #2331)
 
     private struct Refused: Error {}

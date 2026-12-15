@@ -22,13 +22,12 @@ public struct RoomSettings: Codable, Equatable, Sendable {
 }
 
 extension AgentSwitchAPI {
-    /// The rooms' settings; nil from a Mac before them (404: it has none).
+    /// The rooms' settings; nil from a Mac before them (404: it has none). Read by itself (review #2333): one shared
+    /// with a reading begun before a change would answer with what was there before it.
     public func roomSettings() async throws -> RoomSettings? {
-        do {
-            return try await get(["rooms", "settings"]) as RoomSettings
-        } catch APIError.http(let status, _) where status == 404 {
-            return nil
-        }
+        let (data, response) = try await exchange("GET", ["rooms", "settings"], query: [], body: nil, alone: true)
+        if response.statusCode == 404 { return nil }
+        return try Self.decode(data, response)
     }
 
     /// When a member Claude's safeguard flagged goes back, set; the settings as the Mac now has them.
