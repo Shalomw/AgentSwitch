@@ -241,12 +241,14 @@ enum RoomWords {
     /// each mention standing in as one character meanwhile (RoomText.markingMentions): a `**` around a code span or a
     /// `@name` closes (lead #2553).
     static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size: CGFloat = 15, known: RoomRefs.Known? = nil) -> AttributedString {
-        let (marked, names) = RoomText.markingMentions(text, handles: handles)
-        var out = AttributedString()
-        var fenced = false
-        for stretch in RoomRefs.stretches(marked, fenced: &fenced) {
-            let part = RoomMarkdown.attributed(stretch.text, lineStart: true)
-            out += known.flatMap { stretch.code ? nil : RoomRefs.linked(part, known: $0) } ?? part
+        var (out, names) = RoomText.reading(text, handles: handles) { marked in
+            var read = AttributedString()
+            var fenced = false
+            for stretch in RoomRefs.stretches(marked, fenced: &fenced) {
+                let part = RoomMarkdown.attributed(stretch.text, lineStart: true)
+                read += known.flatMap { stretch.code ? nil : RoomRefs.linked(part, known: $0) } ?? part
+            }
+            return read
         }
         for r in out.runs where r.inlinePresentationIntent?.contains(.code) == true {
             // Code in bold is bold too, as on Android (#2572).

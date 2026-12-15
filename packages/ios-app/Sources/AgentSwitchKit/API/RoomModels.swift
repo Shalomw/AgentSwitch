@@ -1411,27 +1411,85 @@ public enum RoomText {
     /// first, `**2. `code` (x)：「…」。**` had no half with both of its ends, and showed its asterisks). Code spans are
     /// left as written, for the Markdown to read; a mention in one is none.
     public static func markingMentions(_ text: String, handles: Set<String>?) -> (text: String, names: [String]) {
+        let marked = marking(text, handles: handles, asWritten: [])
+        return (marked.text, marked.names)
+    }
+
+    /// `markingMentions`, the mentions numbered `asWritten` (counted from 0, in the order they stand) left as written;
+    /// `ordinals`: each name's number so counted.
+    static func marking(_ text: String, handles: Set<String>?, asWritten: Set<Int>) -> (text: String, names: [String], ordinals: [Int]) {
         // A text that has such characters of its own keeps them, and its mentions as words: written out, or as the
         // Markdown reads `&#x10F000;` (#2610), lest a name be drawn where none was written.
         if text.unicodeScalars.contains(where: { isMark($0.value) }) || writesAMark(text) {
-            return (text, [])
+            return (text, [], [])
         }
         var out = ""
         var names: [String] = []
+        var ordinals: [Int] = []
+        var ordinal = -1
         for piece in pieces(text, handles: handles, words: addresses(in: text)) {
             switch piece {
             case .text(let s): out += s
             case .code(let s): out += "`" + s + "`"
             case .mention(let name):
-                guard names.count < mentionLimit, let mark = Unicode.Scalar(mentionBase + UInt32(names.count)) else {
+                ordinal += 1
+                guard !asWritten.contains(ordinal), names.count < mentionLimit, let mark = Unicode.Scalar(mentionBase + UInt32(names.count)) else {
                     out += "@" + name
                     continue
                 }
                 out.unicodeScalars.append(mark)
                 names.append(name)
+                ordinals.append(ordinal)
             }
         }
-        return (out, names)
+        return (out, names, ordinals)
+    }
+
+    /// `text` read by `parse` (RoomMarkdown, as the page reads it) with its mentions standing in (`markingMentions`),
+    /// and the names. Where a link goes is not for the room's members to change (review #2641, #2644): a name the
+    /// reading took into a link's target — in a form `addresses` does not know — is put back as written and the text
+    /// read again; and where the links still go elsewhere than in the text read as written (an address cut short at a
+    /// name: `https://example.org/a\_b/@ios`, `https&#58;//…`), it is read as written, its names as words.
+    public static func reading(_ text: String, handles: Set<String>?, parse: (String) -> AttributedString) -> (run: AttributedString, names: [String]) {
+        var asWritten: Set<Int> = []
+        for _ in 0..<4 {
+            let marked = marking(text, handles: handles, asWritten: asWritten)
+            let run = parse(marked.text)
+            guard !marked.names.isEmpty else { return (run, []) }
+            let taken = marksInLinks(run).compactMap { $0 < marked.ordinals.count ? marked.ordinals[$0] : nil }
+            if !taken.isEmpty {
+                asWritten.formUnion(taken)
+                continue
+            }
+            // Only a text with something a link is made of is read the second time. None this Foundation reads
+            // needs it (each link is the same with the names standing in), but the phone's may read otherwise.
+            guard ["://", "www", "<", "](", "&#", "\\"].contains(where: { text.localizedCaseInsensitiveContains($0) }) else { return (run, marked.names) }
+            let asRead = parse(text)
+            return targets(run) == targets(asRead) ? (run, marked.names) : (asRead, [])
+        }
+        return (parse(text), [])
+    }
+
+    /// Where the links of `run` go, in order, each once where it runs on.
+    static func targets(_ run: AttributedString) -> [String] {
+        var out: [String] = []
+        for r in run.runs {
+            guard let link = r.link?.absoluteString, out.last != link else { continue }
+            out.append(link)
+        }
+        return out
+    }
+
+    /// The names (by their place in `markingMentions`' order) standing in a link's target in `run`.
+    static func marksInLinks(_ run: AttributedString) -> Set<Int> {
+        var out: Set<Int> = []
+        for r in run.runs {
+            guard let link = r.link?.absoluteString else { continue }
+            for written in [link, link.removingPercentEncoding ?? ""] {
+                for scalar in written.unicodeScalars where isMark(scalar.value) { out.insert(Int(scalar.value - mentionBase)) }
+            }
+        }
+        return out
     }
 
     /// Where addresses stand in `text`, in characters: the web addresses written out (LinkText, and `www.…`), and a
@@ -1443,6 +1501,15 @@ public enum RoomText {
             return lower..<(lower + found.address.count)
         }
         let chars = Array(text)
+        // `<ftp://…>`, `<mailto:…>`: an address in angle brackets, of any scheme.
+        var a = 0
+        while a < chars.count {
+            defer { a += 1 }
+            guard chars[a] == "<", let end = chars[(a + 1)...].firstIndex(where: { $0 == ">" || $0 == "<" || $0.isWhitespace }), chars[end] == ">",
+                  let colon = chars[(a + 1)..<end].firstIndex(of: ":"), colon > a + 1, chars[a + 1].isASCII, chars[a + 1].isLetter else { continue }
+            out.append((a + 1)..<end)
+            a = end
+        }
         // `www.…`, which the Markdown links by itself, as far as it goes: to a space or a `<` (review #2614).
         var w = 0
         while w + 4 <= chars.count {
@@ -1457,7 +1524,7 @@ public enum RoomText {
         while i + 1 < chars.count {
             guard chars[i] == "]", chars[i + 1] == "(" else { i += 1; continue }
             var j = i + 2
-            while j < chars.count, chars[j] == " " { j += 1 }
+            while j < chars.count, chars[j].isWhitespace { j += 1 }
             let start = j
             if j < chars.count, chars[j] == "<" {
                 while j < chars.count, chars[j] != ">", chars[j] != "\n" { j += chars[j] == "\\" ? 2 : 1 }

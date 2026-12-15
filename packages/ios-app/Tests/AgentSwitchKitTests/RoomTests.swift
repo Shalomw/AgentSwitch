@@ -834,17 +834,59 @@ final class RoomTests: XCTestCase {
         }
         func links(_ a: AttributedString) -> [String] { a.runs.compactMap { $0.link?.absoluteString } }
 
-        // Where a link goes is not for the room's members to change (review #2614): with `@ios` a member or not.
+        // Where a link goes is not for the room's members to change (review #2614, #2641, #2644): with `@ios` a member
+        // or not, read as the page reads a message.
+        func page(_ text: String, _ handles: Set<String>) -> (AttributedString, [String]) {
+            RoomText.reading(text, handles: handles) { RoomMarkdown.attributed($0, lineStart: true) }
+        }
         for written in ["[docs](https://example.org/@ios/doc)", "[docs](https://example.org/a(b)/@ios/doc)",
                         "[docs](https://example.org/a\\)/@ios/doc)", "[docs](<https://example.org/a b/@ios>)",
                         "[docs](https://example.org/@ios \"t @ios\")", "https://example.org/@ios/doc", "看https://example.org/@ios/doc",
                         "<https://example.org/@ios/doc>", "www.example.org/@ios/doc", "[@ios](https://example.org/@ios)",
                         "[docs](/rooms/@ios?x=(1))", "**[docs](https://example.org/@IOS)**", "[a](https://x.org/A%20b/@ios)",
-                        "`https://example.org/@ios`", "[docs](https://example.org/@ios/doc) 问 @ios"] {
-            let (marked, _) = RoomText.markingMentions(written, handles: ["ios"])
-            let (plain, _) = RoomText.markingMentions(written, handles: [])
-            XCTAssertEqual(links(RoomMarkdown.attributed(marked, lineStart: true)), links(RoomMarkdown.attributed(plain, lineStart: true)), written)
+                        "`https://example.org/@ios`", "[docs](https://example.org/@ios/doc) 问 @ios",
+                        "[a](\t/rooms/@ios)", "<ftp://example.org/@ios/doc>", "<mailto:x@ios>", "[a]( <ftp://x.org/@ios> 'b @ios')",
+                        "https://example.org/a\\_b/@ios/doc", "https://example.org/a\\(b/@ios", "https://example.org/a\\*b/@ios",
+                        "https://example.org/a\\[b\\]/@ios", "https&#58;//example.org/@ios", "https\\://example.org/@ios",
+                        "www&#46;example.org/@ios", "&#119;ww.example.org/@ios", "[a](https://example.org/&#64;ios/@ios)",
+                        "https://example.org/a&amp;b/@ios 问 @ios", "#12@ios"] {
+            XCTAssertEqual(links(page(written, ["ios"]).0), links(page(written, []).0), written)
         }
+        XCTAssertEqual(page("[a](\t/rooms/@ios) 问 @ios", ["ios"]).1, ["ios"], "the name in the target put back, the other still one")
+        // Whatever the reading takes for a link (the phone's Foundation may read otherwise than this one): a reading
+        // that takes `go:` and what follows for one, its name standing in put back, the other name still one…
+        let goes: (String) -> AttributedString = { text in
+            var run = AttributedString(text)
+            if let go = run.range(of: "go:") {
+                let rest = String(run[go.upperBound...].characters.prefix { !$0.isWhitespace })
+                let end = run.characters.index(go.upperBound, offsetBy: rest.count)
+                run[go.lowerBound..<end].link = URL(string: "https://x.org/" + (rest.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""))
+            }
+            return run
+        }
+        let went = RoomText.reading("go:@ios 问 @ios", handles: ["ios"], parse: goes)
+        XCTAssertEqual(went.names, ["ios"])
+        XCTAssertEqual(links(went.run), ["https://x.org/@ios"])
+        // …and one whose links end at a character not an address's: where they go otherwise than as written, it is
+        // read as written, its names as words.
+        let cut: (String) -> AttributedString = { text in
+            var run = AttributedString(text)
+            if let at = run.range(of: "https://") {
+                let rest = String(run[at.lowerBound...].characters.prefix { $0.isASCII && !$0.isWhitespace })
+                run[at.lowerBound..<run.characters.index(at.lowerBound, offsetBy: rest.count)].link = URL(string: rest)
+            }
+            return run
+        }
+        let short = RoomText.reading("https://x.org/a\\b/@ios 问 @ios", handles: ["ios"], parse: cut)
+        XCTAssertEqual(short.names, [])
+        XCTAssertEqual(links(short.run), links(cut("https://x.org/a\\b/@ios 问 @ios")), "as written")
+        XCTAssertNotEqual(links(short.run), [], "the reading here does link it")
+
+        // Known as addresses before any reading: no second one needed.
+        for address in ["[a](\t/rooms/@ios)", "<ftp://example.org/@ios/doc>"] {
+            XCTAssertEqual(RoomText.markingMentions(address, handles: ["ios"]).names, [], address)
+        }
+        XCTAssertEqual(page("**@ios** 看 https://example.org/", ["ios"]).1, ["ios"], "a link elsewhere leaves the names as they are")
 
         let (docs, none) = read("[docs](https://example.org/@ios/doc)")
         XCTAssertEqual(none, [])
