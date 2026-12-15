@@ -365,9 +365,7 @@ public struct IslandCompactTrailing: View {
     public var body: some View {
         let classic = state.isClassic
         Group {
-            // As the capsule's: how a turn ended in its colour, while one is on show or all of them are over; a tick or
-            // `!`, not a dot (user #2440).
-            if state.message == nil, let end = LiveLook.end(state), state.rows.isEmpty || state.result != nil {
+            if let end = Self.end(state) {
                 EndGlyph(end: end)
             } else if state.chat {
                 ChatTally(state: state, island: true)
@@ -381,6 +379,13 @@ public struct IslandCompactTrailing: View {
         }
         .padding(.trailing, 4)
         .environment(\.liveClassic, classic)
+    }
+
+    /// The turn whose end is said here, as the capsule's: how it ended in its colour while one is on show or all of
+    /// them are over; a tick or `!`, not a dot (user #2440). Not while a room's question waits for the user (review
+    /// #2480): then the hand, as the expanded island's `Waiting` and the mark on the left.
+    public static func end(_ state: LiveState) -> LiveState.End? {
+        state.phase == .result || state.phase == .ended ? LiveLook.end(state) : nil
     }
 }
 

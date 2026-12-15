@@ -160,6 +160,21 @@ final class LiveRenderTests: XCTestCase {
         }
     }
 
+    /// Right of the camera, how a turn ended only while that is what the island says (review #2480): a room's question
+    /// waiting after the last turn ended is the hand there, as the expanded island's `Waiting`.
+    func testTheCompactIslandSaysAnEndOnlyWhenTheIslandDoes() throws {
+        let states = Dictionary(uniqueKeysWithValues: Self.states)
+        let endedRooms = try XCTUnwrap(states["endedRooms"])
+        XCTAssertEqual(endedRooms.phase, .needsYou)
+        XCTAssertNil(IslandCompactTrailing.end(endedRooms))
+        XCTAssertEqual(IslandCompactTrailing.end(try XCTUnwrap(states["ended"]))?.id, Self.ends[0].id)
+        XCTAssertEqual(IslandCompactTrailing.end(try XCTUnwrap(states["result"]))?.id, Self.ends[1].id, "one on show, rooms asking or not")
+        XCTAssertEqual(IslandCompactTrailing.end(try XCTUnwrap(states["resultRunning"]))?.id, Self.ends[0].id)
+        for name in ["rooms", "roomsWaiting", "message", "running3", "needsYou"] {
+            XCTAssertNil(IslandCompactTrailing.end(try XCTUnwrap(states[name])), name)
+        }
+    }
+
     /// The lock screen gives a Live Activity about 160 pt; what is taller is cut at its top, the title line first
     /// (user #445). Every state, in both looks and when stale, fits at the card's width.
     @MainActor func testTheLockScreenCardFitsItsHeight() {
