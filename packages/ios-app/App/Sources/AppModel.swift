@@ -68,6 +68,14 @@ final class AppModel {
     @ObservationIgnored private var liveEndsOver: Task<Void, Never>?
     /// The app kept awake behind till the current Mac keeps the card it started (`holdForCard`, lead #2145).
     @ObservationIgnored var cardHold: Task<Void, Never>?
+    /// The Mac last told the app is in front (`tellFront`, lead #2238), by its fingerprint; the next telling of it, the
+    /// one on its way; the Macs from before, that do not take it.
+    @ObservationIgnored var frontTold: String?
+    @ObservationIgnored var frontAgain: Task<Void, Never>?
+    @ObservationIgnored var frontTelling: Task<Void, Never>?
+    @ObservationIgnored var frontUnknown: Set<String> = []
+    /// The scene went to the background and has not come to the front since.
+    @ObservationIgnored var sceneBehind = false
     /// Gone to the background since `resume` last ran (true at launch: the first time in front counts as back).
     @ObservationIgnored var wentBehind = true
     /// The app is in front (the scene is active).
@@ -388,6 +396,7 @@ final class AppModel {
                 // Told how to push to the phone: what changed, or all again where it did not know pushes before.
                 // Asked again each time (review #1613): whether it pushes may have changed while away.
                 if let mac = profile?.fingerprint { registerPush(again: mac) }
+                tellFront()
                 if let who = await fetch({ try await $0.me() }, quiet: true) { me = who }
             }
         }

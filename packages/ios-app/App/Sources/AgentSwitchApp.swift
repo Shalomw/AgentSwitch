@@ -132,8 +132,10 @@ struct AgentSwitchApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .background: lock.lockIfEnabled(); model.inFront = false; model.wentBehind = true; model.holdForCard()
-            case .active: model.inFront = true; model.resume()
+            case .background:
+                lock.lockIfEnabled(); model.inFront = false; model.wentBehind = true; model.sceneBehind = true
+                model.holdForCard(); model.tellFront()
+            case .active: model.inFront = true; model.sceneBehind = false; model.resume(); model.tellFront()
             default: model.inFront = false
             }
         }
