@@ -25,7 +25,11 @@
  *  for the first names no Enter at all (`↑/↓ Navigate · tab Amend · ctrl+g edit/expand command`) — taken as the hint on
  *  an Antigravity terminal's screen. The same line stands under what it completes while a command is typed (`> /model
  *  …`, `  /mcp …`): rows that all begin with `/` are that, and no question. And its status line stands under that
- *  line, at the screen's very end (in a terminal of ours the model's name, terminals/agy.ts): passed over.
+ *  line, at the screen's very end (in a terminal of ours the model's name, terminals/agy.ts): passed over. Its `/model`
+ *  (1.5.31, 2026-12-16, user #2548: 打个/model过去之后啥反应都没有) is plain rows of models, `> Gemini 3.1 Pro
+ *  (current · 512K)` where the selection stands, and between them and the hint how hard the selected one thinks — an
+ *  `Effort ◂ ◉──○ ▸` slider moved with ←/→, its levels under it, a line about the level: no row to take, left out.
+ *  Its rows say more after a wide gap (`(current · 512K)`): that is a row's detail, as in a numbered list.
  *
  *  `title` is what is asked: the paragraph above the rows that asks something, else the nearest. `text` is everything
  *  the screen says above the rows, when that is more than the title — a folder's question is several paragraphs, and
@@ -71,7 +75,7 @@ const edges = (l: string): string => l.replace(/^[\s│|╭╰─]+|[\s│|╮�
  *  `harness` the agent whose screen it is, for the shapes only one of them draws (Grok's) and the hint only one of
  *  them writes (Antigravity's). */
 export function choicesOnScreen(all: readonly string[], cols?: number, harness?: string): ScreenChoices | null {
-  const lines = harness === "agy" ? aboveStatusLine(all) : all;
+  const lines = harness === "agy" ? withoutEffort(aboveStatusLine(all)) : all;
   const width = cols ?? Math.max(0, ...lines.map((l) => l.trimEnd().length));
   const own = harness === "grok" ? radio(lines) ?? keyed(lines, width) : null;
   const hint = harness === "agy" ? AGY_HINT : TAKE_HINT;
@@ -80,7 +84,37 @@ export function choicesOnScreen(all: readonly string[], cols?: number, harness?:
   // What Antigravity completes under its input while a command is typed is no question.
   if (harness === "agy" && found.options.every((o) => o.label.startsWith("/"))) return null;
   const { title, text } = found.asked ?? asked(lines, found.first, width);
-  return { title, options: found.options, selected: found.selected, ...(text && text !== title ? { text } : {}) };
+  const options = harness === "agy" ? found.options.map(detailed) : found.options;
+  return { title, options, selected: found.selected, ...(text && text !== title ? { text } : {}) };
+}
+
+/** A row's words up to a wide gap, and what follows it as its detail (`Gemini 3.1 Pro    (current · 512K)`). */
+function detailed(o: ScreenChoices["options"][number]): ScreenChoices["options"][number] {
+  if (o.detail !== undefined || o.key !== undefined) return o;
+  const [label, ...rest] = o.label.split(/\s{2,}/);
+  const detail = rest.join(" ").trim();
+  return detail ? { label: label!.trim(), detail: detail.slice(0, 300) } : o;
+}
+
+/** The slider of Antigravity's `/model`: how hard the selected model thinks. */
+const AGY_EFFORT = /^\s*Effort\s+◂/u;
+/** How many rows the slider and what it says take above the hint. */
+const AGY_EFFORT_ROWS = 5;
+
+/** The field over the models of Antigravity's `/model` that narrows them as you type: it asks nothing. */
+const AGY_SEARCH = /^\s*Search:(?:\s|$)/u;
+
+/** An Antigravity screen without the slider between a list and its hint (its `/model`), so that the rows stand right
+ *  above the hint as in its other lists, and without the search field over them, so that what is asked is its heading
+ *  (`Switch Model`). */
+function withoutEffort(lines: readonly string[]): readonly string[] {
+  let hint = lines.length - 1;
+  while (hint >= 0 && !lines[hint]!.trim()) hint -= 1;
+  if (hint < 0 || !AGY_HINT.test(lines[hint]!)) return lines;
+  for (let i = hint - 1; i >= 0 && hint - i <= AGY_EFFORT_ROWS; i--) {
+    if (AGY_EFFORT.test(lines[i]!)) return [...lines.slice(0, i), ...lines.slice(hint)].filter((l) => !AGY_SEARCH.test(l));
+  }
+  return lines;
 }
 
 /** How many rows Antigravity's status line may take under a list's hint. */

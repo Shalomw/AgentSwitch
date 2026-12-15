@@ -390,6 +390,24 @@ describe("the lists Antigravity draws on its screen", () => {
     // At rest there is none.
     expect(choicesOnScreen(["  done", "", "────────────", "> Auto mode: edits & safe commands auto-approved (shift+tab to cycle)", "────────────", "Gemini 4 Hydrogen (High)"], 120, "agy")).toBeNull();
   });
+
+  it("its /model is read as a list of its models — the slider of how hard one thinks and the search field are not rows (user #2548)", () => {
+    // Read off Antigravity CLI 1.5.31 in a pty, 2026-12-16: `/model` typed as a screen types it, at its prompt.
+    const MODEL = ["  Antigravity CLI 1.5.31", "  Gemini API key", "  Gemini 3.1 Pro (Low)", "  ~/project", "─".repeat(100), ">", "─".repeat(100), "Switch Model", "", "  Search:  ", "          ────────────────────", "",
+      "  Gemini 4 Neon", "  Gemini 4 Carbon", "  Gemini 4 Hydrogen", "  Gemini 4 Argon", "  Gemini 3.8 Flash", "  Gemini 3.7 Flash", "  Gemini 3.6 Flash", "> Gemini 3.1 Pro    (current · 512K)", "",
+      "  Effort  ◂            ◉──────────────────────○            ▸", "                      low                   high          ", "            Faster responses, lighter reasoning — great for simpler tasks", "",
+      "Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back", "", "Gemini 3.1 Pro · low"];
+    expect(choicesOnScreen(MODEL, 100, "agy")).toEqual({
+      title: "Switch Model", selected: 7,
+      options: [{ label: "Gemini 4 Neon" }, { label: "Gemini 4 Carbon" }, { label: "Gemini 4 Hydrogen" }, { label: "Gemini 4 Argon" }, { label: "Gemini 3.8 Flash" }, { label: "Gemini 3.7 Flash" },
+        { label: "Gemini 3.6 Flash" }, { label: "Gemini 3.1 Pro", detail: "(current · 512K)" }],
+    });
+    // Narrowed by what was typed in its field: the same.
+    const narrowed = MODEL.map((l) => (l === "  Search:  " ? "  Search: flash" : l));
+    expect(choicesOnScreen(narrowed, 100, "agy")?.title).toBe("Switch Model");
+    // Another agent's screen with such a slider is not read so.
+    expect(choicesOnScreen(MODEL, 100, "codex")).toBeNull();
+  });
 });
 
 describe("Antigravity's conversations", () => {
