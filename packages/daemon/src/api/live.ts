@@ -16,7 +16,7 @@ import { permissionTarget, type TerminalHost, type TerminalInfo } from "../termi
 import { speakable } from "../util/speakable.js";
 import type { ApiDeps } from "./shared.js";
 import { remoteCaller } from "../core/caller.js";
-import type { RoomStore, Seat } from "../rooms/store.js";
+import type { Message, RoomStore, Seat } from "../rooms/store.js";
 import { avatarFrom } from "../rooms/store.js";
 import type { Face } from "../rooms/face.js";
 import type { Avatar } from "../rooms/avatars.js";
@@ -66,6 +66,9 @@ export type LiveSeat = { readonly room: string; readonly roomName: string; reado
 
 /** A room with something going on (user #338): what came last and from whom, how much the user has not read, how many
  *  of its members are at work, how many questions wait for the user's answer, and the faces of its members. */
+/** A room's message as the island shows it. */
+export type RoomLine = { readonly seq: number; readonly from: string; readonly text: string; readonly at: number; readonly toYou: boolean; readonly face: Face | null; readonly avatar: Avatar | null };
+
 export type LiveRoom = {
   readonly node?: LiveNode;
   readonly id: string;
@@ -76,7 +79,10 @@ export type LiveRoom = {
   readonly questions: number;
   readonly working: number;
   /** `toYou`: addressed to the user (an answer to what the user said, or naming the user). */
-  readonly last: { readonly seq: number; readonly from: string; readonly text: string; readonly at: number; readonly toYou: boolean; readonly face: Face | null; readonly avatar: Avatar | null } | null;
+  readonly last: RoomLine | null;
+  /** The latest unread message for the user (named, or in a topic the user follows), when it is not `last` (review
+   *  #2253: one for the user, then another, between two looks — what to alert for is this one). */
+  readonly mention?: RoomLine;
   /** Up to four members, those at work first. */
   readonly faces: readonly { readonly handle: string; readonly face: Face | null; readonly avatar: Avatar | null; readonly working: boolean }[];
 };
@@ -182,13 +188,17 @@ function roomFrom(raw: Record<string, unknown>, node: LiveNode): LiveRoom | null
     const f = v as { rows?: unknown; color?: unknown } | null;
     return f && Array.isArray(f.rows) && f.rows.length === 5 && f.rows.every((r) => typeof r === "string" && /^[#.]{5}$/.test(r)) && typeof f.color === "number" ? { rows: f.rows as string[], color: n(f.color) % 10 } : null;
   };
-  const l = raw.last as Record<string, unknown> | null | undefined;
-  const last = l && typeof l === "object" ? { seq: n(l.seq), from: text(l.from, 60), text: text(l.text, ROOM_LINE_CHARS * 4), at: n(l.at), toYou: l.toYou === true, face: face(l.face), avatar: avatarFrom(l.avatar) } : null;
+  const line = (v: unknown): RoomLine | null => {
+    const l = v as Record<string, unknown> | null | undefined;
+    return l && typeof l === "object" ? { seq: n(l.seq), from: text(l.from, 60), text: text(l.text, ROOM_LINE_CHARS * 4), at: n(l.at), toYou: l.toYou === true, face: face(l.face), avatar: avatarFrom(l.avatar) } : null;
+  };
+  const last = line(raw.last), mention = line(raw.mention);
   const faces = (Array.isArray(raw.faces) ? raw.faces : []).slice(0, 4).flatMap((v) => {
     const o = v as Record<string, unknown> | null;
     return o && typeof o === "object" && typeof o.handle === "string" ? [{ handle: text(o.handle, 60), face: face(o.face), avatar: avatarFrom(o.avatar), working: o.working === true }] : [];
   });
-  return { node, id: text(raw.id, 40), name: text(raw.name, TITLE_CHARS * 4), unread: n(raw.unread), forYou: raw.forYou === true, questions: n(raw.questions), working: n(raw.working), last, faces };
+  return { node, id: text(raw.id, 40), name: text(raw.name, TITLE_CHARS * 4), unread: n(raw.unread), forYou: raw.forYou === true, questions: n(raw.questions), working: n(raw.working), last, faces,
+    ...(mention?.toYou && mention.seq !== last?.seq ? { mention } : {}) };
 }
 
 /** A request as another node sent it, in the card's form; null for anything else. */
@@ -250,12 +260,17 @@ export function liveRooms(rooms: RoomStore, terminals: TerminalHost | undefined,
     const questions = rooms.questionsForYou(room.id).length;
     if (!unread.count && !working && !questions) continue;
     const m = rooms.last(room.id);
-    const from = m ? room.seats.find((s) => s.handle === m.from) : undefined;
+    const mention = unread.forYou ? rooms.lastForYou(room.id) : null;
+    const said = (x: Message): RoomLine => {
+      const from = room.seats.find((s) => s.handle === x.from);
+      return { seq: x.seq, from: x.from, text: x.deleted ? "（已删除）" : clip(readable(plain(x.text)), ROOM_LINE_CHARS) || (x.files?.length ? "[文件]" : ""), at: x.at, toYou: rooms.forYou(room.id, x), face: from?.face ?? null, avatar: from ? rooms.avatarOf(from) : null };
+    };
     const faces = [...here.filter((s) => s.kind === "session" && busy(s)), ...here.filter((s) => s.kind === "session" && !busy(s))].slice(0, 4)
       .map((s) => ({ handle: s.handle, face: s.face, avatar: rooms.avatarOf(s), working: busy(s) }));
     out.push({
       id: room.id, name: clip(room.name, TITLE_CHARS), unread: unread.count, forYou: unread.forYou, questions, working, faces,
-      last: m ? { seq: m.seq, from: m.from, text: m.deleted ? "（已删除）" : clip(readable(plain(m.text)), ROOM_LINE_CHARS) || (m.files?.length ? "[文件]" : ""), at: m.at, toYou: rooms.forYou(room.id, m), face: from?.face ?? null, avatar: from ? rooms.avatarOf(from) : null } : null,
+      last: m ? said(m) : null,
+      ...(mention && mention.seq !== m?.seq ? { mention: said(mention) } : {}),
     });
   }
   return out.sort((a, b) => b.questions - a.questions || Number(b.forYou) - Number(a.forYou) || (b.last?.at ?? 0) - (a.last?.at ?? 0)).slice(0, LIVE_ROOMS);

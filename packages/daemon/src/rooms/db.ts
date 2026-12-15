@@ -137,6 +137,7 @@ export class RoomDb {
       topicOf: p("SELECT seq, body FROM messages WHERE room = ? AND topic = ? ORDER BY seq"),
       topicRecent: p("SELECT topic, seq, body FROM (SELECT topic, seq, body, ROW_NUMBER() OVER (PARTITION BY topic ORDER BY seq DESC) AS r FROM messages WHERE room = ? AND topic IS NOT NULL) WHERE r <= 2 ORDER BY seq"),
       unreadTopics: p("SELECT DISTINCT topic FROM messages WHERE room = ? AND seq > ? AND topic IS NOT NULL AND sender != 'you'"),
+      mayBeForYou: p("SELECT seq, body FROM messages WHERE room = ? AND seq > ? AND sender != 'you' AND (to_you = 1 OR topic IS NOT NULL) ORDER BY seq DESC LIMIT ?"),
     };
   }
 
@@ -382,6 +383,8 @@ export class RoomDb {
   }
 
   /** The topics another than the user said something in after `seq`. */
+  /** The last `n` after `seq` from others that may be for the user (named, or in a topic), the latest first. */
+  mayBeForYou(room: string, after: number, n: number): StoredMessage[] { return this.q.mayBeForYou!.all(room, after, n) as StoredMessage[]; }
   unreadTopics(room: string, after: number): number[] { return (this.q.unreadTopics!.all(room, after) as { topic: number }[]).map((r) => r.topic); }
   /** These messages, by number (those there are). */
   bodies(room: string, seqs: readonly number[]): StoredMessage[] {

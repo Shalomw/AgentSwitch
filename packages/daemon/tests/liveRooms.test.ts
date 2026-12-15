@@ -64,6 +64,48 @@ describe("rooms on the island", () => {
     expect([await one("t1"), await one("t2")]).toEqual(["room-1", undefined]);
   });
 
+  it("says the latest unread message for the user when another came after it — named, or in a topic the user follows; none deleted, read or not for the user (review #2253)", () => {
+    const store = new RoomStore(mkdtempSync(join(tmpdir(), "as-liverooms-")));
+    const room = store.create({ name: "Room" });
+    const was = { agent: "codex", name: "alpha", cwd: "/w", model: null, profile: null };
+    const a = store.seat(room.id, { terminal: "t1", was }), b = store.seat(room.id, { terminal: "t2", was: { ...was, name: "beta" } });
+    const look = () => liveSnapshot(host([]), 10, store).rooms!.find((r) => r.id === room.id)!;
+    // For the user, then another: the one for the user is said apart from the last.
+    const named = store.post(room.id, { from: a.handle, text: "@you 好了", to: ["you"] });
+    expect("mention" in look()).toBe(false);   // it is the last itself
+    const other = store.post(room.id, { from: b.handle, text: "我也好了" });
+    expect([look().last!.seq, look().last!.toYou, look().mention]).toEqual([other.seq, false, expect.objectContaining({ seq: named.seq, from: a.handle, text: "@you 好了", toYou: true })]);
+    // Seen: none.
+    store.read(room.id, other.seq);
+    // A topic the user began: a reply in it is for the user; a topic of others' is not.
+    const root = store.post(room.id, { from: "you", text: "看一下这个" });
+    store.read(room.id, root.seq);
+    const reply = store.post(room.id, { from: a.handle, text: "看了", topic: root.seq });
+    const theirs = store.post(room.id, { from: b.handle, text: "另一件事" });
+    store.post(room.id, { from: a.handle, text: "回 beta", topic: theirs.seq });
+    expect(look().mention).toMatchObject({ seq: reply.seq, text: "看了" });
+    store.read(room.id, store.last(room.id)!.seq);
+    store.post(room.id, { from: b.handle, text: "只是聊天", topic: theirs.seq });
+    store.post(room.id, { from: a.handle, text: "又一句" });
+    expect(look().forYou).toBe(false);
+    expect("mention" in look()).toBe(false);
+    // Deleted since: not said.
+    const gone = store.post(room.id, { from: a.handle, text: "@you 删掉的", to: ["you"] });
+    store.post(room.id, { from: b.handle, text: "之后" });
+    store.deleteMessage(room.id, gone.seq);
+    expect("mention" in look()).toBe(false);
+  });
+
+  it("takes another node's mention as it sends it, for the user and not the last; anything else, none (review #2253)", () => {
+    const line = (seq: number, toYou: boolean) => ({ seq, from: "alpha", text: "t", at: 1, toYou });
+    const theirs = (mention: unknown, last = line(5, false)) => withNodes({ rows: [], running: 0, waiting: 0, ended: [], open: 0, now: 10 },
+      [{ id: "n2", name: "Studio", body: { now: 10, rooms: [{ id: "r1", name: "R", unread: 2, forYou: true, questions: 0, working: 0, last, faces: [], mention }] } }]).rooms![0]!;
+    expect(theirs(line(4, true)).mention).toMatchObject({ seq: 4, toYou: true });
+    expect("mention" in theirs(line(4, false))).toBe(false);
+    expect("mention" in theirs(line(5, true), line(5, true))).toBe(false);
+    expect("mention" in theirs("x")).toBe(false);
+  });
+
   it("takes another node's rooms, marked with the node, read field by field", () => {
     const own = liveSnapshot(host([]), 10, new RoomStore(mkdtempSync(join(tmpdir(), "as-liverooms-"))));
     const merged = withNodes(own, [{ id: "n1", name: "Studio", body: { rows: [], ended: [], rooms: [{ id: "r1", name: "Launch", unread: 2, forYou: true, questions: 0, working: 1, last: { seq: 3, from: "alpha", text: "done", at: 5 }, faces: [{ handle: "alpha", working: true }] }, { id: "r2", node: { id: "x" } }] } }]);

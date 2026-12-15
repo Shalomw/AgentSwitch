@@ -698,6 +698,17 @@ export class RoomStore {
     return topics.length && this.followed(id, topics).size ? { ...got, forYou: true } : got;
   }
 
+  /** The latest message for the user (`forYou`) after what the user has seen, not deleted; null when there is none —
+   *  among the last `FOR_YOU_LOOK` from others that may be (review #2253: one for the user and another after it, seen
+   *  between two looks at the room's last, and the one for the user was not told). */
+  lastForYou(id: string): Message | null {
+    const room = this.get(id);
+    const got = parsed(this.db.mayBeForYou(id, room.readSeq, FOR_YOU_LOOK)).filter((m) => !m.deleted && m.from !== YOU);
+    const topics = [...new Set(got.flatMap((m) => (m.to.includes(YOU) || m.topic === undefined ? [] : [m.topic])))];
+    const followed = topics.length ? this.followed(id, topics) : new Set<number>();
+    return got.find((m) => m.to.includes(YOU) || (m.topic !== undefined && followed.has(m.topic))) ?? null;
+  }
+
   /** Whether a message is for the user: named in it, or said by another in a topic the user follows. */
   forYou(id: string, m: Message): boolean {
     if (m.from === YOU) return false;
@@ -1735,6 +1746,9 @@ export class RoomStore {
     return room;
   }
 }
+
+/** How many of a room's latest unread messages from others `lastForYou` looks through. */
+const FOR_YOU_LOOK = 50;
 
 /** Messages as the database keeps them, read back; one that does not read is left out. */
 function parsed(rows: readonly StoredMessage[]): Message[] {
