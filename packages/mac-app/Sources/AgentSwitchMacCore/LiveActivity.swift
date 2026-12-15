@@ -494,7 +494,10 @@ public struct LivePresenter: Equatable, Sendable {
             messageUntil = now.addingTimeInterval(Self.messageShown)
             if opener == nil || opener == .result || opener == .message, next.waiting == 0 { opener = .message }
         } else if let shown = message, let latest = next.rooms.first(where: { $0.key == shown.key }) {
-            message = latest
+            // The room's counts as they are now; the message on show stays the one for you that dropped it, whatever
+            // came after it there (review #2253).
+            message = .init(id: latest.id, name: latest.name, unread: latest.unread, forYou: latest.forYou, questions: latest.questions,
+                            working: latest.working, last: shown.last, faces: latest.faces, node: latest.node)
         }
         let news = ends.filter { next.now.timeIntervalSince($0.at) < Self.freshEnd && !watched($0) && !$0.byRoom }
         for end in news.reversed() where !end.ok { unseenFailures.insert(end, at: 0) }

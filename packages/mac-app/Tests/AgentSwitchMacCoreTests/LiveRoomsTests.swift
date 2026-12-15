@@ -23,6 +23,24 @@ final class LiveRoomsTests: XCTestCase {
         XCTAssertNil(p.opener)
     }
 
+    /// Review #2253: another message in the room while one for you is on show does not take its place.
+    func testTheMessageForYouStaysOnShow() {
+        var p = LivePresenter()
+        p.receive(LiveSnapshot(rows: [], now: t0, rooms: [room(seq: 1, toYou: false, at: t0 - 100)]), at: t0)
+        XCTAssertEqual(p.receive(LiveSnapshot(rows: [], now: t0 + 1, rooms: [room(seq: 2, toYou: true, at: t0 + 1)]), at: t0 + 1), .message)
+        let after = LiveSnapshot.RoomLine(id: "r1", name: "Launch", unread: 2, forYou: true,
+                                          last: .init(seq: 3, from: "gamma", text: "ok", at: t0 + 2))
+        XCTAssertNil(p.receive(LiveSnapshot(rows: [], now: t0 + 2, rooms: [after]), at: t0 + 2))
+        XCTAssertEqual(p.opener, .message)
+        XCTAssertEqual(p.message?.last?.seq, 2)
+        XCTAssertEqual(p.message?.unread, 2)
+        // A new one for you takes its place.
+        let next = LiveSnapshot.RoomLine(id: "r1", name: "Launch", unread: 3, forYou: true,
+                                         last: .init(seq: 4, from: "beta", text: "@you look", at: t0 + 3, toYou: true))
+        XCTAssertEqual(p.receive(LiveSnapshot(rows: [], now: t0 + 3, rooms: [next]), at: t0 + 3), .message)
+        XCTAssertEqual(p.message?.last?.seq, 4)
+    }
+
     func testNotForTheRoomOnScreenNorAnotherSessions() {
         var p = LivePresenter()
         p.receive(LiveSnapshot(rows: [], now: t0, rooms: [room(seq: 1, toYou: false, at: t0 - 100)]), at: t0)
