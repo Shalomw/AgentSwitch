@@ -35,76 +35,164 @@ final class RoomModelsHolderTests: XCTestCase {
 
     private func profile(_ holder: RoomModelsHolder) -> RoomModels.Profile? { holder.list?.agents["claude-code"]?.profiles.first }
 
+    /// A node's Models for Admins as its service keeps them: what is written is what is read after.
+    @MainActor final class Node {
+        let models: [String]
+        var off: [String] = []
+        private(set) var sent: [[String]] = []
+        let made: ([String], [String]) -> RoomModels
+        init(_ models: [String], made: @escaping ([String], [String]) -> RoomModels) { self.models = models; self.made = made }
+        func read() -> RoomModels { made(models, off) }
+        func write(_ off: [String]) { sent.append(off); self.off = off }
+    }
+
+    private func node(_ models: [String]) -> Node { Node(models) { self.list($0, off: $1) } }
+
+    /// The page's single switch: one model off, from the profile as given, else as it was when clicked.
+    private func turnOff(_ model: String, _ holder: RoomModelsHolder, on name: String = "", clicked: [String] = [],
+                         write: @escaping @MainActor ([String]) async throws -> Void, read: @escaping @MainActor () async throws -> RoomModels,
+                         failed: @escaping @MainActor (Error) -> Void = { _ in }) {
+        holder.set(on: name, agent: "claude-code", profile: "p", off: { now in
+            let off = now?.off ?? clicked
+            return off.contains(model) ? off : off + [model]
+        }, write: write, read: read, failed: failed)
+    }
+
     /// The auditor's: A read slowly, B opened meanwhile; A's answer is not shown, and Turn All Off sends B's ids to B.
     func testANodeLeftsLateListIsNotShownNorChanged() async {
-        let holder = RoomModelsHolder(), readA = Held<RoomModels>()
-        let a = Task { await holder.load("a", read: readA.call) }
+        let holder = RoomModelsHolder(), readA = Held<RoomModels>(), b = node(["b-opus", "b-sonnet"])
+        let a = holder.load("a", read: readA.call)
         await until(readA.open == 1)
         holder.clear()
-        await holder.load("b") { self.list(["b-opus", "b-sonnet"]) }
+        await holder.load("b", read: b.read).value
         readA.answer(.success(list(["a-opus", "a-sonnet"])))
         await a.value
         XCTAssertEqual(profile(holder)?.models(holder.list!.agents["claude-code"]!).map(\.id), ["b-opus", "b-sonnet"])
 
-        var sent: [String: [String]] = [:]
+        var sentA: [[String]] = []
         let shownModels = holder.list!.agents["claude-code"]!.models
-        holder.set(on: "b", agent: "claude-code", profile: "p", off: { _ in shownModels.map(\.id) },
-                   write: { sent["b"] = $0 }, read: { self.list(["b-opus", "b-sonnet"], off: ["b-opus", "b-sonnet"]) })
+        holder.set(on: "b", agent: "claude-code", profile: "p", off: { _ in shownModels.map(\.id) }, write: b.write, read: b.read)
         // Asked of a node not shown: not sent anywhere.
-        holder.set(on: "a", agent: "claude-code", profile: "p", off: { _ in ["a-opus"] }, write: { sent["a"] = $0 }, read: { self.list([]) })
+        holder.set(on: "a", agent: "claude-code", profile: "p", off: { _ in ["a-opus"] }, write: { sentA.append($0) }, read: { self.list([]) })
         await until(self.profile(holder)?.off.count == 2)
-        XCTAssertEqual(sent, ["b": ["b-opus", "b-sonnet"]])
+        XCTAssertEqual(b.sent, [["b-opus", "b-sonnet"]])
+        XCTAssertEqual(sentA, [])
     }
 
     func testAFailureOfANodeLeftSaysNothing() async {
         let holder = RoomModelsHolder(), readA = Held<RoomModels>()
         var said: [String] = []
-        let a = Task { await holder.load("a", read: readA.call, failed: { said.append("\($0)") }) }
+        let a = holder.load("a", read: readA.call, failed: { said.append("\($0)") })
         await until(readA.open == 1)
         holder.clear()
-        await holder.load("b") { self.list(["opus"]) }
+        await holder.load("b") { self.list(["opus"]) }.value
         readA.answer(.failure(DaemonError.unreachable("gone")))
         await a.value
         XCTAssertEqual(said, [])
         XCTAssertNotNil(holder.list)
     }
 
+    /// The auditor's (#2569): a read asked, then another node opened before its task got to run — its answer is not
+    /// taken, for the node, the clearing and the asking were settled when it was asked.
+    func testAReadIsSettledWhenAskedNotWhenItRuns() async {
+        let holder = RoomModelsHolder(), readB = Held<RoomModels>()
+        let a = holder.load("a") { self.list(["a-opus"]) }
+        holder.clear()
+        let b = holder.load("b", read: readB.call)
+        await a.value
+        XCTAssertNil(holder.list, "A's list is not shown as B's")
+        await until(readB.open == 1)
+        readB.answer(.success(list(["b-opus"])))
+        await b.value
+        XCTAssertEqual(holder.list?.agents["claude-code"]?.models.map(\.id), ["b-opus"])
+    }
+
     /// Two clicks before the first is answered: the second is worked out from what the first left, not from the list
-    /// both were clicked on (else the first change is undone).
+    /// both were clicked on (else the first change is undone). The first reads the node before it is worked out.
     func testChangesGoOneAfterAnotherEachFromWhatTheOneBeforeLeft() async {
         let holder = RoomModelsHolder(), write = Held<Void>(), read = Held<RoomModels>()
-        await holder.load("") { self.list(["opus", "sonnet", "haiku"]) }
+        await holder.load("") { self.list(["opus", "sonnet", "haiku"]) }.value
         var sent: [[String]] = []
-        func toggleOff(_ model: String) {
-            holder.set(on: "", agent: "claude-code", profile: "p", off: { now in (now?.off ?? []) + [model] },
-                       write: { sent.append($0); try await write.call() }, read: read.call)
-        }
-        toggleOff("opus")
-        toggleOff("sonnet")
+        for model in ["opus", "sonnet"] { turnOff(model, holder, write: { sent.append($0); try await write.call() }, read: read.call) }
+        await until(read.open == 1)
+        read.answer(.success(list(["opus", "sonnet", "haiku"])))
         await until(write.open == 1)
         await Task.yield()
         XCTAssertEqual(sent, [["opus"]], "the second waits for the first")
         write.answer(.success(()))
         await until(read.open == 1)
         read.answer(.success(list(["opus", "sonnet", "haiku"], off: ["opus"])))
+        // What the first left is known: the second goes on from it without reading again.
         await until(write.open == 1)
         XCTAssertEqual(sent, [["opus"], ["opus", "sonnet"]])
+        XCTAssertEqual(read.calls, 2)
         write.answer(.success(()))
         await until(read.open == 1)
         read.answer(.success(list(["opus", "sonnet", "haiku"], off: ["opus", "sonnet"])))
         await until(self.profile(holder)?.off == ["opus", "sonnet"])
     }
 
+    /// The auditor's (#2568): Opus and Sonnet turned off one after the other, the first slow; meanwhile the Models
+    /// window is opened again, or another node is opened. The second still goes on from what the first left, not from
+    /// the list as clicked — Opus stays off.
+    func testAChangeAfterOneWhoseListIsGoneGoesOnFromWhatItLeft() async {
+        for meanwhile in ["opened again", "another node"] {
+            let holder = RoomModelsHolder(), mac = node(["opus", "sonnet", "haiku"]), other = node(["b-opus"]), write = Held<Void>()
+            await holder.load("", read: mac.read).value
+            for model in ["opus", "sonnet"] { turnOff(model, holder, write: { mac.write($0); try await write.call() }, read: mac.read) }
+            await until(write.open == 1)
+            holder.clear()
+            let shown = meanwhile == "another node" ? holder.load("b", read: other.read) : holder.load("", read: mac.read)
+            write.answer(.success(()))
+            await until(write.open == 1)
+            XCTAssertEqual(mac.sent, [["opus"], ["opus", "sonnet"]], meanwhile)
+            write.answer(.success(()))
+            await shown.value
+            if meanwhile == "opened again" {
+                XCTAssertEqual(profile(holder)?.off, ["opus", "sonnet"], "read after the changes")
+            } else {
+                XCTAssertEqual(holder.list?.agents["claude-code"]?.models.map(\.id), ["b-opus"])
+                XCTAssertEqual(other.sent, [])
+            }
+        }
+    }
+
+    /// The auditor's (#2568): the first change written but the read after it failed — not known what it left, so the
+    /// second reads the node before it is worked out; a read that fails there sends nothing.
+    func testAChangeAfterOneNotKnownReadsFirst() async {
+        let holder = RoomModelsHolder(), mac = node(["opus", "sonnet", "haiku"]), read = Held<RoomModels>()
+        await holder.load("", read: mac.read).value
+        var said = 0
+        for model in ["opus", "sonnet", "haiku"] { turnOff(model, holder, write: mac.write, read: read.call, failed: { _ in said += 1 }) }
+        await until(read.open == 1)
+        read.answer(.success(mac.read()))
+        await until(read.open == 1)
+        XCTAssertEqual(mac.sent, [["opus"]])
+        read.answer(.failure(DaemonError.unreachable("gone")))   // the read after the first
+        await until(read.open == 1)
+        XCTAssertEqual(mac.sent, [["opus"]], "the second reads before it sends")
+        read.answer(.success(mac.read()))
+        await until(read.open == 1)
+        XCTAssertEqual(mac.sent, [["opus"], ["opus", "sonnet"]])
+        read.answer(.failure(DaemonError.unreachable("gone")))   // the read after the second
+        await until(read.open == 1)
+        read.answer(.failure(DaemonError.unreachable("gone")))   // the third's read before it: nothing sent
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(mac.sent, [["opus"], ["opus", "sonnet"]])
+        XCTAssertEqual(said, 3)
+        XCTAssertEqual(mac.off, ["opus", "sonnet"])
+    }
+
     /// The window opened again while a change is on its way: the list is read after it, and a read asked before a
     /// change answers too late to be shown.
     func testAReadWaitsForTheChangeOnItsWay() async {
         let holder = RoomModelsHolder(), write = Held<Void>(), read = Held<RoomModels>()
-        await holder.load("") { self.list(["opus"]) }
+        await holder.load("") { self.list(["opus"]) }.value
         holder.set(on: "", agent: "claude-code", profile: "p", off: { _ in ["opus"] }, write: { _ in try await write.call() }, read: { self.list(["opus"], off: ["opus"]) })
         await until(write.open == 1)
         holder.clear()
         XCTAssertNil(holder.list)
-        let again = Task { await holder.load("", read: read.call) }
+        let again = holder.load("", read: read.call)
         await Task.yield()
         XCTAssertEqual(read.calls, 0, "not read before the change is answered")
         write.answer(.success(()))
@@ -116,8 +204,8 @@ final class RoomModelsHolderTests: XCTestCase {
 
     func testAReadAskedBeforeAChangeIsNotShownOverIt() async {
         let holder = RoomModelsHolder(), early = Held<RoomModels>()
-        await holder.load("") { self.list(["opus"]) }
-        let first = Task { await holder.load("", read: early.call) }
+        await holder.load("") { self.list(["opus"]) }.value
+        let first = holder.load("", read: early.call)
         await until(early.open == 1)
         holder.set(on: "", agent: "claude-code", profile: "p", off: { _ in ["opus"] }, write: { _ in }, read: { self.list(["opus"], off: ["opus"]) })
         await until(self.profile(holder)?.off == ["opus"])

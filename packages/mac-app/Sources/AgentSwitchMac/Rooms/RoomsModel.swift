@@ -1496,15 +1496,15 @@ final class RoomsModel {
         return Dictionary(hits.map { ("\($0.harness):\($0.id)", $0.excerpt) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// The node's models read, its client taken now (review #2538).
+    /// The node's models read, its client and the node taken now (review #2538, #2569).
     func loadAdminModels() {
         guard !demo else { return }
         let client = client()
-        Task { await admin.load(nodeId ?? "", read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) }) }
+        admin.load(nodeId ?? "", read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }
 
-    /// One model on or off, for sessions a session starts under one profile: worked out from the profile as the changes
-    /// before it left it, sent to the node shown when it was clicked.
+    /// One model on or off, for sessions a session starts under one profile: worked out from the profile as it stands on
+    /// the node when the change is sent, to the node shown when it was clicked.
     func setAdminModel(_ model: String, on: Bool, agent: String, profile: RoomModels.Profile) {
         guard !demo else { return }
         let client = client()
