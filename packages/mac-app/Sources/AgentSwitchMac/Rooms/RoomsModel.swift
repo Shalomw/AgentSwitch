@@ -709,6 +709,9 @@ final class RoomsModel {
     /// The rooms' own settings (user #2286), read when the Models sheet opens; nil: not read yet, or a service from
     /// before them (the sheet leaves them out).
     private(set) var roomSettings: RoomSettings?
+    /// The settings' reads and sets numbered: only the latest one's answer is taken, and only on the node it was asked
+    /// of (review #2302: a late answer, or another node's, written over the one on screen).
+    @ObservationIgnored private var settingsRound = 0
     /// What is in the room's shared folder, read when its sheet opens; nil: not read yet.
     private(set) var shared: RoomFiles?
     /// The sessions running on the node, for a sheet's list.
@@ -1504,7 +1507,13 @@ final class RoomsModel {
     /// A service from before the rooms' settings answers 404: nothing to say, the sheet leaves them out.
     func loadRoomSettings() {
         guard !demo else { return }
-        Task { roomSettings = try? await client().roomSettings() }
+        settingsRound += 1
+        let round = settingsRound, node = nodeId, client = client()
+        Task {
+            let got = try? await client.roomSettings()
+            guard settingsRound == round, nodeId == node else { return }
+            roomSettings = got
+        }
     }
 
     /// When a member Claude's safeguard flagged goes back (user #2286): shown at once, put back if the service says no.
@@ -1512,8 +1521,15 @@ final class RoomsModel {
         guard let was = roomSettings, was.safeguardRewind != value else { return }
         roomSettings?.safeguardRewind = value
         guard !demo else { return }
+        settingsRound += 1
+        let round = settingsRound, node = nodeId, client = client()
         Task {
-            do { roomSettings = try await client().setRoomSettings(safeguardRewind: value) } catch {
+            do {
+                let now = try await client.setRoomSettings(safeguardRewind: value)
+                guard settingsRound == round, nodeId == node else { return }
+                roomSettings = now
+            } catch {
+                guard settingsRound == round, nodeId == node else { return }
                 roomSettings = was
                 problem = Self.say(error)
             }
