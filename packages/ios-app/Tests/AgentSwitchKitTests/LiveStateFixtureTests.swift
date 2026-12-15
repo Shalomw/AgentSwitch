@@ -81,17 +81,22 @@ final class LiveStateFixtureTests: XCTestCase {
                 }
                 return #"{"kind":"permission","id":\#(try quoted(ask.id)),"tool":\#(try quoted(ask.tool)),"target":"","where":\#(try quoted(t.cwd))}"#
             } ?? "null"
-            let json = #"{"id":\#(try quoted(t.id)),"kind":"terminal","title":\#(try quoted(row.title)),"step":\#(try quoted(row.step)),"#
-                + #""doing":\#(try quoted(row.doing ?? "")),"model":\#(try quoted(agents[t.harness] ?? t.harness)),"agent":\#(try quoted(t.harness)),"#
-                + #""startedAt":\#(at),"needsYou":\#(row.needsYou),"ask":\#(asked)"# + (c.seats[t.id].map { #","seat":\#($0)"# } ?? "")
-                + (t.forRoom.map { #","forRoom":"\#($0)""# } ?? "") + "}"
+            // One piece at a time: as one expression, CI's compiler gave up type-checking it in time.
+            var json = #"{"id":\#(try quoted(t.id)),"kind":"terminal","title":\#(try quoted(row.title)),"step":\#(try quoted(row.step)),"#
+            json += #""doing":\#(try quoted(row.doing ?? "")),"model":\#(try quoted(agents[t.harness] ?? t.harness)),"agent":\#(try quoted(t.harness)),"#
+            json += #""startedAt":\#(at),"needsYou":\#(row.needsYou),"ask":\#(asked)"#
+            if let seat = c.seats[t.id] { json += #","seat":\#(seat)"# }
+            if let room = t.forRoom { json += #","forRoom":"\#(room)""# }
+            json += "}"
             rows.append((row.needsYou, at, json))
         }
         rows.sort { ($0.needsYou ? 0 : 1, $1.at) < ($1.needsYou ? 0 : 1, $0.at) }
         let waiting = rows.filter(\.needsYou).count
         let open = terminals.filter { $0.status != .exited }.count
-        return #"{"rows":[\#((rows.map(\.json) + c.foreign).joined(separator: ","))],"running":\#(rows.count - waiting),"waiting":\#(waiting),"#
-            + #""ended":[\#(c.ended.joined(separator: ","))],"open":\#(open),"now":\#(c.now)"# + (c.rooms.map { #","rooms":\#($0)"# } ?? "") + "}"
+        var live = #"{"rows":[\#((rows.map(\.json) + c.foreign).joined(separator: ","))],"running":\#(rows.count - waiting),"waiting":\#(waiting),"#
+        live += #""ended":[\#(c.ended.joined(separator: ","))],"open":\#(open),"now":\#(c.now)"#
+        if let rooms = c.rooms { live += #","rooms":\#(rooms)"# }
+        return live + "}"
     }
 
     static func quoted(_ s: String) throws -> String {
