@@ -568,7 +568,9 @@ class RoomPageModel(
                 // Late: nothing, not even the error cleared nor the room marked read.
                 RoomReads.Take.Late -> return
                 RoomReads.Take.Same -> Unit
-                RoomReads.Take.Again -> {
+                is RoomReads.Take.Again -> {
+                    // Not late: what came holds the user's own too, Sending… until said.
+                    outbox?.seen(id, take.messages)
                     startOver()
                     continue
                 }

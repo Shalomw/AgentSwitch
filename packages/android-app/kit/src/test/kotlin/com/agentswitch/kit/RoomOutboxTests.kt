@@ -524,6 +524,32 @@ class RoomOutboxTests {
         }
     }
 
+    /**
+     * Review #2783: one taken off the line after its failure but before its wait begins (here, as its pace is worked
+     * out) does not wait: the next goes at once.
+     */
+    @Test
+    fun oneTakenOffBeforeItsWaitBeginsLetsTheNextGo() = runTest {
+        for (how in listOf("remove", "seen")) {
+            val mac = Mac()
+            mac.script.addLast(refused)
+            var box: RoomOutbox? = null
+            val pace = object : AbstractList<kotlin.time.Duration>() {
+                override val size = 1
+                override fun get(index: Int): kotlin.time.Duration {
+                    if (how == "remove") box!!.remove("aaaaaaaa1") else box!!.seen("r", listOf(message(5, "aaaaaaaa1", "aaaaaaaa1")))
+                    return 8.seconds
+                }
+            }
+            box = RoomOutbox(backgroundScope, send = { mac.send(it) }, retry = RetrySchedule(steps = pace, jitter = 0.0))
+            box.submit(out("aaaaaaaa1"))
+            box.submit(out("bbbbbbbb2"))
+            runCurrent()
+            assertEquals(listOf("aaaaaaaa1", "bbbbbbbb2"), mac.sent.map { it.cid }, how)
+            assertTrue(box.items.value.isEmpty(), how)
+        }
+    }
+
     /** Review #2690 ⑥: a send to the last Mac that ends after the switch (it did not stop when told) is nothing to this one. */
     @Test
     fun aSendToTheLastMacThatEndsAfterTheSwitchIsNothingToThisOne() = runTest {

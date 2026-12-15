@@ -204,7 +204,8 @@ class AgentSwitchAPI(
     /**
      * One request and its answer, as raw bytes. The wait grows with how slow the path is (LinkHealth); an ordinary
      * request's time is reported back, a long one's (an upload, a slow write) is not, as its time is the Mac's work.
-     * A GET asked while the same one is on its way shares it (ReadCoalescer); a page's first read is kept (ResponseCache).
+     * A GET asked while the same one is on its way shares it (ReadCoalescer) — unless `alone`: still taken in the order
+     * sent; a page's first read is kept (ResponseCache).
      */
     suspend fun exchange(
         method: String,
@@ -214,6 +215,7 @@ class AgentSwitchAPI(
         headers: Map<String, String> = emptyMap(),
         timeout: Duration? = null,
         contentType: String = "application/json",
+        alone: Boolean = false,
     ): Pair<ByteArray, HTTPResponse> {
         val endpoint = endpoints.endpoint()
         val base = timeout ?: requestTimeout
@@ -252,7 +254,7 @@ class AgentSwitchAPI(
         // per choice; review #2558): one that went out on the network before is not this one's answer. Taken in the
         // order sent (review #2590): a late answer from before does not write over a later one, here or in the cache.
         return coalescer.read(
-            key = "${req.url}|${System.identityHashCode(endpoint)}|${headers.toSortedMap()}",
+            key = "${req.url}|${System.identityHashCode(endpoint)}|${headers.toSortedMap()}" + if (alone) "|" + java.util.UUID.randomUUID() else "",
             resource = com.agentswitch.kit.storage.ReadCoalescer.resource(req.url),
             asked = headers.entries.firstOrNull { it.key.equals("If-None-Match", ignoreCase = true) }?.value,
             send = send,

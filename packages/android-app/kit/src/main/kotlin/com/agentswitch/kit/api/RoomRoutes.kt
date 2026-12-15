@@ -69,7 +69,9 @@ suspend fun AgentSwitchAPI.rooms(etag: String?): Pair<RoomList, String?>? =
  *  (`main=1`, user #568): a topic's replies are read in the topic, but for those sent to the room too. `after`: only the
  *  messages after it, the earliest [RoomReads.most] (RoomReads), the rest whole. */
 suspend fun AgentSwitchAPI.room(id: String, etag: String?, after: Int? = null): Pair<RoomDetail, String?>? =
-    versioned(listOf("rooms", id), listOfNotNull(URLQueryItem("main", "1"), after?.let { URLQueryItem("after", it.toString()) }), etag, RoomDetail.serializer())
+    // Each its own request (review #2776): the page takes answers by the order of its reads, and one joined to the same
+    // read sent before (another read taken between) would bring that one's answer as its own.
+    versioned(listOf("rooms", id), listOfNotNull(URLQueryItem("main", "1"), after?.let { URLQueryItem("after", it.toString()) }), etag, RoomDetail.serializer(), alone = true)
 
 /** A new room with the sessions named seated in it; `problems` says which could not be. */
 suspend fun AgentSwitchAPI.createRoom(name: String, topic: String, terminals: List<String>): RoomDetail =

@@ -92,6 +92,10 @@ class RoomPageReadTest {
 
         /** The user's own, by number: their numbers (cid). */
         val mine = HashMap<Int, String>()
+
+        /** The room's name, as it is when each answer is written; by the order asked where it was another then. */
+        var name = "dev"
+        val names = HashMap<Int, String>()
         var whole: IntRange = 1..3
         var new: IntRange = IntRange.EMPTY
         var above: IntRange = IntRange.EMPTY
@@ -113,7 +117,8 @@ class RoomPageReadTest {
             val messages = seqs.joinToString(",") { seq ->
                 mine[seq]?.let { """{"seq":$seq,"from":"you","text":"m$seq","at":1,"cid":"$it"}""" } ?: """{"seq":$seq,"from":"web","text":"m$seq","at":1}"""
             }
-            val body = if ("before=" in query) """{"messages":[$messages]}""" else """{"room":{"id":"r","name":"dev"},"messages":[$messages]}"""
+            val named = names[n] ?: name
+            val body = if ("before=" in query) """{"messages":[$messages]}""" else """{"room":{"id":"r","name":"$named"},"messages":[$messages]}"""
             return body.toByteArray() to HTTPResponse(200, mapOf("Content-Type" to "application/json", "ETag" to "E$n"))
         }
 
@@ -124,7 +129,11 @@ class RoomPageReadTest {
         mac: SlowMac, cache: ResponseCache? = null, outbox: com.agentswitch.kit.api.RoomOutbox? = null,
         body: suspend kotlinx.coroutines.CoroutineScope.(RoomPageModel, AgentSwitchAPI) -> T,
     ): T = runBlocking {
-        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "t").also { it.cache = cache }
+        // As the app makes it: the same read on its way shared, reads taken in the order sent.
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "t").also {
+            it.cache = cache
+            it.coalescer = com.agentswitch.kit.storage.ReadCoalescer()
+        }
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined)
         try { body(scope, RoomPageModel("r", outbox = outbox), api) } finally { scope.cancel() }
     }
@@ -146,6 +155,48 @@ class RoomPageReadTest {
             mac.new = 205..1203
             model.refresh(api)
             assertEquals((1..1203).toList(), model.allMessages.map { it.seq })
+        }
+        // Exactly as many as come at most, the user's own among them: said to what waits before the page starts over.
+        val many = SlowMac().apply { mine[4] = "bbbbbbbb2"; new = 4..1003 }
+        val waiting = com.agentswitch.kit.api.RoomOutbox(kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), send = { error("not sent") })
+        waiting.demo(listOf(com.agentswitch.kit.api.RoomOutgoing(cid = "bbbbbbbb2", room = "r", text = "m4", state = com.agentswitch.kit.api.RoomOutgoing.State.NotSent)))
+        page(many, outbox = waiting) { model, api ->
+            model.refresh(api)
+            many.whole = 1004..1203
+            model.refresh(api)
+            assertEquals(listOf("/rooms/r?main=1", "/rooms/r?main=1&after=3", "/rooms/r?main=1"), many.asked.map { it.substringBefore("&If") })
+            assertEquals((1004..1203).toList(), model.allMessages.map { it.seq })
+            assertEquals(emptyList(), waiting.items.value, "review #2777")
+        }
+    }
+
+    /**
+     * Review #2776: a read of the room asked while the same one is on its way, another read taken between, is its own
+     * request — not the old one's answer under the new one's number.
+     */
+    @Test
+    fun aReadOfTheRoomIsItsOwnRequest() {
+        for (end in listOf(200, 404, 503)) {
+            val mac = SlowMac().apply { name = "A" }
+            page(mac) { model, api ->
+                model.refresh(api)
+                val old = mac.gate(1)
+                mac.names[1] = "A"
+                if (end != 200) mac.status[1] = end
+                val early = launch { model.refresh(api) }
+                mac.name = "B"
+                model.readWhole()
+                model.refresh(api)
+                assertEquals("B", model.detail?.room?.name)
+                // The same read as the old one: its own request, not a wait for the old one's answer.
+                assertNotNull(kotlinx.coroutines.withTimeoutOrNull(5_000) { model.refresh(api) }, "$end: it waited for the old read")
+                assertEquals(4, mac.asked.size, "$end: ${mac.asked}")
+                old.complete(Unit)
+                early.join()
+                assertEquals("B", model.detail?.room?.name, "$end")
+                assertEquals(false, model.gone, "$end")
+                assertNull(model.error, "$end")
+            }
         }
     }
 

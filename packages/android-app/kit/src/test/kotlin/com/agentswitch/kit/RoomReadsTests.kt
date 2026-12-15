@@ -81,7 +81,8 @@ class RoomReadsTests {
         val reads = RoomReads(now = { 0 })
         val shown = (reads.took(reads.next(), room(1, 2, 3) to "W", null) as RoomReads.Take.Room).detail
         val after = reads.next()
-        assertEquals(RoomReads.Take.Again, reads.took(after, range(4, RoomReads.most) to "X", shown))
+        val many = reads.took(after, range(4, RoomReads.most) to "X", shown)
+        assertEquals((4..1003).toList(), (many as RoomReads.Take.Again).messages.map { it.seq }, "said to what waits to be sent (review #2777)")
         val whole = reads.next()
         assertNull(whole.after)
         val again = reads.took(whole, range(1100, RoomReads.whole) to "W2", null) as RoomReads.Take.Room

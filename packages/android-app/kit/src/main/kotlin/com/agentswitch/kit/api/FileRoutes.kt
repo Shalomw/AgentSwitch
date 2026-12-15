@@ -78,14 +78,18 @@ suspend fun AgentSwitchAPI.downloadFile(path: String, to: File, progress: (Doubl
     }
 }
 
-/** A JSON GET sent with the version the screen has (`If-None-Match`): null when the Mac says it is unchanged. */
+/**
+ * A JSON GET sent with the version the screen has (`If-None-Match`): null when the Mac says it is unchanged. `alone`:
+ * not joined to the same read on its way (AgentSwitchAPI.exchange).
+ */
 internal suspend fun <T> AgentSwitchAPI.versioned(
     path: List<String>,
     query: List<URLQueryItem>,
     etag: String?,
     reply: KSerializer<T>,
+    alone: Boolean = false,
 ): Pair<T, String?>? {
-    val (data, response) = exchange("GET", path, query, null, headers = if (etag != null) mapOf("If-None-Match" to etag) else emptyMap())
+    val (data, response) = exchange("GET", path, query, null, headers = if (etag != null) mapOf("If-None-Match" to etag) else emptyMap(), alone = alone)
     if (response.statusCode == 304) return null
     val value = AgentSwitchAPI.decode(data, response, reply)
     return value to response.header("ETag")

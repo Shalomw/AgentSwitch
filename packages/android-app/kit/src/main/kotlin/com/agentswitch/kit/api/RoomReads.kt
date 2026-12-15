@@ -41,8 +41,11 @@ class RoomReads(
          */
         data class Room(val detail: RoomDetail, val messages: List<RoomMessage>, val startOver: Boolean) : Take()
 
-        /** There may be more than came: the page lets go of what it has and reads the room whole at once. */
-        data object Again : Take()
+        /**
+         * There may be more than came: the page lets go of what it has and reads the room whole at once — [messages]
+         * (those that came) said to what waits to be sent first (review #2777).
+         */
+        data class Again(val messages: List<RoomMessage>) : Take()
     }
 
     private var tickets = 0L
@@ -123,7 +126,7 @@ class RoomReads(
             wholeWanted = tickets
             last = null
             afterSeen = null
-            return Take.Again
+            return Take.Again(detail.messages)
         }
         last = maxOf(last, detail.messages.maxOfOrNull { it.seq })
         return Take.Room(merged(before, detail, after), detail.messages, startOver = false)
