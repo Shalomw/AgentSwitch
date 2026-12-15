@@ -61,11 +61,13 @@ public final class RoomSettingsHolder {
     }
 
     /// Read from node `node` with `read`, after any change on its way to it: what it answers then is what is there.
+    /// Read again whenever its page is seen again (review #2521: closed, changed on the phone, opened — still the old
+    /// way); the node shown keeps what it shows meanwhile. A reading given up (its page gone) says nothing.
     public func load(_ node: String, read: @escaping @MainActor () async throws -> RoomSettings) async {
         show(node)
         guard !demoing else { return }
         await changing[node]?.task.value
-        guard shown == node, changing[node] == nil else { return }
+        guard !Task.isCancelled, shown == node, changing[node] == nil else { return }
         let mine = next(node)
         do {
             let got = try await read()
@@ -74,7 +76,7 @@ public final class RoomSettingsHolder {
             unsupported = false
             problem = nil
         } catch {
-            guard shown == node, asked[node] == mine else { return }
+            guard !Task.isCancelled, shown == node, asked[node] == mine else { return }
             settings = nil
             unsupported = Self.predates(error)
             problem = unsupported ? nil : Self.say(error)
@@ -110,6 +112,12 @@ public final class RoomSettingsHolder {
         self.settings = settings
         unsupported = false
         problem = nil
+    }
+
+    /// The node to show: `node` while it is this Mac ("") or still paired, else this Mac (review #2522: a node taken out
+    /// of the list stayed shown, and a pick went to it). One offline but still listed stays.
+    public static func kept(_ node: String, among listed: [String]) -> String {
+        node.isEmpty || listed.contains(node) ? node : ""
     }
 
     /// A service from before a route: 404, whether a route that took the path for another thing said why or not.

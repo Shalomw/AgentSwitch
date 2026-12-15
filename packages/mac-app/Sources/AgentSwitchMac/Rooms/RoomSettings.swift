@@ -54,6 +54,8 @@ enum RoomTimeline {
 /// a node, for all its rooms (Safeguard Rewind, lead #2493: where the phone has it, Settings › Rooms).
 struct RoomSettingsView: View {
     @Environment(AppModel.self) private var model
+    /// The window is open and not covered: the rooms' settings are read again each time it is (review #2521).
+    @Environment(\.onScreen) private var onScreen
     /// The node whose rooms' settings are shown; empty: this Mac.
     @State private var node = ""
     @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
@@ -108,10 +110,15 @@ struct RoomSettingsView: View {
         }
         .formStyle(.grouped)
         .task { await model.nodes.refresh(model) }
-        .task(id: node) {
+        // Read on showing, on another node picked, and whenever the window is seen again: closed and opened, the
+        // window is kept and its page with it (review #2521), and the phone may have changed them meanwhile.
+        .task(id: "\(node)|\(onScreen)") {
+            guard onScreen else { return }
             let client = model.client(on: node.isEmpty ? nil : node)
             await model.roomSettings.load(node) { try await client.roomSettings() }
         }
+        // A node no longer paired: back to this Mac (review #2522).
+        .onChange(of: model.nodes.nodes.map(\.id)) { _, listed in node = RoomSettingsHolder.kept(node, among: listed) }
     }
 
     /// When a member Claude's safeguard flagged goes back to before the room's message it was answering (user #2286):
@@ -119,6 +126,8 @@ struct RoomSettingsView: View {
     /// choices until it is answered.
     @ViewBuilder private var safeguard: some View {
         let holder = model.roomSettings
+        // Only what is of the node picked (review #2522): another node's, still there while this one is read, is not.
+        let mine = holder.shown == node
         Section {
             if !model.nodes.nodes.isEmpty {
                 Picker("Node", selection: $node) {
@@ -128,7 +137,9 @@ struct RoomSettingsView: View {
                     }
                 }
             }
-            if holder.unsupported {
+            if !mine {
+                LabeledContent("Rewind") { ProgressView().controlSize(.small) }
+            } else if holder.unsupported {
                 Text("这个节点的服务版本较旧，更新后才能在这里设置")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             } else if let picked = holder.picked {
@@ -146,7 +157,7 @@ struct RoomSettingsView: View {
             } else if holder.problem == nil {
                 LabeledContent("Rewind") { ProgressView().controlSize(.small) }
             }
-            if let problem = holder.problem {
+            if mine, let problem = holder.problem {
                 Text(problem).font(.system(size: 11.5)).foregroundStyle(Color.failed).fixedSize(horizontal: false, vertical: true)
             }
         } header: {

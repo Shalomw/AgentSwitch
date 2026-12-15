@@ -123,6 +123,39 @@ final class RoomSettingsHolderTests: XCTestCase {
         XCTAssertEqual(holder.settings, fallback)
     }
 
+    /// Review #2521: the page seen again reads again, and takes what the service says now (the phone changed it).
+    func testReadAgainTheNodeShownTakesWhatItSaysNow() async {
+        let holder = RoomSettingsHolder(), read = Held()
+        await holder.load("") { RoomSettings(safeguardRewind: .stop) }
+        let again = Task { await holder.load("", read: read.call) }
+        await until(read.open == 1)
+        XCTAssertEqual(holder.picked, .stop, "what was read stays while it is read again")
+        read.answer(.success(fallback))
+        await again.value
+        XCTAssertEqual(holder.settings, fallback)
+    }
+
+    /// A reading given up (its page closed, or left for another): its failure is not said.
+    func testAReadingGivenUpSaysNothing() async {
+        let holder = RoomSettingsHolder(), read = Held()
+        await holder.load("") { RoomSettings(safeguardRewind: .stop) }
+        let given = Task { await holder.load("", read: read.call) }
+        await until(read.open == 1)
+        given.cancel()
+        read.answer(.failure(DaemonError.unreachable("cancelled")))
+        await given.value
+        XCTAssertNil(holder.problem)
+        XCTAssertEqual(holder.settings, stop)
+    }
+
+    /// Review #2522: a node no longer paired is not shown; this Mac is.
+    func testANodeNoLongerListedIsThisMac() {
+        XCTAssertEqual(RoomSettingsHolder.kept("a", among: ["a", "b"]), "a")
+        XCTAssertEqual(RoomSettingsHolder.kept("a", among: ["b"]), "")
+        XCTAssertEqual(RoomSettingsHolder.kept("a", among: []), "")
+        XCTAssertEqual(RoomSettingsHolder.kept("", among: []), "")
+    }
+
     func testTheDesignPreviewAsksNothing() async {
         let holder = RoomSettingsHolder()
         holder.demo(stop)
