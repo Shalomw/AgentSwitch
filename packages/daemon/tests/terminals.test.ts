@@ -459,6 +459,9 @@ describe("terminal host", () => {
     // How it asks now, in the terminals' words: auto as auto, bypass as bypass, a narrower one as asking each time.
     await hook("UserPromptSubmit", { permission_mode: "auto" });
     expect(goesOnWith(now()).mode).toBe("auto");
+    // A sub-agent's (Explore plans) is not the conversation's (review #2287).
+    await hook("PreToolUse", { permission_mode: "plan", agent_id: "explore-1", tool_name: "Read", tool_input: {}, tool_use_id: "toolu_x" });
+    expect([now().modeNow, goesOnWith(now()).mode]).toEqual(["auto", "auto"]);
     await hook("UserPromptSubmit", { permission_mode: "bypassPermissions" });
     expect(goesOnWith(now()).mode).toBe("bypass");
     await hook("UserPromptSubmit", { permission_mode: "acceptEdits" });
@@ -484,6 +487,10 @@ describe("terminal host", () => {
     // A sub-agent's is not the conversation's.
     await hook("PostModelSwitch", { from_model: "claude-opus-5-5", to_model: "claude-opus-4-8", requested_model: null, source: "auto", agent_id: "sub-1" });
     expect([now().modelNow, now().modelBeforeFallback, fell.length]).toEqual(["claude-opus-5-5", null, 4]);
+    // One that does not say what it switched from: from the one it said it was on (review #2289).
+    await hook("PostModelSwitch", { to_model: "claude-opus-5", requested_model: null, source: "auto" });
+    await hook("PostModelSwitch", { from_model: "claude-opus-5", to_model: "claude-opus-4-8", requested_model: null, source: "auto" });
+    expect([now().modelNow, now().modelBeforeFallback, fell.length]).toEqual(["claude-opus-4-8", "claude-opus-5-5", 6]);
   });
 
   it("tells a fallback on a flag from plan mode's switch by the models' families (user #2286)", () => {

@@ -1769,12 +1769,13 @@ export class TerminalHost {
       // (Grok keeps a session in a folder named for it: `<id>/updates.jsonl`.)
       if (typeof file === "string" && isAbsolute(file) && file.length < 4096 && (basename(file).includes(p.session_id) || basename(dirname(file)) === p.session_id)) s.recordFile = file;
     }
-    // How it asks now: Claude Code says it with every call.
-    if (typeof p.permission_mode === "string" && /^[A-Za-z]{2,40}$/.test(p.permission_mode)) this.modeIs(s, p.permission_mode);
-    // Where it works now (the window's title says it): Claude Code and Codex send it with every call.
-    if (typeof p.cwd === "string" && p.cwd.startsWith("/") && p.cwd.length < 4096) s.agentCwd = p.cwd;
     // Claude Code says in every hook call made inside a sub-agent which one it is.
     const agentId = typeof p.agent_id === "string" && p.agent_id ? p.agent_id : null;
+    // How it asks now: Claude Code says it with every call — the conversation's own, not a sub-agent's (Explore runs in
+    // plan mode; review #2287).
+    if (!agentId && typeof p.permission_mode === "string" && /^[A-Za-z]{2,40}$/.test(p.permission_mode)) this.modeIs(s, p.permission_mode);
+    // Where it works now (the window's title says it): Claude Code and Codex send it with every call.
+    if (typeof p.cwd === "string" && p.cwd.startsWith("/") && p.cwd.length < 4096) s.agentCwd = p.cwd;
     // A change of model is not the agent going on: it says nothing of what waits on its screen.
     if (call.event === "PreModelSwitch") {
       const asked = s.modelAsked;
@@ -1790,7 +1791,8 @@ export class TerminalHost {
       // Claude Code's own switch (`source: "auto"`) after its safeguard flagged a request: the model before the first
       // of a run of them is kept; any other (`command`, `picker`, `sdk`, `resume`) is the model chosen (user #2273).
       // Its other own switches (plan mode's) change neither.
-      const from = typeof p.from_model === "string" ? p.from_model.trim() : "";
+      // (Without its `from_model`: the one it said it was on, else the one it started with; review #2289.)
+      const from = (typeof p.from_model === "string" ? p.from_model.trim() : "") || s.modelNow || s.model || "";
       const fell = p.source === "auto" && !!from && from.length <= 200 && from !== to && fellBack(from, to);
       if (p.source !== "auto") s.modelBefore = null;
       else if (s.modelBefore === null && fell) s.modelBefore = from;

@@ -582,14 +582,14 @@ esac
     await hook(id, "PostModelSwitch", { from_model: "claude-opus-5-5", to_model: "claude-opus-5", requested_model: null, source: "auto" });
     await hook(id, "PostModelSwitch", { from_model: "claude-opus-5", to_model: "claude-opus-4-8", requested_model: null, source: "auto" });
     await hook(id, "UserPromptSubmit", { permission_mode: "auto" });
-    // The phone's screen sends the mode it was started in: the one it asks in now goes on.
-    const moved = await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: session, switchFrom: id, profile: other.id, mode: "manual" });
+    // A screen sends the mode it was started in, and a model: the one it asks in now and the one chosen go on (review #2287).
+    const moved = await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: session, switchFrom: id, profile: other.id, mode: "manual", model: "claude-sonnet-5-5" });
     expect(moved.status).toBe(201);
     expect(asked.at(-1)).toMatchObject({ model: "claude-opus-5-5", mode: "auto" });
     // On to a profile that pays by a key: its own model, not one of the subscription's; how it asks all the same.
     const next = moved.json.terminal as { id: string; agentSessionId: string };
     await hook(next.id, "UserPromptSubmit", { permission_mode: "bypassPermissions" });
-    const keyed = await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: next.agentSessionId, switchFrom: next.id, profile: key.id });
+    const keyed = await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: next.agentSessionId, switchFrom: next.id, profile: key.id, model: "claude-sonnet-5-5" });
     expect(keyed.status).toBe(201);
     expect(asked.at(-1)?.model).toBeUndefined();
     expect(asked.at(-1)?.mode).toBe("bypass");

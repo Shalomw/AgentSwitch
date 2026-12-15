@@ -180,7 +180,8 @@
   - 缓存还热、新模型又不是上一条回答用的那个时，它会先**问一次确认**（它自己画的，记录里看不到）。我们给终端多挂一个 `PreModelSwitch` hook：屏幕刚要求的那一次（20 秒内）答“放行”，不再问；你在终端里自己打的 `/model` 不放行，仍由它自己问。
   - `PostModelSwitch` hook 报切换后的模型：终端多一个字段 `modelNow`，事件流多一种事件 `model`，各处显示随之变。
   - 它自己换的（`source: "auto"`，自动回退；`PreModelSwitch` 不为它调用）：终端另记 `modelBeforeFallback`，是第一次回退之前的模型，连着回退不变；换成别的来源（`command`、`picker`、`sdk`、`resume`）或自己又回到那个模型就清掉。接着用（Continue As）、自动回退、席位续接都用它（用户 #2273）。
-    - `source: "auto"` 不只是回退：按它的文档，自己换模型有两种——safeguard 标记后换到同家族的旧模型重跑（Fable、Opus 5.5 → Opus 5 或 Opus 4.8，Sonnet 5.5 → Sonnet 5，Opus 5 → Opus 4.8），和 `opusplan` 这类设置进出计划模式时在 Opus、Sonnet（或 Haiku、Sonnet）之间换。过载时的备用模型只顶一轮，不报 `PostModelSwitch`。所以按模型 id 里的家族分（`fellBack`）：同家族或从 Fable 换到 Opus 算回退，跨 Opus、Sonnet、Haiku 的算计划模式，不记也不算回退；id 看不出家族的（网关自己的名字）算回退。子 agent 报的换模型不算这个会话的（2026-12-15，用户 #2286）。
+    - `source: "auto"` 不只是回退：按它的文档，自己换模型有两种——safeguard 标记后换到同家族的旧模型重跑（Fable、Opus 5.5 → Opus 5 或 Opus 4.8，Sonnet 5.5 → Sonnet 5，Opus 5 → Opus 4.8），和 `opusplan` 这类设置进出计划模式时在 Opus、Sonnet（或 Haiku、Sonnet）之间换。过载时的备用模型只顶一轮，不报 `PostModelSwitch`。所以按模型 id 里的家族分（`fellBack`）：同家族或从 Fable 换到 Opus 算回退，跨 Opus、Sonnet、Haiku 的算计划模式，不记也不算回退；id 看不出家族的（网关自己的名字）算回退。子 agent 报的换模型不算这个会话的（2026-12-15，用户 #2286）。没带 `from_model` 的，按它之前报的模型、再不然按启动时的算（审计 #2289）。
+    - 权限模式（`modeNow`）也只认主会话的 hook：子 agent 的调用带 `agent_id`，它的 `permission_mode` 是它自己的（Explore 用 plan），不算（审计 #2287）。
     - 算回退时还告诉群聊（`fellBack`）：设置成在回退时就退的，席位马上退回（chatroom-v0 §10.3 safeguard 自动退回）。
   - 它在工作或等你回答时不换（那条命令会被当成排队的话）：菜单里说明，接口回 409。
 - **Codex、OpenCode、pi**：它们换模型是自己的选择器（Codex 还要选推理强度），没有查到带参数直接切换的写法。菜单只有一项 `Choose in Terminal…`：切到终端视图，替你打出 `/model`（OpenCode 是 `/models`），在它的界面上选。

@@ -259,6 +259,34 @@ describe("a member taken back", () => {
     expect(rewind.refused("t1")).toBe(false);
   });
 
+  it("back from a fallback, one that falls back again goes on with the other model until a turn ends on the one chosen (review #2289)", async () => {
+    const { store, room, api, rewind, path, calls, host } = made();
+    falling(path, false);
+    rewind.fellBack("t1");
+    await new Promise((r) => setTimeout(r, 50));
+    const session = store.get(room.id).seats.find((s) => s.handle === api)!.session!.id;
+    let before: string | null = "claude-opus-5-5";
+    const fake = host as unknown as { get: (id: string) => TerminalInfo | null; recordFileOf: (id: string) => string | null };
+    fake.get = (id) => (id === "t9" ? { id: "t9", harness: "claude-code", status: "idle", agentSessionId: session, cwd: "/w", modelBeforeFallback: before } as unknown as TerminalInfo : null);
+    fake.recordFileOf = (id) => (id === "t9" ? join(path, "..", `${session}.jsonl`) : null);
+    const stopped = () => calls.filter((c) => c === "DELETE /terminals/t9").length;
+    // Its first request on the model chosen is flagged too: it goes on.
+    rewind.fellBack("t9");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stopped()).toBe(0);
+    // That turn ended on the other model: still so.
+    expect(rewind.refused("t9")).toBe(false);
+    rewind.fellBack("t9");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stopped()).toBe(0);
+    // A turn ended on the model chosen: the next fallback takes it back again.
+    before = null;
+    expect(rewind.refused("t9")).toBe(false);
+    rewind.fellBack("t9");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stopped()).toBe(1);
+  });
+
   it("a fallback in a turn the user typed is not the room's: it goes on", async () => {
     const { store, room, api, rewind, path, calls } = made();
     falling(path, true);

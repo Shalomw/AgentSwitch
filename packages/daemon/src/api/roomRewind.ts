@@ -62,6 +62,10 @@ export class SeatRewind {
   private readonly refusals = new Set<string>();
   /** Terminals being taken back because Claude Code fell back to another model (`fellBack`). */
   private readonly falling = new Set<string>();
+  /** Terminals a fallback took back to, until a turn of theirs ends on the model chosen: one that falls back again
+   *  there (a flag on what every request carries — its folder, its instructions) goes on with the other model rather
+   *  than going back before message after message (review #2289). */
+  private readonly cameBack = new Set<string>();
   constructor(private readonly d: RewindDeps) {}
 
   private recordOf(seat: Seat, agent: string): { readonly path: string; readonly session: SeatSession; readonly info: TerminalInfo | null } {
@@ -200,6 +204,7 @@ export class SeatRewind {
    *  handed it now). */
   refused(terminal: string): boolean {
     if (this.falling.has(terminal)) return true;
+    if (this.cameBack.has(terminal) && !this.d.host()?.get(terminal)?.modelBeforeFallback) this.cameBack.delete(terminal);
     const path = this.d.host()?.recordFileOf(terminal);
     if (!path || !existsSync(path)) return false;
     let tail: string[];
@@ -227,13 +232,13 @@ export class SeatRewind {
    *  before (user #2273). Nothing is handed it meanwhile (`refused`). */
   fellBack(terminal: string): void {
     const sits = this.d.rooms.roomsOf(terminal);
-    if (!sits.length || this.falling.has(terminal)) return;
+    if (!sits.length || this.falling.has(terminal) || this.cameBack.has(terminal)) return;
     this.falling.add(terminal);
     void (async () => {
       try {
         for (const { room, seat } of sits) {
           const done = await this.rewind(room.id, seat.handle, { kind: "refused", fellBack: true }, "safeguard");
-          if (done.ok) return;
+          if (done.ok) { this.cameBack.add(done.terminal); return; }
         }
       } finally { this.falling.delete(terminal); }
     })();

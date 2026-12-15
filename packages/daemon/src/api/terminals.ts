@@ -517,7 +517,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     }
     // Its model only between profiles that offer the same (none that pays by a key: that one's are its address's).
     const byKey = (id: string | null | undefined) => deps.profiles?.kindOf(body.data.harness, id ?? DEFAULT_PROFILE) === "api";
-    const model = body.data.model ?? (carried?.model && !byKey(previousProfile) && !byKey(wanted) ? carried.model : undefined);
+    // Continue As: the one the service finds, whatever a screen sent (review #2287); a resume, the one asked for.
+    const model = carried ? (carried.model && !byKey(previousProfile) && !byKey(wanted) ? carried.model : undefined) : body.data.model;
     const mode = carried?.mode ?? body.data.mode;
     try {
       const info = await host.spawn({ harness: body.data.harness, cwd, ...(profile ? { profile } : {}), ...(signIn ? { signIn: true as const } : {}), ...(model ? { model } : {}), ...(body.data.effort ? { effort: body.data.effort } : {}), ...(agentSessionId ? { resume: agentSessionId, ...(forks ? { fork: forks } : {}) } : {}),
