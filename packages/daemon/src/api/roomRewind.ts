@@ -226,8 +226,8 @@ export class SeatRewind {
   }
 
   /** Which room's message `terminal`'s turn answers, up to its refused reply (`fellBack`: up to now), among the rooms
-   *  it sits in (review #2296): the one whose message was handed it last; else one it read itself, the latest; null
-   *  when none is — then it stays as it is. */
+   *  it sits in (review #2296): the one whose message was handed it last; else the one it read itself last (taken back
+   *  to before its first read of it there; review #2307); null when none is — then it stays as it is. */
   private answering(terminal: string, fellBack: boolean): { readonly room: string; readonly handle: string } | null {
     const path = this.d.host()?.recordFileOf(terminal);
     if (!path || !existsSync(path)) return null;
@@ -240,7 +240,8 @@ export class SeatRewind {
       const cut = cutBeforeRefused(lines, room.name, at, room.id);
       if (!cut) continue;
       const read = cut.read === true;
-      if (!best || (best.read && !read) || (best.read === read && cut.line > best.line)) best = { room: room.id, handle: seat.handle, line: cut.line, read };
+      const line = read ? cut.lastRead ?? cut.line : cut.line;
+      if (!best || (best.read && !read) || (best.read === read && line > best.line)) best = { room: room.id, handle: seat.handle, line, read };
     }
     return best;
   }

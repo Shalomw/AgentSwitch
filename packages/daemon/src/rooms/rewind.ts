@@ -78,6 +78,9 @@ export type Cut = {
   readonly first: readonly number[];
   /** It had them by reading the room itself (room_read), not handed. */
   readonly read?: true;
+  /** Read so: the line its latest read of the room gave it back, in that stretch (which room it answers, when it was
+   *  handed none: review #2307). */
+  readonly lastRead?: number;
 };
 
 function cutAt(lines: readonly string[], line: number, room: string): Cut {
@@ -221,10 +224,11 @@ export function cutBeforeRefused(lines: readonly string[], room: string, refused
   // nothing and was refused was left as it was).
   const calls = readCalls(lines);
   let read: { readonly call: string; readonly seqs: number[] } | null = null;
+  let lastRead = -1;
   const fromRead = (): Cut | null => {
     if (!read) return null;
     const cut = cutBeforeCall(lines, room, read.call);
-    return cut && { ...cut, first: read.seqs, read: true };
+    return cut && { ...cut, first: read.seqs, read: true, lastRead };
   };
   for (let i = refused - 1; i >= 0; i--) {
     const e = parse(lines[i]!);
@@ -232,7 +236,7 @@ export function cutBeforeRefused(lines: readonly string[], room: string, refused
     const text = handed(e);
     if (text === null) {
       const r = calls.size ? readIn(e, room, calls, id) : null;
-      if (r) read = r;
+      if (r) { read = r; if (lastRead < 0) lastRead = i; }
       continue;
     }
     const d = delivered(text);

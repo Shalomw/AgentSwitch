@@ -321,6 +321,30 @@ describe("a member taken back", () => {
     expect(store.get(room.id).seats.find((s) => s.handle === api)!.rewound).toBeUndefined();
   });
 
+  it("sitting in two rooms, handed nothing, the room it read last goes back, to before its first read there (review #2307)", async () => {
+    const { store, room, api, rewind, path } = made();
+    const design = store.create({ name: "design" });
+    const there = store.seat(design.id, { terminal: "t1", was: { agent: "claude-code", name: "api", cwd: "/w", model: null, profile: null } }).handle;
+    store.note(design.id, there, { id: S, cwd: "/w" });
+    store.post(design.id, { from: "you", text: "look", to: [there] });
+    const read = (n: number, input: Record<string, unknown>, text: string) => [
+      JSON.stringify({ type: "assistant", uuid: `r${n}`, sessionId: S, timestamp: at(10 + n), message: { id: `m${n}`, role: "assistant", content: [{ type: "tool_use", id: `toolu_${n}`, name: "mcp__chatroom__room_read", input }] } }),
+      JSON.stringify({ type: "user", uuid: `t${n}`, sessionId: S, timestamp: at(10 + n), message: { role: "user", content: [{ type: "tool_result", tool_use_id: `toolu_${n}`, content: [{ type: "text", text }] }] } }),
+    ];
+    writeFileSync(path, `${[
+      ...readRecord(path).slice(0, 2),
+      JSON.stringify({ type: "user", uuid: "g1", sessionId: S, timestamp: at(9), message: { role: "user", content: "go on" } }),
+      ...read(1, { room: room.id, seq: 2 }, "#2 11-25 10:02 @you → @api\nhello 2"),
+      ...read(2, { room: design.id, seq: 1 }, "#1 11-25 10:03 @you → @api\nlook"),
+      ...read(3, { room: room.id, seq: 4 }, "#4 11-25 10:04 @you → @api\nhello 4"),
+      JSON.stringify({ type: "assistant", uuid: "z1", sessionId: S, timestamp: at(20), message: { id: "m9", role: "assistant", stop_reason: "refusal", content: [{ type: "text", text: "" }] } }),
+    ].join("\n")}\n`);
+    expect(rewind.refused("t1")).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(store.get(room.id).seats.find((s) => s.handle === api)!.rewound).toMatchObject({ why: "safeguard", seq: 2, line: 3 });
+    expect(store.get(design.id).seats.find((s) => s.handle === there)!.rewound).toBeUndefined();
+  });
+
   it("back from a fallback, one that falls back again goes on with the other model until a turn ends on the one chosen (review #2289)", async () => {
     const { store, room, api, rewind, path, calls, host } = made();
     falling(path, false);
