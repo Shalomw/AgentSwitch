@@ -143,7 +143,12 @@ class ReadCoalescer {
                     // Overtaken (review #2593): the later answer stands; with none this read can be given, it asks again.
                     if (!overtaken(resource, ticket)) throw e
                     given(resource, asking)?.let { return it }
-                    if (again++ >= tries) throw e
+                    if (again++ >= tries) {
+                        // Its last try lost on the way, after a later read was taken (review #2741): a page with a
+                        // copy keeps it, as when that try brings what is known to be old; a first read is told.
+                        if (asked != null && e is APIError.Transport) return ByteArray(0) to HTTPResponse(304)
+                        throw e
+                    }
                     continue
                 }
                 val next = take(resource, ticket, asking, answer, keep, last = again >= tries)

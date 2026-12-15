@@ -276,12 +276,20 @@ class SlowNetworkTests {
      */
     @Test
     fun aReadStillOvertakenAfterItsTriesLeavesThePageAsItIs() = runTest {
-        for (copy in listOf("Z", null)) {
+        // Its last try brings what is known to be old, or is lost on the way (review #2741): the same. No network
+        // any more is not that: it is said.
+        val lost = APIError.Transport("lost")
+        for ((copy, end) in listOf<Pair<String?, APIError?>>("Z" to null, null to null, "Z" to lost, null to lost, "Z" to APIError.Unreachable)) {
             val gates = List(3) { kotlinx.coroutines.CompletableDeferred<Unit>() }
             var whole = 0
             val transport = FakeTransport({ req, _ ->
                 if (req.headers["If-None-Match"] == "A") versioned("A", status = 304)
-                else { gates[whole++].await(); versioned("v0") }
+                else {
+                    val n = whole++
+                    gates[n].await()
+                    if (end != null && n == 2) throw end
+                    versioned("v0")
+                }
             })
             val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = transport, token = "t")
             api.coalescer = ReadCoalescer()
@@ -293,10 +301,12 @@ class SlowNetworkTests {
                 gate.complete(Unit)
             }
             val got = old.await()
-            if (copy != null) {
-                assertNull(got.getOrThrow(), "unchanged: the page keeps what it has")
+            if (end == APIError.Unreachable) {
+                assertEquals(APIError.Unreachable, got.exceptionOrNull())
+            } else if (copy != null) {
+                assertNull(got.getOrThrow(), "unchanged: the page keeps what it has ($end)")
             } else {
-                assertTrue(got.exceptionOrNull() is APIError.Transport, "a first read has nothing to keep: $got")
+                assertTrue(got.exceptionOrNull() is APIError.Transport, "a first read has nothing to keep: $got ($end)")
             }
             assertEquals(6, transport.requests.size)
             assertNull(api.cache!!.load(listOf("rooms")), "nor is v0 kept")
