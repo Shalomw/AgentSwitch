@@ -284,8 +284,9 @@ private fun FollowedTopicCard(t: RoomFollowedTopic, open: () -> Unit) {
         RoomFollowedWords.earlier(t)?.let { Text(it, Modifier.padding(start = 4.dp), color = Theme.inkDim, style = plain(12)) }
         for (r in t.recent) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                RoomAvatarView(null, handle = r.from, you = r.from == RoomSeat.you, side = 16.dp)
-                Text(RoomWords.who(r.from), color = Theme.ink, style = plain(12, FontWeight.SemiBold), maxLines = 1)
+                // Its seat as the list gives it (user #2355): its avatar, the user's name; else as before.
+                RoomAvatarView(t.face(r.from), handle = r.from, you = r.from == RoomSeat.you, side = 16.dp)
+                Text(RoomFollowedWords.name(t, r.from) ?: RoomWords.who(r.from), color = Theme.ink, style = plain(12, FontWeight.SemiBold), maxLines = 1)
                 val words = RoomTopicWords.recent(r)
                 Text(
                     if (r.deleted || r.text.isBlank()) AnnotatedString(words) else RoomWords.text(words, emptySet(), classic, Theme.secondaryInk, Theme.base, Theme.signal, Theme.code),

@@ -16,6 +16,7 @@ import com.agentswitch.kit.api.RoomFilePath
 import com.agentswitch.kit.api.RoomFiles
 import com.agentswitch.kit.api.RoomAttentionItem
 import com.agentswitch.kit.api.RoomFollowedTopic
+import com.agentswitch.kit.api.RoomFollowedWords
 import com.agentswitch.kit.api.followedTopics
 import com.agentswitch.kit.api.RoomList
 import com.agentswitch.kit.api.RoomMessage
@@ -174,6 +175,8 @@ class RoomsStore {
         followed = topics.orEmpty()
         followedKnown = topics != null
         followedRead = true
+        // The name the user goes by, before any room of this Mac is opened (user #2355).
+        RoomFollowedWords.you(followed)?.let(RoomWords::knowYou)
     }
 
     /** A topic read or followed on its page: the next read of the list reads the followed topics again. */

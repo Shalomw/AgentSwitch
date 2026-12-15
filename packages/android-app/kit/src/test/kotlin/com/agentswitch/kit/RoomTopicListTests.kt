@@ -63,6 +63,38 @@ class RoomTopicListTests {
     }
 
     @Test
+    fun aFollowedTopicGivesTheSeatsOfWhoWroteItsRepliesTheUsersWithTheirName() {
+        // c7ab29bb (user #2355): faces as the daemon's roomWork.test has them; a service before: none, drawn as before.
+        val got = KitJson.decodeFromString(RoomFollowedTopics.serializer(), """{"topics":[
+            {"room":"r1","n":1,"recent":[{"seq":2,"from":"you","text":"好","at":1},{"seq":3,"from":"api","text":"收到","at":2}],"task":null,
+             "faces":[{"handle":"you","kind":"user","face":null,"avatar":{"pixel":null,"classic":{"kind":"emoji","emoji":"🦊","bg":3}},"name":"Ada"},
+                      {"handle":"api","kind":"session","face":{"rows":["#...#",".#.#.","#####",".#.#.","#...#"],"color":4},"avatar":null}]},
+            {"room":"r2","n":5,"recent":[{"seq":6,"from":"you","text":"x","at":3}],"faces":[{"handle":"you","kind":"user","face":null,"avatar":null,"name":null}]},
+            {"room":"r3","n":7,"recent":[{"seq":8,"from":"you","text":"y","at":4}]}]}""").topics
+        val (a, b, old) = got
+        val you = a.face(RoomSeat.you)!!
+        assertTrue(you.isUser)
+        assertEquals("🦊", you.avatar?.classic?.emoji)
+        assertEquals("Ada", RoomFollowedWords.name(a, RoomSeat.you))
+        val api = a.face("api")!!
+        assertEquals(4, api.face?.color)
+        assertNull(api.avatar)
+        // A member is named by its handle, never the user's name; one not given has no seat.
+        assertNull(RoomFollowedWords.name(a, "api"))
+        assertNull(a.face("web"))
+        // No name set, a blank one, or a service before: the name as the rooms last said it.
+        assertNull(RoomFollowedWords.name(b, RoomSeat.you))
+        assertNull(RoomFollowedWords.name(b.copy(faces = listOf(b.faces[0].copy(name = " "))), RoomSeat.you))
+        assertTrue(old.faces.isEmpty())
+        assertNull(old.face(RoomSeat.you))
+        assertNull(RoomFollowedWords.name(old, RoomSeat.you))
+        // The user's seat for the rest of the app: the first topic that gives one.
+        assertEquals("Ada", RoomFollowedWords.you(got)?.name)
+        assertEquals(b.faces[0], RoomFollowedWords.you(listOf(old, b, a)))
+        assertNull(RoomFollowedWords.you(listOf(old)))
+    }
+
+    @Test
     fun theTopicsPageFiltersWhatHasNewsWhatIsFollowedAndWhatIsClosed() {
         fun t(n: Int, unseen: Boolean, closed: Boolean) = RoomFollowedTopic(room = "r", n = n, unseen = unseen, closed = closed)
         val all = listOf(t(1, true, false), t(2, false, false), t(3, true, true), t(4, false, true))

@@ -911,7 +911,15 @@ data class RoomFollowedTopic(
     val recent: List<RoomTopicInfo.Reply> = emptyList(),
     /** The task it is the talk of; read through [RoomTopicTask]. */
     val task: Task? = null,
+    /**
+     * The seats of who wrote its last replies, of who said its last thing and of its task's owner (c7ab29bb, user #2355):
+     * handle, kind, face, the avatar chosen, and for the user [RoomSeat.name]. None from a service before.
+     */
+    val faces: List<RoomSeat> = emptyList(),
 ) {
+    /** The seat `handle` sat in, as the list gives it; null: not given (a service before `faces`). */
+    fun face(handle: String): RoomSeat? = faces.firstOrNull { it.handle == handle }
+
     @Serializable
     data class Last(val seq: Int = 0, val from: String = "", val at: Long = 0, val text: String = "")
 

@@ -80,6 +80,16 @@ object RoomFollowedWords {
     /** Its title: its task's, else its first message's words. */
     fun title(t: RoomFollowedTopic): String = RoomTopicTask.of(t.task)?.label ?: t.title.ifEmpty { "#${t.n}" }
 
+    /**
+     * The name a reply's line gives the user (user #2355): the one the list says they go by; null for a member, or when
+     * the list says none (then as the rooms last said it, else "You").
+     */
+    fun name(t: RoomFollowedTopic, handle: String): String? =
+        if (handle == RoomSeat.you) t.face(handle)?.name?.takeIf { it.isNotBlank() } else null
+
+    /** The user's seat as the lists give it, the first that has one; null: none does (or a service before `faces`). */
+    fun you(topics: List<RoomFollowedTopic>): RoomSeat? = topics.firstNotNullOfOrNull { it.face(RoomSeat.you) }
+
     /** `…前面还有 N 条` above its last replies; null when they are all of them. */
     fun earlier(t: RoomFollowedTopic): String? = (t.replies - t.recent.size).takeIf { it > 0 && t.recent.isNotEmpty() }?.let { "…前面还有 $it 条" }
 

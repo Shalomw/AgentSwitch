@@ -275,7 +275,11 @@ object RoomWords {
 
     /** The room just read says what the user is called now. */
     fun knowYou(detail: RoomDetail?) {
-        val seat = detail?.seat(RoomSeat.you) ?: return
+        knowYou(detail?.seat(RoomSeat.you) ?: return)
+    }
+
+    /** The user's seat as a room or the followed topics give it (user #2355) says what they are called now. */
+    fun knowYou(seat: RoomSeat) {
         RoomYou.name = seat.name
         if (youName != seat.name) youName = seat.name
     }

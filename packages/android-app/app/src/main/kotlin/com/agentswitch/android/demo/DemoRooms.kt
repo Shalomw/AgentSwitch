@@ -129,6 +129,12 @@ object DemoRooms {
             ))),
     )
 
+    /** The seats `GET /rooms/topics` gives a followed topic (user #2355): the members', and the user with a made-up name and avatar. */
+    private fun followedFaces(vararg handles: String): List<RoomSeat> = handles.map { h ->
+        if (h == RoomSeat.you) RoomSeat(handle = RoomSeat.you, kind = "user", name = "Ada", avatar = RoomAvatar(avatars.art[3].avatar, ClassicAvatar(id = "e9", emoji = "🐧", bg = 2)))
+        else seats.first { it.handle == h }.let { RoomSeat(handle = it.handle, kind = it.kind, face = it.face, avatar = it.avatar) }
+    }
+
     /** The topics the user follows (`GET /rooms/topics`, the Topics page, user #782, #833): one unseen with its task, one in another room, one closed. */
     val followed = listOf(
         com.agentswitch.kit.api.RoomFollowedTopic(
@@ -139,6 +145,7 @@ object DemoRooms {
                 RoomTopicInfo.Reply(seq = 8, from = "daemon", text = "好，`Login.tsx` 里改成行内提示了，截图稍后发。", at = ago(12)),
             ),
             task = com.agentswitch.kit.api.RoomFollowedTopic.Task(n = 3, title = "登录页：表单、错误提示、记住我", state = "doing", owner = "web"),
+            faces = followedFaces(RoomSeat.you, "daemon", "web"),
         ),
         com.agentswitch.kit.api.RoomFollowedTopic(
             room = "cd34ef56ab", roomName = "文档整理", n = 9, title = "换主题之后构建报的那个警告", replies = 2,
@@ -147,11 +154,13 @@ object DemoRooms {
                 RoomTopicInfo.Reply(seq = 10, from = "docs", text = "是 `docusaurus` 的旧配置，换成 `themeConfig` 就好。", at = ago(1520)),
                 RoomTopicInfo.Reply(seq = 11, from = RoomSeat.you, text = "", at = ago(1500), files = 1),
             ),
+            faces = followedFaces("docs", RoomSeat.you),
         ),
         com.agentswitch.kit.api.RoomFollowedTopic(
             room = room, roomName = "登录", n = 40, title = "登录接口的字段怎么定", replies = 2,
             last = com.agentswitch.kit.api.RoomFollowedTopic.Last(42, "daemon", ago(190), "接口写进 `api.md` 了。"), closed = true,
             recent = listOf(RoomTopicInfo.Reply(seq = 42, from = "daemon", text = "接口写进 `api.md` 了。", at = ago(190))),
+            faces = followedFaces("daemon"),
         ),
     )
 
