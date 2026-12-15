@@ -56,14 +56,20 @@ AAD       = UTF-8 "agentswitch.push.v1." + 用途                     ← 用途
 
 - `aps.content-state` = 信封（用途 live）。明文就是 LiveState JSON（和 live-state 样例的 `state` 同一种），
   手机端 ContentState 要能解两种：本地更新的明文 LiveState，和推送来的信封（有 `"v"` 键）。解不开（钥匙不在、首次解锁前）就显示上一份。
-- `aps.event`：`update` | `end` | `start`；`aps.timestamp`（Unix 秒）；`aps.stale-date` = 现在 + 10 分钟；`end` 带 `aps.dismissal-date` = 现在。
+- `aps.event`：`update` | `end`（Mac 不推 `start`，见下）；`aps.timestamp`（Unix 秒）；`aps.stale-date` = 现在 + 10 分钟；`end` 带 `aps.dismissal-date` = 现在。
 - 群里找你的消息单独显示（用户 #1941）：`update` 的明文带 `message`（和手机 LiveSummary 的同形，下面的群只留计数），
   另加 `"alert":{"title":"AgentSwitch","body":"有新消息","sound":"default"}`，岛为它展开、亮着的锁屏弹出；外面只有这句通用的话。
 - 一轮结束（用户 #2008、#2012，和 Mac 胶囊一样）：明文带 `ended`（最近一分钟结束的，最多 3 条）；新结果单独弹出时带 `result`，
-  alert 是 `{"title":"AgentSwitch","body":"有新结果","sound":"default"}`。字段和规则见 §5。
-- `start`（推送新起一张，iOS 17.2+）：`"attributes-type":"AgentActivityAttributes"`、`"attributes":{"macName":""}`（Mac 名不出 Mac）、
-  `"alert":{"title":"AgentSwitch","body":…}`、`"input-push-token":1`（iOS 18 起系统为新卡片生成更新令牌，App 拿到后登记）。
-  body 按开它的原因：有终端等你 “有终端等你处理”，新结果 “有新结果”，有终端在工作 “有终端在工作”，只有群 “群聊有新动静”。
+  出错的那条带 alert `{"title":"AgentSwitch","body":"有新结果","sound":"default"}`；正常结束的那条带同样的 alert，但
+  `"sound":"silence.caf"`（静音，见下），手机没说有它就不带 alert，只在卡片上显示（用户 #2144：只有找你的、等你处理的、出错的才响）。
+  字段和规则见 §5。
+- 群里别人的新消息让岛亮一下（用户 #2144）：普通的 `update` 另加 `"alert":{"title":"AgentSwitch","body":"有新消息","sound":"silence.caf"}`。
+- 静音的亮岛（#2160）：alert 不写 sound 也会响默认铃声，写一个手机上没有的文件名也一样（模拟器：SpringBoard 两次都放了 texttone）。
+  App 自带一段 0.2 秒的静音 `silence.caf`，写它系统就放它（SpringBoard 用 externalTone），岛照样展开、亮屏，但没有声音。
+  所以只给登记时说了有它的手机（`alerts.quiet`，§2.7）发静音亮岛和正常结束的 alert；别的手机群消息不亮岛，正常结束不带 alert。
+- 不推 `start`（用户 #2144，方案 A）：推送开的卡片，手机拿不到它的更新令牌（模拟器的系统日志：令牌只到了系统，App 只收到开卡令牌变了），
+  之后一直停在开时的样子；它又和 App 自己开的那张并排，系统把 App 那张藏起来又放回来，岛闪一下就没了。卡片只由 App 在前台开，
+  Mac 只推 `update` / `end`。老版本手机登记的 start 句柄还收着，不用。
 - 整个 APNs payload ≤ 4096 字节；Mac 按加密后的实际大小裁剪（同样的三档缩减）。
 
 ### 2.4 通知
@@ -119,12 +125,12 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 {"key":{"id":"<kid>","secret":"<base64 32 字节>"},
  "relay":"https://…",
  "alert":"h1…"|null, "start":"h1…"|null, "activity":{"id":"<Activity.id>","handle":"h1…"}|null,
- "look":{"classic":false,"pictures":["…"]}, "alerts":{"needsYou":true,"mentions":true}}
+ "look":{"classic":false,"pictures":["…"]}, "alerts":{"needsYou":true,"mentions":true,"quiet":true}}
 ```
 
 - 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址, relayPin}`（句柄只对领它的那个中转有效）。
   Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
-- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"card":"<Activity.id>"|null,"relayPin":"<64 位小写 hex>"|null,"newPermit"?:true}`。
+- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"card":"<Activity.id>"|null,"relayPin":"<64 位小写 hex>"|null,"quiet":true,"newPermit"?:true}`。
   `pushing`：Mac 替手机发通知（有 alert 句柄）。`card`：Mac 管着的那张卡片的 id（relay 方式、有钥匙、登记了它的 activity 句柄），
   否则 null。App 当前的卡片就是这张时不自己收，交给 Mac；别的（没 token 的本地卡片、还没登记上的）App 自己收
   （审计 #2023、#2036：和通知分开，只看卡片本身）。老版本 Mac 没有这个字段，按 null。
@@ -135,36 +141,44 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
   `newPermit`：中转不认这台手机做的句柄（400 `bad-handle`），手机要先领新许可、用它重做句柄再登记。
   Mac 记下被拒的许可（句柄里的 `<phone>`），和句柄一起加密存盘；登记了别的许可做的句柄、或换了中转才不再说。
   拒绝若发生在两步登记之间，第二步的回答也会带 `newPermit`。
+  `quiet`：这台 Mac 认 `alerts.quiet`（#2160）。`alerts.quiet: true` 是说手机带着静音的 `silence.caf`（§2.3），岛可以只亮不响。
+  手机只在当前 Mac 上次的回答里有 `quiet: true` 时才带它：老版本 Mac 的 alerts 是严格校验的，多一个字段就 400，整次登记都不收。
+  `alerts` 整份替换：再登记一次不带 `quiet`，Mac 就当它没有。
 - 手机的流程：先登记 key、look、alerts → 看回答里的 mode / relay → 是 relay 就确保有这个中转的许可 → 做句柄 → 再登记一次带句柄。
   App 启动、回到前台、令牌变了、换当前 Mac、look / alerts 变了时登记；至少一天一次。
   老版本 Mac 回 404：跳过，下次连上再试（这就是“已配对的设备自动交换钥匙”，不用重新配对）。
 - 卡片只跟一台 Mac：`activity`、`start` 只登记给当前 Mac，其余 Mac 登记成 null；`alert` 给所有 Mac。
+  `start` 新版手机都登记 null（§2.3：Mac 不推 start）。
 - Mac 存：每台设备一行，钥匙和句柄整份用 vault 钥匙加密（`sealValue`，用途 "push-target"）；没有 vault 只放内存。
   设备在 Mac 上被撤销时一起删。
 
 ### 2.8 Mac 什么时候推
 
-- 卡片：快照变了，2 秒内合并；内容变了才推，没变每 8 分钟推一次续 stale-date。新出现“等你处理”的那次优先级 10，其余 5。
-  没东西了推 `end`：最后一轮结束后它还在 `ended` 里一分钟，所以卡片带着结论留一分钟再收，这期间又开工就接着用这张（用户 #2008）。
-- 开卡片（用户 #2008：以前只在新出现等你处理时开，开工不开，岛一收就回不来）：没有 activity 句柄、有 start 句柄，
-  卡片上出现了自上一张没了以来没见过的东西就推 `start`：终端按这一轮（startedAt），等你按请求，群按最后一条的 seq，结果按结束时间，
-  读秒不算。所以用户划掉的卡片不会因为同样的内容又开，有新东西才开（审计 #2029、#2030）。
-  推了 start 还没等到手机登记那张时 10 分钟内不再 start；手机登记过、又被 Mac 收掉的，之后有新东西马上可以开（审计 #2011）。
-  推送开的那张，手机登记时已经没东西了（比如结果过了一分钟才登记）：当它有内容，推一次 `end`（审计 #2034：手机把收卡片交给 Mac 后，
-  没人收它）。“推送开的那张”是 start 之后 10 分钟内手机紧接着登记的下一张（按登记的次数算，不按 Mac 看到的），一看到就认定
-  （审计 #2039、#2044：两次看之间手机登记了两张的，都不算；隔太久才登记的本机卡片也不算）。
+- 卡片（用户 #2144，方案 A）：只推 App 开的那张（手机登记的 activity），Mac 不开卡片。全部用优先级 10：优先级 5 的在 App
+  退到后台后一条都没到（模拟器 + 真实的 sandbox 推送）。苹果给一台手机每小时约 240 条优先级 10 的实时活动推送（模拟器的
+  liveactivitiesd 日志，App 已开 NSSupportsLiveActivitiesFrequentUpdates，从第一条起算一小时），Mac 按令牌桶限着：
+  一次最多 20 条，之后每 20 秒补 1 条，任何一小时最多 200 条。快照 2 秒看一次，同一次看到的合成一条。
+  - 马上推（桶里有 1 条就推）：卡片上新出现的（终端的这一轮、等你按的请求、在工作和等你的数目、结束的轮）、终端从卡片上没了、
+    岛要为群消息亮、单独显示的消息或结果到时推回，以及这台 Mac 还没推过的卡片（刚登记的，或 Mac 重启、推送关了又开之后的）：
+    不知道它显示着什么，一看到就推当前状态，没东西就 `end`（以前没东西时就不管，重启前的卡片一直停在那里）。
+  - 不急的（步骤文字、群的最后一句、未读数）：跟下一次推一起，或者离上次满 30 秒再单独推，而且桶里要多于 5 条（留给要紧的）。
+  - 没变：8 分钟推一次续 stale-date。
+  - 没东西了推 `end`：最后一轮结束后它还在 `ended` 里一分钟，所以卡片带着结论留一分钟再收，这期间又开工就接着用这张（用户 #2008）。
+    收掉之后有新东西也不再开，等 App 下次在前台开（通知照发）。
+- 群里别人的新消息（不是你说的；删掉的不算）让岛亮一下，不响（用户 #2144）：同一张卡片两次亮之间至少隔 15 秒，中间来的跟下一次一起亮；
+  轮到亮时那些群都已读（在 Mac 或手机上看过了）就不亮。找你的消息单独显示、带声音（下面）；手机不收找你的通知时，它也只亮不响。
+  只对说了有静音文件的手机（`alerts.quiet`）亮；别的手机不亮，消息跟着下一次推上卡片（#2160）。
 - 新结果（`/live` 的 `ended` 里新出现的；群消息唤起、正常结束的那轮本来就不在里面，“谁开始的”按这一轮结束时记下的算，
   之后你在终端里打字或下一条群消息进来都改不了它，审计 #2074）：单独弹 6 秒，和群消息同一套
-  （一次只弹一条，有终端在等你时不弹，期间新出现等你处理就立刻推回），同时有好几条先弹出错的。只上卡片，不发通知；
-  没有卡片时用它开一张，6 秒算在手机先登记的那张上（审计 #2029）。
+  （一次只弹一条，有终端在等你时不弹，期间新出现等你处理就立刻推回），同时有好几条先弹出错的；出错的响，正常结束的不响
+  （带静音的 alert；手机没说有静音文件就不带 alert，只在卡片上单独显示）。
+  只上卡片，不发通知；没有卡片、或桶空了就不单独弹，只在 `ended` 里。
 - 通知：终端新出现一个请求（等你处理），群里有消息 @你 或回复你，按手机的 alerts 开关。标题最多 40 字，正文最多 180 字。
+  都用优先级 10（用户 #2124：@你的原来用 5，手机省电时会压着晚送；通知不占实时活动的额度）。
 - 群里找你的消息先上卡片，不发通知（用户 #1941）：手机有卡片（登记了 activity 句柄，不是这台 Mac 结束的那张）、没有终端在等你、
-  这条还是那个群最后一条、卡片的推送不在退避中时，推一次带 `message` 和 alert 的 `update`（优先级 10）。
-  6 秒后（手机的 `LiveMessages.shown`，从中转接下算起）推回不带 `message` 的状态（优先级 5），期间新出现等你处理就立刻推。
-  一张卡片同时只显示一条：显示期间再来的发通知。判断用当时的快照，不用这一轮开头的。
-  手机没有卡片、但能推 start（有 start 句柄，不在等上一张登记）时，推一张带 `message` 的 start 代替通知（alert 同上），
-  6 秒算在手机先登记的那张上（审计 #2035：以前先发通知，再为同一个群开一张卡片，响两次）。
-  一条消息上卡片或发通知之后，就算卡片上见过了：start 没被接下、改发通知的，不会再为同一条开卡片（审计 #2041）。
+  这条还是那个群最后一条、卡片的推送不在退避中、桶里还有时，推一次带 `message` 和 alert 的 `update`（优先级 10）。
+  6 秒后（手机的 `LiveMessages.shown`，从中转接下算起）推回不带 `message` 的状态（也是马上推），期间新出现等你处理就立刻推。
+  一张卡片同时只显示一条：显示期间再来的发通知。判断用当时的快照，不用这一轮开头的。手机没有卡片就发通知（不开卡片）。
   条件不满足，或这次没被接下（句柄失效、被拒、要等），照旧发通知：按卡片那次答复后手机的样子重新看一遍（句柄、开关、中转的
   Retry-After），每条消息只上一次卡片。
 - 方式是 `phone` 时什么都不推。
@@ -224,5 +238,5 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 
 - 两端都对 vectors.json：固定的钥匙、nonce、JSON → 密封结果；主密钥 + id → 许可密钥；句柄能互相解。
 - 中转：本地起一个 TLS 的 HTTP/2 假 APNs，核对请求头、JWT、payload、kind 的限制、过期、作废、限流、410。
-- Mac：假中转；合并、优先级、8 分钟续期、end、start、清句柄、退避。
+- Mac：假中转；合并、优先级、额度、8 分钟续期、end、重启后接着管卡片、群消息亮岛（只对有静音文件的手机）、不开卡片、清句柄、退避。
 - 真机：用户放好 .p8 后，本机起中转 + 模拟器（Apple 芯片上模拟器能收真实的 sandbox 推送），再 TestFlight。

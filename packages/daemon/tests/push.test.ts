@@ -17,7 +17,7 @@ import { mountPush } from "../src/api/push.js";
 import { probeRelay } from "../src/push/relayTls.js";
 import { ensureTls } from "../src/remote/tls.js";
 import { markRemote } from "../src/core/caller.js";
-import { MESSAGE_MS, Pusher, REFRESH_MS, relaySend, type PushRooms, type RelayAnswer } from "../src/push/pusher.js";
+import { BURST, LIGHT_MS, MESSAGE_MS, Pusher, QUIET_MS, REFILL_MS, REFRESH_MS, relaySend, type PushRooms, type RelayAnswer } from "../src/push/pusher.js";
 import { kidOf, openEnvelope, opaque, seal, type Envelope } from "../src/push/seal.js";
 import { PushSettings, PushSettingsError, relayAddress } from "../src/push/settings.js";
 import { PushTargets, type Sealer } from "../src/push/targets.js";
@@ -216,13 +216,13 @@ describe("the routes", () => {
     expect((await call("POST", "/push/register", { key }, { deviceId: "n1", platform: "macos" })).status).toBe(403);
     expect((await call("POST", "/push/register", { key: { ...key, id: "00000000" } }, phone)).status).toBe(400);
     expect((await call("POST", "/push/register", { alert: "zz" }, phone)).status).toBe(400);
-    expect((await call("POST", "/push/register", { key, look: { classic: true } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", { key, look: { classic: true } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, quiet: true });
     const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
     expect([wrong.status, wrong.json!.relay, wrong.json!.relayPin]).toEqual([409, RELAY, null]);
     expect((await call("POST", "/push/register", { alert: handle(1) }, phone)).status).toBe(409);
     // A card's handles alone push no notification: the phone keeps telling its own (review #1613).
-    expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: "a0", relayPin: null });
-    expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: "a1", relayPin: null });
+    expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: "a0", relayPin: null, quiet: true });
+    expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: "a1", relayPin: null, quiet: true });
     expect(targets.get("p1")!.look).toEqual({ classic: true });
     expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, pin: null, phones: [{ device: "p1", name: "iPhone", pushing: true }] });
     // One kept by a service of before, shown with no 。 (review #1850).
@@ -230,7 +230,22 @@ describe("the routes", () => {
     expect(((await call("GET", "/push/settings")).json!.phones as { lastError?: string }[])[0]!.lastError).toBe("推送许可过期了，等手机重新登记");
     targets.noted("p1", { at: 9 });
     settings.set({ mode: "phone" });
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null, quiet: true });
+  });
+
+  it("a phone that has the silent sound says so (`alerts.quiet`) to a Mac that says it takes it: kept till told otherwise; anything else there refused, as before (#2160)", async () => {
+    const { call, targets } = app({ mode: "relay" });
+    const told = await call("POST", "/push/register", { key, alerts: { mentions: false, quiet: true } }, phone);
+    expect([told.status, told.json!.quiet]).toEqual([200, true]);
+    expect(targets.get("p1")!.alerts).toEqual({ mentions: false, quiet: true });
+    expect((await call("POST", "/push/register", { look: { classic: true } }, phone)).status).toBe(200);
+    expect(targets.get("p1")!.alerts).toEqual({ mentions: false, quiet: true });
+    // Told without it (an app before put back): not had.
+    expect((await call("POST", "/push/register", { alerts: { needsYou: true } }, phone)).status).toBe(200);
+    expect(targets.get("p1")!.alerts).toEqual({ needsYou: true });
+    expect((await call("POST", "/push/register", { alerts: { quiet: "yes" } }, phone)).status).toBe(400);
+    expect((await call("POST", "/push/register", { alerts: { loud: true } }, phone)).status).toBe(400);
+    expect(targets.get("p1")!.alerts).toEqual({ needsYou: true });
   });
 
   it("a save whose relay answered after a later save began is not taken: the later one stands (review #1783)", async () => {
@@ -298,7 +313,7 @@ describe("the routes", () => {
     expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
     expect(probed).toEqual([RELAY]);
     expect((await call("GET", "/push/settings")).json).toMatchObject({ mode: "relay", relay: RELAY, pin: PIN });
-    expect((await call("POST", "/push/register", { key }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: PIN });
+    expect((await call("POST", "/push/register", { key }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: PIN, quiet: true });
     const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
     expect([wrong.status, wrong.json!.relay, wrong.json!.relayPin]).toEqual([409, RELAY, PIN]);
     // Out of reach: nothing saved, said why.
@@ -310,12 +325,12 @@ describe("the routes", () => {
     shows = null;
     expect((await call("PUT", "/push/settings", { mode: "relay", relay: RELAY })).status).toBe(204);
     expect(settings.get().pin).toBeNull();
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, quiet: true });
     // Off with its certificate: the phone is not told one; a 409 says the relay kept, with its certificate.
     shows = PIN;
     expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
     expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null, quiet: true });
     expect((await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone)).json).toMatchObject({ relay: RELAY, relayPin: PIN });
   });
 });
@@ -330,14 +345,14 @@ describe("a new permit", () => {
     const register = async (body: unknown) => (await api.request("/push/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, markRemote(undefined, { deviceId: "p1", platform: "ios" }))).json();
     await register({ key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY.toString("base64") }, relay: RELAY, alert: handle(1), activity: { id: "a1", handle: handle(2) } });
     targets.drop("p1", "activity", handle(2));
-    expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null });
+    expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null, quiet: true });
     targets.drop("p1", "alert", handle(1), { newPermit: true });
-    expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, newPermit: true });
+    expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, quiet: true, newPermit: true });
     // A handle of the permit refused (the refusal came between the two steps): told again (review #1653), and not taken
     // — not pushed with, nor counted as pushing (#1672).
-    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, newPermit: true });
+    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, quiet: true, newPermit: true });
     expect(targets.get("p1")!.alert).toBeNull();
-    expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null });
+    expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null, quiet: true });
   });
 
   it("without a vault: what a phone told is kept here only once its row is written (review #1674)", () => {
@@ -378,7 +393,7 @@ describe("what is pushed when", () => {
   const row = (id: string, o: Partial<LiveRow> = {}): LiveRow => ({ id, kind: "terminal", title: `term ${id}`, step: "运行 npm test", doing: "Run", model: "Claude Code", agent: "claude-code", startedAt: 1_765_400_000_000, needsYou: false, ask: null, ...o });
   const waiting = (id: string, ask = "p1"): LiveRow => row(id, { needsYou: true, step: "Bash: rm -rf build", doing: "Allow?", ask: { kind: "permission", id: ask } as unknown as LiveRow["ask"] });
 
-  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string; pin?: string; rooms?: boolean } = {}) {
+  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string; pin?: string; rooms?: boolean; quiet?: boolean } = {}) {
     let now = 1_765_400_000_000;
     let rows: LiveRow[] = [];
     let ended: LiveEnd[] = [];
@@ -390,6 +405,8 @@ describe("what is pushed when", () => {
     targets.register("p1", {
       key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY }, relay: RELAY,
       alert: h.alert ? handle(1) : null, start: h.start ? handle(3) : null, activity: h.activity ? { id: "a1", handle: handle(2) } : null,
+      // An app that has the silent sound and told this Mac so (`quiet: false`: one that has not).
+      ...(o.quiet !== false ? { alerts: { quiet: true } } : {}),
     });
     const sent: Record<string, unknown>[] = [];
     const relays: string[] = [];
@@ -399,10 +416,11 @@ describe("what is pushed when", () => {
       messages: (id, q) => { const all = messages.get(id) ?? []; return q.after === undefined ? all.slice(-(q.limit ?? all.length)) : all.filter((m) => m.seq > q.after!).slice(0, q.limit); },
       forYou: (_id, m) => m.from !== "you" && m.to.includes("you"),
     };
-    // `rooms`: the room in GET /live as well, its last message the last said.
+    // `rooms`: the room in GET /live as well, its last message the last said — while one from others is not read.
+    let readSeq = 0;
     const live = (): NonNullable<LiveSnapshot["rooms"]> => {
       const last = messages.get("r1")!.at(-1);
-      return o.rooms && last ? [{ id: "r1", name: "开发组", unread: 1, forYou: true, questions: 0, working: 0, last: { seq: last.seq, from: last.from, text: last.text, at: last.at, toYou: true, face: null, avatar: null }, faces: [] }] : [];
+      return o.rooms && last && messages.get("r1")!.some((m) => m.seq > readSeq && m.from !== "you") ? [{ id: "r1", name: "开发组", unread: 1, forYou: true, questions: 0, working: 0, last: { seq: last.seq, from: last.from, text: last.text, at: last.at, toYou: true, face: null, avatar: null }, faces: [] }] : [];
     };
     let taken = 0, broken = false;
     const snapshot = (): LiveSnapshot => {
@@ -410,12 +428,16 @@ describe("what is pushed when", () => {
       if (broken) throw new Error("snapshot broken");
       return { rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: ended.filter((e) => e.at >= now - 60_000), open: rows.length, now, rooms: live() };
     };
-    const pusher = new Pusher({
+    const options: ConstructorParameters<typeof Pusher>[0] = {
       settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {}, ...(o.mac ? { mac: () => o.mac! } : {}),
       send: async (relay, request, pin) => { relays.push(relay); pins.push(pin); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
-    });
+    };
+    let pusher = new Pusher(options);
     return {
-      pusher, targets, settings, sent, relays, pins,
+      get pusher() { return pusher; },
+      /** This Mac's service started again: what the pusher kept in memory gone, the phones as they told it. */
+      restart: () => { pusher.stop(); pusher = new Pusher(options); },
+      targets, settings, sent, relays, pins,
       set: (r: LiveRow[]) => { rows = r; },
       /** Terminal `id`'s turn ended now (the latest first, as `/live` lists them). */
       end: (id: string, ok = true) => { ended = [{ kind: "terminal", id, title: `term ${id}`, line: ok ? "改好了，测试都过了" : "出错了", ok, at: now }, ...ended.filter((e) => e.id !== id)]; },
@@ -426,6 +448,10 @@ describe("what is pushed when", () => {
       taken: () => taken,
       break: (b: boolean) => { broken = b; },
       say: (m: Partial<Message>) => { const all = messages.get("r1")!; all.push({ seq: all.length + 1, from: "lead", to: ["you"], text: "好了", at: now, ...m } as Message); },
+      /** The user read the room (on the Mac, on the phone). */
+      read: () => { readSeq = messages.get("r1")!.length; },
+      /** The app started a card (`a1` with handle 2 unless said) and told this Mac of it. */
+      card: (id = "a1", n = 2) => { targets.register("p1", { activity: { id, handle: handle(n) } }); },
     };
   }
   const opened = (request: Record<string, unknown>, key = PHONE_KEY) => {
@@ -463,7 +489,7 @@ describe("what is pushed when", () => {
     expect(w.sent).toHaveLength(1);
   });
 
-  it("a room's message to the user: a notification, unless the phone wants none", async () => {
+  it("a room's message to the user: a notification at once (user #2124: at 5 it waited on the phone's power), unless the phone wants none", async () => {
     const w = world({ handles: { alert: true } });
     w.say({ text: "早先的" });
     await w.pusher.look();
@@ -472,7 +498,7 @@ describe("what is pushed when", () => {
     w.say({ to: ["ios"], text: "不是给你的" });
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
-    expect(w.sent[0]!.priority).toBe(5);
+    expect(w.sent[0]!.priority).toBe(10);
     expect((w.sent[0]!.payload as { aps: Record<string, unknown> }).aps["interruption-level"]).toBe("active");
     expect(opened(w.sent[0]!)).toEqual({ kind: "mention", title: "开发组", subtitle: "@lead", body: "改好了，请看 🔒密文", room: "r1", seq: 2, at: 1_765_400_000_000 });
     w.targets.register("p1", { alerts: { mentions: false } });
@@ -483,7 +509,7 @@ describe("what is pushed when", () => {
 
   const aps = (r: Record<string, unknown>) => (r.payload as { aps: Record<string, unknown> }).aps;
 
-  it("a room's message to the user with a card on the phone: on the card by itself, the island expanding for it, in place of the notification; six seconds on, the card as before (user #1941)", async () => {
+  it("a room's message to the user with a card on the phone: on the card by itself, the island expanding for it, in place of the notification; six seconds on, the card as before — at once too (user #1941, #2144)", async () => {
     const w = world({ handles: { alert: true, activity: true }, rooms: true });
     w.say({ text: "早先的" });
     await w.pusher.look();
@@ -506,7 +532,7 @@ describe("what is pushed when", () => {
     w.later(1);
     await w.pusher.look();
     const after = w.sent.at(-1)!;
-    expect([w.sent.length, after.handle, after.priority, aps(after).alert]).toEqual([before + 2, handle(2), 5, undefined]);
+    expect([w.sent.length, after.handle, after.priority, aps(after).alert]).toEqual([before + 2, handle(2), 10, undefined]);
     expect(opened(after).message).toBeUndefined();
     expect(opened(after).rooms).toEqual([expect.objectContaining({ id: "r1", name: "开发组", last: expect.objectContaining({ text: "改好了，请看" }) })]);
   });
@@ -527,20 +553,24 @@ describe("what is pushed when", () => {
     await waits.pusher.look();
     expect(alerts(waits)).toEqual([1]);
     expect(waits.sent.filter((r) => r.handle === handle(2)).every((r) => aps(r).alert === undefined && opened(r).message === undefined)).toBe(true);
-    // The room said something else since: the message is not its last.
+    // The room said something else since: the message is not its last. (The app's card made for what was said before.)
     const over = world({ handles: { alert: true, activity: true }, rooms: true });
+    over.say({ text: "早先的" });
     await over.pusher.look();
     over.say({ text: "一" });
     over.say({ to: ["ios"], text: "不是给你的" });
     await over.pusher.look();
-    expect(alerts(over)).toEqual([1]);
+    expect(alerts(over)).toEqual([2]);
+    expect(over.sent.filter((r) => r.handle === handle(2)).map((r) => [aps(r).event, opened(r).message])).toEqual([["update", undefined], ["update", undefined]]);
     // The card's handle no more, or the push refused: the notification after all.
     for (const answer of [{ status: 200, body: { sent: false, gone: true } }, { status: 400, body: { error: "bad-payload" } }]) {
-      const lost = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => q.handle === handle(2) ? answer : { status: 200, body: { sent: true } } });
+      const lost = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => q.handle === handle(2) && aps(q).alert ? answer : { status: 200, body: { sent: true } } });
+      lost.say({ text: "早先的" });
       await lost.pusher.look();
       lost.say({ text: "一" });
       await lost.pusher.look();
-      expect(alerts(lost)).toEqual([1]);
+      expect(alerts(lost)).toEqual([2]);
+      expect(lost.sent.filter((r) => r.handle === handle(2)).map((r) => opened(r).message !== undefined)).toEqual([false, true]);
     }
   });
 
@@ -549,60 +579,66 @@ describe("what is pushed when", () => {
     const onBanner = (w: ReturnType<typeof world>) => w.sent.filter((r) => r.handle !== handle(2)).map((r) => [r.handle, opened(r).seq]);
     // Mentions turned off while the card's push was out: nothing told.
     let off: ReturnType<typeof world> | null = null;
-    off = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2)) { off!.targets.register("p1", { alerts: { mentions: false } }); return { status: 502, body: {} }; } return SENT; } });
+    off = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2) && aps(q).alert) { off!.targets.register("p1", { alerts: { mentions: false } }); return { status: 502, body: {} }; } return SENT; } });
+    off.say({ text: "早先的" });
     await off.pusher.look();
     off.say({ text: "一" });
     await off.pusher.look();
     expect(onBanner(off)).toEqual([]);
     // Its handle given up meanwhile: it waits for the next one, and goes with it.
     let gone: ReturnType<typeof world> | null = null;
-    gone = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2)) { gone!.targets.register("p1", { alert: null }); return { status: 502, body: {} }; } return SENT; } });
+    gone = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2) && aps(q).alert) { gone!.targets.register("p1", { alert: null }); return { status: 502, body: {} }; } return SENT; } });
+    gone.say({ text: "早先的" });
     await gone.pusher.look();
     gone.say({ text: "一" });
     await gone.pusher.look();
     expect(onBanner(gone)).toEqual([]);
     gone.targets.register("p1", { alert: handle(5) });
     await gone.pusher.look();
-    expect(onBanner(gone)).toEqual([[handle(5), 1]]);
+    expect(onBanner(gone)).toEqual([[handle(5), 2]]);
     // Another handle meanwhile: that one.
     let moved: ReturnType<typeof world> | null = null;
-    moved = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2)) { moved!.targets.register("p1", { alert: handle(6) }); return { status: 502, body: {} }; } return SENT; } });
+    moved = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2) && aps(q).alert) { moved!.targets.register("p1", { alert: handle(6) }); return { status: 502, body: {} }; } return SENT; } });
+    moved.say({ text: "早先的" });
     await moved.pusher.look();
     moved.say({ text: "一" });
     await moved.pusher.look();
-    expect(onBanner(moved)).toEqual([[handle(6), 1]]);
+    expect(onBanner(moved)).toEqual([[handle(6), 2]]);
     // The relay says to come back in 30 s: the notification waits that long too.
-    const busy = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => q.handle === handle(2) ? { status: 429, body: {}, retryAfterMs: 30_000 } : SENT });
+    const busy = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => q.handle === handle(2) && aps(q).alert ? { status: 429, body: {}, retryAfterMs: 30_000 } : SENT });
+    busy.say({ text: "早先的" });
     await busy.pusher.look();
     busy.say({ text: "一" });
     await busy.pusher.look();
     expect(onBanner(busy)).toEqual([]);
     busy.later(30_000);
     await busy.pusher.look();
-    expect(onBanner(busy)).toEqual([[handle(1), 1]]);
+    expect(onBanner(busy)).toEqual([[handle(1), 2]]);
   });
 
   it("one message on show at a time: the next within its while is a notification (review #1956)", async () => {
     const w = world({ handles: { alert: true, activity: true }, rooms: true });
+    w.say({ text: "早先的" });
     await w.pusher.look();
     w.say({ text: "一" });
     await w.pusher.look();
     w.later(2_000);
     w.say({ text: "二" });
     await w.pusher.look();
-    expect(w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq)).toEqual([2]);
+    expect(w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq)).toEqual([3]);
     expect(w.sent.filter((r) => r.handle === handle(2) && aps(r).alert !== undefined).map((r) => (opened(r).message as { last: { text: string } }).last.text)).toEqual(["一"]);
   });
 
   it("what was pushed before in the same look is not taken as how things are: a terminal waiting since keeps the message off the card, and the card says it waits (review #1955)", async () => {
     let w: ReturnType<typeof world> | null = null;
     w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(1)) w!.set([waiting("t1")]); return { status: 200, body: { sent: true } }; } });
+    w.say({ text: "早先的" });
     await w.pusher.look();
     w.say({ text: "一" });
     w.say({ text: "二" });
     await w.pusher.look();
     // The first is not the room's last: a notification; while it went, a terminal began to wait: the second too.
-    expect(w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq)).toEqual([1, 2]);
+    expect(w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq)).toEqual([2, 3]);
     const card = w.sent.filter((r) => r.handle === handle(2)).at(-1)!;
     expect([card.priority, opened(card).waiting, opened(card).message, aps(card).alert]).toEqual([10, 1, undefined, undefined]);
   });
@@ -611,6 +647,7 @@ describe("what is pushed when", () => {
     let w: ReturnType<typeof world> | null = null;
     let once = true;
     w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(1) && once) { once = false; w!.set([waiting("t1")]); w!.break(true); } return { status: 200, body: { sent: true } }; } });
+    w.say({ text: "早先的" });
     await w.pusher.look();
     await w.pusher.look();
     await w.pusher.look();
@@ -621,7 +658,7 @@ describe("what is pushed when", () => {
     const before = w.sent.length;
     await w.pusher.look();
     // The first a notification (not the room's last); the snapshot then not to be had: the second one too, no card.
-    expect(w.sent.slice(before).map((r) => [r.handle, opened(r).seq])).toEqual([[handle(1), 1], [handle(1), 2]]);
+    expect(w.sent.slice(before).map((r) => [r.handle, opened(r).seq])).toEqual([[handle(1), 2], [handle(1), 3]]);
     w.break(false);
     await w.pusher.look();
     const card = w.sent.filter((r) => r.handle === handle(2)).at(-1)!;
@@ -631,6 +668,7 @@ describe("what is pushed when", () => {
   it("a message's while on show begins when the relay took it (review #1955)", async () => {
     let w: ReturnType<typeof world> | null = null;
     w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (q.handle === handle(2) && aps(q).alert) w!.later(7_500); return { status: 200, body: { sent: true } }; } });
+    w.say({ text: "早先的" });
     await w.pusher.look();
     w.say({ text: "一" });
     const before = w.sent.length;
@@ -646,6 +684,7 @@ describe("what is pushed when", () => {
 
   it("a terminal newly waiting while a message is on show: the card says so at once (user #1941)", async () => {
     const w = world({ handles: { activity: true, alert: true }, rooms: true });
+    w.say({ text: "早先的" });
     await w.pusher.look();
     w.say({ text: "一" });
     await w.pusher.look();
@@ -680,92 +719,209 @@ describe("what is pushed when", () => {
     ]);
   });
 
-  it("the card: its state when it changed, the same again after eight minutes, ended when there is nothing", async () => {
+  it("the card the app started: at priority 10 alone (at 5 none came while the app was behind, user #2144) — its state told at once, something new at once, a step 30 s on, the same after eight minutes, ended when there is nothing", async () => {
     const w = world({ handles: { activity: true } });
     w.set([row("t1")]);
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
     const first = w.sent[0]!;
-    const aps = (first.payload as { aps: Record<string, unknown> }).aps;
-    expect([first.handle, first.priority, aps.event, aps["stale-date"]]).toEqual([handle(2), 5, "update", 1_765_400_000 + 600]);
+    expect([first.handle, first.priority, aps(first).event, aps(first)["stale-date"], aps(first).alert]).toEqual([handle(2), 10, "update", 1_765_400_000 + 600, undefined]);
     expect(opened(first)).toMatchObject({ rows: [{ id: "t1", title: "term t1", step: "运行 npm test" }], running: 1, waiting: 0 });
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
-    w.later(REFRESH_MS);
+    // A step: by itself only 30 s after the last push.
+    w.later(2_000);
+    w.set([row("t1", { step: "改 pusher.ts" })]);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    w.later(QUIET_MS - 2_001);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    w.later(1);
+    await w.pusher.look();
+    expect([w.sent.length, w.sent[1]!.priority, (opened(w.sent[1]!).rows as { step: string }[])[0]!.step]).toEqual([2, 10, "改 pusher.ts"]);
+    // The same: again eight minutes on, its stale date moved on.
+    w.later(REFRESH_MS - 1);
     await w.pusher.look();
     expect(w.sent).toHaveLength(2);
-    w.set([row("t1"), waiting("t2")]);
+    w.later(1);
     await w.pusher.look();
-    expect(w.sent.at(-1)!.priority).toBe(10);
-    w.set([row("t1"), waiting("t2"), row("t3")]);
+    expect([w.sent.length, w.sent[2]!.priority, aps(w.sent[2]!)["stale-date"]]).toEqual([3, 10, 1_765_400_000 + (QUIET_MS + REFRESH_MS) / 1000 + 600]);
+    // Something new — a terminal waiting, one more at work, one gone — at once.
+    w.set([row("t1", { step: "改 pusher.ts" }), waiting("t2")]);
     await w.pusher.look();
-    expect(w.sent.at(-1)!.priority).toBe(5);
+    w.set([row("t1", { step: "改 pusher.ts" }), waiting("t2"), row("t3")]);
+    await w.pusher.look();
+    w.set([waiting("t2"), row("t3")]);
+    await w.pusher.look();
+    expect(w.sent.slice(3).map((r) => [r.priority, opened(r).running, opened(r).waiting])).toEqual([[10, 1, 1], [10, 2, 1], [10, 1, 1]]);
     w.set([]);
     await w.pusher.look();
-    const end = (w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps;
-    expect([end.event, end["dismissal-date"]]).toEqual(["end", 1_765_400_000 + REFRESH_MS / 1000]);
+    const end = aps(w.sent.at(-1)!);
+    expect([w.sent.at(-1)!.priority, end.event, end["dismissal-date"]]).toEqual([10, "end", 1_765_400_000 + (QUIET_MS + REFRESH_MS) / 1000]);
     const count = w.sent.length;
     await w.pusher.look();
     expect(w.sent).toHaveLength(count);
   });
 
-  it("no card: one started for something new on it, with nothing of the Mac's outside; not again while the phone has not told of it (user #2008)", async () => {
-    const w = world({ handles: { start: true } });
+  it("no card is started by a push (user #2144, A: one so started got no token the phone could hand on, and stood beside the app's): what is new waits for the app's card, a message to the user is a notification", async () => {
+    const w = world({ handles: { alert: true, start: true }, rooms: true });
     await w.pusher.look();
-    expect(w.sent).toEqual([]);
     w.set([row("t1")]);
     await w.pusher.look();
-    expect(w.sent).toHaveLength(1);
-    const aps = (w.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
-    expect([w.sent[0]!.handle, w.sent[0]!.priority, aps.event, aps["attributes-type"], aps.attributes, aps["input-push-token"], aps.alert]).toEqual([handle(3), 10, "start", "AgentActivityAttributes", { macName: "" }, 1, { title: "AgentSwitch", body: "有终端在工作" }]);
-    expect(opened(w.sent[0]!)).toMatchObject({ rows: [{ id: "t1" }], running: 1, waiting: 0 });
-    w.set([row("t1"), waiting("t2")]);
-    w.later(60_000);
+    w.set([waiting("t2")]);
+    w.end("t1");
     await w.pusher.look();
-    expect(w.sent).toHaveLength(1);
-    // Ten minutes on and still not told of: started again for what is new.
-    w.later(10 * 60_000);
+    w.say({ text: "改好了，看一下" });
+    w.say({ from: "ios", to: ["lead"], text: "收到" });
     await w.pusher.look();
-    expect(w.sent).toHaveLength(1);
-    w.set([row("t1"), waiting("t2"), waiting("t3")]);
+    w.later(11 * 60_000);
     await w.pusher.look();
-    expect(w.sent).toHaveLength(2);
-    expect((w.sent[1]!.payload as { aps: Record<string, unknown> }).aps.alert).toEqual({ title: "AgentSwitch", body: "有终端等你处理" });
+    expect(w.sent.map((r) => [r.handle, opened(r).kind])).toEqual([[handle(1), "needsYou"], [handle(1), "mention"]]);
+    // The app starts its card and tells of it: the state goes to it at once.
+    w.card();
+    await w.pusher.look();
+    expect([w.sent.length, w.sent[2]!.handle, aps(w.sent[2]!).event, opened(w.sent[2]!).waiting]).toEqual([3, handle(2), "update", 1]);
   });
 
-  it("a card started, told of and ended: the next started as soon as something new comes; one swiped away not again for what it showed (review #2011)", async () => {
-    const w = world({ handles: { start: true } });
-    await w.pusher.look();
+  it("this Mac started again: the card it pushed to is told the state at once, or ended when there is nothing — not left as it was (user #2144)", async () => {
+    const w = world({ handles: { activity: true } });
     w.set([row("t1")]);
     await w.pusher.look();
-    expect(w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event)).toEqual(["start"]);
-    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
-    w.set([row("t1", { step: "改 pusher.ts" })]);
+    expect(w.sent).toHaveLength(1);
+    w.restart();
+    w.set([row("t1", { step: "跑测试" })]);
     await w.pusher.look();
+    expect([w.sent.length, w.sent[1]!.priority, (opened(w.sent[1]!).rows as { step: string }[])[0]!.step]).toEqual([2, 10, "跑测试"]);
+    // All done while it was not running: ended, once.
+    w.restart();
     w.set([]);
     await w.pusher.look();
-    expect(w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event])).toEqual([[handle(3), "start"], [handle(2), "update"], [handle(2), "end"]]);
-    w.later(30_000);
-    w.set([row("t2")]);
     await w.pusher.look();
-    expect(w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event)).toEqual(["start", "update", "end", "start"]);
-    // Told of, then gone without this Mac ending it (the user swiped it away): not started again for the same.
-    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
-    w.set([row("t2", { step: "跑测试" })]);
-    await w.pusher.look();
-    w.targets.register("p1", { activity: null });
-    await w.pusher.look();
-    w.later(2_000);
-    await w.pusher.look();
-    expect(w.sent).toHaveLength(5);
-    w.set([row("t2", { step: "跑测试" }), row("t3")]);
-    await w.pusher.look();
-    expect(w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event)).toEqual(["start", "update", "end", "start", "update", "start"]);
+    expect(w.sent.slice(2).map((r) => [r.handle, r.priority, aps(r).event])).toEqual([[handle(2), 10, "end"]]);
   });
 
-  it("the last turn ended: by itself on the card six seconds, the island expanding; then among the ended a minute, the card kept for work again; then ended (user #2012)", async () => {
-    const w = world({ handles: { activity: true } });
+  it("a room's message from others lights the island, without a sound: once in 15 s, those between with the next; not one read meanwhile, nor the user's own (user #2144)", async () => {
+    const w = world({ handles: { alert: true, activity: true }, rooms: true });
+    const LIT = { title: "AgentSwitch", body: "有新消息", sound: "silence.caf" };
+    w.set([row("t1")]);
+    w.say({ from: "ios", to: ["lead"], text: "早先的" });
     await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[0]!).alert]).toEqual([1, undefined]);
+    w.later(2_000);
+    w.say({ from: "ios", to: ["lead"], text: "收到" });
+    await w.pusher.look();
+    expect([w.sent.length, w.sent[1]!.handle, w.sent[1]!.priority, aps(w.sent[1]!).alert]).toEqual([2, handle(2), 10, LIT]);
+    expect(opened(w.sent[1]!).rooms).toEqual([expect.objectContaining({ id: "r1", last: expect.objectContaining({ from: "ios", text: "收到" }) })]);
+    // Two more within its 15 s: then once, with the last.
+    w.later(2_000);
+    w.say({ from: "android", to: ["lead"], text: "我也收到" });
+    await w.pusher.look();
+    w.later(2_000);
+    w.say({ from: "helper", to: [], text: "好" });
+    await w.pusher.look();
+    w.later(LIGHT_MS - 4_001);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(2);
+    w.later(1);
+    await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[2]!).alert]).toEqual([3, LIT]);
+    expect(opened(w.sent[2]!).rooms).toEqual([expect.objectContaining({ last: expect.objectContaining({ from: "helper", text: "好" }) })]);
+    // One read before its turn came: not lit. The user's own: neither — the card has them with the next.
+    w.later(1_000);
+    w.say({ from: "ios", to: ["lead"], text: "再一条" });
+    await w.pusher.look();
+    w.read();
+    w.later(LIGHT_MS);
+    await w.pusher.look();
+    w.say({ from: "you", to: ["lead"], text: "我说的" });
+    w.later(LIGHT_MS);
+    await w.pusher.look();
+    expect(w.sent.slice(3).map((r) => [r.priority, aps(r).alert, opened(r).rooms])).toEqual([[10, undefined, undefined]]);
+    // A message to the user is on show by itself with a sound, in place of its notification, as before (user #1941).
+    w.say({ text: "改好了，看一下" });
+    await w.pusher.look();
+    expect([w.sent.length, w.sent[4]!.handle, aps(w.sent[4]!).alert]).toEqual([5, handle(2), { ...LIT, sound: "default" }]);
+  });
+
+  it("a phone that has not said it has the silent sound (an app before): the island not lit for a room's message from others, nor for a turn gone well — an alert with no sound, or one the phone has not, rings (the simulator, #2160)", async () => {
+    const w = world({ handles: { alert: true, activity: true }, rooms: true, quiet: false });
+    w.set([row("t1")]);
+    w.say({ from: "ios", to: ["lead"], text: "早先的" });
+    await w.pusher.look();
+    w.later(2_000);
+    w.say({ from: "ios", to: ["lead"], text: "收到" });
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+    // On the card with the next push, or by itself `QUIET_MS` after the last: not lit.
+    w.later(QUIET_MS);
+    await w.pusher.look();
+    expect(w.sent.map((r) => [r.priority, aps(r).alert])).toEqual([[10, undefined], [10, undefined]]);
+    expect(opened(w.sent[1]!).rooms).toEqual([expect.objectContaining({ last: expect.objectContaining({ from: "ios", text: "收到" }) })]);
+    // A turn gone well: on show by itself, not lit.
+    w.set([]);
+    w.end("t1");
+    await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[2]!).alert, opened(w.sent[2]!).result]).toEqual([3, undefined, expect.objectContaining({ id: "t1", ok: true })]);
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[3]!).alert]).toEqual([4, undefined]);
+    // The app told this Mac since that it has it: lit, with it.
+    w.targets.register("p1", { alerts: { quiet: true } });
+    w.later(LIGHT_MS);
+    w.say({ from: "ios", to: ["lead"], text: "又一条" });
+    await w.pusher.look();
+    expect([w.sent.length, aps(w.sent[4]!).alert]).toEqual([5, { title: "AgentSwitch", body: "有新消息", sound: "silence.caf" }]);
+    // One owed within its 15 s, then the phone no longer has it (an app before put back): not lit for.
+    w.later(2_000);
+    w.say({ from: "android", to: ["lead"], text: "收到了" });
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(5);
+    w.targets.register("p1", { alerts: {} });
+    w.later(QUIET_MS);
+    await w.pusher.look();
+    expect(w.sent.slice(5).map((r) => aps(r).alert)).toEqual([undefined]);
+  });
+
+  it("within what Apple allows (about 240 an hour): 20 at once, then one each 20 s; a step waits while 5 or fewer are left, what is new does not (user #2144)", async () => {
+    const w = world({ handles: { activity: true } });
+    const rows = (n: number, step = "运行 npm test") => Array.from({ length: n }, (_, i) => row(`t${i}`, { step }));
+    for (let n = 1; n <= 25; n++) { w.set(rows(n)); await w.pusher.look(); }
+    expect(w.sent).toHaveLength(BURST);
+    expect(opened(w.sent.at(-1)!).running).toBe(BURST);
+    w.later(REFILL_MS - 1);
+    w.set(rows(26));
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(BURST);
+    w.later(1);
+    await w.pusher.look();
+    expect([w.sent.length, opened(w.sent.at(-1)!).running]).toEqual([BURST + 1, 26]);
+    // A step: not while 5 or fewer are left, 30 s on or not.
+    w.later(QUIET_MS);
+    w.set(rows(26, "改 pusher.ts"));
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(BURST + 1);
+    // What is new: as soon as one is left.
+    w.set([...rows(26, "改 pusher.ts"), waiting("w1")]);
+    await w.pusher.look();
+    expect([w.sent.length, opened(w.sent.at(-1)!).waiting]).toEqual([BURST + 2, 1]);
+    // The step, once more than 5 are left.
+    w.set([...rows(26, "跑测试"), waiting("w1")]);
+    w.later(5.5 * REFILL_MS - 1);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(BURST + 2);
+    w.later(1);
+    await w.pusher.look();
+    expect([w.sent.length, (opened(w.sent.at(-1)!).rows as { step: string }[])[0]!.step]).toEqual([BURST + 3, "跑测试"]);
+    // Kept up for an hour: under Apple's 240.
+    const at = w.sent.length;
+    for (let s = 0; s < 3_600; s += 2) { w.later(2_000); w.set([...rows(26 + (s % 3)), waiting("w1")]); await w.pusher.look(); }
+    expect(w.sent.length - at).toBeGreaterThanOrEqual(3_600_000 / REFILL_MS);
+    expect(w.sent.length - at).toBeLessThanOrEqual(BURST + 3_600_000 / REFILL_MS);
+  });
+
+  it("the last turn ended: by itself on the card six seconds, the island expanding — a sound only for one gone wrong; then among the ended a minute, the card kept for work again; then ended (user #2012, #2144)", async () => {
+    const w = world({ handles: { activity: true } });
     w.set([row("t1")]);
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
@@ -773,8 +929,8 @@ describe("what is pushed when", () => {
     w.end("t1");
     await w.pusher.look();
     expect(w.sent).toHaveLength(2);
-    const told = w.sent[1]!, aps = (told.payload as { aps: Record<string, unknown> }).aps;
-    expect([told.handle, told.priority, aps.event, aps.alert]).toEqual([handle(2), 10, "update", { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
+    const told = w.sent[1]!;
+    expect([told.handle, told.priority, aps(told).event, aps(told).alert]).toEqual([handle(2), 10, "update", { title: "AgentSwitch", body: "有新结果", sound: "silence.caf" }]);
     expect(JSON.stringify(told)).not.toContain("改好了");
     const result = { id: "t1", title: "term t1", line: "改好了，测试都过了", ok: true, at: 1_765_400_000 - 978_307_200 };
     expect(opened(told)).toEqual({ rows: [], running: 0, waiting: 0, ended: [result], result });
@@ -784,9 +940,10 @@ describe("what is pushed when", () => {
     w.later(MESSAGE_MS - 2_000);
     await w.pusher.look();
     expect(w.sent).toHaveLength(3);
-    expect([w.sent[2]!.priority, (w.sent[2]!.payload as { aps: Record<string, unknown> }).aps.alert]).toEqual([5, undefined]);
+    expect([w.sent[2]!.priority, aps(w.sent[2]!).alert]).toEqual([10, undefined]);
     expect(opened(w.sent[2]!)).toEqual({ rows: [], running: 0, waiting: 0, ended: [result] });
-    // Work again within the minute: the same card; done again, its end on show and the one before beside it.
+    // Work again within the minute: the same card; done again, gone wrong: its end on show with a sound, the one before
+    // beside it.
     w.later(20_000);
     w.set([row("t2")]);
     await w.pusher.look();
@@ -796,211 +953,27 @@ describe("what is pushed when", () => {
     w.end("t2", false);
     await w.pusher.look();
     expect(opened(w.sent[4]!)).toMatchObject({ result: { id: "t2", line: "出错了", ok: false }, ended: [{ id: "t2" }, { id: "t1" }] });
+    expect(aps(w.sent[4]!).alert).toEqual({ title: "AgentSwitch", body: "有新结果", sound: "default" });
     // A minute after the last: ended.
     w.later(MESSAGE_MS);
     await w.pusher.look();
     w.later(60_000 - MESSAGE_MS);
     await w.pusher.look();
-    expect((w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps.event).toBe("update");
+    expect(aps(w.sent.at(-1)!).event).toBe("update");
     w.later(1);
     await w.pusher.look();
-    expect((w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps.event).toBe("end");
-  });
-
-  it("a card swiped away while a terminal waits: not started again for that wait, nor as time goes; for a new ask, a terminal's new turn, a room's new message it is (review #2029, #2030)", async () => {
-    const w = world({ handles: { start: true }, rooms: true });
-    const events = () => w.sent.map((r) => (r.payload as { aps: Record<string, unknown> }).aps.event);
-    await w.pusher.look();
-    w.set([waiting("t1", "p1")]);
-    await w.pusher.look();
-    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
-    w.later(2_000);
-    await w.pusher.look();
-    expect(events()).toEqual(["start", "update"]);
-    w.targets.register("p1", { activity: null });
-    for (let i = 0; i < 3; i++) { w.later(11 * 60_000); await w.pusher.look(); }
-    expect(events()).toEqual(["start", "update"]);
-    w.set([waiting("t1", "p2")]);
-    await w.pusher.look();
-    expect(events()).toEqual(["start", "update", "start"]);
-    // Told of and swiped away again: a terminal's new turn, then a room's new message, each starts one.
-    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
-    w.set([row("t2")]);
-    await w.pusher.look();
-    w.targets.register("p1", { activity: null });
-    w.later(2_000);
-    await w.pusher.look();
-    expect(events()).toEqual(["start", "update", "start", "update"]);
-    w.set([row("t2", { startedAt: 1_765_400_000_000 + 60_000 })]);
-    await w.pusher.look();
-    expect(events()).toEqual(["start", "update", "start", "update", "start"]);
-    w.targets.register("p1", { activity: { id: "a3", handle: handle(5) } });
-    w.say({ text: "第一句" });
-    await w.pusher.look();
-    w.targets.register("p1", { activity: null });
-    w.later(2_000);
-    await w.pusher.look();
-    const count = w.sent.length;
-    w.say({ text: "第二句" });
-    await w.pusher.look();
-    expect(w.sent.length).toBeGreaterThan(count);
-    expect(events().at(-1)).toBe("start");
-  });
-
-  it("no card for a turn's end: one started for it with it on show, its while kept on the card the phone tells of; a terminal newly waiting cuts it short (review #2029)", async () => {
-    const w = world({ handles: { start: true } });
-    await w.pusher.look();
-    w.end("t1", false);
-    await w.pusher.look();
-    expect(w.sent).toHaveLength(1);
-    const aps = (w.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
-    expect([aps.event, aps.alert]).toEqual(["start", { title: "AgentSwitch", body: "有新结果", sound: "default" }]);
-    expect(opened(w.sent[0]!)).toMatchObject({ result: { id: "t1", ok: false }, ended: [{ id: "t1" }] });
-    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
-    w.later(1_000);
-    await w.pusher.look();
-    w.later(4_000);
-    await w.pusher.look();
-    expect(w.sent).toHaveLength(1);
-    w.later(1_000);
-    await w.pusher.look();
-    expect(w.sent).toHaveLength(2);
-    expect([w.sent[1]!.handle, opened(w.sent[1]!).result]).toEqual([handle(2), undefined]);
-    // Again, cut short by a terminal newly waiting.
-    w.targets.register("p1", { activity: null });
-    w.later(1_000);
-    await w.pusher.look();
-    w.end("t2");
-    await w.pusher.look();
-    expect((w.sent.at(-1)!.payload as { aps: Record<string, unknown> }).aps.event).toBe("start");
-    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
-    w.set([waiting("t3")]);
-    w.later(1_000);
-    await w.pusher.look();
-    expect([w.sent.at(-1)!.handle, w.sent.at(-1)!.priority, opened(w.sent.at(-1)!)]).toMatchObject([handle(4), 10, { waiting: 1 }]);
-    expect(opened(w.sent.at(-1)!).result).toBeUndefined();
-  });
-
-  it("a card started by a push and told of only once all is over is ended then, once (review #2034)", async () => {
-    const w = world({ handles: { start: true } });
-    const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
-    await w.pusher.look();
-    w.end("t1");
-    await w.pusher.look();
-    w.later(61_000);
-    await w.pusher.look();
-    expect(events()).toEqual([[handle(3), "start"]]);
-    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
-    await w.pusher.look();
-    await w.pusher.look();
-    expect(events()).toEqual([[handle(3), "start"], [handle(2), "end"]]);
-    // Started for work that was over before the phone told of it: the same.
-    w.set([row("t2")]);
-    await w.pusher.look();
-    w.set([]);
-    await w.pusher.look();
-    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
-    await w.pusher.look();
-    await w.pusher.look();
-    expect(events().slice(2)).toEqual([[handle(3), "start"], [handle(4), "end"]]);
-  });
-
-  it("no card for a room's message to the user: one started with it on show in place of the notification, told once; while one started is not yet told of, the notification (review #2035)", async () => {
-    const w = world({ handles: { alert: true, start: true }, rooms: true });
-    await w.pusher.look();
-    w.say({ text: "改好了，看一下" });
-    await w.pusher.look();
-    expect(w.sent).toHaveLength(1);
-    const aps = (w.sent[0]!.payload as { aps: Record<string, unknown> }).aps;
-    expect([w.sent[0]!.handle, aps.event, aps.alert]).toEqual([handle(3), "start", { title: "AgentSwitch", body: "有新消息", sound: "default" }]);
-    expect(opened(w.sent[0]!)).toMatchObject({ message: { id: "r1", last: { text: "改好了，看一下" } } });
-    w.later(2_000);
-    await w.pusher.look();
-    expect(w.sent).toHaveLength(1);
-    // Not yet told of: the next is a notification.
-    w.say({ text: "还有一处" });
-    await w.pusher.look();
-    expect(w.sent.map((r) => r.handle)).toEqual([handle(3), handle(1)]);
-    // Told of: after its while the card as it is, no message on it.
-    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
-    w.later(MESSAGE_MS);
-    await w.pusher.look();
-    expect([w.sent.at(-1)!.handle, opened(w.sent.at(-1)!).message]).toEqual([handle(2), undefined]);
-  });
-
-  it("a card started by a push is the first told of within a while, bound at once: another told of after it is not ended for it; one told of a day on is not it (review #2039)", async () => {
-    const w = world({ handles: { start: true } });
-    const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
-    await w.pusher.look();
-    w.end("t1");
-    await w.pusher.look();
-    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
-    w.later(1_000);
-    await w.pusher.look();
-    w.forget();
-    w.targets.register("p1", { activity: { id: "b1", handle: handle(4) } });
-    w.later(1_000);
-    await w.pusher.look();
-    w.later(61_000);
-    await w.pusher.look();
-    await w.pusher.look();
-    expect(events()).toEqual([[handle(3), "start"]]);
-    // Never told of: a day on, a card of the phone's own is not taken for it.
-    w.targets.register("p1", { activity: null });
-    w.set([row("t2")]);
-    w.later(11 * 60_000);
-    await w.pusher.look();
-    w.set([]);
-    w.later(24 * 3_600_000);
-    w.targets.register("p1", { activity: { id: "c1", handle: handle(5) } });
-    await w.pusher.look();
-    await w.pusher.look();
-    expect(events()).toEqual([[handle(3), "start"], [handle(3), "start"]]);
-  });
-
-  it("a room's message whose card was not taken, told as a notification: no card started for it after; for the room's next it is (review #2041)", async () => {
-    for (const first of [{ status: 400, body: { sent: false, reason: "BadDeviceToken" } }, { status: 502, body: { sent: false, reason: "InternalServerError" } }, { status: 429, body: { sent: false, reason: "TooManyRequests" }, retryAfterMs: 30_000 }]) {
-      let n = 0;
-      const w = world({ handles: { alert: true, start: true }, rooms: true, answer: () => n++ === 0 ? first : { status: 200, body: { sent: true } } });
-      const pushed = () => w.sent.map((r) => [r.handle, (r.payload as { aps?: Record<string, unknown> }).aps?.event ?? null]);
-      await w.pusher.look();
-      w.say({ text: "改好了，看一下" });
-      for (let i = 0; i < 4; i++) { await w.pusher.look(); w.later(61_000); }
-      expect(pushed().filter(([h]) => h === handle(3))).toHaveLength(1);
-      expect(pushed().filter(([h]) => h === handle(1))).toHaveLength(1);
-      w.say({ text: "还有一处" });
-      await w.pusher.look();
-      expect(pushed().at(-1)).toEqual([handle(3), "start"]);
-      expect(opened(w.sent.at(-1)!)).toMatchObject({ message: { last: { text: "还有一处" } } });
-    }
-  });
-
-  it("two cards told of between two looks after a pushed start: neither taken for it, the last a card as any other (review #2044)", async () => {
-    const w = world({ handles: { start: true } });
-    const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
-    await w.pusher.look();
-    w.end("t1");
-    await w.pusher.look();
-    w.later(1_000);
-    w.targets.register("p1", { activity: { id: "a1", handle: handle(2) } });
-    w.later(100);
-    w.targets.register("p1", { activity: { id: "b1", handle: handle(4) } });
-    w.forget();
-    for (let i = 0; i < 4; i++) { w.later(2_000); await w.pusher.look(); }
-    expect(events()).toEqual([[handle(3), "start"]]);
-    // A card as any other: told the state as soon as there is one.
-    w.set([row("t2")]);
-    await w.pusher.look();
-    expect(events().at(-1)).toEqual([handle(4), "update"]);
+    expect([w.sent.at(-1)!.priority, aps(w.sent.at(-1)!).event]).toEqual([10, "end"]);
   });
 
   it("two turns end in one look: the one that went wrong is on show (review #2030)", async () => {
     const w = world({ handles: { activity: true } });
+    w.set([row("t1"), row("t2")]);
     await w.pusher.look();
+    w.set([]);
     w.end("t1", false);
     w.end("t2");
     await w.pusher.look();
-    expect(opened(w.sent[0]!)).toMatchObject({ result: { id: "t1", ok: false }, ended: [{ id: "t2" }, { id: "t1" }] });
+    expect(opened(w.sent.at(-1)!)).toMatchObject({ result: { id: "t1", ok: false }, ended: [{ id: "t2" }, { id: "t1" }] });
   });
 
   it("a turn's end while others work is on show by itself, not over a terminal waiting; one before the first look is not (user #2012)", async () => {
@@ -1070,10 +1043,11 @@ describe("what is pushed when", () => {
   });
 
   it("a notification put off waits by its own count: the next starts afresh once it is given up, the card goes meanwhile; the relay's Retry-After holds all (review #1634)", async () => {
-    const w = world({ handles: { alert: true, activity: true }, answer: (r) => r.handle === handle(1) ? { status: 502, body: { sent: false } } : { status: 200, body: { sent: true } } });
+    const w = world({ handles: { alert: true }, answer: (r) => r.handle === handle(1) ? { status: 502, body: { sent: false } } : { status: 200, body: { sent: true } } });
     const told = (sent: Record<string, unknown>[]) => sent.map((r) => r.handle === handle(1) ? opened(r).terminal : "card");
     await w.pusher.look();
     w.set([waiting("t1"), waiting("t2", "p2")]);
+    w.card();
     const at: string[] = [];
     let seen = 0;
     for (let s = 0; s <= 150; s += 2) {
@@ -1086,9 +1060,10 @@ describe("what is pushed when", () => {
     expect(at).toEqual(["0 t1", "0 card", "2 t1", "12 t1", "30 card", "72 t1", "72 t2", "74 t2", "84 t2", "144 t2"]);
 
     let busy = true;
-    const v = world({ handles: { alert: true, activity: true }, answer: () => busy ? { status: 429, body: { error: "rate" }, retryAfterMs: 30_000 } : { status: 200, body: { sent: true } } });
+    const v = world({ handles: { alert: true }, answer: () => busy ? { status: 429, body: { error: "rate" }, retryAfterMs: 30_000 } : { status: 200, body: { sent: true } } });
     await v.pusher.look();
     v.set([waiting("t1")]);
+    v.card();
     await v.pusher.look();
     busy = false;
     v.later(28_000);
@@ -1101,9 +1076,10 @@ describe("what is pushed when", () => {
 
   it("an answer coming back after the service stopped touches nothing: its database is closed by then (review #1615)", async () => {
     let answer!: (a: RelayAnswer) => void;
-    const w = world({ handles: { alert: true, activity: true }, answer: () => new Promise<RelayAnswer>((r) => { answer = r; }) });
+    const w = world({ handles: { alert: true }, answer: () => new Promise<RelayAnswer>((r) => { answer = r; }) });
     await w.pusher.look();
     w.set([waiting("t1")]);
+    w.card();
     const out = w.pusher.look();
     w.pusher.stop();
     w.targets.close();
@@ -1129,9 +1105,10 @@ describe("what is pushed when", () => {
 
   it("a handle of the permit the relay refused is not taken, nor the others made with it: what waits goes with one of a new permit (review #1672)", async () => {
     let answer: RelayAnswer = { status: 400, body: { error: "bad-handle" } };
-    const w = world({ handles: { alert: true, activity: true }, answer: () => answer });
+    const w = world({ handles: { alert: true }, answer: () => answer });
     await w.pusher.look();
     w.set([waiting("t1"), waiting("t2", "p2")]);
+    w.card();
     await w.pusher.look();
     expect(w.targets.get("p1")).toMatchObject({ alert: null, activity: null, newPermit: true });
     answer = { status: 200, body: { sent: true } };
@@ -1179,7 +1156,7 @@ describe("what is pushed when", () => {
   it("what changes while a push is out holds for the rest: unpaired, the relay off or another, a kind not wanted (review #1609)", async () => {
     for (const change of ["unpaired", "off", "relay", "unwanted"] as const) {
       let first = true;
-      const w = world({ handles: { alert: true, activity: true }, answer: () => {
+      const w = world({ handles: { alert: true }, answer: () => {
         if (first) {
           first = false;
           if (change === "unpaired") w.targets.forget("p1");
@@ -1191,6 +1168,7 @@ describe("what is pushed when", () => {
       } });
       await w.pusher.look();
       w.set([waiting("t1"), waiting("t2", "p2")]);
+      w.card();
       await w.pusher.look();
       // The first went before the change; after it, the second notification never, and the card only while the
       // phone is still pushed to (its notifications of that kind turned off).
@@ -1301,7 +1279,7 @@ describe("what is pushed when", () => {
     expect(events).toEqual([[handle(2), "update"], [handle(2), "end"], [handle(2), "update"]]);
   });
 
-  it("a Live Activity ended is not pushed to again; a new one is told its state at once (review #1610)", async () => {
+  it("a Live Activity ended is not pushed to again, none started after it; the next the app starts is told its state at once (review #1610, user #2144)", async () => {
     const w = world({ handles: { activity: true, start: true } });
     w.set([row("t1")]);
     await w.pusher.look();
@@ -1310,9 +1288,8 @@ describe("what is pushed when", () => {
     w.set([waiting("t2")]);
     await w.pusher.look();
     const events = () => w.sent.map((r) => [r.handle, (r.payload as { aps: Record<string, unknown> }).aps.event]);
-    expect(events()).toEqual([[handle(2), "update"], [handle(2), "end"], [handle(3), "start"]]);
-    // The phone tells of the activity the push started: its state goes to it now, the same as was started.
-    w.targets.register("p1", { activity: { id: "a2", handle: handle(4) } });
+    expect(events()).toEqual([[handle(2), "update"], [handle(2), "end"]]);
+    w.card("a2", 4);
     await w.pusher.look();
     expect(events().at(-1)).toEqual([handle(4), "update"]);
   });

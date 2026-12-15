@@ -22,7 +22,7 @@ const Registration = z.object({
   start: Handle.nullable().optional(),
   activity: z.object({ id: z.string().min(1).max(200), handle: Handle }).strict().nullable().optional(),
   look: z.object({ classic: z.boolean().optional(), pictures: z.array(z.string().regex(/^[0-9a-f]{12}$/)).max(200).optional() }).strict().optional(),
-  alerts: z.object({ needsYou: z.boolean().optional(), mentions: z.boolean().optional() }).strict().optional(),
+  alerts: z.object({ needsYou: z.boolean().optional(), mentions: z.boolean().optional(), quiet: z.boolean().optional() }).strict().optional(),
 }).strict();
 
 const Settings = z.object({ mode: z.enum(["phone", "relay"]), relay: z.string().max(500).optional() }).strict();
@@ -125,12 +125,14 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
       ...(r.start !== undefined ? { start: r.start } : {}),
       ...(r.activity !== undefined ? { activity: r.activity } : {}),
       ...(r.look ? { look: { ...(r.look.classic !== undefined ? { classic: r.look.classic } : {}), ...(r.look.pictures ? { pictures: r.look.pictures } : {}) } } : {}),
-      ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}) } } : {}),
+      ...(r.alerts ? { alerts: { ...(r.alerts.needsYou !== undefined ? { needsYou: r.alerts.needsYou } : {}), ...(r.alerts.mentions !== undefined ? { mentions: r.alerts.mentions } : {}), ...(r.alerts.quiet !== undefined ? { quiet: r.alerts.quiet } : {}) } } : {}),
     });
     // `newPermit`: the relay did not take a handle the phone made — it gets a new permit before it makes them again.
     // `relayPin`: the relay's own certificate, the one the phone gets its permit from and gives it up to; null — the
     // system's trust — said, not left out: a Mac before said nothing, and the phone keeps what it had (ios #1743).
+    // `quiet`: this Mac takes `alerts.quiet` — the phone says it only to a Mac that said this (one before takes the
+    // alerts strictly: a field it does not know is a 400, and nothing is registered).
     const relayed = choice.mode === "relay";
-    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), card: cardKept(t, choice), relayPin: relayed ? choice.pin : null, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
+    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), card: cardKept(t, choice), relayPin: relayed ? choice.pin : null, quiet: true, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
   });
 }
