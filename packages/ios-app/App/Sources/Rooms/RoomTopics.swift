@@ -377,6 +377,11 @@ struct RoomTopicPage: View {
     @State private var flash: Int?
     /// A `#n` tapped that is not in this topic: the room's page goes to it.
     private let leave: ((Int) -> Void)?
+    /// A face or a name tapped (user #2016), as on the room's page: a member's card over its members, the user's own
+    /// avatar to choose; `Add` on the members, sessions brought in.
+    @State private var members: RoomPage.MembersRequest?
+    @State private var ownAvatar = false
+    @State private var adding = false
 
     init(room: RoomPageModel, n: Int, focus: Int? = nil, leave: ((Int) -> Void)? = nil) {
         self.room = room
@@ -427,6 +432,16 @@ struct RoomTopicPage: View {
         })
         .fullScreenCover(item: $viewing) { set in
             if let detail { RoomPictureViewer(set: set, room: detail.room.id, folder: detail.folder, zoom: pictureZoom).followsLook() }
+        }
+        .sheet(isPresented: $ownAvatar) { RoomAvatarPicker(model: room, handle: RoomSeat.you).followsLook() }
+        .sheet(item: $members) { asked in
+            RoomMembersSheet(model: room, opening: asked.card, add: { adding = true }, mention: { mention($0) }).followsLook()
+        }
+        .sheet(isPresented: $adding) {
+            RoomSessionsSheet(purpose: .add(room: room.id, seated: Set(detail?.sessions.compactMap(\.terminal) ?? []))) { _ in
+                Task { await room.run(app.api) { _ in } }
+            }
+            .followsLook()
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -531,7 +546,7 @@ struct RoomTopicPage: View {
         RoomMessageRow(row: row, detail: detail, handles: handles,
                        quoted: row.message.replyTo.flatMap { n in model.thread.first { $0.seq == n } ?? room.message(n) },
                        forMe: false, flashing: flash == row.id,
-                       openCard: { _ in },
+                       openCard: { if $0 == RoomSeat.you { ownAvatar = true } else { members = RoomPage.MembersRequest(card: $0) } },
                        reply: nil,
                        mention: { handle in mention(handle) },
                        openFile: { _ in },
