@@ -1074,6 +1074,54 @@ describe("what is pushed when", () => {
     expect(opened(w.sent[5]!).rooms).toEqual([expect.objectContaining({ last: expect.objectContaining({ from: "helper", text: "我看过了" }) })]);
   });
 
+  it("the turn's end on show is chosen as the card's push goes, among those still ended: one gone wrong and closed since keeps none gone well off (review #2182, #2183)", async () => {
+    let hold: ((a: RelayAnswer) => void) | null = null, holdNext = false;
+    const w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => { if (aps(q).alert && holdNext) { holdNext = false; return new Promise<RelayAnswer>((r) => { hold = r; }); } return { status: 200, body: { sent: true } }; } });
+    // ① A message to the user on show; tA goes wrong meanwhile and is closed (its end gone), tB goes well, tC works on:
+    // tB on show once the message's while is over.
+    w.set([row("tA"), row("tB"), row("tC")]);
+    w.say({ from: "ios", to: ["lead"], text: "早先的" });
+    await w.pusher.look();
+    w.say({ text: "看一下" });
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!).message).toBeDefined();
+    w.later(2_000);
+    w.set([row("tB"), row("tC")]);
+    w.end("tA", false);
+    await w.pusher.look();
+    w.later(2_000);
+    w.forget();
+    w.set([row("tC")]);
+    w.end("tB");
+    await w.pusher.look();
+    w.later(MESSAGE_MS - 4_000);
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!).result).toMatchObject({ id: "tB", ok: true });
+    // ② tD goes wrong, its push out; meanwhile tD is closed and tE goes well; the relay puts tD's off (503): after the
+    // wait, tE is on show — tD is no longer there.
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    w.set([row("tC"), row("tD"), row("tE")]);
+    await w.pusher.look();
+    w.set([row("tC"), row("tE")]);
+    w.end("tD", false);
+    holdNext = true;
+    const out = w.pusher.look();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(hold).not.toBeNull();
+    w.later(1_000);
+    w.forget();
+    w.set([row("tC")]);
+    w.end("tE");
+    await w.pusher.look();
+    hold!({ status: 503, body: {} });
+    await out;
+    expect(opened(w.sent.at(-1)!).result).toMatchObject({ id: "tD", ok: false });
+    w.later(2_000);
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!).result).toMatchObject({ id: "tE", ok: true });
+  });
+
   it("the rooms a light is for are taken out as it goes: one that came meanwhile and was read is not lit for, nor the one lit for again; put back when the light did not go (review #2175)", async () => {
     let hold: ((a: RelayAnswer) => void) | null = null, next: "hold" | "503" | "ok" = "hold";
     const w = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => {

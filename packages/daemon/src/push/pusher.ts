@@ -34,6 +34,8 @@ export const RESERVE = 5;
 export const QUIET_MS = 30_000;
 /** The island lights for rooms' messages from others once in so long at most: those in between, with the next. */
 export const LIGHT_MS = 15_000;
+/** The turns' ends kept to choose among for the card's next push (the newest). */
+const POPS = 8;
 const TITLE = 40, BODY = 180;
 /** What a card not yet pushed to shows, as far as this Mac knows: not any state, nor the end. */
 const UNKNOWN = "?";
@@ -126,6 +128,9 @@ type Card = {
 /** What a phone is pushed to by: the relay and the key, as changed so many times. Its queue, its waiting out the relay
  *  and its card belong to one such; an answer to a push made for another touches nothing of this one's (review #1622),
  *  even after going back to the same relay and key (#1643). A new handle with the same relay and key is the same. */
+/** A turn's end to be on show by itself: the terminal, when it ended (as `/live` has it), whether it went well. */
+type Pop = { readonly made: string; readonly id: string; readonly at: number; readonly ok: boolean };
+
 const madeFor = (t: PushTarget): string => `${t.generation} ${t.relay ?? ""} ${t.key?.id ?? ""}`;
 
 export class Pusher {
@@ -153,9 +158,9 @@ export class Pusher {
   /** A room's message for the user on show on a phone's card by itself, pushed in place of its notification (user
    *  #1941), or a turn's end: the card is left so until `until`, unless a terminal newly waits. */
   private readonly showing = new Map<string, { readonly made: string; readonly activity: string; readonly until: number }>();
-  /** A turn's end new since it was looked at, to be on show on a phone's card by itself (user #2012, as on the Mac's
-   *  card): tried once, by the next push of the card; taken out as that push goes. */
-  private readonly pops = new Map<string, { readonly made: string; readonly id: string; readonly ok: boolean }>();
+  /** The turns' ends new since one was last on show on a phone's card by itself (user #2012, as on the Mac's card): one
+   *  of them chosen by the next push of the card, as things are then; tried once — taken out as that push goes. */
+  private readonly pops = new Map<string, readonly Pop[]>();
   /** The rooms whose messages from others the island has not lit for yet, a phone's (user #2144, A) — those told it as a
    *  notification apart. */
   private readonly lights = new Map<string, { readonly made: string; readonly rooms: ReadonlySet<string> }>();
@@ -214,11 +219,11 @@ export class Pusher {
     for (const t of targets) {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
-      // A turn's end new since: on show at the next push of the card — one gone wrong waiting for it not put off by one
-      // gone well after it (review #2168).
+      // A turn's end new since: on show at the next push of the card, chosen then among those come before it (review
+      // #2168, #2182).
       if (ended) {
-        const was = this.pops.get(t.deviceId), made = madeFor(t);
-        if (!(was?.made === made && !was.ok && ended.ok)) this.pops.set(t.deviceId, { made, ...ended });
+        const made = madeFor(t);
+        this.pops.set(t.deviceId, [...(this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made), { made, ...ended }].slice(-POPS));
       }
       // A room's message from others not told this phone as a notification: the island lights for it (user #2144, A) —
       // without a sound, on a phone that has the silent one only (`QUIET_SOUND`).
@@ -264,14 +269,14 @@ export class Pusher {
   /** The terminal whose turn's end came since the last look: the latest that went wrong, else the latest (`/live` lists
    *  them so; review #2030); none on the first look. A turn a room's message started and that went well is not among
    *  them: the room's reply tells of it. */
-  private newEnd(snap: LiveSnapshot): { readonly id: string; readonly ok: boolean } | null {
+  private newEnd(snap: LiveSnapshot): { readonly id: string; readonly at: number; readonly ok: boolean } | null {
     const ends = (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal");
     const seen = this.endsSeen;
     this.endsSeen = new Set(ends.map((e) => `${e.id}.${e.at}`));
     if (seen === null) return null;
     const fresh = ends.filter((e) => !seen.has(`${e.id}.${e.at}`));
     const end = fresh.find((e) => !e.ok) ?? fresh[0];
-    return end ? { id: end.id, ok: end.ok } : null;
+    return end ? { id: end.id, at: end.at, ok: end.ok } : null;
   }
 
   /** What is new for this phone, after what waits to be told already (the oldest let go past QUEUED). */
@@ -427,22 +432,23 @@ export class Pusher {
     if (owed && !unread) this.lights.delete(t.deviceId);
     const light = unread && now - was.lit >= LIGHT_MS;
     // A turn's end new since: by itself, the island expanding for it (not over a terminal waiting) — tried once; with
-    // nothing left of what Apple allows, among the ended only.
-    const pop = this.pops.get(t.deviceId);
-    const told = pop && pop.made === made && snap.waiting === 0 && this.allowed(t) >= 1 ? fit(key, snap, t, now, null, pop.id) : null;
+    // nothing left of what Apple allows, among the ended only. Of those come since one was last on show, the latest
+    // gone wrong, else the latest — of those still among the ended (review #2182: one closed since is not there).
+    const ends = new Set((snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal").map((e) => `${e.id}.${e.at}`));
+    const pops = (this.pops.get(t.deviceId) ?? []).filter((p) => p.made === made && ends.has(`${p.id}.${p.at}`));
+    const pop = pops.filter((p) => !p.ok).at(-1) ?? pops.at(-1);
+    const told = pop && snap.waiting === 0 && this.allowed(t) >= 1 ? fit(key, snap, t, now, null, pop.id) : null;
     const result = told?.state.result ? told : null;
     if (result) {
-      // Taken out as it goes: a turn's end that comes meanwhile is the next on show (review #2168: deleted as this one's
-      // answer came, it was never told). Put back to be tried again — not over a later one, unless this one went wrong
-      // and that one well.
+      // Taken out as it goes, with those it was chosen over: one that comes meanwhile is the next on show (review #2168:
+      // deleted as this one's answer came, it was never told). Put back when the relay says to try again, with what came
+      // meanwhile, to be chosen among then (#2183).
+      const taken = this.pops.get(t.deviceId) ?? [];
       this.pops.delete(t.deviceId);
       // Gone well: the island lit without a sound, where the phone has the silent one; else not lit — the card shows it.
       const alert = !result.state.result!.ok ? FAILED_ALERT : t.alerts.quiet === true ? RESULT_ALERT : undefined;
       const sent = await this.cardPush(t, relay, "activity", activity.handle, result.push(10, alert));
-      if (sent === "again" && this.still(t)) {
-        const next = this.pops.get(t.deviceId);
-        if (!next || (next.ok && !pop!.ok)) this.pops.set(t.deviceId, pop!);
-      }
+      if (sent === "again" && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].slice(-POPS));
       if (sent === "sent" && this.still(t)) {
         // Its while from when the relay took it, as a message's (review #1955); the card as it is goes after it.
         const at = this.now();
