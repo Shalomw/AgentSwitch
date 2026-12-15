@@ -461,11 +461,15 @@ final class AppModel {
                         self.syncLive()
                     }
                 }
+                // Told as a notification only behind, with no card on show, and none pushed by the Mac with it in a
+                // few seconds (`LiveEndNotice`): in front the app shows it (user #2065).
                 let synced = liveSync, live = live
                 let name = terminals.terminals.first { $0.id == end.id }?.noticeName ?? end.title
                 Task { [weak self] in
                     await synced?.value
-                    guard let self, asked == self.session, !live.showing else { return }
+                    guard let self, asked == self.session, !self.inFront, !live.showing else { return }
+                    try? await Task.sleep(for: .seconds(LiveEndNotice.wait))
+                    guard asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states) else { return }
                     self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了")
                 }
             }

@@ -57,8 +57,13 @@ final class LiveActivities: @unchecked Sendable {
     var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
     /// A card is on show now (on and allowed, one active): what it shows is not told as a notification too.
-    var showing: Bool {
-        enabled && allowed && Activity<AgentActivityAttributes>.activities.contains { $0.activityState == .active || $0.activityState == .stale }
+    var showing: Bool { enabled && allowed && !Self.onShow().isEmpty }
+
+    /// What each card on show says now — the Mac's pushes included.
+    var states: [LiveState] { Self.onShow().map(\.content.state) }
+
+    private static func onShow() -> [Activity<AgentActivityAttributes>] {
+        Activity<AgentActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
     }
 
     /// What the island says as it expands for a room's message (an update's alert: shown while the phone is in use,
@@ -77,16 +82,17 @@ final class LiveActivities: @unchecked Sendable {
         let state = summary?.looking(classic: classic)
         guard enabled else { return }
         guard allowed else { Self.log.notice("Live Activities are off for this app in iOS settings"); return }
-        let live = { Activity<AgentActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale } }
         // One summary: the one the Mac keeps, else the first; another (left from an earlier launch, or the app's own
-        // beside one the Mac started) goes (review #2060).
-        let kept = LiveCardKeeping.pick(live().map(\.id), keptByMac: keptByMac)
-        for extra in live() where extra.id != kept { await extra.end(nil, dismissalPolicy: .immediate); ended(extra.id) }
-        let current = live().first { $0.id == kept }
+        // beside one the Mac started) goes (review #2060). Picked and ended from one read: a card the Mac pushes
+        // meanwhile is not ended with them (review #2067).
+        let cards = Self.onShow()
+        let kept = LiveCardKeeping.pick(cards.map(\.id), keptByMac: keptByMac)
+        for extra in cards where extra.id != kept { await extra.end(nil, dismissalPolicy: .immediate); ended(extra.id) }
+        let current = cards.first { $0.id == kept }
         if let current { watch(current.id) }
         guard let state else {
             let end = lock.withLock { keeping.endsWithNothing(current?.id, keptByMac: keptByMac, now: Date()) }
-            if end { await endAll() }
+            if end, let current { await current.end(nil, dismissalPolicy: .immediate); ended(current.id) }
             shown = nil
             return
         }
