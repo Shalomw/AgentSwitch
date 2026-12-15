@@ -844,6 +844,10 @@ describe("terminal host", () => {
     // Through: its own prompt.
     expect(setupOnScreen(["Antigravity CLI 1.5.26", "Gemini API key", "Gemini 4 Neon (Medium)", "~/project", "────────", "> ", "────────", "Gemini 4 Neon (Medium)"], "agy")).toBeNull();
     expect(setupOnScreen(["╭──────────────────────────────╮", "│ >_ OpenAI Codex (v0.200.0)   │", "│ model: gpt-6-sol high        │", "╰──────────────────────────────╯", "", "› Ask Codex to do anything"], "codex")).toBeNull();
+    // A reply that quotes a heading of it is no setup; a heading broken over rows on a narrow screen still is (review #2608).
+    expect(setupOnScreen(["● The screen says Terms of Service & Data Use and asks you to agree.", "", "Terms of Service & Data Use", "", "> "], "agy")).toBeNull();
+    expect(setupOnScreen(["● Codex says: Welcome to Codex, OpenAI's command-line coding agent", "> "], "codex")).toBeNull();
+    expect(setupOnScreen(["  Welcome to Codex, OpenAI's command-line", "  coding agent", "", "  Sign in another way", "", "> 1. Use an OpenAI API key", "", "  Press enter to continue"], "codex")).toContain("终端视图");
     // What the screens say has no Chinese full stop (user #1793).
     for (const screen of [agy.terms, codex.welcome]) expect(setupOnScreen(screen, screen === agy.terms ? "agy" : "codex")).not.toContain("。");
     expect(setupOnScreen(["Choose the text style that looks best with your terminal"], "claude-code")).not.toContain("。");

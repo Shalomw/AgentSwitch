@@ -84,11 +84,13 @@ const edges = (l: string): string => l.replace(/^[\s│|╭╰─]+|[\s│|╮�
  *  `harness` the agent whose screen it is, for the shapes only one of them draws (Grok's) and the hint only one of
  *  them writes (Antigravity's). */
 export function choicesOnScreen(all: readonly string[], cols?: number, harness?: string): ScreenChoices | null {
-  const lines = harness === "agy" ? withoutEffort(aboveStatusLine(all)) : all;
+  const picker = harness === "agy" ? withoutEffort(aboveStatusLine(all)) : null;
+  const lines = picker ? picker.lines : all;
   const width = cols ?? Math.max(0, ...lines.map((l) => l.trimEnd().length));
   const own = harness === "grok" ? radio(lines) ?? keyed(lines, width) : null;
   const hint = harness === "agy" ? AGY_HINT : TAKE_HINT;
-  const found = own ?? numbered(lines, hint) ?? plain(lines, hint);
+  // Antigravity's `/model` narrowed by its search to one model is a list still (review #2607).
+  const found = own ?? numbered(lines, hint) ?? plain(lines, hint, picker?.models ? 1 : 2);
   if (!found) return null;
   // What Antigravity completes under its input while a command is typed is no question.
   if (harness === "agy" && found.options.every((o) => o.label.startsWith("/"))) return null;
@@ -107,23 +109,24 @@ function detailed(o: ScreenChoices["options"][number]): ScreenChoices["options"]
 
 /** The slider of Antigravity's `/model`: how hard the selected model thinks. */
 const AGY_EFFORT = /^\s*Effort\s+◂/u;
-/** How many rows the slider and what it says take above the hint. */
-const AGY_EFFORT_ROWS = 5;
+/** How many rows the slider and what it says may take above the hint: on a narrow screen its levels and the line about
+ *  the level are broken over several (review #2607). */
+const AGY_EFFORT_ROWS = 12;
 
 /** The field over the models of Antigravity's `/model` that narrows them as you type: it asks nothing. */
 const AGY_SEARCH = /^\s*Search:(?:\s|$)/u;
 
 /** An Antigravity screen without the slider between a list and its hint (its `/model`), so that the rows stand right
  *  above the hint as in its other lists, and without the search field over them, so that what is asked is its heading
- *  (`Switch Model`). */
-function withoutEffort(lines: readonly string[]): readonly string[] {
+ *  (`Switch Model`). `models`: it was its `/model`. */
+function withoutEffort(lines: readonly string[]): { readonly lines: readonly string[]; readonly models: boolean } {
   let hint = lines.length - 1;
   while (hint >= 0 && !lines[hint]!.trim()) hint -= 1;
-  if (hint < 0 || !AGY_HINT.test(lines[hint]!)) return lines;
+  if (hint < 0 || !AGY_HINT.test(lines[hint]!)) return { lines, models: false };
   for (let i = hint - 1; i >= 0 && hint - i <= AGY_EFFORT_ROWS; i--) {
-    if (AGY_EFFORT.test(lines[i]!)) return [...lines.slice(0, i), ...lines.slice(hint)].filter((l) => !AGY_SEARCH.test(l));
+    if (AGY_EFFORT.test(lines[i]!)) return { lines: [...lines.slice(0, i), ...lines.slice(hint)].filter((l) => !AGY_SEARCH.test(l)), models: true };
   }
-  return lines;
+  return { lines, models: false };
 }
 
 /** How many rows Antigravity's status line may take under a list's hint. */
@@ -269,7 +272,7 @@ function numbered(all: readonly string[], takeHint: RegExp = TAKE_HINT): Found |
 
 /** Rows without numbers: the last thing on the screen is the line that says how to take one, and right above it two
  *  rows or more, their words beginning in one column, exactly one with the mark before them. */
-function plain(lines: readonly string[], takeHint: RegExp = TAKE_HINT): Found | null {
+function plain(lines: readonly string[], takeHint: RegExp = TAKE_HINT, least = 2): Found | null {
   let hint = lines.length - 1;
   while (hint >= 0 && !lines[hint]!.trim()) hint -= 1;
   if (hint < 1 || !takeHint.test(lines[hint]!)) return null;
@@ -288,7 +291,7 @@ function plain(lines: readonly string[], takeHint: RegExp = TAKE_HINT): Found | 
     first = i;
   }
   const at = rows.findIndex((r) => r.marked);
-  if (rows.length < 2 || rows.length > MAX_CHOICES || at < 0 || rows.filter((r) => r.marked).length !== 1) return null;
+  if (rows.length < least || rows.length > MAX_CHOICES || at < 0 || rows.filter((r) => r.marked).length !== 1) return null;
   if (rows.some((r) => r.column !== rows[at]!.column)) return null;
   return { first, options: rows.map((r) => ({ label: r.text.trim().slice(0, 200) })), selected: at };
 }

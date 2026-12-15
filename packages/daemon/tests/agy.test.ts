@@ -407,6 +407,17 @@ describe("the lists Antigravity draws on its screen", () => {
     expect(choicesOnScreen(narrowed, 100, "agy")?.title).toBe("Switch Model");
     // Another agent's screen with such a slider is not read so.
     expect(choicesOnScreen(MODEL, 100, "codex")).toBeNull();
+    // On a narrow screen (44 columns) the slider, its levels, the line about the level and the hint are broken over rows
+    // (review #2607).
+    const narrow = MODEL.flatMap((l) => (l.length <= 44 ? [l] : l.match(/[\s\S]{1,44}/gu)!.map((part, i) => (i ? part.trimStart() : part))));
+    expect(narrow.length).toBeGreaterThan(MODEL.length + 3);
+    expect(choicesOnScreen(narrow, 44, "agy")).toMatchObject({ title: "Switch Model", selected: 7 });
+    expect(choicesOnScreen(narrow, 44, "agy")?.options).toHaveLength(8);
+    // Its search narrowed to one model: a list of one (review #2607).
+    const one = [...MODEL.slice(0, 9), "  Search: pro", "          ────────────────────", "", "> Gemini 3.1 Pro    (current · 512K)", ...MODEL.slice(20)];
+    expect(choicesOnScreen(one, 100, "agy")).toEqual({ title: "Switch Model", selected: 0, options: [{ label: "Gemini 3.1 Pro", detail: "(current · 512K)" }] });
+    // A list of one elsewhere is still no list: a prompt with something typed after its mark reads the same.
+    expect(choicesOnScreen(["────", "> hello", "────", "  ↑/↓ Navigate · enter Select"], 100, "agy")).toBeNull();
   });
 });
 
