@@ -1,13 +1,13 @@
 import Foundation
 import os
 
-/// What the card leaves in the device's log (lead #2361: a pushed state on a real phone that never showed): when the
-/// widget extension starts, when a state the Mac sealed is opened (how many keys, whether it opened, each step) and
-/// when the card is drawn. Only counts, outcomes and the phase: never a key, a key's id, nor anything the state says.
-/// Each line goes to the app group's file too (`LiveTrail`).
+/// What the card leaves in the device's log (lead #2361: a pushed state on a real phone that never showed): when a
+/// state the Mac sealed is opened, how many keys and whether it opened, each step. Only counts, outcomes and the phase:
+/// never a key, a key's id, nor anything the state says. Each line goes to the app group's file too (`LiveTrail`).
+/// What the card was drawn with is not logged (lead #2436): the process drawing it on a real phone leaves nothing in
+/// the log anyone reads, and each drawing paid for the line.
 public enum LiveLog {
     static let stateLog = Logger(subsystem: "com.agentswitch.ios", category: "live-state")
-    static let drawLog = Logger(subsystem: "com.agentswitch.ios", category: "live-draw")
 
     /// A step in opening a sealed state.
     public static func state(_ line: String) {
@@ -19,17 +19,6 @@ public enum LiveLog {
     public static func stateFailed(_ line: String) {
         stateLog.error("\(line, privacy: .public)")
         LiveTrail.add("state FAILED " + line)
-    }
-
-    /// The extension, its card or island, drawn or started.
-    public static func draw(_ line: String) {
-        drawLog.notice("\(line, privacy: .public)")
-        LiveTrail.add("draw " + line)
-    }
-
-    /// What the card is drawn with: its phase and counts.
-    public static func drawing(_ part: String, _ state: LiveState, stale: Bool) {
-        draw("\(part): \(summary(state)), stale \(stale)")
     }
 
     /// The phase and the counts, nothing the state says.
