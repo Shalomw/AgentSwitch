@@ -58,13 +58,18 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
         public let node: Node?
         /// The room it sits in, as a member (user #338); nil: none.
         public let seat: Seat?
+        /// The room whose message set this turn going (lead #2241): the room's line tells of it, and the island shows no
+        /// row of its own for it unless it waits for you (user #2235, #2240). nil: you said it in the terminal, or not known.
+        public let forRoom: String?
         /// The row among every node's: ids are each node's own (two nodes both have a terminal `s5`).
         public var key: String { LiveSnapshot.key(id, on: node) }
 
         public init(id: String, title: String, step: String, model: String? = nil, agent: String? = nil,
-                    startedAt: Date, needsYou: Bool = false, ask: Ask? = nil, doing: String? = nil, node: Node? = nil, seat: Seat? = nil) {
+                    startedAt: Date, needsYou: Bool = false, ask: Ask? = nil, doing: String? = nil, node: Node? = nil, seat: Seat? = nil,
+                    forRoom: String? = nil) {
             self.id = id
             self.seat = seat
+            self.forRoom = forRoom
             self.node = node
             self.title = title
             self.step = step
@@ -76,7 +81,7 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
             self.ask = ask
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, step, model, agent, startedAt, needsYou, ask, doing, node, seat }
+        private enum CodingKeys: String, CodingKey { case id, title, step, model, agent, startedAt, needsYou, ask, doing, node, seat, forRoom }
         private enum AskKeys: String, CodingKey { case id, tool, target, `where` }
 
         public init(from decoder: Decoder) throws {
@@ -84,6 +89,7 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
             id = try c.decode(String.self, forKey: .id)
             node = try? c.decodeIfPresent(Node.self, forKey: .node)
             seat = try? c.decodeIfPresent(Seat.self, forKey: .seat)
+            forRoom = (try? c.decodeIfPresent(String.self, forKey: .forRoom)).flatMap { $0.isEmpty ? nil : $0 }
             title = try c.decode(String.self, forKey: .title)
             step = try c.decodeIfPresent(String.self, forKey: .step) ?? ""
             doing = (try c.decodeIfPresent(String.self, forKey: .doing)).flatMap { $0.isEmpty ? nil : $0 }
@@ -217,13 +223,17 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
         public let at: Date
         /// The node it ended on; nil: this Mac.
         public let node: Node?
+        /// A turn a room's message set going that failed (lead #2241): shown, but it does not drop the card nor sound
+        /// (user #2235: only what you said in a terminal tells you of its end).
+        public let byRoom: Bool
         /// One result: a terminal has one per turn.
         public var key: String { LiveSnapshot.key("\(LiveSnapshot.terminal):\(id):\(Int(at.timeIntervalSince1970 * 1000))", on: node) }
         /// What ended, among every node's (`LiveSnapshot.key`): what a window says it is showing is named the same way.
         public var itemKey: String { LiveSnapshot.key(id, on: node) }
 
-        public init(id: String, title: String, line: String, ok: Bool, at: Date, node: Node? = nil) {
+        public init(id: String, title: String, line: String, ok: Bool, at: Date, node: Node? = nil, byRoom: Bool = false) {
             self.node = node
+            self.byRoom = byRoom
             self.id = id
             self.title = title
             self.line = line
@@ -231,7 +241,7 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
             self.at = at
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, line, ok, at, node }
+        private enum CodingKeys: String, CodingKey { case id, title, line, ok, at, node, byRoom }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -241,6 +251,7 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
             line = try c.decodeIfPresent(String.self, forKey: .line) ?? ""
             ok = try c.decode(Bool.self, forKey: .ok)
             at = Date(timeIntervalSince1970: try c.decode(Double.self, forKey: .at) / 1000)
+            byRoom = (try? c.decodeIfPresent(Bool.self, forKey: .byRoom)) ?? false
         }
     }
 
@@ -249,8 +260,8 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
     public static func key(_ id: String, on node: String?) -> String { node.map { "\($0)/\(id)" } ?? id }
 
     /// Ordered: the waiting first, then the newest. The card shows the first `cardRows`.
-    public let rows: [Row]
-    public let running: Int
+    public private(set) var rows: [Row]
+    public private(set) var running: Int
     public let waiting: Int
     /// The latest first.
     public let ended: [End]
@@ -311,6 +322,21 @@ public struct LiveSnapshot: Decodable, Equatable, Sendable {
         shown = try? c.decodeIfPresent(Shown.self, forKey: .shown)
         rooms = (try? c.decodeIfPresent([RoomLine].self, forKey: .rooms)) ?? []
     }
+
+    /// What the island shows (user #2235, #2240; lead #2241): a terminal a room's message set going is told of by the
+    /// room's line ("2 位成员工作中"), not by a row of its own, unless it waits for you; `running` counts the rows left.
+    /// The main window's counts and the Mac's staying awake go by every row.
+    public var island: LiveSnapshot {
+        let kept = rows.filter { $0.forRoom == nil || $0.needsYou }
+        guard kept.count < rows.count else { return self }
+        var s = self
+        s.rows = kept
+        s.running = kept.filter { !$0.needsYou }.count
+        return s
+    }
+
+    /// A room's members are at work: the room's line is what runs.
+    public var roomsAtWork: Bool { rooms.contains { $0.working > 0 } }
 
     /// The rooms the island lists now.
     public func islandRooms(now: Date) -> [RoomLine] { rooms.filter { $0.asksForIsland(now: now) || $0.unread > 0 } }
@@ -377,12 +403,13 @@ public struct LivePresenter: Equatable, Sendable {
     }
 
     /// The outcome the capsule and the card show: the result on show, else the latest failure not looked at (neither over
-    /// a request), else the last end once nothing runs.
+    /// a request), else the last end once nothing runs — no row, and no room's members at work (their room's line is
+    /// what runs, lead #2241).
     public var shownEnd: LiveSnapshot.End? {
         guard let s = snapshot else { return nil }
         if let flash, s.waiting == 0 { return flash }
         if s.waiting == 0, let failure = unseenFailures.first { return failure }
-        return s.rows.isEmpty ? s.ended.first : nil
+        return s.rows.isEmpty && !s.roomsAtWork ? s.ended.first : nil
     }
 
     /// The results on the card: the one on show, then the other failures not looked at; the first few, and how many more.
@@ -426,12 +453,15 @@ public struct LivePresenter: Equatable, Sendable {
     /// Where the card's clocks count from (`0:42` on each row); none while it shows results.
     public var cardClocks: [Date] { shownEnd == nil ? cardRows.map(\.startedAt) : [] }
 
-    /// A new answer from `GET /live` (nil: the service is not answering; everything goes). `watching`: the terminals on
-    /// screen in the main window in use (one a pane), each named among every node's (`LiveSnapshot.key`): the window
-    /// may be on another node. Returns the tone for what came
-    /// (a request before a failure before a result).
+    /// A new answer from `GET /live` (nil: the service is not answering; everything goes), shown as the island shows it
+    /// (`LiveSnapshot.island`). `watching`: the terminals on screen in the main window in use (one a pane), each named
+    /// among every node's (`LiveSnapshot.key`): the window may be on another node. Returns the tone for what came
+    /// (a request before a failure before a result). Four things drop the card and sound (user #2235, #2237, #2240): a
+    /// terminal waiting for you, the end of a turn you set going in a terminal, a room's message naming you, a new
+    /// reply in a topic you follow (`RoomLine.Last.toYou`); a room's turn that failed is shown and says nothing.
     @discardableResult
-    public mutating func receive(_ next: LiveSnapshot?, at now: Date, watching: Set<String> = [], watchingRooms: Set<String> = []) -> Cue? {
+    public mutating func receive(_ sent: LiveSnapshot?, at now: Date, watching: Set<String> = [], watchingRooms: Set<String> = []) -> Cue? {
+        let next = sent?.island
         snapshot = next
         guard let next else {
             opener = nil
@@ -469,7 +499,7 @@ public struct LivePresenter: Equatable, Sendable {
         } else if let shown = message, let latest = next.rooms.first(where: { $0.key == shown.key }) {
             message = latest
         }
-        let news = ends.filter { next.now.timeIntervalSince($0.at) < Self.freshEnd && !watched($0) }
+        let news = ends.filter { next.now.timeIntervalSince($0.at) < Self.freshEnd && !watched($0) && !$0.byRoom }
         for end in news.reversed() where !end.ok { unseenFailures.insert(end, at: 0) }
         if let end = news.first {
             flash = end

@@ -40,6 +40,9 @@ enum LivePreview {
             ("waiting", presenter([s.seated(s.terminal, "beta", 3), s.bug], now: now)),
             ("mixed", presenter([s.seated(s.terminal, "beta", 3), s.seated(s.bug, "alpha", 0), s.downloads], now: now, rooms: [s.launch, s.docs])),
             ("rooms", presenter([], now: now, rooms: [s.launch, s.docs])),
+            // A room's messages set alpha and beta going (lead #2241): the room's line tells of alpha, beta waits for you.
+            ("room-work", presenter([s.seated(s.terminal, "beta", 3, forRoom: "r1"), s.seated(s.bug, "alpha", 0, forRoom: "r1"), s.downloads],
+                                    now: now, rooms: [s.launch, s.docs])),
             ("message", message(s, now: now)),
             ("done", ended(s.done, now: now)),
         ]
@@ -108,10 +111,10 @@ enum LivePreview {
             RoomFace(rows: ["..#..", ".###.", "#####", ".#.#.", "#...#"], color: 6), RoomFace(rows: ["#.#.#", ".#.#.", "#.#.#", ".#.#.", "#.#.#"], color: 4),
         ]
         static let fox = RoomAvatar(pixel: nil, classic: .init(id: nil, emoji: "🦊", bg: 2))
-        /// A row whose terminal sits in the room `Launch` as `handle`.
-        func seated(_ row: LiveSnapshot.Row, _ handle: String, _ face: Int) -> LiveSnapshot.Row {
+        /// A row whose terminal sits in the room `Launch` as `handle`; `forRoom`: the room's message set it going.
+        func seated(_ row: LiveSnapshot.Row, _ handle: String, _ face: Int, forRoom: String? = nil) -> LiveSnapshot.Row {
             .init(id: row.id, title: row.title, step: row.step, model: row.model, agent: row.agent, startedAt: row.startedAt, needsYou: row.needsYou, ask: row.ask, doing: row.doing, node: row.node,
-                  seat: .init(room: "r1", roomName: "Launch", handle: handle, face: Self.faces[face], avatar: face == 3 ? Self.fox : nil))
+                  seat: .init(room: "r1", roomName: "Launch", handle: handle, face: Self.faces[face], avatar: face == 3 ? Self.fox : nil), forRoom: forRoom)
         }
         var launch: LiveSnapshot.RoomLine {
             .init(id: "r1", name: "Launch", unread: 3, forYou: true, questions: 0, working: 2,
