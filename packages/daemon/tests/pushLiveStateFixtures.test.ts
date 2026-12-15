@@ -19,9 +19,10 @@ const samples = readdirSync(DIR).filter((f) => f.endsWith(".json")).sort()
 
 describe("the phone's Live Activity samples", () => {
   it("are there", () => { expect(samples.length).toBeGreaterThanOrEqual(12); });
-  for (const [file, s] of samples.filter(([, s]) => s.input.message === null)) {
+  it("show a message by itself", () => { expect(samples.filter(([, s]) => s.input.message !== null).length).toBeGreaterThanOrEqual(3); });
+  for (const [file, s] of samples) {
     it(`${file}: ${s.about}`, () => {
-      const made = liveState(s.input.live, { classic: s.input.classic, pictures: s.input.drawn }, s.input.budget);
+      const made = liveState(s.input.live, { classic: s.input.classic, pictures: s.input.drawn }, s.input.budget, s.input.message);
       expect(made).toEqual(s.state === null ? null : JSON.parse(s.state));
     });
   }

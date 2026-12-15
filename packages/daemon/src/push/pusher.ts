@@ -31,6 +31,9 @@ const QUEUED = 20;
 /** A notification not told this long after it came is let go (its handle waited for, the relay out of reach). */
 const QUEUED_MS = 10 * 60_000;
 const BACKOFF_MS = [2_000, 10_000, 60_000];
+/** A room's message for the user on the island by itself this long (the phone's `LiveMessages.shown`), then the card as
+ *  before. */
+export const MESSAGE_MS = 6_000;
 const SEND_MS = 10_000;
 
 /** The relay's answer (its status, its JSON). */
@@ -120,6 +123,9 @@ export class Pusher {
   private readonly held = new Map<string, Wait>();
   /** The Live Activity a phone's card was ended in, by the push that ended it: not pushed to again (review #1610). */
   private readonly ended = new Map<string, string>();
+  /** A room's message for the user on show on a phone's card by itself, pushed in place of its notification (user
+   *  #1941): the card is left so until `until`, unless a terminal newly waits. */
+  private readonly showing = new Map<string, { readonly made: string; readonly activity: string; readonly until: number }>();
 
   constructor(o: PusherOptions) {
     this.o = o;
@@ -154,6 +160,7 @@ export class Pusher {
       this.queued.clear();
       this.cardWaits.clear();
       this.held.clear();
+      this.showing.clear();
       return;
     }
     let snap: LiveSnapshot;
@@ -163,7 +170,7 @@ export class Pusher {
     const targets = this.o.targets.all();
     // A phone no longer paired: nothing kept for it.
     const paired = new Set(targets.map((t) => t.deviceId));
-    for (const m of [this.queued, this.cards, this.cardWaits, this.held, this.ended]) for (const id of m.keys()) if (!paired.has(id)) m.delete(id);
+    for (const m of [this.queued, this.cards, this.cardWaits, this.held, this.ended, this.showing]) for (const id of m.keys()) if (!paired.has(id)) m.delete(id);
     for (const t of targets) {
       if (!t.key || t.relay !== choice.relay) continue;
       this.queue(t, fresh);
@@ -223,6 +230,18 @@ export class Pusher {
         const item = q[0]!, a = item.alert;
         // The oldest waiting out the relay: those after it wait with it, to come in order; the card does not.
         if (item.at > this.now() || this.waits(this.held, now)) break;
+        // A room's message for the user: on the card by itself, the island expanding for it, in place of the
+        // notification (user #1941). No card to show it on, or not taken there: the notification, as before.
+        if (a.kind === "mention") {
+          const shown = await this.onCard(now, relay, snap, a);
+          if (shown === "changed") return;
+          if (shown === "sent") {
+            const at = q.indexOf(item);
+            if (at >= 0) q.splice(at, 1);
+            continue;
+          }
+          if (!this.current(now, relay)) return;
+        }
         const r = await this.deliver(now, relay, "alert", now.alert!, alertPush(now.key!.secret, a, a.kind === "needsYou" ? 10 : 5));
         if (r === "changed") return;
         // Put off: tried again after 2, 10 and 60 s, then given up, so that one the relay keeps refusing holds back
@@ -302,6 +321,12 @@ export class Pusher {
     const json = fitted ? JSON.stringify(fitted.state) : null;
     const needs = new Set(fitted?.state.rows.filter((r) => r.needsYou).map((r) => r.id) ?? []);
     const newlyWaits = [...needs].some((id) => !was.needs.has(id));
+    // A message on show stays its while, on the card it was pushed to — a terminal newly waiting comes first.
+    const show = this.showing.get(t.deviceId);
+    if (show) {
+      if (show.made === made && show.activity === activity?.id && now < show.until && !newlyWaits) return;
+      this.showing.delete(t.deviceId);
+    }
     if (activity) {
       if (json === null) {
         if (was.json === null) return;
@@ -322,6 +347,31 @@ export class Pusher {
     if (json === null || !newlyWaits || now - was.startedAt < START_AGAIN_MS) { keep({ json: was.json, at: was.at, needs, startedAt: was.startedAt }); return; }
     const started = await this.cardPush(t, relay, "start", t.start!, livePush(key, "start", fitted!.state, now, 10));
     if (started === "sent") keep({ json, at: now, needs, startedAt: now });
+  }
+
+  /** A room's message for the user pushed to the phone's card on show by itself, with an alert, so that the island
+   *  expands for it as it does when the app itself has one to show (priority 10; user #1941). `skipped`: no card the
+   *  phone told of (or the one this Mac ended), a terminal waits for the user, the room has said something else since,
+   *  or the card's pushes wait out the relay — the notification goes instead, as it does when this answers anything but
+   *  `sent`. */
+  private async onCard(t: PushTarget, relay: string, snap: LiveSnapshot, a: Alert): Promise<Delivered | "skipped"> {
+    const activity = t.activity && t.activity.id !== this.ended.get(t.deviceId) ? t.activity : null;
+    if (!activity || !a.room || this.waits(this.cardWaits, t)) return "skipped";
+    const room = snap.rooms?.find((r) => r.id === a.room && !r.node);
+    if (room?.last?.seq === undefined || room.last.seq !== a.seq) return "skipped";
+    const now = this.now();
+    const fitted = fit(t.key!.secret, snap, t, now, room.id);
+    if (!fitted?.state.message) return "skipped";
+    const sent = await this.cardPush(t, relay, "activity", activity.handle, fitted.push(10, MESSAGE_ALERT));
+    if (sent === "sent" && this.still(t)) {
+      const made = madeFor(t), kept = this.cards.get(t.deviceId);
+      this.cards.set(t.deviceId, {
+        made, activity: activity.id, json: JSON.stringify(fitted.state), at: now,
+        needs: new Set(fitted.state.rows.filter((r) => r.needsYou).map((r) => r.id)), startedAt: kept?.made === made ? kept.startedAt : 0,
+      });
+      this.showing.set(t.deviceId, { made, activity: activity.id, until: now + MESSAGE_MS });
+    }
+    return sent;
   }
 
   /** Handed to the relay: `sent`; `gone` — the handle is no more (dropped: the phone registers a new one); `changed` —
@@ -409,12 +459,18 @@ function alertPush(key: Buffer, a: Alert, priority: 5 | 10): { readonly priority
   };
 }
 
-/** A Live Activity's push: `update` or `end` of the card the phone has, `start` of one. */
-function livePush(key: Buffer, event: "update" | "end" | "start", state: PushState, now: number, priority: 5 | 10): { readonly priority: 5 | 10; readonly payload: object } {
+/** What the island's alert says outside the seal (Apple and the relay read it; the watch shows it): the card itself,
+ *  opened on the phone, says the rest. */
+const MESSAGE_ALERT = { title: "AgentSwitch", body: "有新消息", sound: "default" } as const;
+
+/** A Live Activity's push: `update` or `end` of the card the phone has, `start` of one. `alert`: an update the island
+ *  expands for (and a lit lock screen shows). */
+function livePush(key: Buffer, event: "update" | "end" | "start", state: PushState, now: number, priority: 5 | 10, alert?: object): { readonly priority: 5 | 10; readonly payload: object } {
   const s = Math.floor(now / 1000);
   const aps: Record<string, unknown> = { event, timestamp: s, "content-state": seal(key, "live", JSON.stringify(state)) };
   if (event === "end") aps["dismissal-date"] = s;
   else aps["stale-date"] = s + STALE_S;
+  if (alert && event === "update") aps.alert = alert;
   if (event === "start") {
     // The Mac's name stays here: what is outside the sealed state is read by Apple and the relay.
     aps["attributes-type"] = "AgentActivityAttributes";
@@ -427,11 +483,11 @@ function livePush(key: Buffer, event: "update" | "end" | "start", state: PushSta
 
 /** The state for this phone, cut until its push fits in Apple's 4 KB; null when there is nothing to show, undefined
  *  when no cut fits. */
-function fit(key: Buffer, snap: LiveSnapshot, t: PushTarget, now: number): { readonly state: PushState; readonly push: (priority: 5 | 10) => { readonly priority: 5 | 10; readonly payload: object } } | null | undefined {
+function fit(key: Buffer, snap: LiveSnapshot, t: PushTarget, now: number, message: string | null = null): { readonly state: PushState; readonly push: (priority: 5 | 10, alert?: object) => { readonly priority: 5 | 10; readonly payload: object } } | null | undefined {
   for (const budget of BUDGETS) {
-    const state = liveState(snap, t.look, budget);
+    const state = liveState(snap, t.look, budget, message);
     if (!state) return null;
-    const make = (priority: 5 | 10) => livePush(key, "update", state, now, priority);
+    const make = (priority: 5 | 10, alert?: object) => livePush(key, "update", state, now, priority, alert);
     // Room kept for what a start adds (its attributes and alert).
     if (Buffer.byteLength(JSON.stringify(make(10).payload), "utf8") <= PAYLOAD_MAX_BYTES - 256) return { state, push: make };
   }

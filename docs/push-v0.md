@@ -57,6 +57,8 @@ AAD       = UTF-8 "agentswitch.push.v1." + 用途                     ← 用途
 - `aps.content-state` = 信封（用途 live）。明文就是 LiveState JSON（和 live-state 样例的 `state` 同一种），
   手机端 ContentState 要能解两种：本地更新的明文 LiveState，和推送来的信封（有 `"v"` 键）。解不开（钥匙不在、首次解锁前）就显示上一份。
 - `aps.event`：`update` | `end` | `start`；`aps.timestamp`（Unix 秒）；`aps.stale-date` = 现在 + 10 分钟；`end` 带 `aps.dismissal-date` = 现在。
+- 群里找你的消息单独显示（用户 #1941）：`update` 的明文带 `message`（和手机 LiveSummary 的同形，下面的群只留计数），
+  另加 `"alert":{"title":"AgentSwitch","body":"有新消息","sound":"default"}`，岛为它展开、亮着的锁屏弹出；外面只有这句通用的话。
 - `start`（推送新起一张，iOS 17.2+）：`"attributes-type":"AgentActivityAttributes"`、`"attributes":{"macName":""}`（Mac 名不出 Mac）、
   `"alert":{"title":"AgentSwitch","body":"有终端等你处理"}`、`"input-push-token":1`（iOS 18 起系统为新卡片生成更新令牌，App 拿到后登记）。
 - 整个 APNs payload ≤ 4096 字节；Mac 按加密后的实际大小裁剪（同样的三档缩减）。
@@ -139,6 +141,10 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 - 卡片：快照变了，2 秒内合并；内容变了才推，没变每 8 分钟推一次续 stale-date。新出现“等你处理”的那次优先级 10，其余 5。
   没东西了推 `end`。没有 activity 句柄、有 start 句柄、新出现等你处理时推 `start`，之后 10 分钟内不再 start。
 - 通知：终端新出现一个请求（等你处理），群里有消息 @你 或回复你，按手机的 alerts 开关。标题最多 40 字，正文最多 180 字。
+- 群里找你的消息先上卡片，不发通知（用户 #1941）：手机有卡片（登记了 activity 句柄，不是这台 Mac 结束的那张）、没有终端在等你、
+  这条还是那个群最后一条、卡片的推送不在退避中时，推一次带 `message` 和 alert 的 `update`（优先级 10）。
+  6 秒后（手机的 `LiveMessages.shown`）推回不带 `message` 的状态（优先级 5），期间新出现等你处理就立刻推。
+  条件不满足，或这次没被接下（句柄失效、被拒、要等），照旧发通知。
 - 方式是 `phone` 时什么都不推。
 
 ## 3. 中转服务（`packages/push-relay`）
@@ -181,7 +187,8 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 
 服务把手机的 `LiveSummary.state`（Swift）移植成 TS（`liveState.ts`）：最多 3 行 3 个群，同样的截断、头像、预算与缩减顺序，
 日期按 Swift 默认编码（2001-01-01 起的秒），agent 按手机的叫法。`classic` 和已画好的头像图只有手机知道，用登记里的 `look`。
-手机选中显示的群消息是手机自己的，不推。手机的 Swift 测试写出 live-state 样例，daemon 的测试读同一批，要求解码后相同。
+单独显示的群消息：App 在运行时手机自己挑；Mac 推送时由 Mac 挑（§2.8），规则相同（有终端在等你时不显示，下面的群只留计数），
+样例里带 message 的几份两端也都对得上。手机的 Swift 测试写出 live-state 样例，daemon 的测试读同一批，要求解码后相同。
 
 安卓（FCM）以后再说。
 

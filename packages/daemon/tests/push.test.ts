@@ -17,7 +17,7 @@ import { mountPush } from "../src/api/push.js";
 import { probeRelay } from "../src/push/relayTls.js";
 import { ensureTls } from "../src/remote/tls.js";
 import { markRemote } from "../src/core/caller.js";
-import { Pusher, REFRESH_MS, relaySend, type PushRooms, type RelayAnswer } from "../src/push/pusher.js";
+import { MESSAGE_MS, Pusher, REFRESH_MS, relaySend, type PushRooms, type RelayAnswer } from "../src/push/pusher.js";
 import { kidOf, openEnvelope, opaque, seal, type Envelope } from "../src/push/seal.js";
 import { PushSettings, PushSettingsError, relayAddress } from "../src/push/settings.js";
 import { PushTargets, type Sealer } from "../src/push/targets.js";
@@ -378,7 +378,7 @@ describe("what is pushed when", () => {
   const row = (id: string, o: Partial<LiveRow> = {}): LiveRow => ({ id, kind: "terminal", title: `term ${id}`, step: "运行 npm test", doing: "Run", model: "Claude Code", agent: "claude-code", startedAt: 1_765_400_000_000, needsYou: false, ask: null, ...o });
   const waiting = (id: string, ask = "p1"): LiveRow => row(id, { needsYou: true, step: "Bash: rm -rf build", doing: "Allow?", ask: { kind: "permission", id: ask } as unknown as LiveRow["ask"] });
 
-  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string; pin?: string } = {}) {
+  function world(o: { mode?: "phone" | "relay"; handles?: { alert?: boolean; start?: boolean; activity?: boolean }; answer?: (request: Record<string, unknown>) => RelayAnswer | Promise<RelayAnswer>; mac?: string; pin?: string; rooms?: boolean } = {}) {
     let now = 1_765_400_000_000;
     let rows: LiveRow[] = [];
     const messages = new Map<string, Message[]>([["r1", []]]);
@@ -398,7 +398,12 @@ describe("what is pushed when", () => {
       messages: (id, q) => { const all = messages.get(id) ?? []; return q.after === undefined ? all.slice(-(q.limit ?? all.length)) : all.filter((m) => m.seq > q.after!).slice(0, q.limit); },
       forYou: (_id, m) => m.from !== "you" && m.to.includes("you"),
     };
-    const snapshot = (): LiveSnapshot => ({ rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: [] });
+    // `rooms`: the room in GET /live as well, its last message the last said.
+    const live = (): NonNullable<LiveSnapshot["rooms"]> => {
+      const last = messages.get("r1")!.at(-1);
+      return o.rooms && last ? [{ id: "r1", name: "开发组", unread: 1, forYou: true, questions: 0, working: 0, last: { seq: last.seq, from: last.from, text: last.text, at: last.at, toYou: true, face: null, avatar: null }, faces: [] }] : [];
+    };
+    const snapshot = (): LiveSnapshot => ({ rows, running: rows.filter((r) => !r.needsYou).length, waiting: rows.filter((r) => r.needsYou).length, ended: [], open: rows.length, now, rooms: live() });
     const pusher = new Pusher({
       settings, targets, rooms, snapshot, manual: true, now: () => now, log: () => {}, ...(o.mac ? { mac: () => o.mac! } : {}),
       send: async (relay, request, pin) => { relays.push(relay); pins.push(pin); sent.push(request as Record<string, unknown>); return o.answer?.(request as Record<string, unknown>) ?? { status: 200, body: { sent: true } }; },
@@ -461,6 +466,81 @@ describe("what is pushed when", () => {
     w.say({ text: "又一条" });
     await w.pusher.look();
     expect(w.sent).toHaveLength(1);
+  });
+
+  const aps = (r: Record<string, unknown>) => (r.payload as { aps: Record<string, unknown> }).aps;
+
+  it("a room's message to the user with a card on the phone: on the card by itself, the island expanding for it, in place of the notification; six seconds on, the card as before (user #1941)", async () => {
+    const w = world({ handles: { alert: true, activity: true }, rooms: true });
+    w.say({ text: "早先的" });
+    await w.pusher.look();
+    const before = w.sent.length;
+    w.say({ text: "改好了，请看" });
+    await w.pusher.look();
+    const pushed = w.sent.slice(before);
+    expect(pushed.map((r) => r.handle)).toEqual([handle(2)]);
+    const r = pushed[0]!;
+    expect([r.priority, aps(r).event, aps(r).alert]).toEqual([10, "update", { title: "AgentSwitch", body: "有新消息", sound: "default" }]);
+    expect(JSON.stringify(r)).not.toContain("改好了");
+    const state = opened(r);
+    expect(state.message).toMatchObject({ id: "r1", name: "开发组", last: { from: "lead", text: "改好了，请看" } });
+    expect(state.rooms).toEqual([{ id: "r1", name: "", unread: 1, forYou: true, questions: 0, working: 0, faces: [] }]);
+    // Its while: the card left so, the same said again or not.
+    await w.pusher.look();
+    w.later(MESSAGE_MS - 1);
+    await w.pusher.look();
+    expect(w.sent.length).toBe(before + 1);
+    w.later(1);
+    await w.pusher.look();
+    const after = w.sent.at(-1)!;
+    expect([w.sent.length, after.handle, after.priority, aps(after).alert]).toEqual([before + 2, handle(2), 5, undefined]);
+    expect(opened(after).message).toBeUndefined();
+    expect(opened(after).rooms).toEqual([expect.objectContaining({ id: "r1", name: "开发组", last: expect.objectContaining({ text: "改好了，请看" }) })]);
+  });
+
+  it("a room's message to the user goes as a notification where the card cannot show it: none, a terminal waiting, said over since, or the card's push not taken (user #1941)", async () => {
+    const alerts = (w: ReturnType<typeof world>) => w.sent.filter((r) => r.handle === handle(1)).map((r) => opened(r).seq);
+    // No card the phone told of.
+    const none = world({ handles: { alert: true }, rooms: true });
+    await none.pusher.look();
+    none.say({ text: "一" });
+    await none.pusher.look();
+    expect(alerts(none)).toEqual([1]);
+    // A terminal waits for the user: the card shows that, the message is told apart.
+    const waits = world({ handles: { alert: true, activity: true }, rooms: true });
+    waits.set([waiting("t1")]);
+    await waits.pusher.look();
+    waits.say({ text: "一" });
+    await waits.pusher.look();
+    expect(alerts(waits)).toEqual([1]);
+    expect(waits.sent.filter((r) => r.handle === handle(2)).every((r) => aps(r).alert === undefined && opened(r).message === undefined)).toBe(true);
+    // The room said something else since: the message is not its last.
+    const over = world({ handles: { alert: true, activity: true }, rooms: true });
+    await over.pusher.look();
+    over.say({ text: "一" });
+    over.say({ to: ["ios"], text: "不是给你的" });
+    await over.pusher.look();
+    expect(alerts(over)).toEqual([1]);
+    // The card's handle no more, or the push refused: the notification after all.
+    for (const answer of [{ status: 200, body: { sent: false, gone: true } }, { status: 400, body: { error: "bad-payload" } }]) {
+      const lost = world({ handles: { alert: true, activity: true }, rooms: true, answer: (q) => q.handle === handle(2) ? answer : { status: 200, body: { sent: true } } });
+      await lost.pusher.look();
+      lost.say({ text: "一" });
+      await lost.pusher.look();
+      expect(alerts(lost)).toEqual([1]);
+    }
+  });
+
+  it("a terminal newly waiting while a message is on show: the card says so at once (user #1941)", async () => {
+    const w = world({ handles: { activity: true, alert: true }, rooms: true });
+    await w.pusher.look();
+    w.say({ text: "一" });
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!).message).toBeDefined();
+    w.set([waiting("t1")]);
+    await w.pusher.look();
+    const card = w.sent.filter((r) => r.handle === handle(2)).at(-1)!;
+    expect([card.priority, opened(card).waiting, opened(card).message]).toEqual([10, 1, undefined]);
   });
 
   it("to a relay with a certificate of its own, with that certificate's fingerprint; none for one the system trusts (#1720)", async () => {

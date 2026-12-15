@@ -2,7 +2,8 @@
  *  `LiveSummary.state` (packages/ios-app, AgentSwitchKit) makes of the same terminals and rooms, in the JSON its
  *  `LiveState` decodes — so a card updated by a push reads as one the app updated. From this node's `GET /live` (whose
  *  rows follow the phone's rules already); the phone's look (classic, the pictures it has drawn) is what it told
- *  (`POST /push/register`). A room's message picked on the phone is the phone's own: not pushed.
+ *  (`POST /push/register`). A room's message for the user on show by itself (`message`) is the Mac's pick when it pushes
+ *  one to the island in place of a notification (user #1941); the phone picks its own while it runs.
  *
  *  Kept in step with LiveSummary.swift: the limits, the faces, the pictures' names, the budget and how a state over it
  *  is cut down. */
@@ -20,7 +21,7 @@ export type LiveRow = {
 export type LiveRoom = {
   readonly node?: unknown; readonly id: string; readonly name: string; readonly unread: number; readonly forYou: boolean;
   readonly questions: number; readonly working: number;
-  readonly last: { readonly from: string; readonly text: string; readonly at: number; readonly face: Face | null; readonly avatar: Avatar | null } | null;
+  readonly last: { readonly seq?: number; readonly from: string; readonly text: string; readonly at: number; readonly face: Face | null; readonly avatar: Avatar | null } | null;
   readonly faces: readonly { readonly handle: string; readonly face: Face | null; readonly avatar: Avatar | null }[];
 };
 export type LiveSnapshot = { readonly rows: readonly LiveRow[]; readonly running: number; readonly waiting: number; readonly now: number; readonly rooms?: readonly LiveRoom[] };
@@ -28,7 +29,7 @@ export type LiveSnapshot = { readonly rows: readonly LiveRow[]; readonly running
 export const MAX_ROWS = 3;
 export const MAX_ROOMS = 3;
 const ROOM_FACES = 4;
-const TITLE = 28, STEP = 60, NAME = 20, TAG = 10, HANDLE = 12, LAST = 40;
+const TITLE = 28, STEP = 60, NAME = 20, TAG = 10, HANDLE = 12, LAST = 40, MESSAGE = 100;
 /** A room keeps its place for a message to the user this long once nothing else does (LiveFeed `forYouFor`). */
 const FOR_YOU_MS = 30 * 60_000;
 /** The phone keeps a state to 3800 bytes; a push carries it inside `aps` (Apple takes 4096 in all), and Swift writes a
@@ -52,6 +53,8 @@ export type PushRoom = {
 export type PushState = {
   readonly rows: readonly PushRow[]; readonly running: number; readonly waiting: number;
   readonly classic?: true; readonly rooms?: readonly PushRoom[];
+  /** A room's new message for the user on show by itself: the rooms under it are their counts only. */
+  readonly message?: PushRoom;
 };
 
 export type PhoneLook = { readonly classic?: boolean; readonly pictures?: readonly string[] };
@@ -62,15 +65,17 @@ export const swiftDate = (ms: number): number => ms / 1000 - SWIFT_EPOCH_S;
 export const stateBytes = (s: PushState): number => Buffer.byteLength(JSON.stringify(s), "utf8");
 
 /** The state for this node's snapshot in the phone's look; null when nothing is at work, waits, or goes on in a room
- *  (the phone then ends its card). `budget`: bytes at most. */
-export function liveState(snap: LiveSnapshot, phone: PhoneLook = {}, budget = PUSH_STATE_BYTES): PushState | null {
+ *  (the phone then ends its card). `budget`: bytes at most. `message`: the room whose new message for the user is on
+ *  show by itself — not while a terminal waits for the user. */
+export function liveState(snap: LiveSnapshot, phone: PhoneLook = {}, budget = PUSH_STATE_BYTES, message: string | null = null): PushState | null {
   const look: Look = { classic: phone.classic === true, drawn: new Set(phone.pictures ?? []), shorter: 0 };
   for (;;) {
-    const state = made(snap, look);
+    const state = made(snap, look, message);
     if (!state) return null;
     if (stateBytes(state) <= budget) return state;
     if (look.shorter >= 3) {
-      let least = bare(state);
+      // At its least the rooms are named again (under a message they were counts only); the message goes.
+      let least = bare(state.message ? made(snap, look, null) ?? state : state);
       while (stateBytes(least) > budget && (least.rows.length || least.rooms?.length)) {
         const rooms = least.rooms ?? [];
         least = rooms.length >= least.rows.length && rooms.length
@@ -97,14 +102,23 @@ function bare(s: PushState): PushState {
   );
 }
 
-function made(snap: LiveSnapshot, look: Look): PushState | null {
+function made(snap: LiveSnapshot, look: Look, message: string | null): PushState | null {
   const own = snap.rows.filter((r) => !r.node && r.kind === "terminal");
-  const rooms = (snap.rooms ?? []).filter((r) => !r.node && onIsland(r, snap.now)).slice(0, MAX_ROOMS).map((r) => room(r, look));
-  if (!own.length && !rooms.length) return null;
-  return withRooms(
+  const said = message === null ? undefined : (snap.rooms ?? []).find((r) => r.id === message);
+  const shown = snap.waiting === 0 && said ? room(said, look, MESSAGE) : undefined;
+  // Under a message on show only the rooms' counts are drawn: what they said waits for the next update.
+  const rooms = (snap.rooms ?? []).filter((r) => !r.node && onIsland(r, snap.now)).slice(0, MAX_ROOMS).map((r) => shown ? counts(r) : room(r, look, LAST));
+  if (!own.length && !rooms.length && !shown) return null;
+  const state = withRooms(
     { rows: own.slice(0, MAX_ROWS).map((r) => row(r, look)), running: snap.running, waiting: snap.waiting, ...(look.classic ? { classic: true as const } : {}) },
     rooms,
   );
+  return shown ? { ...state, message: shown } : state;
+}
+
+/** A room under a message on show: its counts only. */
+function counts(r: LiveRoom): PushRoom {
+  return { id: r.id, name: "", unread: r.unread, forYou: r.forYou, questions: r.questions, working: r.working, faces: [] };
 }
 
 /** LiveFeed.Room `onIsland`: a question for the user, members at work, something unread, or a message for the user
@@ -125,12 +139,13 @@ function row(r: LiveRow, look: Look): PushRow {
   };
 }
 
-function room(r: LiveRoom, look: Look): PushRoom {
+/** A room with what it said last in `text` characters at most (shorter as the look is). */
+function room(r: LiveRoom, look: Look, text: number): PushRoom {
   const last = r.last;
   return {
     id: r.id, name: clip(r.name, chars(look, NAME)), unread: r.unread, forYou: r.forYou, questions: r.questions, working: r.working,
     ...(last ? { last: {
-      from: clip(last.from, chars(look, HANDLE)), text: clip(readable(last.text), chars(look, LAST)), at: swiftDate(last.at),
+      from: clip(last.from, chars(look, HANDLE)), text: clip(readable(last.text), chars(look, text)), at: swiftDate(last.at),
       ...(last.from === YOU ? {} : { face: avatar(last.from, last.face, last.avatar, look, true) }),
     } } : {}),
     faces: r.faces.slice(0, ROOM_FACES).map((f) => avatar(f.handle, f.face, f.avatar, look, true)),
