@@ -378,12 +378,14 @@ class RoomOutboxTests {
             box.submit(out("bbbbbbbb2"))
             runCurrent()
             box.seen("r", listOf(message(5, "aaaaaaaa1", "aaaaaaaa1")))
-            assertEquals(listOf("bbbbbbbb2"), box.items.value.map { it.cid }, "gone at once ($keeps)")
             assertEquals(listOf("aaaaaaaa1"), gone)
-            // Its answer lost after all: not Not Sent, not sent again; the next goes at once.
+            // Its send stopped (review #2733): the next goes now, not when that one's answer comes.
+            runCurrent()
+            assertEquals(listOf("aaaaaaaa1", "bbbbbbbb2"), sent.filter { it != "cccccccc0" }, "$keeps")
+            assertTrue(box.items.value.isEmpty(), "$keeps: ${box.items.value}")
+            // Whatever that one's way ends in: not Not Sent, not sent again.
             gate.complete(Unit)
             runCurrent()
-            assertEquals(listOf("bbbbbbbb2"), sent.filter { it == "bbbbbbbb2" }, "$keeps: $sent")
             advanceTimeBy(30.seconds)
             runCurrent()
             assertTrue(box.items.value.isEmpty(), "$keeps: ${box.items.value}")
@@ -448,10 +450,38 @@ class RoomOutboxTests {
         box.remove("aaaaaaaa1")
         assertFalse(box.holds("aaaaaaaa1"))
         assertEquals(listOf("aaaaaaaa1"), gone)
+        // Its send stopped (review #2733): the next goes now.
+        runCurrent()
+        assertTrue(box.items.value.isEmpty(), "the next went: ${box.items.value}")
         gate.complete(Unit)
         runCurrent()
         assertEquals(listOf("put"), steps)
-        assertTrue(box.items.value.isEmpty(), "the next went: ${box.items.value}")
+    }
+
+    /** Review #2733: taking off one Not Sent leaves the one on its way alone. */
+    @Test
+    fun takingOffOneNotSentLeavesTheOneOnItsWayAlone() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val sent = mutableListOf<String>()
+        val said = mutableListOf<RoomMessage>()
+        val box = RoomOutbox(backgroundScope, send = { o ->
+            sent += o.cid
+            if (o.cid == "aaaaaaaa1") throw timedOut
+            gate.await()
+            RoomSaid(RoomMessage(seq = 9, from = RoomSeat.you, text = o.text, at = 1, cid = o.cid))
+        }, said = { _, m -> said += m }, retry = RetrySchedule(jitter = 0.0))
+        box.submit(out("aaaaaaaa1"))
+        runCurrent()
+        assertEquals(RoomOutgoing.State.NotSent, box.items.value.single().state)
+        box.submit(out("bbbbbbbb2"))
+        runCurrent()
+        box.remove("aaaaaaaa1")
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("aaaaaaaa1", "bbbbbbbb2"), sent)
+        assertEquals(1, said.size, "B was said back")
+        assertTrue(box.items.value.isEmpty())
     }
 
     /** Review #2690 ⑥: a send to the last Mac that ends after the switch (it did not stop when told) is nothing to this one. */

@@ -76,8 +76,10 @@ class RoomSendTest {
             assertEquals(listOf("PUT /rooms/r/files/content"), mac.asked.toList())
             store.forget("aaaaaaaa1")
             assertTrue(store.holding().isEmpty(), "${store.holding()}")
-            gate.complete(Unit)
+            // The next goes now, not when that picture's answer comes (review #2733).
             assertEquals(listOf("PUT /rooms/r/files/content", "POST /rooms/r/messages"), mac.asked.toList(), "no second picture, no words; the next went")
+            gate.complete(Unit)
+            assertEquals(2, mac.asked.size)
             assertTrue(store.outbox.items.value.isEmpty())
         }
         // Deleted while its last picture goes: its words do not.
@@ -110,11 +112,16 @@ class RoomSendTest {
         val gate = CompletableDeferred<Unit>().also { slow.gates[1] = it }
         sending(slow) { store ->
             store.say(out("aaaaaaaa1", attachments = 1), listOf(picture(1)))
+            store.say(out("bbbbbbbb2"))
+            assertEquals(2, slow.asked.size, "B waits behind A")
             store.outbox.seen("r", listOf(RoomMessage(seq = 2, from = RoomSeat.you, text = "x", at = 1, cid = "aaaaaaaa1")))
             assertTrue(store.holding().isEmpty())
+            // B goes now, not when A's words come back (review #2733).
+            assertEquals(3, slow.asked.size)
+            assertTrue(store.outbox.items.value.isEmpty())
             gate.complete(Unit)
             assertTrue(store.outbox.items.value.isEmpty())
-            assertEquals(2, slow.asked.size)
+            assertEquals(3, slow.asked.size)
         }
     }
 }

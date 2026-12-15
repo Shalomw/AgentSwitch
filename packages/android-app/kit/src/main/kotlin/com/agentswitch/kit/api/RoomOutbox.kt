@@ -8,6 +8,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -114,6 +117,9 @@ class RoomOutbox(
     /** Counts the Macs ([reset]): a send to the last one that ends after says nothing to this one (review #2690). */
     private var era = 0L
 
+    /** Each room's message on its way, and its send: stopped when it leaves the line, so the next need not wait. */
+    private val onTheWay = HashMap<String, Pair<String, Job>>()
+
     fun submit(outgoing: RoomOutgoing) {
         all.update { it + outgoing.copy(state = RoomOutgoing.State.Sending, why = null) }
         drain(outgoing.room)
@@ -131,6 +137,7 @@ class RoomOutbox(
         val item = all.value.firstOrNull { it.cid == cid } ?: return
         all.update { list -> list.filterNot { it.cid == cid } }
         gone(item)
+        stop(item)
         wake(item.room)
     }
 
@@ -168,7 +175,10 @@ class RoomOutbox(
         if (there.isEmpty()) return
         val numbers = there.mapTo(HashSet()) { it.cid }
         all.update { list -> list.filterNot { it.cid in numbers } }
-        for (item in there) gone(item)
+        for (item in there) {
+            gone(item)
+            stop(item)
+        }
         wake(room)
     }
 
@@ -185,9 +195,15 @@ class RoomOutbox(
             draining.clear()
             for (wake in wakes.values) wake.complete(Unit)
             wakes.clear()
+            onTheWay.clear()
             all.value = emptyList()
             dedupes = null
         }
+    }
+
+    /** [item]'s send, if it is on its way, stops (review #2733): what it did is nothing to it now; the next goes. */
+    private fun stop(item: RoomOutgoing) {
+        synchronized(lock) { onTheWay[item.room]?.takeIf { it.first == item.cid }?.second }?.cancel()
     }
 
     private fun wake(room: String) {
@@ -210,12 +226,21 @@ class RoomOutbox(
         while (true) {
             val next = all.value.firstOrNull { it.room == room && it.state == RoomOutgoing.State.Sending } ?: return
             val woken = synchronized(lock) { wakings }
-            val outcome = try {
-                Result.success(send(next))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
+            val outcome = supervisorScope {
+                val going = async { send(next) }
+                synchronized(lock) { onTheWay[room] = next.cid to going }
+                try {
+                    Result.success(going.await())
+                } catch (e: CancellationException) {
+                    // The line itself stopped (another Mac): so does this. Its send stopped as it left the line
+                    // (Delete, a read that holds it): the next goes now.
+                    if (!isActive) throw e
+                    Result.failure(e)
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    synchronized(lock) { if (onTheWay[room]?.second === going) onTheWay.remove(room) }
+                }
             }
             // Another Mac since it went (one that did not stop when told): nothing of its answer is this one's.
             if (synchronized(lock) { era != this.era }) return
