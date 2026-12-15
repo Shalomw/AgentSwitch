@@ -303,6 +303,7 @@ Reply to: #39
 - **退回后其他房间跟过去**（用户 #392）：退回换了新终端和新 session id，它坐着的其他房间（同一个终端或同一个 session）一起换到新终端、记下新 id。头像按「session、终端」存，换终端、换 session 时都会带过去（`store.carryAvatar`），resume 也一样。
 - **从终端页退回**（用户 #395、#397，`claudePoints`/`codexPoints`/`piPoints`/`opencodePoints`，`SeatRewind.rewindTerminal`）：终端右键「Rewind…」列出回退点：用户打的字，加上每条交给它的群消息（Stop hook、PostToolUse 的附加上下文、戳一下打进去的，都按信封认，标出房间和 #n）；第一条不列（退到它之前对话就空了）。`GET /terminals/:id/rewind` 给点，`POST {point, files}` 退回。四家都支持，做法同上（Claude Code、Codex 复制截断成新 session，pi 追加分支，OpenCode 原地 revert）；Claude Code 可勾「代码也退回」（只退它自己改的）。**对群透明**：它坐着的每个房间都换到新终端，名字、头像不变，不标「已退回」，不发通知；被切掉那段里每个房间交给它的消息重新送，选中的那条除外。
 - **safeguard 自动退回**（用户 #288）：cc 这一轮以 `stop_reason: refusal`（或 Usage Policy 的 API 错误）结束（Stop / StopFailure 时看记录末尾），而它在回的是群里的消息：自动退回到那条消息之前，那条不再送；它在群里说一句〔退回〕，头像右上角一个橙色「↺」，名片上「Got It」去掉（`PATCH seats/:handle {rewindSeen: true}`）。用户在终端里直接打的话引起的拒绝不算。
+  - 什么时候退，是群聊的一个设置（用户 #2286，`<数据目录>/room-settings.json` 的 `safeguardRewind`，`GET /rooms/settings`、`PUT /rooms/settings {safeguardRewind}`，手机也能读能改）：`stop`（默认，和以前一样）等 safeguard 把回复停下再退；`fallback` 在 Claude Code 因为 safeguard 标记自己换模型（`PostModelSwitch` 的 `source: "auto"`，见 simple-view-v0 §5.4）的那一刻就停下终端、按上面一样退回，不等换过去的模型重跑完，续上用回退之前的模型。换不了模型、直接被拒的照旧在停下时退。退的过程中不给它送群消息；这一轮不是在回群消息（用户在终端里打的）就不退，接着跑。
 - **长消息折叠**（用户 #280）：超过 12 行（或约 720 字）的消息先显示 12 行，下面「展开全文 / 收起」。
 - **头像**（`rooms/avatars.ts`）：每个会话两份，像素外观一份（40 个小像素脸、48 个 16×16 像素人物——DiceBear Pixel Art，CC0——或自己画 5×5），经典外观一份（60 个表情或任意一个表情，加底色）；没选时像素外观用席位的脸，经典外观用名字首字母。跟着会话走（按它的对话 id，之前按终端），所有房间一样，恢复不变。会话用 `room_update what=avatar` 自己换，`room_info show=avatars` 看库；你在名片上换（`PUT /rooms/:id/seats/:handle/avatar`）；`GET /rooms/avatars` 是库。
 - **不 @ 也送到管理员**（2026-11-25，用户 #363）：用户发的消息没有 @ 任何人、也不是回复时，送给房间里开了 Admin 的成员；房间没有管理员时和以前一样，谁也不叫。成员发的消息不变。
@@ -436,7 +437,7 @@ AgentSwitch 自己的扩展在 pi 里面运行，调 `pi.sendMessage({ customTyp
   - 恢复前查同一个会话有没有活着的终端，有就拒绝并说它叫什么（席位随后会自己跟过去）。
   - 席位换终端时，旧终端拿到但没处理的（一轮中途死掉）和它不在期间来的消息，重新排上。
   - 记的模型是它最后说的那个（`/model` 之后的），启动不认这个名字时退回它自己的默认；权限模式只认得出 bypass，别的仍用启动时的。
-  - 2026-12-15 起（用户 #2273）：模型记的是**选的**那个——Claude Code 自己回退过（`PostModelSwitch` 的 `source: "auto"`，比如 safeguard 拒了之后换模型，连着回退几次也一样）就记第一次回退之前的那个，之后你再选（`/model`、模型选单、页面上换）才换成新选的；权限模式记它此刻的（hook 报的 `permission_mode`，归入三个词：auto 就是 auto，bypass 就是 bypass，比 auto 窄的 acceptEdits、plan、dontAsk 按逐项确认），没报过才用启动时的。自动回退（safeguard）和重启后跟回席位都按这个续。
+  - 2026-12-15 起（用户 #2273）：模型记的是**选的**那个——Claude Code 自己回退过（`PostModelSwitch` 的 `source: "auto"`：safeguard 标记后换模型，连着回退几次也一样；计划模式进出时它自己在 Opus、Sonnet 之间换的不算，见 simple-view-v0 §5.4）就记第一次回退之前的那个，之后你再选（`/model`、模型选单、页面上换）才换成新选的；权限模式记它此刻的（hook 报的 `permission_mode`，归入三个词：auto 就是 auto，bypass 就是 bypass，比 auto 窄的 acceptEdits、plan、dontAsk 按逐项确认），没报过才用启动时的。自动回退（safeguard）和重启后跟回席位都按这个续。
   - 被禁言的席位不唤醒，消息排着，解除后再给。
 - **正文里说到一个名字不算点名**：反引号里的、引号里的 `@名字` 不算；会话写 `@all` 不再整条拒发，只是不叫任何人（这条规矩让同一个会话的汇报被拒了两次）。
 

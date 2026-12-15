@@ -4,7 +4,11 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { Hono } from "hono";
 import { SeatRewind } from "../src/api/roomRewind.js";
+import { mountRooms } from "../src/api/rooms.js";
+import type { ApiDeps } from "../src/api/shared.js";
+import { RoomSettings } from "../src/rooms/settings.js";
 import { appendPiBranch, claudePoints, codexPoints, opencodePoints, piPoints, codexCutBeforeHanded, codexCutBeforeSent, cutBeforeHanded, cutBeforeRead, cutBeforeRefused, cutBeforeSent, cutRecord, filesBack, piCutBeforeHanded, piCutBeforeSent, putFilesBack, readRecord, refusedLast, writeCodexCut } from "../src/rooms/rewind.js";
 import { RoomStore } from "../src/rooms/store.js";
 import type { TerminalHost, TerminalInfo } from "../src/terminals/host.js";
@@ -220,6 +224,60 @@ describe("a member taken back", () => {
     store.rewindSeen(room.id, api);
     expect(store.get(room.id).seats.find((s) => s.handle === api)!.rewound!.marked).toBe(false);
     expect(existsSync(seat.rewound!.record)).toBe(true);
+  });
+
+  // User #2286: when the user chose so, it goes back as soon as Claude Code falls back to another model on a flag,
+  // while the request runs again there, not refused yet.
+  const falling = (path: string, typed: boolean) => writeFileSync(path, `${[
+    ...readRecord(path).slice(0, 8),
+    ...(typed ? [JSON.stringify({ type: "user", uuid: "u9", sessionId: S, timestamp: at(7), message: { role: "user", content: "do this" } })] : []),
+    JSON.stringify({ type: "assistant", uuid: "a8", sessionId: S, timestamp: at(8), message: { id: "m8", role: "assistant", content: [{ type: "text", text: "looking" }] } }),
+    JSON.stringify({ type: "system", subtype: "model_refusal_fallback", uuid: "s8", sessionId: S, timestamp: at(8), content: "switched" }),
+  ].join("\n")}\n`);
+
+  it("Claude Code fell back to another model on a flag: back at once to before the room's message it answers, not given again; nothing handed it meanwhile", async () => {
+    const { store, room, api, rewind, path, calls } = made();
+    store.setReceipt(room.id, 4, api, null);
+    falling(path, false);
+    rewind.fellBack("t1");
+    expect(rewind.refused("t1")).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    const seat = store.get(room.id).seats.find((s) => s.handle === api)!;
+    expect(seat.terminal).toBe("t9");
+    expect(seat.rewound).toMatchObject({ why: "safeguard", seq: 4, marked: true });
+    expect(store.get(room.id).receipts[4]?.[api]).toBeUndefined();
+    expect(calls).toContain("DELETE /terminals/t1");
+    expect(readRecord(join(path, "..", `${seat.session!.id}.jsonl`))).toHaveLength(7);
+    // Done: a turn's end is the delivery's again.
+    expect(rewind.refused("t1")).toBe(false);
+  });
+
+  it("a fallback in a turn the user typed is not the room's: it goes on", async () => {
+    const { store, room, api, rewind, path, calls } = made();
+    falling(path, true);
+    rewind.fellBack("t1");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(store.get(room.id).seats.find((s) => s.handle === api)!.terminal).toBe("t1");
+    expect(calls).toEqual([]);
+    expect(rewind.refused("t1")).toBe(false);
+  });
+});
+
+describe("when a flagged member goes back (user #2286)", () => {
+  it("is a setting of the rooms: when the safeguard stops it, unless chosen at the fallback; kept in its file", async () => {
+    const home = mkdtempSync(join(tmpdir(), "as-room-settings-"));
+    const app = new Hono();
+    mountRooms(app, { rooms: new RoomStore(home), roomSettings: new RoomSettings(home) } as unknown as ApiDeps);
+    const put = (body: unknown) => app.request("/rooms/settings", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    expect(await (await app.request("/rooms/settings")).json()).toEqual({ safeguardRewind: "stop" });
+    const set = await put({ safeguardRewind: "fallback" });
+    expect([set.status, await set.json()]).toEqual([200, { safeguardRewind: "fallback" }]);
+    expect(new RoomSettings(home).get()).toEqual({ safeguardRewind: "fallback" });
+    expect(JSON.parse(readFileSync(join(home, "room-settings.json"), "utf8"))).toEqual({ safeguardRewind: "fallback" });
+    expect((await put({ safeguardRewind: "never" })).status).toBe(400);
+    expect((await put({ safeguardRewind: "stop", more: 1 })).status).toBe(400);
+    expect((await put({ safeguardRewind: "stop" })).status).toBe(200);
+    expect(new RoomSettings(home).get().safeguardRewind).toBe("stop");
   });
 });
 

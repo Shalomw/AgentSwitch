@@ -50,6 +50,8 @@ export type ApiDeps = {
   readonly roomsChanged?: (roomId: string) => void;
   /** Which models a session may start a session on, per profile (rooms/policy.ts). */
   readonly roomPolicy?: import("../rooms/policy.js").RoomPolicy;
+  /** The rooms' own settings (rooms/settings.ts). */
+  readonly roomSettings?: import("../rooms/settings.js").RoomSettings;
   /** This service's own routes, asked in process like a screen's (used to resume the session behind a room seat,
    *  docs/chatroom-v0.md §6.2). Absent: resuming from a room is not available. */
   readonly callLocal?: import("./roomOrg.js").Ask;

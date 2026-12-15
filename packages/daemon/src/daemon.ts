@@ -31,6 +31,7 @@ import { runningOf, seatLive, sessionOf as seatSessionOf, wasOf as seatWasOf } f
 import { recordSiblings, SeatRewind } from "./api/roomRewind.js";
 import { follow } from "./rooms/follow.js";
 import { RoomPolicy } from "./rooms/policy.js";
+import { RoomSettings } from "./rooms/settings.js";
 import { roomOrg, type Ask } from "./api/roomOrg.js";
 import { DispatchDesk } from "./api/dispatchDesk.js";
 
@@ -477,6 +478,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   passwordTools = modelGate && passwords ? new PasswordTools({ book: () => passwords, covers: (t) => modelGate.covers(t), placeholder: (t, v) => modelGate.placeholderOf(t, v),
     roomsOf: (t) => rooms.roomsOf(t).map((x) => x.room.id), changed: () => modelGate.changed() }) : null;
   const roomPolicy = new RoomPolicy(cfg.home);
+  const roomSettings = new RoomSettings(cfg.home);
   const roomFilesDir = filesRoot(cfg.home);
   mkdirSync(roomFilesDir, { recursive: true, mode: 0o700 });
   rooms.sweep();
@@ -552,6 +554,8 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
       // (api/roomRewind.ts, user #288): nothing is handed it meanwhile.
       mail: (id, takes) => (!roomKit.has(id) ? null : seatRewind?.refused(id) ? null : roomDelivery.atTurnEnd(id, takes)),
       failed: (id) => { if (roomKit.has(id)) setTimeout(() => seatRewind?.refused(id), 800).unref(); },
+      // Or, when the user chose so, as soon as Claude Code falls back to another model on its safeguard's flag (user #2286).
+      fellBack: (id) => { if (roomKit.has(id) && roomSettings.get().safeguardRewind === "fallback") seatRewind?.fellBack(id); },
       // Antigravity's turn that ended on an error: in its conversation's own file alone (sessions/agy.ts).
       // The latest error step, unless it is a turn you stopped (an `Interrupted` note of the record, not a failure).
       agyError: (conversation) => agyErrors(agyHome(), conversation, 1).find((e) => !e.cancelled) ?? null,
@@ -692,7 +696,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
     }, 60_000).unref();
   }
   const terminalsTaken = { done: !terminals };
-  const apiDeps: ApiDeps = { terminalsTaken, acp: acpAgents, seatRewind, rooms, roomKit, dispatchDesk, roomDelivery, roomPolicy, roomsChanged: () => { roomDelivery.look(); modelGate?.changed(); }, ...(vault && modelGate ? { redaction: { store: vault, gate: modelGate } } : {}), ...(passwords ? { passwords } : {}), push: { settings: pushSettings, targets: pushTargets, deviceName: (id: string) => { const d = devices.getDevice(id); return d && d.revokedAt === null ? d.name : null; } }, ...(vaultKeys ? { seal: (value: string, use?: string) => sealValue(vaultKeys[0]!, value, use), unseal: (token: string, use: string) => openValue(vaultKeys, token, use) } : {}), callLocal: (method, path, body) => roomAsk ? roomAsk(method, path, body) : Promise.resolve({ status: 503, body: { error: "the service is not ready" } }), ...(cfg.forgetLogins ? { forgetClaudeLogin: (dir: string | null) => forgetClaudeLogin(dir, join(process.env.HOME ?? homedir(), ".claude")) } : {}), addons: new Addons({ binaries: agentBinaries }), profileHealth, sessionFolders, liveElsewhere: () => nodesMade?.lives() ?? [], nodeName: () => nodesMade?.self().name ?? hostname(), remoteKeyboard: () => loadMesh(cfg.home).keyboard, fileAccess, exits, profiles, sessionKeys, apiKeys, ...(profileBrowsers ? { profileBrowsers } : {}), clash, ...(browser ? { browser } : {}), ...(engineKit ? { engineKit } : {}), ...(sessions ? { sessions } : {}), ...(terminals ? { terminals } : {}), targets, cwdRules: defaultCwdRules(process.env, cfg.home), home: cfg.home, ...(cfg.appBundle ? { appBundle: cfg.appBundle } : {}), uploads, version: VERSION, ...(overrides.sseHeartbeatMs ? { sseHeartbeatMs: overrides.sseHeartbeatMs } : {}) };
+  const apiDeps: ApiDeps = { terminalsTaken, acp: acpAgents, seatRewind, rooms, roomKit, dispatchDesk, roomDelivery, roomPolicy, roomSettings, roomsChanged: () => { roomDelivery.look(); modelGate?.changed(); }, ...(vault && modelGate ? { redaction: { store: vault, gate: modelGate } } : {}), ...(passwords ? { passwords } : {}), push: { settings: pushSettings, targets: pushTargets, deviceName: (id: string) => { const d = devices.getDevice(id); return d && d.revokedAt === null ? d.name : null; } }, ...(vaultKeys ? { seal: (value: string, use?: string) => sealValue(vaultKeys[0]!, value, use), unseal: (token: string, use: string) => openValue(vaultKeys, token, use) } : {}), callLocal: (method, path, body) => roomAsk ? roomAsk(method, path, body) : Promise.resolve({ status: 503, body: { error: "the service is not ready" } }), ...(cfg.forgetLogins ? { forgetClaudeLogin: (dir: string | null) => forgetClaudeLogin(dir, join(process.env.HOME ?? homedir(), ".claude")) } : {}), addons: new Addons({ binaries: agentBinaries }), profileHealth, sessionFolders, liveElsewhere: () => nodesMade?.lives() ?? [], nodeName: () => nodesMade?.self().name ?? hostname(), remoteKeyboard: () => loadMesh(cfg.home).keyboard, fileAccess, exits, profiles, sessionKeys, apiKeys, ...(profileBrowsers ? { profileBrowsers } : {}), clash, ...(browser ? { browser } : {}), ...(engineKit ? { engineKit } : {}), ...(sessions ? { sessions } : {}), ...(terminals ? { terminals } : {}), targets, cwdRules: defaultCwdRules(process.env, cfg.home), home: cfg.home, ...(cfg.appBundle ? { appBundle: cfg.appBundle } : {}), uploads, version: VERSION, ...(overrides.sseHeartbeatMs ? { sseHeartbeatMs: overrides.sseHeartbeatMs } : {}) };
   const api = createApp(apiDeps);
   // What is pushed: this node's own card and notifications, as a paired phone's GET /live has them.
   const pusher = new Pusher({

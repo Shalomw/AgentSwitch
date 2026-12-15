@@ -580,7 +580,7 @@ esac
     const hook = (at: string, event: string, payload: Record<string, unknown>) =>
       host.hook(at, (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(at)!.hookToken, { event, payload });
     await hook(id, "PostModelSwitch", { from_model: "claude-opus-5-5", to_model: "claude-opus-5", requested_model: null, source: "auto" });
-    await hook(id, "PostModelSwitch", { from_model: "claude-opus-5", to_model: "claude-sonnet-5-5", requested_model: null, source: "auto" });
+    await hook(id, "PostModelSwitch", { from_model: "claude-opus-5", to_model: "claude-opus-4-8", requested_model: null, source: "auto" });
     await hook(id, "UserPromptSubmit", { permission_mode: "auto" });
     // The phone's screen sends the mode it was started in: the one it asks in now goes on.
     const moved = await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: session, switchFrom: id, profile: other.id, mode: "manual" });

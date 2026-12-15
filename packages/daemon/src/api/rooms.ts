@@ -16,6 +16,7 @@ import { MAX_NAME, MAX_PUT, MAX_TEXT, MAX_TOPIC, RoomError, type Message, type R
 import type { Running } from "../rooms/follow.js";
 import { resumeEnded, resumeSeat } from "../rooms/kit.js";
 import { YOU } from "../rooms/names.js";
+import { SAFEGUARD_REWIND } from "../rooms/settings.js";
 import { when } from "../rooms/when.js";
 import { classicFrom, defaultBg, EMOJI, FACES, pixelFrom, type ClassicAvatar, type PixelAvatar } from "../rooms/avatars.js";
 import { PIXEL_ART } from "../rooms/avatarArt.js";
@@ -281,6 +282,16 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     const body = await parseBody(c, z.object({ off: z.array(z.string().min(1).max(200)).max(200) }).strict());
     if (!body.ok) return c.json({ error: body.error }, 400);
     return c.json({ off: deps.roomPolicy.set(c.req.param("agent"), c.req.param("profile"), body.data.off) });
+  });
+
+  // The rooms' own settings (rooms/settings.ts): when a member Claude's safeguard flagged is taken back (user #2286).
+  // Before `/rooms/:id`: "settings" is not a room.
+  app.get("/rooms/settings", (c) => (deps.roomSettings ? c.json(deps.roomSettings.get()) : c.json({ error: "not available" }, 503)));
+  app.put("/rooms/settings", async (c) => {
+    if (!deps.roomSettings) return c.json({ error: "not available" }, 503);
+    const body = await parseBody(c, z.object({ safeguardRewind: z.enum(SAFEGUARD_REWIND) }).strict());
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    return c.json(deps.roomSettings.set(body.data));
   });
 
   app.post("/rooms", async (c) => {

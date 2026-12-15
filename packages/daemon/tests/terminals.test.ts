@@ -15,7 +15,7 @@ import { remoteAllowed } from "../src/remote/routes.js";
 import { markRemote } from "../src/core/caller.js";
 import { registerDevice } from "../src/remote/devices.js";
 import { folderFiles, matchFiles } from "../src/terminals/files.js";
-import { answerText, askQuestions, checkPicks, cleanTitle, goesOnWith, meaningfulTitle, permissionSummary, piTool, safeCut, TerminalHost, terminalName, type Launcher, type TerminalEvent, compactingOnScreen, codexCompactingOnScreen, workingOnScreen, choicesOnScreen, printedSince, isAgentCommand, commandRows, inputEmpty, screenRows, modeOnScreen, suggestionOnScreen, type ScreenRow } from "../src/terminals/host.js";
+import { answerText, askQuestions, checkPicks, cleanTitle, fellBack, goesOnWith, meaningfulTitle, permissionSummary, piTool, safeCut, TerminalHost, terminalName, type Launcher, type TerminalEvent, compactingOnScreen, codexCompactingOnScreen, workingOnScreen, choicesOnScreen, printedSince, isAgentCommand, commandRows, inputEmpty, screenRows, modeOnScreen, suggestionOnScreen, type ScreenRow } from "../src/terminals/host.js";
 import { DEFAULT_STYLE } from "../src/terminals/style.js";
 import { keySequence, replyBytes } from "../src/terminals/keys.js";
 import { agentLauncher, claudeHookSettings, CODEX_ATTENTION, codexRoomArgs, HOOK_SCRIPT, ROOM_KIT_SCRIPT, withoutParentSession } from "../src/terminals/launch.js";
@@ -441,7 +441,8 @@ describe("terminal host", () => {
   });
 
   it("keeps the model before Claude Code fell back on its own, through a run of fallbacks, until one is chosen; goes on with it and how it asks now (user #2273)", async () => {
-    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
+    const fell: string[] = [];
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), fellBack: (id) => fell.push(id) });
     closers.push(() => host.closeAll());
     const info = await host.spawn({ harness: "claude-code", cwd: tmpdir(), model: "claude-opus-5-5", mode: "manual" });
     const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
@@ -450,10 +451,11 @@ describe("terminal host", () => {
     const switched = (from: string, to: string, source: string) => hook("PostModelSwitch", { from_model: from, to_model: to, requested_model: source === "auto" ? null : to, source });
     await hook("SessionStart");
     expect([now().modelBeforeFallback, goesOnWith(now())]).toEqual([null, { model: "claude-opus-5-5", mode: "manual" }]);
-    // Two fallbacks in a row: the first one's model is kept.
+    // Two fallbacks in a row: the first one's model is kept; each is told (user #2286).
     await switched("claude-opus-5-5", "claude-opus-5", "auto");
-    await switched("claude-opus-5", "claude-sonnet-5-5", "auto");
-    expect([now().modelNow, now().modelBeforeFallback, goesOnWith(now()).model]).toEqual(["claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5-5"]);
+    await switched("claude-opus-5", "claude-opus-4-8", "auto");
+    expect([now().modelNow, now().modelBeforeFallback, goesOnWith(now()).model]).toEqual(["claude-opus-4-8", "claude-opus-5-5", "claude-opus-5-5"]);
+    expect(fell).toEqual([info.id, info.id]);
     // How it asks now, in the terminals' words: auto as auto, bypass as bypass, a narrower one as asking each time.
     await hook("UserPromptSubmit", { permission_mode: "auto" });
     expect(goesOnWith(now()).mode).toBe("auto");
@@ -465,14 +467,34 @@ describe("terminal host", () => {
     await switched("claude-sonnet-5-5", "claude-fable-5-2", "command");
     expect([now().modelBeforeFallback, goesOnWith(now()).model]).toEqual([null, "claude-fable-5-2"]);
     // Fallen back, then back by itself to the one before: none kept.
-    await switched("claude-fable-5-2", "claude-sonnet-5-5", "auto");
+    await switched("claude-fable-5-2", "claude-opus-4-8", "auto");
     expect(now().modelBeforeFallback).toBe("claude-fable-5-2");
-    await switched("claude-sonnet-5-5", "claude-fable-5-2", "auto");
+    await switched("claude-opus-4-8", "claude-fable-5-2", "auto");
     expect(now().modelBeforeFallback).toBeNull();
     // Resumed: the model restored is the one chosen.
-    await switched("claude-fable-5-2", "claude-sonnet-5-5", "auto");
-    await switched("claude-sonnet-5-5", "claude-opus-5-5", "resume");
+    await switched("claude-fable-5-2", "claude-opus-4-8", "auto");
+    await switched("claude-opus-4-8", "claude-opus-5-5", "resume");
     expect([now().modelBeforeFallback, goesOnWith(now()).model]).toEqual([null, "claude-opus-5-5"]);
+    expect(fell).toHaveLength(4);
+    // Plan mode's own switches (opusplan: Opus while planning, Sonnet after) are no fallback: nothing kept, nothing told.
+    await switched("claude-opus-5-5", "claude-sonnet-5-5", "auto");
+    await switched("claude-sonnet-5-5", "claude-opus-5-5", "auto");
+    expect([now().modelNow, now().modelBeforeFallback]).toEqual(["claude-opus-5-5", null]);
+    expect(fell).toHaveLength(4);
+    // A sub-agent's is not the conversation's.
+    await hook("PostModelSwitch", { from_model: "claude-opus-5-5", to_model: "claude-opus-4-8", requested_model: null, source: "auto", agent_id: "sub-1" });
+    expect([now().modelNow, now().modelBeforeFallback, fell.length]).toEqual(["claude-opus-5-5", null, 4]);
+  });
+
+  it("tells a fallback on a flag from plan mode's switch by the models' families (user #2286)", () => {
+    expect(fellBack("claude-opus-5-5", "claude-opus-5")).toBe(true);
+    expect(fellBack("claude-fable-5-2", "claude-opus-4-8")).toBe(true);
+    expect(fellBack("claude-sonnet-5-5", "claude-sonnet-5")).toBe(true);
+    expect(fellBack("us.anthropic.claude-opus-5-5-v1:0", "us.anthropic.claude-opus-4-8-v1:0")).toBe(true);
+    expect(fellBack("arn:aws:bedrock:us-east-1:1:application-inference-profile/a", "arn:aws:bedrock:us-east-1:1:application-inference-profile/b")).toBe(true);
+    expect(fellBack("claude-sonnet-5-5", "claude-opus-5-5")).toBe(false);
+    expect(fellBack("claude-opus-5-5", "claude-sonnet-5-5")).toBe(false);
+    expect(fellBack("claude-haiku-5-5", "claude-sonnet-5-5")).toBe(false);
   });
 
   it("remembers how the last turn ended: Stop is done, StopFailure is not, a start-up idle or a repeated Stop is no turn", async () => {

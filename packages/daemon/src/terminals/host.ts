@@ -64,9 +64,9 @@ export type TerminalInfo = {
    *  screen asked for, a fallback of its own); null until it has said. `model` is what the terminal was started with. */
   readonly modelNow: string | null;
   /** The model it was on before the agent switched on its own (Claude Code's automatic fallback, `source: "auto"`:
-   *  after a refusal or an overload, one after another), until a model is chosen again (a `/model`, a picker, one a
-   *  screen asked for); null when it has not so switched. A session continued or rewound goes on with it, not with the
-   *  one fallen back to (user #2273). */
+   *  its safeguard flagged a request, one after another; `fellBack`), until a model is chosen again (a `/model`, a
+   *  picker, one a screen asked for); null when it has not so switched. A session continued or rewound goes on with
+   *  it, not with the one fallen back to (user #2273). */
   readonly modelBeforeFallback: string | null;
   /** How it asks now, in its own word (`acceptEdits`, `plan` …), once anything says: a hook call's `permission_mode`,
    *  or its screen read after a change asked for here. Null before; `mode` is what it was started with. */
@@ -362,6 +362,9 @@ export type TerminalHostOptions = {
    *  profile (null: the Mac's own). Kept so the conversation goes on under the same one (docs/profiles-v0.md §3.3). */
   /** A turn of Claude Code's ended on an API error (StopFailure): a refusal among them (api/roomRewind.ts). */
   readonly failed?: (id: string) => void;
+  /** Claude Code switched the main conversation to another model on its own, its safeguard having flagged a request
+   *  (`fellBack`): the request is being run again there now (api/roomRewind.ts, user #2286). */
+  readonly fellBack?: (id: string) => void;
   /** Antigravity: the latest error step of a conversation (sessions/agy.ts `agyErrors`), or null — how a turn that
    *  ended on an error is known, its status line saying `idle` all along. */
   readonly agyError?: (conversation: string) => { readonly at: number; readonly text: string } | null;
@@ -553,6 +556,16 @@ export function meaningfulTitle(title: string, harness: TerminalHarness): string
 /** `said`: what the list of sessions calls the one it writes (its first message), for an agent that gives its window
  *  no title (Codex): without it two terminals in one folder were both the folder's name (2026-11-17, user: 这几个会话
  *  名字怎么一样？). */
+/** Claude Code's own switch from model `from` to `to` (PostModelSwitch `source: "auto"`) is its fallback after its
+ *  safeguard flagged a request, not plan mode's (`opusplan`: Opus while planning, Sonnet otherwise; a Haiku session
+ *  planning on Sonnet): a fallback stays in its family (Opus 5.5 → Opus 5 or Opus 4.8, Sonnet 5.5 → Sonnet 5) or goes
+ *  from a Fable model to an Opus one. A model whose family its id does not say (a gateway's own) is taken as one. */
+export function fellBack(from: string, to: string): boolean {
+  const family = (id: string) => /fable|opus|sonnet|haiku/i.exec(id)?.[0].toLowerCase();
+  const a = family(from), b = family(to);
+  return !a || !b || a === b || a === "fable";
+}
+
 /** What a terminal's session goes on with when it is continued under another profile (Continue As), rewound, or
  *  resumed for its seat (user #2273): the model chosen — the one before Claude Code fell back on its own, else the one
  *  it says it is on, else the one it started with — and how it asks now: Claude Code's own word in the terminals'
@@ -1128,7 +1141,7 @@ export class TerminalHost {
   private readonly workListeners = new Set<(cwd: string) => void>();
   /** Each program's own commands, by its kind and path, as read off a terminal running it. */
   private readonly learned = new Map<string, readonly ListedCommand[]>();
-  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "turnSaid" | "turnByRoom" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "agyError" | "modelGate">> & { now: () => number };
+  private readonly o: Required<Omit<TerminalHostOptions, "launcher" | "now" | "floor" | "mail" | "turnSaid" | "turnByRoom" | "mailNow" | "prompted" | "onExit" | "onRemove" | "onLeft" | "onSession" | "onTitle" | "modelNamed" | "onRename" | "customTitle" | "saidTitle" | "deviceOf" | "hold" | "failed" | "fellBack" | "agyError" | "modelGate">> & { now: () => number };
   private helperChecked = false;
 
   constructor(private readonly opts: TerminalHostOptions) {
@@ -1772,14 +1785,18 @@ export class TerminalHost {
     }
     if (call.event === "PostModelSwitch") {
       const to = typeof p.to_model === "string" ? p.to_model.trim() : "";
-      if (!to || to.length > 200) return null;
-      // Claude Code's own switch (`source: "auto"`: a fallback): the model before the first of a run of them is kept;
-      // any other (`command`, `picker`, `sdk`, `resume`) is the model chosen (user #2273).
+      // A sub-agent's model is not the conversation's.
+      if (!to || to.length > 200 || agentId) return null;
+      // Claude Code's own switch (`source: "auto"`) after its safeguard flagged a request: the model before the first
+      // of a run of them is kept; any other (`command`, `picker`, `sdk`, `resume`) is the model chosen (user #2273).
+      // Its other own switches (plan mode's) change neither.
       const from = typeof p.from_model === "string" ? p.from_model.trim() : "";
+      const fell = p.source === "auto" && !!from && from.length <= 200 && from !== to && fellBack(from, to);
       if (p.source !== "auto") s.modelBefore = null;
-      else if (s.modelBefore === null && from && from.length <= 200 && from !== to) s.modelBefore = from;
+      else if (s.modelBefore === null && fell) s.modelBefore = from;
       if (to === s.modelBefore) s.modelBefore = null;
       if (to !== s.modelNow) { s.modelNow = to; s.emit({ type: "model", model: to }); }
+      if (fell) this.opts.fellBack?.(s.id);
       return null;
     }
     // It was compacting its context (docs/simple-view-v0.md §5.7): anything the main agent says means that is over —

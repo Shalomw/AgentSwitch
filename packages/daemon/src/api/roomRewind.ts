@@ -7,7 +7,9 @@
  *  - recalling a message (撤回): its sender goes back to before it sent it, each member that had it to before it was
  *    handed it;
  *  - Claude's safeguard refused a member's reply to a room's message: it goes back to before that message, which is
- *    not given to it again, and its face carries a mark until the user has seen it. */
+ *    not given to it again, and its face carries a mark until the user has seen it. When the user chose so (rooms
+ *    settings, user #2286) it goes back as soon as Claude Code falls back to another model on such a flag, without
+ *    waiting for the safeguard to stop it. */
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
@@ -49,14 +51,17 @@ export type RewindDeps = {
 
 export type Rewound = { readonly handle: string; readonly ok: true; readonly terminal: string; readonly again: readonly number[] } | { readonly handle: string; readonly ok: false; readonly error: string };
 
-/** `read`: it read the message itself with room_read, not named in it (user #390). */
-type How = { readonly kind: "handed" | "sent" | "read"; readonly seq: number } | { readonly kind: "refused" };
+/** `read`: it read the message itself with room_read, not named in it (user #390). `fellBack`: not refused yet, but
+ *  Claude Code fell back to another model on a flag in the turn going on (user #2286). */
+type How = { readonly kind: "handed" | "sent" | "read"; readonly seq: number } | { readonly kind: "refused"; readonly fellBack?: true };
 
 const BUSY = new Set<string>();
 
 export class SeatRewind {
   /** Refused replies already dealt with, by their line's id. */
   private readonly refusals = new Set<string>();
+  /** Terminals being taken back because Claude Code fell back to another model (`fellBack`). */
+  private readonly falling = new Set<string>();
   constructor(private readonly d: RewindDeps) {}
 
   private recordOf(seat: Seat, agent: string): { readonly path: string; readonly session: SeatSession; readonly info: TerminalInfo | null } {
@@ -149,7 +154,7 @@ export class SeatRewind {
         : how.kind === "handed" ? cutBeforeHanded(lines, room.name, how.seq) ?? cutBeforeRead(lines, room.name, how.seq)
         : how.kind === "read" ? cutBeforeRead(lines, room.name, how.seq)
         : how.kind === "sent" ? cutBeforeSent(lines, room.name, how.seq)
-        : (() => { const r = refusedLast(lines); return r ? cutBeforeRefused(lines, room.name, r.line) : null; })();
+        : (() => { const r = how.kind === "refused" && how.fellBack ? { line: lines.length } : refusedLast(lines); return r ? cutBeforeRefused(lines, room.name, r.line) : null; })();
       if (!cut) return { handle, ok: false, error: missing };
       if (cut.line === 0) return { handle, ok: false, error: "退回去对话就空了" };
       const made = agent === "codex" ? writeCodexCut(path, lines, cut.line) : writeCut(path, lines, cut.line);
@@ -194,6 +199,7 @@ export class SeatRewind {
    *  message, it goes back to before that message (once per refusal). True when it was refused (nothing is to be
    *  handed it now). */
   refused(terminal: string): boolean {
+    if (this.falling.has(terminal)) return true;
     const path = this.d.host()?.recordFileOf(terminal);
     if (!path || !existsSync(path)) return false;
     let tail: string[];
@@ -213,6 +219,24 @@ export class SeatRewind {
       }
     })();
     return true;
+  }
+
+  /** Claude Code switched `terminal`'s model on its own, its safeguard having flagged a request, and runs it again on
+   *  the other model now (user #2286: the user chose not to wait for the safeguard to stop it): if that turn answers a
+   *  room's message, it is stopped and goes back to before that message as for a refusal, on with the model it was on
+   *  before (user #2273). Nothing is handed it meanwhile (`refused`). */
+  fellBack(terminal: string): void {
+    const sits = this.d.rooms.roomsOf(terminal);
+    if (!sits.length || this.falling.has(terminal)) return;
+    this.falling.add(terminal);
+    void (async () => {
+      try {
+        for (const { room, seat } of sits) {
+          const done = await this.rewind(room.id, seat.handle, { kind: "refused", fellBack: true }, "safeguard");
+          if (done.ok) return;
+        }
+      } finally { this.falling.delete(terminal); }
+    })();
   }
 
   /** The record a terminal's agent writes its session to, and that session. */
