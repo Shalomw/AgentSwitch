@@ -744,6 +744,15 @@ public struct RoomModels: Decodable, Equatable, Sendable {
     }
     public struct Agent: Decodable, Equatable, Sendable { public let models: [Model]; public let current: String?; public let profiles: [Profile] }
     public let agents: [String: Agent]
+
+    /// Where a profile's models stand, said before its Turn All On / Turn All Off (lead #2498: "All on" gray and "All
+    /// off" red read as off chosen): `8 个全开`, `开了 5 个，共 8 个`, `8 个全关`; nil: none to list.
+    public static func standing(on: Int, of total: Int) -> String? {
+        guard total > 0 else { return nil }
+        if on >= total { return "\(total) 个全开" }
+        if on <= 0 { return "\(total) 个全关" }
+        return "开了 \(on) 个，共 \(total) 个"
+    }
 }
 
 /// A topic as the room's screen shows it under the message it hangs from (user #568): its replies, the last one,

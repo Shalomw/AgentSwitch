@@ -316,15 +316,24 @@ private struct RoomModelsRow: View {
                     Text(host).mono(10.5).foregroundStyle(Look.faint).lineLimit(1).truncationMode(.middle)
                         .help(profile.source == "vendor" ? "这个配置连的是 \(host)，列的是那边自己的模型。" : "这个配置连的是 \(host)，那边没有列出模型，只列配置里填的这一个。")
                 }
-                HStack(spacing: 8) {
-                    Button { model.setAllAdminModels(on: true, agent: agent, profile: profile, models: all) } label: { Text("All on").mono(10.5) }
-                        .buttonStyle(.plain).foregroundStyle(offCount == 0 ? Look.faint : Look.ink).disabled(offCount == 0)
-                    Button { model.setAllAdminModels(on: false, agent: agent, profile: profile, models: all) } label: { Text("All off").mono(10.5) }
-                        .buttonStyle(.plain).foregroundStyle(offCount == all.count ? Look.faint : Color.failed).disabled(offCount == all.count || all.isEmpty)
+                // Where they stand, then what can be done (lead #2498: "All on" gray and "All off" red read as off
+                // chosen): two plain buttons, a verb each, gray only when there is nothing for it to do.
+                if let standing = RoomModels.standing(on: all.count - offCount, of: all.count) {
+                    Text(standing).font(.system(size: 11.5)).foregroundStyle(Look.faint).padding(.top, 2)
                 }
-                .help("这个配置下的模型一次全部打开或关掉。")
+                HStack(spacing: 6) {
+                    Button { model.setAllAdminModels(on: true, agent: agent, profile: profile, models: all) } label: { BracketLabel(word: "Turn All On") }
+                        .buttonStyle(BracketButtonStyle(size: look.isClassic ? 11 : 10.5))
+                        .disabled(offCount == 0)
+                        .help("这个配置下的模型全部打开")
+                    Button { model.setAllAdminModels(on: false, agent: agent, profile: profile, models: all) } label: { BracketLabel(word: "Turn All Off") }
+                        .buttonStyle(BracketButtonStyle(size: look.isClassic ? 11 : 10.5))
+                        .disabled(offCount == all.count)
+                        .help("这个配置下的模型全部关掉")
+                }
+                .padding(.top, 2)
             }
-            .frame(width: 190, alignment: .leading)
+            .frame(width: 230, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {
                 if all.isEmpty {
                     Text("这个配置没有可列的模型。").font(.system(size: 11.5)).foregroundStyle(Look.faint)
