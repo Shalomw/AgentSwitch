@@ -94,8 +94,13 @@ struct ReplyTextView: UIViewRepresentable {
         view.hint.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: font.lineHeight)
         let tall = view.sizeThatFits(CGSize(width: max(view.bounds.width, 10), height: .greatestFiniteMagnitude)).height > CGFloat(lines.upperBound) * font.lineHeight + 1
         if view.isScrollEnabled != tall { view.isScrollEnabled = tall }
-        if focused, !view.isFirstResponder, view.window != nil { DispatchQueue.main.async { view.becomeFirstResponder() } }
-        if !focused, view.isFirstResponder { DispatchQueue.main.async { view.resignFirstResponder() } }
+        // Asked again as it runs (review #2118): a focus let go meanwhile — a page going over the box — is not taken back.
+        if focused, !view.isFirstResponder, view.window != nil {
+            DispatchQueue.main.async { if coordinator.parent.focused, !view.isFirstResponder, view.window != nil { view.becomeFirstResponder() } }
+        }
+        if !focused, view.isFirstResponder {
+            DispatchQueue.main.async { if !coordinator.parent.focused, view.isFirstResponder { view.resignFirstResponder() } }
+        }
         #if DEBUG
         if let demoBoard, !context.coordinator.demoPasted, view.window != nil {
             context.coordinator.demoPasted = true
