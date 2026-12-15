@@ -15,7 +15,7 @@ import type { TerminalAudit } from "../terminals/audit.js";
 import { attachable } from "../files/browse.js";
 import { viewerFor } from "./browse.js";
 import type { ElsewhereCheck } from "../terminals/elsewhere.js";
-import { checkPicks, MAX_OTHER, PERMISSION_MODES, TERMINAL_HARNESSES, TerminalError, type QuestionPick, type TerminalEvent, type TerminalHarness, type TerminalHost, CLAUDE_MODES, isAgentCommand } from "../terminals/host.js";
+import { checkPicks, goesOnWith, MAX_OTHER, PERMISSION_MODES, TERMINAL_HARNESSES, TerminalError, type QuestionPick, type TerminalEvent, type TerminalHarness, type TerminalHost, CLAUDE_MODES, isAgentCommand } from "../terminals/host.js";
 import type { TerminalStyle } from "../terminals/style.js";
 import { LEFTOVER_GRACE_MS, type Leftovers } from "../terminals/leftovers.js";
 import type { ModelOffer, Offers } from "../models/modelOffers.js";
@@ -405,6 +405,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     // nothing is started; between profiles that share their sessions it goes on as it is (a session that has written
     // nothing yet has nothing to take along).
     if ((threadMove || (transfer && (target?.isolated || sourceProfile?.isolated))) && !transcript) return c.json({ error: "找不到要传递的会话记录；旧终端保持运行。" }, 409);
+    // Continue As: the session goes on with the model chosen and how it asks now, whatever a screen sent (user #2273).
+    let carried: ReturnType<typeof goesOnWith> | null = null;
     if (resumed?.switchFrom) {
       const previous = host.get(resumed.switchFrom);
       if (!previous || previous.harness !== resumed.harness || previous.agentSessionId !== agentSessionId || fork || !resumed.profile)
@@ -412,6 +414,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       if (previous.harness !== "claude-code" && previous.harness !== "codex") return c.json({ error: "this agent cannot switch profiles" }, 400);
       if (!deps.profiles?.all()[previous.harness].profiles.some((p) => p.id === resumed.profile)) return c.json({ error: "no such profile" }, 404);
       if ((previous.profile?.id ?? DEFAULT_PROFILE) === resumed.profile) return c.json({ terminal: previous, existing: true });
+      carried = goesOnWith(previous);
       const problem = checkTerminalCwd(cwd);
       if (problem) return c.json({ error: problem }, 400);
       // Validate the target's exit before interrupting the old process.
@@ -512,9 +515,13 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         deps.profiles!.noteSession("codex", agentSessionId!, wanted);
       } catch { return c.json({ error: "无法移动会话记录；原记录未改动。" }, 409); }
     }
+    // Its model only between profiles that offer the same (none that pays by a key: that one's are its address's).
+    const byKey = (id: string | null | undefined) => deps.profiles?.kindOf(body.data.harness, id ?? DEFAULT_PROFILE) === "api";
+    const model = body.data.model ?? (carried?.model && !byKey(previousProfile) && !byKey(wanted) ? carried.model : undefined);
+    const mode = carried?.mode ?? body.data.mode;
     try {
-      const info = await host.spawn({ harness: body.data.harness, cwd, ...(profile ? { profile } : {}), ...(signIn ? { signIn: true as const } : {}), ...(body.data.model ? { model: body.data.model } : {}), ...(body.data.effort ? { effort: body.data.effort } : {}), ...(agentSessionId ? { resume: agentSessionId, ...(forks ? { fork: forks } : {}) } : {}),
-        ...(resumed?.title ? { name: resumed.title } : {}), ...(body.data.mode ? { mode: body.data.mode } : {}),
+      const info = await host.spawn({ harness: body.data.harness, cwd, ...(profile ? { profile } : {}), ...(signIn ? { signIn: true as const } : {}), ...(model ? { model } : {}), ...(body.data.effort ? { effort: body.data.effort } : {}), ...(agentSessionId ? { resume: agentSessionId, ...(forks ? { fork: forks } : {}) } : {}),
+        ...(resumed?.title ? { name: resumed.title } : {}), ...(mode ? { mode } : {}),
         ...(provider === CODEX_KEY_PROVIDER && !paid ? { ownProvider: true as const } : {}),
         allowBypass: true,
         ...(body.data.cols ? { cols: body.data.cols } : {}), ...(body.data.rows ? { rows: body.data.rows } : {}) });

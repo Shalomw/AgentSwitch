@@ -6,6 +6,7 @@
 
 import { worthShowing } from "../sessions/titles.js";
 import { errorNote } from "../sessions/types.js";
+import { claudeMode } from "../sessions/claude.js";
 import type { Writing } from "../core/writing.js";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -62,6 +63,11 @@ export type TerminalInfo = {
   /** The model the agent says it is on now (Claude Code, each time it changes: a `/model` in the terminal, one a
    *  screen asked for, a fallback of its own); null until it has said. `model` is what the terminal was started with. */
   readonly modelNow: string | null;
+  /** The model it was on before the agent switched on its own (Claude Code's automatic fallback, `source: "auto"`:
+   *  after a refusal or an overload, one after another), until a model is chosen again (a `/model`, a picker, one a
+   *  screen asked for); null when it has not so switched. A session continued or rewound goes on with it, not with the
+   *  one fallen back to (user #2273). */
+  readonly modelBeforeFallback: string | null;
   /** How it asks now, in its own word (`acceptEdits`, `plan` …), once anything says: a hook call's `permission_mode`,
    *  or its screen read after a change asked for here. Null before; `mode` is what it was started with. */
   readonly modeNow: string | null;
@@ -547,6 +553,16 @@ export function meaningfulTitle(title: string, harness: TerminalHarness): string
 /** `said`: what the list of sessions calls the one it writes (its first message), for an agent that gives its window
  *  no title (Codex): without it two terminals in one folder were both the folder's name (2026-11-17, user: 这几个会话
  *  名字怎么一样？). */
+/** What a terminal's session goes on with when it is continued under another profile (Continue As), rewound, or
+ *  resumed for its seat (user #2273): the model chosen — the one before Claude Code fell back on its own, else the one
+ *  it says it is on, else the one it started with — and how it asks now: Claude Code's own word in the terminals'
+ *  three, never more than it allowed (a narrower one asks each time); another agent's, bypass when it has gone there;
+ *  else the one it started in. */
+export function goesOnWith(info: TerminalInfo): { readonly model: string | null; readonly mode: PermissionMode } {
+  const said = info.modeNow ? (info.harness === "claude-code" ? claudeMode(info.modeNow) : /bypass/i.test(info.modeNow) ? "bypass" : undefined) : undefined;
+  return { model: info.modelBeforeFallback ?? info.modelNow ?? info.model, mode: said ?? info.mode };
+}
+
 export function terminalName(custom: string | null, title: string, harness: TerminalHarness, cwd: string, given: string | null = null, said: string | null = null): string {
   return custom ?? meaningfulTitle(title, harness) ?? given ?? said ?? (basename(cwd) || AGENT_LABELS[harness]);
 }
@@ -973,6 +989,8 @@ class Session {
   agentCwd: string | null = null;
   /** The model the agent says it is on now (PostModelSwitch); and one a screen asked for a moment ago. */
   modelNow: string | null = null;
+  /** `TerminalInfo.modelBeforeFallback`. */
+  modelBefore: string | null = null;
   modeNow: string | null = null;
   suggestion: string | null = null;
   suggestTimer: NodeJS.Timeout | null = null;
@@ -1754,7 +1772,14 @@ export class TerminalHost {
     }
     if (call.event === "PostModelSwitch") {
       const to = typeof p.to_model === "string" ? p.to_model.trim() : "";
-      if (to && to.length <= 200 && to !== s.modelNow) { s.modelNow = to; s.emit({ type: "model", model: to }); }
+      if (!to || to.length > 200) return null;
+      // Claude Code's own switch (`source: "auto"`: a fallback): the model before the first of a run of them is kept;
+      // any other (`command`, `picker`, `sdk`, `resume`) is the model chosen (user #2273).
+      const from = typeof p.from_model === "string" ? p.from_model.trim() : "";
+      if (p.source !== "auto") s.modelBefore = null;
+      else if (s.modelBefore === null && from && from.length <= 200 && from !== to) s.modelBefore = from;
+      if (to === s.modelBefore) s.modelBefore = null;
+      if (to !== s.modelNow) { s.modelNow = to; s.emit({ type: "model", model: to }); }
       return null;
     }
     // It was compacting its context (docs/simple-view-v0.md §5.7): anything the main agent says means that is over —
@@ -2808,7 +2833,7 @@ export class TerminalHost {
 
   private info(s: Session): TerminalInfo {
     return {
-      id: s.id, harness: s.harness, cwd: s.cwd, workdir: s.agentCwd ?? s.cwd, model: s.model, modelNow: s.modelNow, modeNow: s.modeNow, suggestion: s.suggestion, meter: s.meter, sets: s.acp || DIRECT.has(s.harness) || !!s.companion?.setModel, daybreak: s.daybreak, effort: s.effort, mode: s.mode, name: this.nameOf(s), customName: s.customName !== null, title: s.title,
+      id: s.id, harness: s.harness, cwd: s.cwd, workdir: s.agentCwd ?? s.cwd, model: s.model, modelNow: s.modelNow, modelBeforeFallback: s.modelBefore, modeNow: s.modeNow, suggestion: s.suggestion, meter: s.meter, sets: s.acp || DIRECT.has(s.harness) || !!s.companion?.setModel, daybreak: s.daybreak, effort: s.effort, mode: s.mode, name: this.nameOf(s), customName: s.customName !== null, title: s.title,
       status: s.status, pid: s.proc?.pid ?? null,
       cols: s.cols, rows: s.rows, createdAt: s.createdAt, lastOutputAt: s.lastOutputAt, exitCode: s.exitCode,
       agentSessionId: s.agentSessionId, resumedFrom: s.resumedFrom, forked: s.forked, hooks: s.hooks, ...(s.acp ? { acp: true } : {}), permissions: [...s.pending.values()].map((p) => p.ask),

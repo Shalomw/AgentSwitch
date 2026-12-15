@@ -22,7 +22,7 @@ import { PIXEL_ART } from "../rooms/avatarArt.js";
 import type { SeatCard, SeatLive, SeatState } from "../rooms/state.js";
 
 export type { SeatCard, SeatState } from "../rooms/state.js";
-import type { TerminalHost, TerminalInfo } from "../terminals/host.js";
+import { goesOnWith, type TerminalHost, type TerminalInfo } from "../terminals/host.js";
 import { KIT_BROWSER_HARNESSES } from "../terminals/launch.js";
 import { profileModelLists } from "./profileModels.js";
 import { rangeOf } from "./browse.js";
@@ -106,9 +106,8 @@ export function trustYes(info: TerminalInfo): { readonly pick: number; readonly 
 /** The agent's session behind a terminal, as a seat keeps it (§6.2); null until the agent has said its id. */
 export function sessionOf(info: TerminalInfo): SeatSession | null {
   if (!info.agentSessionId) return null;
-  // As it is now, where that is known: the model it said it is on last (a `/model` since its start), and bypass when
-  // it has gone there. Its other modes are the agent's own words, which a start does not take: the one it began in.
-  const model = info.modelNow ?? info.model, mode = /bypass/i.test(info.modeNow ?? "") ? "bypass" : info.mode;
+  // As it goes on (user #2273): the model chosen, not one Claude Code fell back to; how it asks now.
+  const { model, mode } = goesOnWith(info);
   return { id: info.agentSessionId, cwd: info.cwd, mode, ...(model ? { model } : {}), ...(info.effort ? { effort: info.effort } : {}), ...(info.profile?.id ? { profile: info.profile.id } : {}) };
 }
 

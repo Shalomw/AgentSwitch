@@ -571,6 +571,30 @@ esac
     expect(host.list().filter((t) => t.agentSessionId === session && t.status !== "exited")).toHaveLength(1);
   });
 
+  it("Continue As goes on with the model chosen before Claude Code fell back on its own and how it asks now, whatever the screen sent; under a key's profile, that one's model (user #2273)", async () => {
+    const { store, call, root, host, asked } = served(async () => true);
+    const other = store.create("claude-code", "Other", "subscription");
+    const key = store.create("claude-code", "Key", "api", { key: "enc:v1:" + "A".repeat(40) });
+    const session = "session-carried";
+    const id = (await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: session, model: "claude-opus-5-5", mode: "manual" })).json.terminal.id as string;
+    const hook = (at: string, event: string, payload: Record<string, unknown>) =>
+      host.hook(at, (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(at)!.hookToken, { event, payload });
+    await hook(id, "PostModelSwitch", { from_model: "claude-opus-5-5", to_model: "claude-opus-5", requested_model: null, source: "auto" });
+    await hook(id, "PostModelSwitch", { from_model: "claude-opus-5", to_model: "claude-sonnet-5-5", requested_model: null, source: "auto" });
+    await hook(id, "UserPromptSubmit", { permission_mode: "auto" });
+    // The phone's screen sends the mode it was started in: the one it asks in now goes on.
+    const moved = await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: session, switchFrom: id, profile: other.id, mode: "manual" });
+    expect(moved.status).toBe(201);
+    expect(asked.at(-1)).toMatchObject({ model: "claude-opus-5-5", mode: "auto" });
+    // On to a profile that pays by a key: its own model, not one of the subscription's; how it asks all the same.
+    const next = moved.json.terminal as { id: string; agentSessionId: string };
+    await hook(next.id, "UserPromptSubmit", { permission_mode: "bypassPermissions" });
+    const keyed = await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: next.agentSessionId, switchFrom: next.id, profile: key.id });
+    expect(keyed.status).toBe(201);
+    expect(asked.at(-1)?.model).toBeUndefined();
+    expect(asked.at(-1)?.mode).toBe("bypass");
+  });
+
   it("is Codex's too: asked in its folder, started at the sign-in, its folder linked and its hooks made ready first", async () => {
     const said = new Map<string, boolean | null>();
     const { store, userHome, asked, questions, prepared, call, root } = served(async (_h, home) => said.get(home) ?? null);

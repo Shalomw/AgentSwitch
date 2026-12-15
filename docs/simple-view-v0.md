@@ -179,6 +179,7 @@
   - 这样切换，Claude Code 会**把它记成新会话的默认模型**（等于在它的选择器里按回车；只换这一次要在选择器里按 `s`，我们不做）。菜单上写明这一点。
   - 缓存还热、新模型又不是上一条回答用的那个时，它会先**问一次确认**（它自己画的，记录里看不到）。我们给终端多挂一个 `PreModelSwitch` hook：屏幕刚要求的那一次（20 秒内）答“放行”，不再问；你在终端里自己打的 `/model` 不放行，仍由它自己问。
   - `PostModelSwitch` hook 报切换后的模型：终端多一个字段 `modelNow`，事件流多一种事件 `model`，各处显示随之变。
+  - 它自己换的（`source: "auto"`，自动回退；`PreModelSwitch` 不为它调用）：终端另记 `modelBeforeFallback`，是第一次回退之前的模型，连着回退不变；换成别的来源（`command`、`picker`、`sdk`、`resume`）或自己又回到那个模型就清掉。接着用（Continue As）、自动回退、席位续接都用它（用户 #2273）。
   - 它在工作或等你回答时不换（那条命令会被当成排队的话）：菜单里说明，接口回 409。
 - **Codex、OpenCode、pi**：它们换模型是自己的选择器（Codex 还要选推理强度），没有查到带参数直接切换的写法。菜单只有一项 `Choose in Terminal…`：切到终端视图，替你打出 `/model`（OpenCode 是 `/models`），在它的界面上选。
 - 接口：`POST /terminals/:id/model {model}`（远程可用，进审计）。Mac 上的服务还是旧版时，手机退回把 `/model <id>` 当一条回复打进去，并提示 Claude Code 可能在终端里要求确认。

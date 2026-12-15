@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { mountRooms, seatState } from "../src/api/rooms.js";
+import { mountRooms, seatState, sessionOf } from "../src/api/rooms.js";
 import type { ApiDeps } from "../src/api/shared.js";
 import { apart, faceOf, MIN_APART } from "../src/rooms/face.js";
 import { freeHandle, handleFrom, mentions } from "../src/rooms/names.js";
@@ -186,6 +186,17 @@ describe("bringing a seat back and keeping it quiet (§6.2)", () => {
     expect(store.roomsOf("t9")[0]?.seat.handle).toBe("old");
     // Where it was started (not where the agent has gone since), under its profile and its mode.
     expect(resumed[0]?.body).toMatchObject({ harness: "claude-code", cwd: "/w", agentSessionId: "sess-1", profile: "p" });
+  });
+
+  it("keeps the session as it goes on: the model chosen before Claude Code fell back on its own, how it asks now (user #2273)", () => {
+    // Fallen back from fable, and moved to auto with ⇧Tab after starting as asking each time.
+    const fell = terminal("t1", "daemon", { model: "fable", modelNow: "sonnet", modelBeforeFallback: "fable", mode: "manual", modeNow: "auto" });
+    expect(sessionOf(fell)).toMatchObject({ id: "sess-1", model: "fable", mode: "auto" });
+    // Chosen with /model since: that one; one narrower than auto asks each time; bypass stays bypass.
+    expect(sessionOf(terminal("t1", "daemon", { model: "fable", modelNow: "opus", modelBeforeFallback: null, mode: "auto", modeNow: "acceptEdits" }))).toMatchObject({ model: "opus", mode: "manual" });
+    expect(sessionOf(terminal("t1", "daemon", { mode: "manual", modeNow: "bypassPermissions" }))).toMatchObject({ model: "fable", mode: "bypass" });
+    // Nothing said yet: as it started.
+    expect(sessionOf(terminal("t1", "daemon", { mode: "auto" }))).toMatchObject({ model: "fable", mode: "auto" });
   });
 
   it("resumes a seat whose terminal's record is gone (the service started again) from what the seat kept", async () => {
