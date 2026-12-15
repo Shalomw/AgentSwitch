@@ -705,7 +705,9 @@ final class RoomsModel {
     var card: String?
     var sheet: Sheet?
     /// Which models admins may use under which profile, read when its sheet opens.
-    private(set) var adminModels: RoomModels?
+    var adminModels: RoomModels? { admin.list }
+    /// Read and changed on the node shown only (review #2538: another node's late answer was shown, and changed).
+    let admin = RoomModelsHolder()
     /// What is in the room's shared folder, read when its sheet opens; nil: not read yet.
     private(set) var shared: RoomFiles?
     /// The sessions running on the node, for a sheet's list.
@@ -748,6 +750,7 @@ final class RoomsModel {
         you.forget()
         asks.forget()
         resets += 1
+        admin.clear()
         // A message or reply on its way belongs to the node left: what is sent here is not held up by it, nor drawn.
         sends += 1
         topicSends += 1
@@ -1493,27 +1496,32 @@ final class RoomsModel {
         return Dictionary(hits.map { ("\($0.harness):\($0.id)", $0.excerpt) }, uniquingKeysWith: { first, _ in first })
     }
 
+    /// The node's models read, its client taken now (review #2538).
     func loadAdminModels() {
         guard !demo else { return }
-        Task { do { adminModels = try await client().roomModels() } catch { problem = Self.say(error) } }
+        let client = client()
+        Task { await admin.load(nodeId ?? "", read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) }) }
     }
 
-    /// One model on or off, for sessions a session starts under one profile.
+    /// One model on or off, for sessions a session starts under one profile: worked out from the profile as the changes
+    /// before it left it, sent to the node shown when it was clicked.
     func setAdminModel(_ model: String, on: Bool, agent: String, profile: RoomModels.Profile) {
         guard !demo else { return }
-        let off = on ? profile.off.filter { $0 != model } : profile.off + [model]
-        Task {
-            do { try await client().setRoomModels(off: off, agent: agent, profile: profile.id); adminModels = try await client().roomModels() } catch { problem = Self.say(error) }
-        }
+        let client = client()
+        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { now in
+            let off = now?.off ?? profile.off
+            return on ? off.filter { $0 != model } : off.contains(model) ? off : off + [model]
+        }, write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
+           read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }
 
     /// Every model of a profile on (`on`) or off at once.
     func setAllAdminModels(on: Bool, agent: String, profile: RoomModels.Profile, models: [RoomModels.Model]) {
         guard !demo else { return }
-        let off = on ? [] : models.map(\.id)
-        Task {
-            do { try await client().setRoomModels(off: off, agent: agent, profile: profile.id); adminModels = try await client().roomModels() } catch { problem = Self.say(error) }
-        }
+        let client = client()
+        admin.set(on: nodeId ?? "", agent: agent, profile: profile.id, off: { _ in on ? [] : models.map(\.id) },
+                  write: { try await client.setRoomModels(off: $0, agent: agent, profile: profile.id) },
+                  read: { try await client.roomModels() }, failed: { [weak self] in self?.problem = Self.say($0) })
     }
 
     /// What the last thing came to is put away (the banner's `×`).
@@ -1707,7 +1715,9 @@ final class RoomsModel {
         card = nil
         if sheet == .files { shared = demo ? RoomsDemo.files : nil; loadShared() }
         if sheet == .models {
-            if demo { adminModels = RoomsDemo.models }
+            // Read afresh each time it opens: nothing of before is shown meanwhile (review #2538).
+            admin.clear()
+            if demo { admin.demo(RoomsDemo.models) }
             loadAdminModels()
         }
         if sheet == .words { wordsSaid = nil; roomWords = nil; loadRoomWords() }
