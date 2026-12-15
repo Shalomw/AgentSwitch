@@ -650,7 +650,6 @@ private struct RoomView: View {
     @State private var flight: RoomFlight?
     /// What stands between the timeline's last row and the box's foot, for where the flight starts and lands.
     @State private var writerHeight: CGFloat = 0
-    @State private var typingLineHeight: CGFloat = 0
     @State private var typingRowsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -709,8 +708,8 @@ private struct RoomView: View {
     /// gone to its end.
     @ViewBuilder private var flying: some View {
         if let flight {
-            // The timeline's foot: its padding (the stack's and the table's alike), who is answering, the line under it.
-            let foot = 14 + typingRowsHeight + typingLineHeight
+            // The timeline's foot: its padding (the stack's and the table's alike, the line's room in it), who is answering.
+            let foot = timelineFoot + typingRowsHeight
             RoomMessageRow(row: flight.row, room: room, actions: RoomRowActions())
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .scaleEffect(flight.landed ? 1 : 0.94, anchor: .bottomLeading)
@@ -747,9 +746,13 @@ private struct RoomView: View {
             if let carrying = model.carrying { carried(carrying.text, busy: carrying.busy) }
             VStack(spacing: 0) {
                 if model.searching { RoomSearchResults(model: model, room: room) } else { timeline }
+            }
+            // Who is answering, over the timeline's foot (user #1978: 输入框上面那条“门槛”去掉 — a strip of its own under
+            // the timeline, the timeline cut off over it): the timeline runs on to the box, and keeps the line's room
+            // clear under its last row (`timelineFoot`), so it neither jumps nor is covered (user #702).
+            .overlay(alignment: .bottom) {
                 if !model.searching {
                     RoomTypingLine(handles: model.typing.map(\.handle)).animation(.easeOut(duration: 0.2), value: model.typing.map(\.handle))
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingLineHeight = $0 }
                 }
             }
             .overlay(alignment: .bottom) { flying }
@@ -1040,6 +1043,13 @@ private struct RoomView: View {
         if !model.rows.isEmpty, timelineWord == "table" { table } else { stack }
     }
 
+    /// The room the line of who is answering takes over the timeline's foot (user #1978).
+    private var typingRoom: CGFloat { model.searching ? 0 : RoomTypingLine.room(typingWord) }
+    /// What the timeline keeps under its last row, the stack and the table alike: a little, and the line's room.
+    private var timelineFoot: CGFloat { typingRoom > 0 ? 8 + typingRoom : 14 }
+    /// `↓ Latest` over the timeline's foot, clear of the line of who is answering.
+    private var latestFoot: CGFloat { max(10, typingRoom + 6) }
+
     /// The timeline's lines for the table: the room's opening, each day's line and message, what is being sent, who
     /// is answering.
     private var lines: [RoomLine] {
@@ -1145,7 +1155,7 @@ private struct RoomView: View {
     }
 
     private var table: some View {
-        RoomTable(lines: lines, roomID: room.room.id + "|" + String(describing: model.taskFilter), heights: model.lineHeights, ask: ask, content: lineView,
+        RoomTable(lines: lines, roomID: room.room.id + "|" + String(describing: model.taskFilter), heights: model.lineHeights, ask: ask, foot: timelineFoot, content: lineView,
                   atEnd: { now in atEnd = now; if now { unseen = false } })
             .onChange(of: model.jump) {
                 guard let seq = model.jump else { return }
@@ -1173,7 +1183,7 @@ private struct RoomView: View {
                     }
                     .buttonStyle(.plain)
                     .fixedSize()
-                    .padding(.bottom, 10)
+                    .padding(.bottom, latestFoot)
                 }
             }
     }
@@ -1221,12 +1231,13 @@ private struct RoomView: View {
                             RoomTypingRows(seats: model.typing)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { typingRowsHeight = $0 }
                         }
-                        Color.clear.frame(height: 1).id("end")
+                        // The timeline's foot, with the room of the line of who is answering over it (user #1978): in what
+                        // is gone to as the end, not a padding under it, which going to the end leaves out of sight.
+                        Color.clear.frame(height: timelineFoot).id("end")
                             .onAppear { atEnd = true; unseen = false }
                             .onDisappear { atEnd = false }
                     }
                     .padding(.top, 10)
-                    .padding(.bottom, 14)
                 }
                 // Opened at the end. A lazy stack guesses the height of rows it has not laid out, so one jump to the
                 // end can land in empty space past the rows it measured since (user #578: coming back from Terminals
@@ -1254,7 +1265,7 @@ private struct RoomView: View {
                         }
                         .buttonStyle(.plain)
                         .fixedSize()
-                        .padding(.bottom, 10)
+                        .padding(.bottom, latestFoot)
                     }
                 }
             }
@@ -1406,7 +1417,8 @@ private struct RoomWriter: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.top, 10)
+        // Near the timeline's foot, which runs on to it (user #1978).
+        .padding(.top, 6)
         .padding(.bottom, 12)
         // The names stand over the box, their foot on its top edge: hung from a line of no height there, so that
         // nothing depends on an alignment guide (one set before the padding was lost, and the names lay over the box).

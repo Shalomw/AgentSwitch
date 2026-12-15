@@ -71,6 +71,9 @@ struct RoomTable: NSViewRepresentable {
     let roomID: String
     let heights: RoomLineHeights
     let ask: RoomTableAsk
+    /// What is kept clear under the last row: a little, and the room of the line of who is answering, which stands
+    /// over the table's foot (user #1978).
+    let foot: CGFloat
     /// A line as the room draws it.
     let content: (RoomLine) -> AnyView
     /// The reader is at the end, or left it.
@@ -99,7 +102,7 @@ struct RoomTable: NSViewRepresentable {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
-        scroll.contentInsets = NSEdgeInsets(top: 10, left: 0, bottom: 14, right: 0)
+        scroll.contentInsets = NSEdgeInsets(top: 10, left: 0, bottom: foot, right: 0)
         scroll.contentView.postsBoundsChangedNotifications = true
         let c = context.coordinator
         c.table = table
@@ -141,6 +144,8 @@ struct RoomTable: NSViewRepresentable {
             let old = lines, roomChanged = parent?.roomID != next.roomID
             parent = next
             let atEnd = roomChanged || isAtEnd()
+            // The line of who is answering turned on or off: its room kept, or given back.
+            if let scroll, scroll.contentInsets.bottom != next.foot { scroll.contentInsets.bottom = next.foot }
             lines = next.lines
             var reloaded = false
             let oldIDs = old.map(\.id), newIDs = next.lines.map(\.id)

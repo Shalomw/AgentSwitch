@@ -184,13 +184,21 @@ struct RoomTypingLine: View {
     let handles: [String]
     @AppStorage(RoomTypingStyle.key) private var styleWord = RoomTypingStyle.hop.rawValue
 
+    /// How tall the line stands.
+    static let height: CGFloat = 23
+    /// What the timeline keeps clear at its foot for the line, there whether anyone is answering or not (user #702:
+    /// 有时候会遮挡说话气泡 — the line coming and going made the timeline shorter and longer, its last message cut under it
+    /// while the timeline caught up). None while it is turned off.
+    static func room(_ styleWord: String) -> CGFloat { RoomTypingStyle.load(styleWord) == .off ? 0 : height }
+
     var body: some View {
         let style = RoomTypingStyle.load(styleWord)
-        // Its room kept whether anyone is answering or not (user #702: 有时候会遮挡说话气泡): the line coming and going
-        // made the timeline shorter and longer, its last message cut under it while the timeline caught up.
+        // Over the timeline's foot, not a strip of its own under it (user #1978: 输入框上面那条“门槛”去掉): the
+        // timeline runs on to the box.
         if style != .off {
+            let line = RoomTyping.line(handles)
             HStack(spacing: 6) {
-                if let line = RoomTyping.line(handles) {
+                if let line {
                     // The words say it already: the shimmer is the line's own, the dots a mark before it.
                     if style != .shimmer { TypingDots(dot: 3.5, color: Look.faint, glow: style == .glow) }
                     if style == .shimmer { ShimmerText(text: line, size: 11.5).lineLimit(1) } else {
@@ -199,8 +207,18 @@ struct RoomTypingLine: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(height: 15)
+            .frame(height: Self.height - 8)
             .padding(.horizontal, 16).padding(.vertical, 4)
+            // No ground of its own: at the timeline's end there is nothing under it. Scrolled back, the messages
+            // going by under the words fade out under them while someone is answering, so the words can be read.
+            .background {
+                if line != nil {
+                    LinearGradient(stops: [.init(color: Look.ground.opacity(0), location: 0), .init(color: Look.ground.opacity(0.92), location: 0.5), .init(color: Look.ground, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .padding(.top, -12)
+                }
+            }
+            .allowsHitTesting(false)
             .transition(.opacity)
         }
     }

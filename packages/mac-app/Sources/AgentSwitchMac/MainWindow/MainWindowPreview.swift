@@ -200,6 +200,15 @@ enum MainWindowPreview {
             }
         }
         UserDefaults.standard.removeObject(forKey: RoomLayout.key)
+        // The timeline's foot (user #1978: 输入框上面那条“门槛”去掉): two members answering, the line naming them over
+        // the timeline as it runs on to the box, the last row clear of it. The line shown whatever this Mac's own
+        // setting, for the picture only: in the arguments' domain, not written to the defaults.
+        let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        UserDefaults.standard.setVolatileDomain(arguments.merging([RoomTypingStyle.key: RoomTypingStyle.hop.rawValue]) { _, new in new }, forName: UserDefaults.argumentDomain)
+        for (tail, system) in [("", NSAppearance(named: .aqua)), ("-dark", NSAppearance(named: .darkAqua))] {
+            try await shot(model: model, page: .rooms, system: system, size: NSSize(width: 1180, height: 600), to: directory.appendingPathComponent("\(name)-foot\(tail).png"))
+        }
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         RoomsDemo.instead = nil
         if UserDefaults.standard.bool(forKey: "designPreviewLayoutsOnly") { return }
         try await shot(model: model, page: .rooms, system: NSAppearance(named: .darkAqua), size: NSSize(width: 1180, height: 720), to: directory.appendingPathComponent("\(name).png"))
