@@ -1,0 +1,130 @@
+import Foundation
+import Observation
+
+public extension RoomSettings.SafeguardRewind {
+    /// The choice's name (ui-v0 §7: short words in English).
+    var word: String {
+        switch self {
+        case .stop: "After Stop"
+        case .fallback: "On Fallback"
+        }
+    }
+
+    /// What it does, the phone's words too.
+    var says: String {
+        switch self {
+        case .stop: "群成员的 Claude Code 被 safeguard 拦下这一轮之后，退回到它在回的那条群消息之前，那条消息不再送给它（默认）"
+        case .fallback: "群成员的 Claude Code 一因 safeguard 自动换模型，就停下并退回到它在回的那条群消息之前，用换之前的模型接着做；换不了模型的照旧在拦下之后退回"
+        }
+    }
+}
+
+/// The rooms' settings of a node ("" this Mac) as Settings › Channels shows and sets them (lead #2493: where the phone
+/// has them, Settings › Rooms), kept by the app past the page that shows them: a page made anew still knows a change on
+/// its way (as the phone's, review #2331). What comes back is taken only while its node is the one shown and nothing
+/// was asked of that node since (review #2302, #2303); one change at a time on a node, waited for by that node's next
+/// reading (review #2304, #2317). A service from before them (404) has none: `unsupported`; any other failure is said.
+@MainActor @Observable
+public final class RoomSettingsHolder {
+    /// As last read or set on the node shown; nil: not yet, or not to be.
+    public private(set) var settings: RoomSettings?
+    /// The node's service has none (404).
+    public private(set) var unsupported = false
+    /// What went wrong reading or setting them; gone once either works.
+    public private(set) var problem: String?
+    /// Each node's change on its way, and the way it goes.
+    private var changing: [String: (to: RoomSettings.SafeguardRewind, task: Task<Void, Never>)] = [:]
+    /// The node shown.
+    public private(set) var shown: String?
+    /// Each node's asking, counted up as it is read or set: an answer to one before is not taken.
+    @ObservationIgnored private var asked: [String: Int] = [:]
+    /// The design preview's: nothing asked of a service.
+    @ObservationIgnored private var demoing = false
+
+    public init() {}
+
+    /// The way being set on the node shown, till it answers — one asked before it was left and come back to included.
+    public var setting: RoomSettings.SafeguardRewind? { shown.flatMap { changing[$0]?.to } }
+    /// The choice shown: the one on its way, else the one read.
+    public var picked: RoomSettings.SafeguardRewind? { setting ?? settings?.safeguardRewind }
+    /// A change on its way on the node shown: the choices wait for its answer.
+    public var saving: Bool { setting != nil }
+
+    /// What is shown is node `node`'s: nothing of another's.
+    public func show(_ node: String) {
+        guard shown != node else { return }
+        shown = node
+        guard !demoing else { return }
+        settings = nil
+        unsupported = false
+        problem = nil
+    }
+
+    /// Read from node `node` with `read`, after any change on its way to it: what it answers then is what is there.
+    public func load(_ node: String, read: @escaping @MainActor () async throws -> RoomSettings) async {
+        show(node)
+        guard !demoing else { return }
+        await changing[node]?.task.value
+        guard shown == node, changing[node] == nil else { return }
+        let mine = next(node)
+        do {
+            let got = try await read()
+            guard shown == node, asked[node] == mine else { return }
+            settings = got
+            unsupported = false
+            problem = nil
+        } catch {
+            guard shown == node, asked[node] == mine else { return }
+            settings = nil
+            unsupported = Self.predates(error)
+            problem = unsupported ? nil : Self.say(error)
+        }
+    }
+
+    /// `rewind` set on node `node` with `write`, the node shown and nothing on its way to it.
+    public func set(_ rewind: RoomSettings.SafeguardRewind, on node: String, write: @escaping @MainActor () async throws -> RoomSettings) {
+        guard shown == node, changing[node] == nil, let now = settings, now.safeguardRewind != rewind else { return }
+        if demoing { settings?.safeguardRewind = rewind; return }
+        problem = nil
+        let mine = next(node)
+        let task = Task { [weak self] in
+            let answer: Result<RoomSettings, Error>
+            do { answer = .success(try await write()) } catch { answer = .failure(error) }
+            guard let self else { return }
+            self.changing[node] = nil
+            guard self.shown == node, self.asked[node] == mine else { return }
+            switch answer {
+            case .success(let now):
+                self.settings = now
+                self.problem = nil
+            case .failure(let error):
+                self.problem = Self.say(error)
+            }
+        }
+        changing[node] = (rewind, task)
+    }
+
+    /// The design preview's, with no service.
+    public func demo(_ settings: RoomSettings) {
+        demoing = true
+        self.settings = settings
+        unsupported = false
+        problem = nil
+    }
+
+    /// A service from before a route: 404, whether a route that took the path for another thing said why or not.
+    public static func predates(_ error: Error) -> Bool {
+        switch error as? DaemonError {
+        case .notSupported?: true
+        case .http(let status, _)?: status == 404
+        default: false
+        }
+    }
+
+    private static func say(_ error: Error) -> String { (error as? LocalizedError)?.errorDescription ?? String(describing: error) }
+
+    private func next(_ node: String) -> Int {
+        asked[node, default: 0] += 1
+        return asked[node]!
+    }
+}

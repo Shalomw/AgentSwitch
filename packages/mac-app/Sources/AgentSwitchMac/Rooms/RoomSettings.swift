@@ -50,8 +50,12 @@ enum RoomTimeline {
     static let key = "rooms.timeline"
 }
 
-/// Settings › Channels: how this Mac shows the rooms. Its own, nobody else's.
+/// Settings › Channels: how this Mac shows the rooms — its own, nobody else's — and, at the end, the rooms' settings of
+/// a node, for all its rooms (Safeguard Rewind, lead #2493: where the phone has it, Settings › Rooms).
 struct RoomSettingsView: View {
+    @Environment(AppModel.self) private var model
+    /// The node whose rooms' settings are shown; empty: this Mac.
+    @State private var node = ""
     @AppStorage(RoomLayout.key) private var layoutWord = RoomLayout.standard.rawValue
     @AppStorage(RoomTimeline.key) private var timelineWord = "stack"
     @AppStorage(RoomTypingStyle.key) private var typingWord = RoomTypingStyle.hop.rawValue
@@ -100,8 +104,54 @@ struct RoomSettingsView: View {
             } header: {
                 SectionLabel("Topics")
             }
+            safeguard
         }
         .formStyle(.grouped)
+        .task { await model.nodes.refresh(model) }
+        .task(id: node) {
+            let client = model.client(on: node.isEmpty ? nil : node)
+            await model.roomSettings.load(node) { try await client.roomSettings() }
+        }
+    }
+
+    /// When a member Claude's safeguard flagged goes back to before the room's message it was answering (user #2286):
+    /// the node's, kept by its service. Shown once read; a service from before it says so; a change on its way holds the
+    /// choices until it is answered.
+    @ViewBuilder private var safeguard: some View {
+        let holder = model.roomSettings
+        Section {
+            if !model.nodes.nodes.isEmpty {
+                Picker("Node", selection: $node) {
+                    Text("This Mac").tag("")
+                    ForEach(model.nodes.nodes) { peer in
+                        Text(peer.name + (peer.state == .online ? "" : " · Offline")).tag(peer.id)
+                    }
+                }
+            }
+            if holder.unsupported {
+                Text("这个节点的服务版本较旧，更新后才能在这里设置")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            } else if let picked = holder.picked {
+                Picker("Rewind", selection: Binding(get: { picked }, set: { one in
+                    // The node's client as it is clicked (review #2303).
+                    let client = model.client(on: node.isEmpty ? nil : node)
+                    holder.set(one, on: node) { try await client.setRoomSettings(safeguardRewind: one) }
+                })) {
+                    ForEach(RoomSettings.SafeguardRewind.allCases, id: \.self) { Text($0.word).tag($0) }
+                }
+                .pickerStyle(.radioGroup)
+                .disabled(holder.saving)
+                Text(picked.says)
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if holder.problem == nil {
+                LabeledContent("Rewind") { ProgressView().controlSize(.small) }
+            }
+            if let problem = holder.problem {
+                Text(problem).font(.system(size: 11.5)).foregroundStyle(Color.failed).fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            SectionLabel("Safeguard Rewind")
+        }
     }
 }
 

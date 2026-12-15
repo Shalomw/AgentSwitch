@@ -82,6 +82,9 @@ final class AppModel {
     let nodes = NodesStore()
     /// The daemon-side setting of control-v0 §2: the default work dir.
     let control = ControlSettings()
+    /// The rooms' settings of the node Settings › Channels shows (lead #2493), kept past the page: a change on its way
+    /// is still known when the page is made anew.
+    let roomSettings = RoomSettingsHolder()
     /// The device list has been read at least once; until then the checklist and the first-run wizard do not know
     /// whether a phone is paired.
     private(set) var devicesKnown = false
