@@ -96,6 +96,21 @@ describe("rooms on the island", () => {
     expect("mention" in look()).toBe(false);
   });
 
+  it("finds the latest for the user behind any number of others in a topic the user does not follow, and past many deleted (review #2265)", () => {
+    const store = new RoomStore(mkdtempSync(join(tmpdir(), "as-liverooms-")));
+    const room = store.create({ name: "Room" });
+    const was = { agent: "codex", name: "alpha", cwd: "/w", model: null, profile: null };
+    const a = store.seat(room.id, { terminal: "t1", was }), b = store.seat(room.id, { terminal: "t2", was: { ...was, name: "beta" } });
+    const look = () => liveSnapshot(host([]), 10, store).rooms!.find((r) => r.id === room.id)!;
+    const named = store.post(room.id, { from: a.handle, text: "@you 看这条", to: ["you"] });
+    const theirs = store.post(room.id, { from: b.handle, text: "另一件事" });
+    for (let i = 0; i < 60; i++) store.post(room.id, { from: i % 2 ? a.handle : b.handle, text: `回 ${i}`, topic: theirs.seq });
+    expect(look().mention).toMatchObject({ seq: named.seq, text: "@you 看这条" });
+    // Sixty for the user after it, deleted since: still that one.
+    for (let i = 0; i < 60; i++) store.deleteMessage(room.id, store.post(room.id, { from: a.handle, text: `@you 删 ${i}`, to: ["you"] }).seq);
+    expect(look().mention).toMatchObject({ seq: named.seq });
+  });
+
   it("takes another node's mention as it sends it, for the user and not the last; anything else, none (review #2253)", () => {
     const line = (seq: number, toYou: boolean) => ({ seq, from: "alpha", text: "t", at: 1, toYou });
     const theirs = (mention: unknown, last = line(5, false)) => withNodes({ rows: [], running: 0, waiting: 0, ended: [], open: 0, now: 10 },

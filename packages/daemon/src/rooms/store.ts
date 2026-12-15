@@ -698,15 +698,20 @@ export class RoomStore {
     return topics.length && this.followed(id, topics).size ? { ...got, forYou: true } : got;
   }
 
-  /** The latest message for the user (`forYou`) after what the user has seen, not deleted; null when there is none —
-   *  among the last `FOR_YOU_LOOK` from others that may be (review #2253: one for the user and another after it, seen
-   *  between two looks at the room's last, and the one for the user was not told). */
+  /** The latest message for the user (`forYou`) after what the user has seen, not deleted; null when there is none
+   *  (review #2253: one for the user and another after it, seen between two looks at the room's last, and the one for
+   *  the user was not told). Those for the user are chosen by the database, so that any number of others after it do
+   *  not hide it (review #2265); read `FOR_YOU_LOOK` at a time past deleted ones. */
   lastForYou(id: string): Message | null {
     const room = this.get(id);
-    const got = parsed(this.db.mayBeForYou(id, room.readSeq, FOR_YOU_LOOK)).filter((m) => !m.deleted && m.from !== YOU);
-    const topics = [...new Set(got.flatMap((m) => (m.to.includes(YOU) || m.topic === undefined ? [] : [m.topic])))];
-    const followed = topics.length ? this.followed(id, topics) : new Set<number>();
-    return got.find((m) => m.to.includes(YOU) || (m.topic !== undefined && followed.has(m.topic))) ?? null;
+    const unread = this.db.unreadTopics(id, room.readSeq);
+    const topics = unread.length ? [...this.followed(id, unread)] : [];
+    for (let before = Number.MAX_SAFE_INTEGER; ;) {
+      const rows = this.db.forYou(id, room.readSeq, before, topics, FOR_YOU_LOOK);
+      const m = parsed(rows).find((x) => !x.deleted && x.from !== YOU);
+      if (m || rows.length < FOR_YOU_LOOK) return m ?? null;
+      before = rows.at(-1)!.seq;
+    }
   }
 
   /** Whether a message is for the user: named in it, or said by another in a topic the user follows. */
@@ -1747,7 +1752,7 @@ export class RoomStore {
   }
 }
 
-/** How many of a room's latest unread messages from others `lastForYou` looks through. */
+/** How many of a room's unread messages for the user `lastForYou` reads at a time. */
 const FOR_YOU_LOOK = 50;
 
 /** Messages as the database keeps them, read back; one that does not read is left out. */

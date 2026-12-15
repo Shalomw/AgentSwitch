@@ -133,7 +133,7 @@ type Card = {
  *  even after going back to the same relay and key (#1643). A new handle with the same relay and key is the same. */
 /** A turn's end to be on show by itself: the terminal, when it ended (as `/live` has it), whether it went well, whether a
  *  room's message started it (shown without an alert). */
-type Pop = { readonly made: string; readonly id: string; readonly at: number; readonly ok: boolean; readonly byRoom: boolean };
+type Pop = { readonly made: string; readonly id: string; readonly at: number; readonly ok: boolean; readonly byRoom: boolean; readonly title: string; readonly line: string };
 
 /** This node's terminals' turns' ends in a snapshot, and each by terminal and when (`id.at`). */
 const terminalEnds = (snap: LiveSnapshot) => (snap.ended ?? []).filter((e) => !e.node && e.kind === "terminal");
@@ -228,13 +228,15 @@ export class Pusher {
       this.queue(t, fresh);
       // The user's own terminal's answer with no card to show it on (none the app opened and told of, or the one this
       // Mac ended — the app opens the next) and the app behind: its notification, as the island would have alerted for
-      // it (review #2260, user #2235). With the app in front, the app shows it.
-      if (answers.length && !this.cardOf(t) && !this.o.targets.inFront(t.deviceId)) this.queue(t, answers.map((e) => resultAlert(e, mac)));
+      // it (review #2260, user #2235) — and not on a card the app tells of meanwhile as well (review #2270: rang twice).
+      // With the app in front, the app shows it.
+      const told = answers.length && t.alert && t.alerts.needsYou !== false && !this.cardOf(t) && !this.o.targets.inFront(t.deviceId) ? answers : [];
+      if (told.length) this.queue(t, told.map((e) => resultAlert(e, mac)));
       // Turns' ends new since: one on show at the next push of the card, chosen then among those come before it (review
       // #2168, #2182, #2185: two in one look, the one chosen then closed, and the other was never on show) — those still
       // among the ended, as many as `/live` has (#2186: cut to a number, one gone wrong left out was never on show).
       const made = madeFor(t);
-      const pops = [...(this.pops.get(t.deviceId) ?? []), ...ended.map((e): Pop => ({ made, id: e.id, at: e.at, ok: e.ok, byRoom: e.byRoom }))].filter((p) => p.made === made && stillEnded.has(`${p.id}.${p.at}`));
+      const pops = [...(this.pops.get(t.deviceId) ?? []), ...ended.filter((e) => !told.includes(e)).map((e): Pop => ({ made, ...e }))].filter((p) => p.made === made && stillEnded.has(`${p.id}.${p.at}`));
       if (pops.length) this.pops.set(t.deviceId, pops.sort((a, b) => a.at - b.at)); else this.pops.delete(t.deviceId);
       // One push at a time a phone; none while the relay said to come back later (what is new stays queued).
       if (this.busy.has(t.deviceId) || this.waits(this.held, t)) continue;
@@ -301,7 +303,9 @@ export class Pusher {
         const q = this.queued.get(t.deviceId) ?? [];
         // What was queued for another relay or key, what the phone no longer wants told, what waited too long: let go.
         const made = madeFor(now), late = this.now() - QUEUED_MS;
-        for (let i = q.length - 1; i >= 0; i--) if (q[i]!.made !== made || !wants(now, q[i]!.alert) || q[i]!.came <= late) q.splice(i, 1);
+        // A terminal's answer with the app come to the front meanwhile: the app shows it (review #2271).
+        const shown = (a: Alert) => a.kind === "result" && this.o.targets.inFront(now.deviceId);
+        for (let i = q.length - 1; i >= 0; i--) if (q[i]!.made !== made || !wants(now, q[i]!.alert) || shown(q[i]!.alert) || q[i]!.came <= late) q.splice(i, 1);
         if (!q.length) { this.queued.delete(t.deviceId); break; }
         // Its handle given up: what was queued waits for the one the phone registers next, rather than being lost
         // (review #1643: between the two steps of a registration, and the phone told nothing of them meanwhile).
@@ -440,9 +444,14 @@ export class Pusher {
       this.pops.delete(t.deviceId);
       // The island alerts for the user's own terminal's answer, gone well or wrong (user #2235) — not for one a room's
       // message started (the room's reply tells of it), nor within `ALERT_GAP_MS` of the last, nor with the app in front.
-      const alerts = !pop!.byRoom && this.mayAlert(t, was);
+      // By the terminals' switch, as their notifications (review #2271).
+      const alerts = !pop!.byRoom && t.alerts.needsYou !== false && this.mayAlert(t, was);
       const sent = await this.cardPush(t, relay, "activity", activity.handle, result.push(10, alerts ? RESULT_ALERT : undefined));
-      if (sent === "again" && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].sort((a, b) => a.at - b.at));
+      if ((sent === "again" || sent === "changed") && this.still(t)) this.pops.set(t.deviceId, [...taken, ...(this.pops.get(t.deviceId) ?? [])].sort((a, b) => a.at - b.at));
+      // The card gone with its handle, or this push refused: the user's own answer is its notification instead, at the
+      // next look — not lost (review #2270).
+      const now = (sent === "gone" || sent === "refused") && !pop!.byRoom ? this.current(t, relay) : null;
+      if (now && !this.o.targets.inFront(now.deviceId)) this.queue(now, [resultAlert(pop!, this.o.mac?.() ?? null)]);
       if (sent === "sent" && this.still(t)) {
         // Its while from when the relay took it, as a message's (review #1955); the card as it is goes after it.
         const at = this.now();

@@ -216,13 +216,13 @@ describe("the routes", () => {
     expect((await call("POST", "/push/register", { key }, { deviceId: "n1", platform: "macos" })).status).toBe(403);
     expect((await call("POST", "/push/register", { key: { ...key, id: "00000000" } }, phone)).status).toBe(400);
     expect((await call("POST", "/push/register", { alert: "zz" }, phone)).status).toBe(400);
-    expect((await call("POST", "/push/register", { key, look: { classic: true } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", { key, look: { classic: true } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, results: true });
     const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
     expect([wrong.status, wrong.json!.relay, wrong.json!.relayPin]).toEqual([409, RELAY, null]);
     expect((await call("POST", "/push/register", { alert: handle(1) }, phone)).status).toBe(409);
     // A card's handles alone push no notification: the phone keeps telling its own (review #1613).
-    expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: "a0", relayPin: null });
-    expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: "a1", relayPin: null });
+    expect((await call("POST", "/push/register", { relay: RELAY, activity: { id: "a0", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: "a0", relayPin: null, results: true });
+    expect((await call("POST", "/push/register", { relay: `${RELAY}/`, alert: handle(1), activity: { id: "a1", handle: handle(2) } }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: "a1", relayPin: null, results: true });
     expect(targets.get("p1")!.look).toEqual({ classic: true });
     expect((await call("GET", "/push/settings")).json).toEqual({ mode: "relay", relay: RELAY, pin: null, phones: [{ device: "p1", name: "iPhone", pushing: true }] });
     // One kept by a service of before, shown with no 。 (review #1850).
@@ -230,7 +230,7 @@ describe("the routes", () => {
     expect(((await call("GET", "/push/settings")).json!.phones as { lastError?: string }[])[0]!.lastError).toBe("推送许可过期了，等手机重新登记");
     targets.noted("p1", { at: 9 });
     settings.set({ mode: "phone" });
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null, results: true });
   });
 
   it("`alerts.quiet` from a phone of 1.5.19 is taken and let be, not answered: the island rings as the phone is set (user #2223, #2235); anything else there refused, as before", async () => {
@@ -340,7 +340,7 @@ describe("the routes", () => {
     expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
     expect(probed).toEqual([RELAY]);
     expect((await call("GET", "/push/settings")).json).toMatchObject({ mode: "relay", relay: RELAY, pin: PIN });
-    expect((await call("POST", "/push/register", { key }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: PIN });
+    expect((await call("POST", "/push/register", { key }, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: PIN, results: true });
     const wrong = await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone);
     expect([wrong.status, wrong.json!.relay, wrong.json!.relayPin]).toEqual([409, RELAY, PIN]);
     // Out of reach: nothing saved, said why.
@@ -352,12 +352,12 @@ describe("the routes", () => {
     shows = null;
     expect((await call("PUT", "/push/settings", { mode: "relay", relay: RELAY })).status).toBe(204);
     expect(settings.get().pin).toBeNull();
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, results: true });
     // Off with its certificate: the phone is not told one; a 409 says the relay kept, with its certificate.
     shows = PIN;
     expect((await call("PUT", "/push/settings", { mode: "relay" })).status).toBe(204);
     expect((await call("PUT", "/push/settings", { mode: "phone" })).status).toBe(204);
-    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null });
+    expect((await call("POST", "/push/register", {}, phone)).json).toEqual({ mode: "phone", relay: null, pushing: false, card: null, relayPin: null, results: true });
     expect((await call("POST", "/push/register", { relay: "https://other.example.com", alert: handle(1) }, phone)).json).toMatchObject({ relay: RELAY, relayPin: PIN });
   });
 });
@@ -372,14 +372,14 @@ describe("a new permit", () => {
     const register = async (body: unknown) => (await api.request("/push/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, markRemote(undefined, { deviceId: "p1", platform: "ios" }))).json();
     await register({ key: { id: kidOf(PHONE_KEY), secret: PHONE_KEY.toString("base64") }, relay: RELAY, alert: handle(1), activity: { id: "a1", handle: handle(2) } });
     targets.drop("p1", "activity", handle(2));
-    expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null });
+    expect(await register({})).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null, results: true });
     targets.drop("p1", "alert", handle(1), { newPermit: true });
-    expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, newPermit: true });
+    expect(await register({ look: { classic: true } })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, results: true, newPermit: true });
     // A handle of the permit refused (the refusal came between the two steps): told again (review #1653), and not taken
     // — not pushed with, nor counted as pushing (#1672).
-    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, newPermit: true });
+    expect(await register({ relay: RELAY, alert: handle(5) })).toEqual({ mode: "relay", relay: RELAY, pushing: false, card: null, relayPin: null, results: true, newPermit: true });
     expect(targets.get("p1")!.alert).toBeNull();
-    expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null });
+    expect(await register({ relay: RELAY, alert: ofNewPermit(6) })).toEqual({ mode: "relay", relay: RELAY, pushing: true, card: null, relayPin: null, results: true });
   });
 
   it("without a vault: what a phone told is kept here only once its row is written (review #1674)", () => {
@@ -971,6 +971,73 @@ describe("what is pushed when", () => {
     await w.pusher.look();
     expect(w.sent.slice(before).every((r) => r.handle === handle(2))).toBe(true);
     expect(opened(w.sent.at(-1)!).result).toMatchObject({ id: "t1" });
+  });
+
+  it("a terminal's answer goes one way to a phone: told as a notification, not on a card the app tells of before it is taken as well (review #2270)", async () => {
+    let w: ReturnType<typeof world> | null = null;
+    w = world({ handles: { alert: true }, answer: (q) => { if (q.handle === handle(1)) w!.card(); return { status: 200, body: { sent: true } }; } });
+    w.set([row("t1"), row("t2")]);
+    await w.pusher.look();
+    w.set([row("t2")]);
+    w.end("t1");
+    await w.pusher.look();
+    await w.pusher.look();
+    w.later(MESSAGE_MS);
+    await w.pusher.look();
+    expect(w.sent.map((r) => [r.handle, r.handle === handle(1) ? opened(r).kind : opened(r).result ?? null, aps(r).sound ?? (aps(r).alert as { sound?: string } | undefined)?.sound ?? null]))
+      .toEqual([[handle(1), "result", "default"], [handle(2), null, null]]);
+  });
+
+  it("a terminal's answer the card was gone for by the time it was pushed is its notification at the next look (review #2270)", async () => {
+    let gone = true;
+    const w = world({ handles: { alert: true, activity: true }, answer: (q) => q.handle === handle(2) && opened(q).result && gone ? { status: 200, body: { sent: false, gone: true } } : { status: 200, body: { sent: true } } });
+    w.set([row("t1"), row("t2")]);
+    await w.pusher.look();
+    w.set([row("t2")]);
+    w.end("t1", false);
+    await w.pusher.look();
+    expect(w.targets.get("p1")!.activity).toBeNull();
+    gone = false;
+    await w.pusher.look();
+    expect(opened(w.sent.at(-1)!)).toMatchObject({ kind: "result", terminal: "t1", subtitle: "出错了" });
+    // A room's: not.
+    const before = w.sent.length;
+    w.card("a2", 7);
+    w.set([row("t2"), row("t3")]);
+    await w.pusher.look();
+    gone = true;
+    w.later(ALERT_GAP_MS);
+    w.set([row("t2")]);
+    w.end("t3", false, true);
+    await w.pusher.look();
+    await w.pusher.look();
+    expect(w.sent.slice(before).filter((r) => r.handle === handle(1))).toEqual([]);
+  });
+
+  it("a terminal's answer put off by the relay is not told once the app came to the front meanwhile (review #2271)", async () => {
+    let first = true;
+    const w = world({ handles: { alert: true }, answer: (q) => { if (q.handle === handle(1) && first) { first = false; w.front(true); return { status: 503, body: {} }; } return { status: 200, body: { sent: true } }; } });
+    w.set([row("t1"), row("t2")]);
+    await w.pusher.look();
+    w.set([row("t2")]);
+    w.end("t1");
+    await w.pusher.look();
+    w.later(2_500);
+    await w.pusher.look();
+    w.later(10_000);
+    await w.pusher.look();
+    expect(w.sent).toHaveLength(1);
+  });
+
+  it("the terminals' switch off: the user's own answer on the card without an alert, as without a card no notification (review #2271)", async () => {
+    const w = world({ handles: { alert: true, activity: true } });
+    w.targets.register("p1", { alerts: { needsYou: false } });
+    w.set([row("t1"), row("t2")]);
+    await w.pusher.look();
+    w.set([row("t2")]);
+    w.end("t1");
+    await w.pusher.look();
+    expect([opened(w.sent.at(-1)!).result, aps(w.sent.at(-1)!).alert]).toEqual([expect.objectContaining({ id: "t1" }), undefined]);
   });
 
   it("the user's own terminal's answer after this Mac ended the card is its notification, until the app opens the next (review #2260)", async () => {

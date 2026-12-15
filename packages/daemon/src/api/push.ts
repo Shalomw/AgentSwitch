@@ -136,7 +136,9 @@ export function mountPush(app: Hono, deps: ApiDeps): void {
     // `relayPin`: the relay's own certificate, the one the phone gets its permit from and gives it up to; null — the
     // system's trust — said, not left out: a Mac before said nothing, and the phone keeps what it had (ios #1743).
     const relayed = choice.mode === "relay";
-    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), card: cardKept(t, choice), relayPin: relayed ? choice.pin : null, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
+    // `results`: this Mac tells the phone of its terminals' turns' ends itself (on the card, or as a notification when
+    // no card can show one, review #2260): the phone does not as well (ios #2269); a Mac before says nothing of it.
+    return c.json({ mode: choice.mode, relay: relayed ? choice.relay : null, pushing: pushing(t, choice), card: cardKept(t, choice), relayPin: relayed ? choice.pin : null, results: true, ...(t.newPermit && relayed ? { newPermit: true } : {}) });
   });
 
   // A paired iPhone's app came to the front or went behind: while in front, what this Mac pushes to its card alerts for

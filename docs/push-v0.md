@@ -133,7 +133,7 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
 
 - 不写的字段不变，`null` 清掉。带句柄时 `relay` 必须等于这台 Mac 当前的地址，否则 409 `{relay: 当前地址, relayPin}`（句柄只对领它的那个中转有效）。
   Mac 换了中转地址：已存的句柄全部作废，等手机重新登记。
-- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"card":"<Activity.id>"|null,"relayPin":"<64 位小写 hex>"|null,"newPermit"?:true}`。
+- 回答：`{"mode":"phone"|"relay","relay":"https://…"|null,"pushing":bool,"card":"<Activity.id>"|null,"relayPin":"<64 位小写 hex>"|null,"results":true,"newPermit"?:true}`。
   `pushing`：Mac 替手机发通知（有 alert 句柄）。`card`：Mac 管着的那张卡片的 id（relay 方式、有钥匙、登记了它的 activity 句柄），
   否则 null。App 当前的卡片就是这张时不自己收，交给 Mac；别的（没 token 的本地卡片、还没登记上的）App 自己收
   （审计 #2023、#2036：和通知分开，只看卡片本身）。老版本 Mac 没有这个字段，按 null。
@@ -144,6 +144,8 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
   `newPermit`：中转不认这台手机做的句柄（400 `bad-handle`），手机要先领新许可、用它重做句柄再登记。
   Mac 记下被拒的许可（句柄里的 `<phone>`），和句柄一起加密存盘；登记了别的许可做的句柄、或换了中转才不再说。
   拒绝若发生在两步登记之间，第二步的回答也会带 `newPermit`。
+  `results`：这台 Mac 自己告诉手机终端一轮的结束（卡片上，或放不上卡片时发通知，§2.8），手机推送开着时就不再自己发结束的本地通知；
+  老版本 Mac 没有这个字段，手机照旧自己兜底（ios #2269）。
   `quiet`：1.5.19 的 Mac 回答里有 `quiet: true`，手机那时才在 `alerts` 里带 `quiet`（静音的 `silence.caf`，#2160）。现在不回了，
   1.5.19 的手机带来的 `quiet` 照收不用（静音的提醒去掉了，§2.3）；`alerts` 里别的多余字段照旧 400。
 - 手机的流程：先登记 key、look、alerts → 看回答里的 mode / relay → 是 relay 就确保有这个中转的许可 → 做句柄 → 再登记一次带句柄。
@@ -180,6 +182,9 @@ JSON   = {"kind":"alert"|"start"|"activity","token":"<APNs 令牌 hex>","env":"s
   同一次看到好几条时先挑你自己的（其中先出错的、再最近的），只有群派的才挑群派的（审计 #2254）。
   手机没有这台 Mac 管着的卡片（App 没开卡片、没登记，或是这台 Mac 已经结束的那张），而 App 不在前台时，你自己的终端的结束改发通知
   （§2.4 `result`，审计 #2260）：卡片一分钟没东西就收了，App 下次在前台才开新的，这期间终端回你话也要提醒。群派的不发。
+  一条结束对一台手机只走一条路：决定发通知的，就不再放进卡片待弹的里（审计 #2270：通知还没被接下时手机开了卡片，响了两次）；
+  推卡片时卡片已经没了（中转说句柄失效）或这次推送被拒，下一次看时改发通知。通知被中转推迟、期间 App 到了前台，就不发了（审计 #2271）。
+  卡片上的结果带不带 alert 也按手机的 `alerts.needsYou` 开关，和没卡片时的通知一样（审计 #2271）。
   弹哪条在推的那一刻挑：上次弹出之后结束的、现在还在 `ended` 里的，你自己的优先，最近出错的那条，没有就最近的那条（终端关掉后它的结束
   不在了，就不挑它，审计 #2182）。一条发出去、回包之前又有结束的，等前一条显示完接着弹（审计 #2168：以前回包时按手机整个删掉，
   后来那条既没弹也没响）。中转说稍后再试的，连同期间结束的一起留着，退避后按当时的 `ended` 重新挑（审计 #2183）。
