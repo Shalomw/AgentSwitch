@@ -958,6 +958,23 @@ describe("what is pushed when", () => {
     expect(events()).toEqual([[handle(3), "start"], [handle(3), "start"]]);
   });
 
+  it("a room's message whose card was not taken, told as a notification: no card started for it after; for the room's next it is (review #2041)", async () => {
+    for (const first of [{ status: 400, body: { sent: false, reason: "BadDeviceToken" } }, { status: 502, body: { sent: false, reason: "InternalServerError" } }]) {
+      let n = 0;
+      const w = world({ handles: { alert: true, start: true }, rooms: true, answer: () => n++ === 0 ? first : { status: 200, body: { sent: true } } });
+      const pushed = () => w.sent.map((r) => [r.handle, (r.payload as { aps?: Record<string, unknown> }).aps?.event ?? null]);
+      await w.pusher.look();
+      w.say({ text: "改好了，看一下" });
+      for (let i = 0; i < 4; i++) { await w.pusher.look(); w.later(61_000); }
+      expect(pushed().filter(([h]) => h === handle(3))).toHaveLength(1);
+      expect(pushed().filter(([h]) => h === handle(1))).toHaveLength(1);
+      w.say({ text: "还有一处" });
+      await w.pusher.look();
+      expect(pushed().at(-1)).toEqual([handle(3), "start"]);
+      expect(opened(w.sent.at(-1)!)).toMatchObject({ message: { last: { text: "还有一处" } } });
+    }
+  });
+
   it("two turns end in one look: the one that went wrong is on show (review #2030)", async () => {
     const w = world({ handles: { activity: true } });
     await w.pusher.look();

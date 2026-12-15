@@ -276,6 +276,9 @@ export class Pusher {
         // are once the card's push is answered (review #1954: the old handle was pushed to, and a Retry-After not waited).
         if (a.kind === "mention" && !item.carded) {
           item.carded = true;
+          // Told of, on the card or as a notification: no card started for it after (review #2041: a start refused,
+          // the notification, then a card started for the same message).
+          this.told(now, `r ${a.room} ${a.seq}`);
           const shown = await this.onCard(now, relay, current(), a);
           if (shown !== "skipped") sent = true;
           if (shown === "changed") return;
@@ -479,6 +482,13 @@ export class Pusher {
       this.showing.set(t.deviceId, { made, activity: activity?.id ?? null, until: at + MESSAGE_MS });
     }
     return sent;
+  }
+
+  /** `key` (as `onIt` names it) taken as on a card already: no card is started for it. */
+  private told(t: PushTarget, key: string): void {
+    const made = madeFor(t), kept = this.cards.get(t.deviceId);
+    this.cards.set(t.deviceId, kept?.made === made ? { ...kept, shows: new Set([...kept.shows, key].slice(-SEEN_MAX)) }
+      : { made, activity: null, json: null, at: 0, needs: new Set<string>(), shows: new Set([key]), startedAt: 0 });
   }
 
   /** This node's snapshot now; none when it can not be taken. */
