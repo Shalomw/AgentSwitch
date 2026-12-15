@@ -93,6 +93,59 @@ class SlowNetworkTests {
         assertEquals(2, transport.paths.count { it == "/terminals" })
     }
 
+    /** Review #2590, #2593: a read from the network before that comes back after a later one does not write over it — not the page's, not the cache. */
+    @Test
+    fun aLateAnswerFromBeforeDoesNotWriteOverALaterOne() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val transport = FakeTransport({ req, n ->
+            if (n == 0) {
+                if (!gate.await()) throw APIError.Unreachable
+                """{"terminals":[],"agents":["v0"]}""".toByteArray() to httpResponse(req.url)
+            } else {
+                """{"terminals":[],"agents":["v1"]}""".toByteArray() to httpResponse(req.url)
+            }
+        })
+        var lent = lan.copy()
+        val endpoints = object : EndpointProviding {
+            override suspend fun endpoint() = lent
+            override suspend fun reportFailure(endpoint: APIEndpoint) {}
+        }
+        val api = AgentSwitchAPI(endpoints = endpoints, transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        api.cache = ResponseCache(folder())
+        val old = async { api.terminals() }
+        kotlinx.coroutines.yield()
+        lent = lan.copy()
+        assertEquals(listOf("v1"), api.terminals().agents)
+        gate.complete(true)
+        assertEquals(listOf("v1"), old.await().agents, "the late one gives the later answer")
+        assertEquals(listOf("v1"), api.cached(listOf("terminals"), TerminalList.serializer())?.first?.agents, "and the cache keeps it")
+        // A later read after both: its own answer, as ever.
+        assertEquals(listOf("v1"), api.terminals().agents)
+    }
+
+    @Test
+    fun aLateFailureFromBeforeIsTheLaterAnswer() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val transport = FakeTransport({ req, n ->
+            if (n == 0 && !gate.await()) throw APIError.Unreachable
+            """{"terminals":[],"agents":["v$n"]}""".toByteArray() to httpResponse(req.url)
+        })
+        var lent = lan.copy()
+        val endpoints = object : EndpointProviding {
+            override suspend fun endpoint() = lent
+            override suspend fun reportFailure(endpoint: APIEndpoint) {}
+        }
+        val api = AgentSwitchAPI(endpoints = endpoints, transport = transport, token = "t")
+        api.coalescer = ReadCoalescer()
+        val old = async { runCatching { api.terminals() } }
+        kotlinx.coroutines.yield()
+        lent = lan.copy()
+        assertEquals(listOf("v1"), api.terminals().agents)
+        gate.complete(false)
+        assertEquals(listOf("v1"), old.await().getOrThrow().agents, "not an error for the page")
+    }
+
     @Test
     fun aRequestWaitsAsLongAsThePathNeeds() = runTest {
         val slowPath = object : EndpointProviding {

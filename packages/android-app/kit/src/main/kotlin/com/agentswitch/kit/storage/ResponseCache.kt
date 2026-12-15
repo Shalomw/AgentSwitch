@@ -62,10 +62,71 @@ class ResponseCache(val folder: File) {
     }
 }
 
-/** Reads asked for again while the same one is on its way share its answer (user #804: 同一请求合并). */
+/**
+ * Reads asked for again while the same one is on its way share its answer (user #804: 同一请求合并). And the reads of
+ * the same thing are taken in the order they were sent (review #2590, #2593): one sent before and answered after a
+ * later one (it went out on the network before, which was slow to give up) is not let over that later answer — its
+ * caller gets the later one, and the cache keeps that; its failure is the later answer too, not an error to show.
+ */
 class ReadCoalescer {
     private val lock = Any()
     private val running = HashMap<String, CompletableDeferred<Pair<ByteArray, HTTPResponse>>>()
+
+    /** Counts the reads sent. */
+    private var sent = 0L
+
+    /** For each thing read: the latest read of it whose answer was taken. */
+    private val taken = HashMap<String, Long>()
+
+    /** That answer, and when it was taken (ms), for a while (a late one comes within a request's longest wait). */
+    private val answers = LinkedHashMap<String, Pair<Pair<ByteArray, HTTPResponse>, Long>>()
+
+    /** A read about to go out: its place in the order. */
+    fun ticket(): Long = synchronized(lock) { ++sent }
+
+    /**
+     * The answer [ticket]'s read of [resource] is to give: its own when no read of it sent later has been answered —
+     * then it is the one taken, and [keep] is told (under the lock, so a late one cannot write over it) — else that
+     * later answer.
+     */
+    fun take(resource: String, ticket: Long, answer: Pair<ByteArray, HTTPResponse>, keep: (Pair<ByteArray, HTTPResponse>) -> Unit = {}): Pair<ByteArray, HTTPResponse> =
+        synchronized(lock) {
+            later(resource, ticket)?.let { return it }
+            val status = answer.second.statusCode
+            if (status in 200..299 || status == 304) {
+                taken[resource] = ticket
+                answers.remove(resource)
+                answers[resource] = answer to System.currentTimeMillis()
+                trim()
+                keep(answer)
+            }
+            answer
+        }
+
+    /** The answer of a read of [resource] sent after [ticket] and already taken; null when there is none (or it is forgotten). */
+    fun later(resource: String, ticket: Long): Pair<ByteArray, HTTPResponse>? = synchronized(lock) {
+        if ((taken[resource] ?: 0L) <= ticket) return null
+        answers[resource]?.first
+    }
+
+    /** Called with the lock held. */
+    private fun trim() {
+        val old = System.currentTimeMillis() - keptFor
+        val it = answers.entries.iterator()
+        while (it.hasNext()) {
+            val (_, kept) = it.next()
+            if (kept.second < old || answers.size > keptMost) it.remove() else break
+        }
+    }
+
+    companion object {
+        /** What is read, wherever from: the path and the query (not the address, not the headers). */
+        fun resource(path: List<String>, query: List<URLQueryItem>): String =
+            path.joinToString("/") + "?" + query.joinToString("&") { "${it.name}=${it.value ?: ""}" }
+
+        private const val keptFor = 3 * 60_000L
+        private const val keptMost = 48
+    }
 
     suspend fun run(key: String, body: suspend () -> Pair<ByteArray, HTTPResponse>): Pair<ByteArray, HTTPResponse> {
         val (deferred, mine) = synchronized(lock) {
