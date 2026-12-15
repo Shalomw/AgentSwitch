@@ -224,7 +224,7 @@ private struct RoomTopicCard: View {
                         let face = topic.face(of: reply.from)
                         HStack(spacing: 6) {
                             RoomFaceView(face: face?.face, you: reply.from == RoomSeat.you, side: 16, avatar: face?.avatar, handle: reply.from)
-                            Text(who(reply.from, face)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.secondaryInk).lineLimit(1).fixedSize()
+                            Text(RoomWords.who(reply.from)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.secondaryInk).lineLimit(1).fixedSize()
                             Text(reply.deleted ? AttributedString(reply.line) : RoomWords.inline(reply.line, size: 13))
                                 .font(.system(size: 13)).foregroundStyle(reply.deleted ? Theme.inkDim : Theme.ink)
                                 .lineLimit(1).truncationMode(.tail)
@@ -274,12 +274,6 @@ private struct RoomTopicCard: View {
     }
 
     private var empty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    /// Who wrote a reply: the user by the name the topic's faces say (lead #2362), else as everywhere.
-    private func who(_ handle: String, _ face: RoomTopicFace?) -> String {
-        if handle == RoomSeat.you, let name = face?.name { return name }
-        return RoomWords.who(handle)
-    }
 
     private func send() {
         let said = text.trimmingCharacters(in: .whitespacesAndNewlines)

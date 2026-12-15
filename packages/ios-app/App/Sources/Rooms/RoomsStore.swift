@@ -49,6 +49,8 @@ final class RoomsStore {
     /// The topics the user follows in every room (user #782): the list's 「话题」, read with it.
     private(set) var topics: [RoomFollowedTopic] = []
     @ObservationIgnored private var topicsEtag: String?
+    /// The topics' reads in the order they were asked: one answered after a later one was taken is late (review #2392).
+    @ObservationIgnored private var topicsOrder = ReadOrder()
     /// Items not there at the last read: the app tells of them (a notification while it is not in front).
     @ObservationIgnored var newAttention: ((@MainActor ([RoomAttentionItem]) -> Void))?
 
@@ -113,9 +115,16 @@ final class RoomsStore {
 
     /// The followed topics read again, unless unchanged; a Mac before them has none.
     private func refreshTopics(_ api: AgentSwitchAPI, asked: Int) async {
+        // A read for a Mac before takes no number among this one's (review #2393).
+        guard turn.isNow(asked) else { return }
+        let mine = topicsOrder.ask()
         // The renames taken before the read (review #2388): a rename while it is on its way makes the name it says old.
         let renames = YourName.renames(mac)
         guard let got = try? await api.followedTopics(etag: topicsEtag), turn.isNow(asked) else { return }
+        // Late (review #2392): begun before a rename on the phone, or asked before a read already taken (a rename on
+        // the Mac between them) — its topics, their version and the name they say are older than what is here, and
+        // are dropped whole.
+        guard YourName.renames(mac) == renames, topicsOrder.take(mine) else { return }
         topics = got.topics
         topicsEtag = got.etag
         // The name the user goes by, as the topics' faces say it (lead #2362): the page names the user by it before any
@@ -162,7 +171,9 @@ final class RoomsStore {
     #if DEBUG
     /// The sample screens' rooms.
     func show(_ list: RoomList, attention: [RoomAttentionItem] = [], topics: [RoomFollowedTopic] = []) {
-        self.list = list; self.attention = attention; self.topics = topics; attentionAt = list.attention; ChannelsWidgetFeed.save(list, you: YourName.of(mac))
+        self.list = list; self.attention = attention; self.topics = topics; attentionAt = list.attention
+        if let name = RoomFollowedTopic.yourName(in: topics) { YourName.note(name, mac: mac) }
+        ChannelsWidgetFeed.save(list, you: YourName.of(mac))
     }
     #endif
 }
