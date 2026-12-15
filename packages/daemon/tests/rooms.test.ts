@@ -333,6 +333,27 @@ describe("the user's message sent again (lead #2490)", () => {
     store.post(id, { from: "you", text: "同号", cid: "mac-0002-abcd" });
     expect(new RoomStore(dir).sentAs(id, "mac-0002-abcd")).toMatchObject({ seq: 3, from: "you", text: "同号" });
   });
+
+  it("is not kept when its room could not be: sent again it is said then, to those it is for (review #2507)", () => {
+    const dir = home();
+    const store = new RoomStore(dir);
+    const id = store.create({ name: "r" }).id;
+    store.seat(id, { terminal: "t1", was: was("lead") });
+    const db = (store as unknown as { db: { putRoom: (id: string, state: string) => void } }).db;
+    const put = db.putRoom.bind(db);
+    db.putRoom = () => { throw new Error("disk full"); };
+    expect(() => store.post(id, { from: "you", text: "@lead 一句", cid: "mac-0009-abcd" })).toThrow(/disk full/);
+    db.putRoom = put;
+    // Neither here nor after a start again: not said, so not taken for said.
+    expect(store.sentAs(id, "mac-0009-abcd")).toBeNull();
+    expect(store.get(id).lastSeq).toBe(0);
+    expect(store.get(id).stats.you?.posts ?? 0).toBe(0);
+    const again = new RoomStore(dir);
+    expect(again.sentAs(id, "mac-0009-abcd")).toBeNull();
+    expect(again.post(id, { from: "you", text: "@lead 一句", cid: "mac-0009-abcd" }).seq).toBe(1);
+    expect(again.get(id).receipts[1]).toEqual({ lead: "sent" });
+    expect(again.get(id).stats.you?.posts).toBe(1);
+  });
 });
 
 describe("rooms for the screens", () => {

@@ -1453,13 +1453,14 @@ export class RoomStore {
         : here.filter((s) => named.includes(s.handle)).map((s) => s.handle);
     // Said by the user in a topic they had stopped following: they follow it again (user #782).
     const refollow = topic !== undefined && from.kind === "user" && room.topics[topic]?.unfollowed?.includes(YOU);
-    // The file of messages is written first: after a crash between the two it may be one ahead of the room's count.
+    // The message and the room are written together now; a file of before, written one after the other, may have its
+    // messages one ahead of the room's count.
     const message: Message = { seq: Math.max(room.lastSeq, this.db.last(id)?.seq ?? 0) + 1, from: from.handle, to, ...(o.replyTo === undefined ? {} : { replyTo: o.replyTo }), ...(thread === undefined ? {} : { thread }), text, at: this.now(), ...(files.length ? { files } : {}), ...(o.expects ? { expects: o.expects } : {}), ...(task === undefined ? {} : { task }), ...(o.aside ? { aside: true as const } : {}), ...(topic === undefined ? {} : { topic, ...(o.alsoRoom ? { alsoRoom: true as const } : {}) }), ...(o.relayed ? { relayed: true as const } : {}), ...(o.cid === undefined ? {} : { cid: o.cid }) };
     const waiting = to.filter((h) => h !== YOU);
     // The task list's own lines are not what a member said.
+    const counted = this.all().get(id);
     if (!o.quiet) this.count(id, from.handle, { posts: 1 }, message.task);
-    this.db.add(id, message, JSON.stringify(message));
-    this.save({
+    const next = this.merged({
       ...room, lastSeq: message.seq,
       // What the user says, the user has seen.
       readSeq: from.kind === "user" ? message.seq : room.readSeq,
@@ -1467,7 +1468,18 @@ export class RoomStore {
       // Said in a closed topic: it is open again.
       ...(topic !== undefined && (room.topics[topic]?.closed || refollow) ? { topics: { ...room.topics, [topic]: withoutUnfollowed(withoutClosed(room.topics[topic]!), refollow ? YOU : null) } } : {}),
     });
-    this.writeRecord(this.get(id), message);
+    // The message and the room that counts it, written together (review #2507): a message kept without its room's
+    // count and receipts reached nobody, and the app sending it again with its number was told it was said.
+    try {
+      this.db.tx(() => { this.db.add(id, message, JSON.stringify(message)); this.db.putRoom(id, JSON.stringify(next)); });
+    } catch (err) {
+      // Not said: nor counted (review #2509).
+      if (counted) this.all().set(id, counted);
+      throw err;
+    }
+    this.all().set(id, next);
+    this.writeRecord(next);
+    this.writeRecord(next, message);
     return message;
   }
 
@@ -1755,13 +1767,17 @@ export class RoomStore {
   }
 
   private save(given: Room): Room {
-    // The counts are added to in memory between two writes (`count`): the newest are the ones kept.
-    const kept = this.all().get(given.id);
-    const room: Room = { ...given, stats: kept?.stats ?? given.stats, taskStats: kept?.taskStats ?? given.taskStats, reads: kept?.reads ?? given.reads };
+    const room = this.merged(given);
     this.all().set(room.id, room);
     this.db.putRoom(room.id, JSON.stringify(room));
     this.writeRecord(room);
     return room;
+  }
+
+  /** The room to keep: the counts are added to in memory between two writes (`count`), the newest are the ones kept. */
+  private merged(given: Room): Room {
+    const kept = this.all().get(given.id);
+    return { ...given, stats: kept?.stats ?? given.stats, taskStats: kept?.taskStats ?? given.taskStats, reads: kept?.reads ?? given.reads };
   }
 }
 
