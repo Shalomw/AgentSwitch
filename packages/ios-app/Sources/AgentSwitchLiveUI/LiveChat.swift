@@ -108,36 +108,46 @@ struct LiveRoomPicture: View {
 struct LiveBadge: View {
     let count: Int
     var hot = true
-    /// Its height, and its width at one digit: a room's row's; the tally's a little less, as high as the card's title
-    /// line it sits in (LiveRenderTests' lock screen height).
-    var side: CGFloat = 17
 
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: side * 11 / 17, weight: .bold)).monospacedDigit()
+            .font(.system(size: 11, weight: .bold)).monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, count > 9 ? side * 5 / 17 : 0)
-            .frame(minWidth: side, minHeight: side)
+            .padding(.horizontal, count > 9 ? 5 : 0)
+            .frame(minWidth: 17, minHeight: 17)
             .background(Capsule().fill(hot ? LiveLook.unreadRed : Color.white.opacity(0.22)))
     }
 }
 
-/// Right of the camera with the rooms on: how many wait for you and how many run, and how many are unread as a chat
-/// app's red badge; a red bubble while a message is on show and nothing is unread. Never a lone red dot there: by the
-/// camera it reads as the phone's own light that the camera is on (user #2440).
+/// A count beside its mark in the tallies: a raised hand for what waits for you, a chat bubble for what is unread
+/// (user #2461). Not a dot of its colour: by the camera an amber or a red dot reads as the phone's own light that the
+/// microphone or the camera is on (user #2440, #2454). No count: the mark alone.
+struct TallyMark: View {
+    let symbol: String
+    let color: Color
+    var count: Int?
+
+    static let waiting = "hand.raised.fill"
+    static let unread = "bubble.left.fill"
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(color)
+            if let count { Text(count > 99 ? "99+" : "\(count)") }
+        }
+    }
+}
+
+/// Right of the camera with the rooms on: how many wait for you, how many run and how many are unread, each beside
+/// its mark; the red bubble alone while a message is on show and nothing is unread.
 struct ChatTally: View {
     let state: LiveState
 
     var body: some View {
         let classic = state.isClassic
         let waiting = state.waiting + state.questions
-        HStack(spacing: 8) {
-            if waiting > 0 {
-                HStack(spacing: 4) {
-                    if classic { Circle().fill(LiveLook.waiting(in: true)).frame(width: 8, height: 8) } else { LiveKey(color: LiveLook.waiting) }
-                    Text("\(waiting)")
-                }
-            }
+        HStack(spacing: 6) {
+            if waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: waiting) }
             if state.running > 0 {
                 HStack(spacing: 3) {
                     BusyDot(classic: classic)
@@ -145,11 +155,11 @@ struct ChatTally: View {
                 }
             }
             if state.unread > 0 {
-                LiveBadge(count: state.unread, side: 15)
+                TallyMark(symbol: TallyMark.unread, color: LiveLook.unreadRed, count: state.unread)
             } else if state.message != nil {
-                Image(systemName: "bubble.left.fill").font(.system(size: 13)).foregroundStyle(LiveLook.unreadRed)
+                TallyMark(symbol: TallyMark.unread, color: LiveLook.unreadRed)
             } else if waiting == 0 && state.running == 0 {
-                Image(systemName: "bubble.left.fill").font(.system(size: 11)).foregroundStyle(LiveLook.faint)
+                TallyMark(symbol: TallyMark.unread, color: LiveLook.faint)
             }
         }
         .font(LiveLook.mono(12, .medium, classic: classic))

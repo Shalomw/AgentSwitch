@@ -279,19 +279,14 @@ public struct LiveClock: View {
     }
 }
 
-/// How many wait and how many run, by their dots (■ 1 ■ 2, each in its colour).
+/// How many wait and how many run, by their marks (✋ 1 ■ 2, each in its colour).
 struct Tally: View {
     let state: LiveState
 
     var body: some View {
         let classic = state.isClassic
-        HStack(spacing: 10) {
-            if state.waiting > 0 {
-                HStack(spacing: 4) {
-                    if classic { Circle().fill(LiveLook.waiting(in: true)).frame(width: 8, height: 8) } else { LiveKey(color: LiveLook.waiting) }
-                    Text("\(state.waiting)")
-                }
-            }
+        HStack(spacing: 8) {
+            if state.waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: state.waiting) }
             if state.running > 0 {
                 HStack(spacing: 3) {
                     BusyDot(classic: classic)
@@ -463,7 +458,9 @@ public struct LockScreenCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 LiveMark(state: state)
+                // On one line whatever is beside it: the Mac's name is cut first (LiveRenderTests' longest tally).
                 Text("AgentSwitch").font(LiveLook.mono(classic ? 13 : 12, .semibold, classic: classic)).foregroundStyle(LiveLook.text)
+                    .lineLimit(1).layoutPriority(1)
                 // Out of date: said here rather than on a line of its own, which the 160 pt had no room for (user #445).
                 Text(stale ? "· 可能已过期" : "· \(mac)").font(LiveLook.mono(12, classic: classic))
                     .foregroundStyle(stale ? LiveLook.waiting(in: classic) : LiveLook.faint).lineLimit(1)
