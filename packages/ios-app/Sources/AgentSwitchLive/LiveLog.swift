@@ -67,13 +67,20 @@ public enum LiveTrail {
     public static let file = "live-trail.log"
     public static let cap = 256 * 1024
 
+    /// Not tried again in a process where it could not be opened (lead #2407: the process drawing the card on a real
+    /// phone may not write in the group's folder, and each try is a line of the sandbox's refusal).
+    private static let refused = OSAllocatedUnfairLock(initialState: false)
+
     /// One line, with the time and the process that wrote it. Nothing where the build has no group.
     public static func add(_ line: String, in folder: URL? = ChannelsShelf.folder, now: Date = Date()) {
-        guard let path = folder?.appendingPathComponent(file).path else { return }
+        guard let path = folder?.appendingPathComponent(file).path, !refused.withLock({ $0 }) else { return }
         let stamp = now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true).timeZone(separator: .omitted))
         let text = "\(stamp) \(ProcessInfo.processInfo.processName) \(line)\n"
         let fd = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
-        guard fd >= 0 else { return }
+        guard fd >= 0 else {
+            refused.withLock { $0 = true }
+            return
+        }
         defer { close(fd) }
         guard lseek(fd, 0, SEEK_END) < cap else { return }
         _ = text.utf8CString.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count - 1) }

@@ -103,23 +103,68 @@ public enum PushKeyStore {
     public static func load(group: String? = group) -> PushKeys? { lookup(group: group).keys }
 
     @discardableResult
-    public static func save(_ keys: PushKeys, group: String? = group) -> Bool {
+    /// Kept in the keychain, and its copy in the app group's folder written to match (`PushKeyCopy`).
+    public static func save(_ keys: PushKeys, group: String? = group, copyIn folder: URL? = ChannelsShelf.folder) -> Bool {
         guard let group, let data = try? JSONEncoder().encode(keys) else { return false }
         let q = query(group)
         let update: [String: Any] = [kSecValueData as String: data,
                                      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let status = SecItemUpdate(q as CFDictionary, update as CFDictionary)
-        if status == errSecSuccess { return true }
-        guard status == errSecItemNotFound else { return false }
-        var add = q
-        add.merge(update) { _, new in new }
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        var status = SecItemUpdate(q as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = q
+            add.merge(update) { _, new in new }
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { return false }
+        PushKeyCopy.write(keys, in: folder)
+        return true
     }
 
-    /// The keys, made and kept the first time (the app's side); nil where the keychain cannot keep them.
-    public static func ensure(group: String? = group) -> PushKeys? {
-        if let keys = load(group: group) { return keys }
+    /// The keys, made and kept the first time (the app's side); nil where the keychain cannot keep them. Kept keys
+    /// have their copy written where it is missing or not the same (review #2408: a phone that had its keys before the
+    /// copy was made). The app's alone: the widget only reads.
+    public static func ensure(group: String? = group, copyIn folder: URL? = ChannelsShelf.folder) -> PushKeys? {
+        if let keys = load(group: group) {
+            PushKeyCopy.write(keys, in: folder)
+            return keys
+        }
         let keys = PushKeys(current: PushKeys.fresh())
-        return save(keys, group: group) ? keys : nil
+        return save(keys, group: group, copyIn: folder) ? keys : nil
+    }
+}
+
+/// The keys' copy in the app group's folder (lead #2407): on a real phone the Live Activity is drawn by a process the
+/// system keeps from the keychain, so a pushed state it could not open was thrown away and the card never changed on a
+/// push. Written by the app whenever the keys are kept, readable after the first unlock as the keychain item is, never
+/// in a backup; the old keys with when they were put aside, `all()` leaving out those past `keptFor` as it does.
+public enum PushKeyCopy {
+    public static let file = "push-keys.json"
+
+    public static func url(in folder: URL? = ChannelsShelf.folder) -> URL? { folder?.appendingPathComponent(file) }
+
+    public static func read(in folder: URL? = ChannelsShelf.folder) -> PushKeys? {
+        guard let url = url(in: folder), let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(PushKeys.self, from: data)
+    }
+
+    /// Written where it is not already the same; false where there is no group or it could not be.
+    @discardableResult
+    public static func write(_ keys: PushKeys, in folder: URL? = ChannelsShelf.folder) -> Bool {
+        guard var url = url(in: folder) else { return false }
+        if read(in: folder) == keys { return true }
+        guard let data = try? JSONEncoder().encode(keys) else { return false }
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            // Set again after each write: an atomic write is a new file.
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
+            return true
+        } catch {
+            // None rather than one that could be backed up or read by others: the keychain still has them.
+            try? FileManager.default.removeItem(at: url)
+            return false
+        }
     }
 }

@@ -189,6 +189,17 @@ public struct LiveState: Codable, Hashable, Sendable {
         result = try c.decodeIfPresent(End.self, forKey: .result)
     }
 
+    /// The keys a sealed state whose key is `kid` is opened with, and what the log says of them: the app group's copy
+    /// first (lead #2407: on a real phone the process that draws the card is kept from the keychain), the keychain's
+    /// only where the copy has not its key.
+    static func keys(for kid: String, copy: PushKeys?, keychain: () -> PushKeyStore.Lookup) -> (keys: [Data], said: String) {
+        let copied = copy?.all() ?? []
+        if copied.contains(where: { PushSeal.kid($0) == kid }) { return (copied, "\(copied.count) key(s) in the app group's copy") }
+        let lookup = keychain()
+        let said = copy == nil ? "no copy in the app group" : "\(copied.count) key(s) in the app group's copy, not its"
+        return ((lookup.keys?.all() ?? []) + copied, "\(said); \(lookup.summary)")
+    }
+
     /// A sealed state opened, each step in the log (`LiveLog`, lead #2361).
     private static func opening(_ decoder: Decoder) throws -> LiveState {
         let started = Date()
@@ -203,9 +214,9 @@ public struct LiveState: Codable, Hashable, Sendable {
                 keys = given
                 LiveLog.state("sealed: \(keys.count) key(s) given")
             } else {
-                let lookup = PushKeyStore.lookup()
-                keys = lookup.keys?.all() ?? []
-                LiveLog.state("sealed: \(lookup.summary)")
+                let found = Self.keys(for: envelope.k, copy: PushKeyCopy.read(), keychain: { PushKeyStore.lookup() })
+                keys = found.keys
+                LiveLog.state("sealed: \(found.said)")
             }
             let named = keys.contains { PushSeal.kid($0) == envelope.k }
             LiveLog.state(named ? "sealed: its key is among them" : "sealed: its key is not among them")
