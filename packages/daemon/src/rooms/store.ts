@@ -1478,7 +1478,9 @@ export class RoomStore {
       throw err;
     }
     this.all().set(id, next);
-    this.writeRecord(next);
+    // Once (review #2513): the record's files with this message's line — added to the log, or the log written whole
+    // where it is not there. Written first without it as well, a log not there was written with it and then had it
+    // added again.
     this.writeRecord(next, message);
     return message;
   }

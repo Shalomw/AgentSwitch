@@ -1,7 +1,7 @@
 /** Chat Room as it is kept and as the screens get it (docs/chatroom-v0.md §1–§5): names and faces, who a message is
  *  for, receipts, and the routes. */
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Hono } from "hono";
@@ -353,6 +353,20 @@ describe("the user's message sent again (lead #2490)", () => {
     expect(again.post(id, { from: "you", text: "@lead 一句", cid: "mac-0009-abcd" }).seq).toBe(1);
     expect(again.get(id).receipts[1]).toEqual({ lead: "sent" });
     expect(again.get(id).stats.you?.posts).toBe(1);
+  });
+
+  it("is in the room's log once, also where the log was not there (review #2513)", () => {
+    const store = new RoomStore(home());
+    const id = store.create({ name: "r" }).id;
+    store.post(id, { from: "you", text: "第一句" });
+    const log = join(store.recordDir(id), "log.md");
+    rmSync(log);
+    store.post(id, { from: "you", text: "第二句" });
+    const text = readFileSync(log, "utf8");
+    expect(text.match(/## #1 /g)).toHaveLength(1);
+    expect(text.match(/## #2 /g)).toHaveLength(1);
+    store.post(id, { from: "you", text: "第三句" });
+    expect(readFileSync(log, "utf8").match(/## #3 /g)).toHaveLength(1);
   });
 });
 
