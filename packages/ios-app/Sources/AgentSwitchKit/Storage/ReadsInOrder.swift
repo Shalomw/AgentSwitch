@@ -1,0 +1,82 @@
+import Foundation
+
+/// Reads of one thing taken in the order they were sent (review #2639; as Android's #2590, #2593): an answer to a read
+/// sent before one already taken — on the network that went, and slower — is not taken over it, nor written over it in
+/// the cache, and a read sent before that fails is given the one taken. A thing is a read's path and query as sent
+/// (review #2624: not one written alike from other parts); the cache's thing, the path it keeps a copy under.
+///
+/// Numbered where a read really goes out: one shared by others (ReadCoalescer) is one read, and they take what it comes
+/// to (review #2622). A 304 says only that the asker's own copy holds, so it is not given to another, nor taken; an
+/// answer taken is kept only while a read sent before it is still on its way (review #2623).
+public actor ReadsInOrder {
+    public init() {}
+
+    private var last = 0
+    private struct Thing {
+        var waiting: Set<Int> = []
+        var taken: (n: Int, answer: ReadCoalescer.Answer)?
+    }
+    private var things: [String: Thing] = [:]
+
+    /// A read of `keys` going out now: its number.
+    func begin(_ keys: [String]) -> Int {
+        last += 1
+        for key in keys { things[key, default: Thing()].waiting.insert(last) }
+        return last
+    }
+
+    /// What read `n` comes to.
+    enum Outcome {
+        /// Its own result, or the answer to one sent after it.
+        case use(Result<ReadCoalescer.Answer, Error>)
+        /// A 304 for a copy that is no longer the one taken: to be read again whole.
+        case again
+    }
+
+    /// What read `n` of `key` comes to: its own result, unless a read sent after it was answered first, when it is
+    /// that answer — for a failure of its own too. A 304 for `sent` (its If-None-Match) while the answer taken is
+    /// another copy (review #2655: an older read's 200 B came in between) holds for a copy no one has now: `again`.
+    /// `cacheKey`: the thing the cache keeps it under; `save` is called, here, so two copies are written in their
+    /// order, with an answer of `n` that is the newest the cache's thing has.
+    func end(_ n: Int, key: String, cacheKey: String?, sent: String?, _ result: Result<ReadCoalescer.Answer, Error>,
+             save: (Data) -> Void) -> Outcome {
+        let outcome = settle(n, key, sent: sent, result)
+        if let cacheKey, settle(n, cacheKey, sent: nil, result).took, case .success(let answer) = result, answer.response.statusCode == 200 {
+            save(answer.data)
+        }
+        return outcome.again ? .again : .use(outcome.result)
+    }
+
+    private func settle(_ n: Int, _ key: String, sent: String?, _ result: Result<ReadCoalescer.Answer, Error>)
+        -> (result: Result<ReadCoalescer.Answer, Error>, took: Bool, again: Bool) {
+        var thing = things[key] ?? Thing()
+        thing.waiting.remove(n)
+        defer { things[key] = thing.waiting.isEmpty ? nil : thing }
+        let later = thing.taken.flatMap { $0.n > n ? $0.answer : nil }
+        if case .success(let answer) = result, answer.response.statusCode == 304, later == nil, let sent, let taken = thing.taken,
+           taken.answer.response.value(forHTTPHeaderField: "ETag") != sent {
+            return (result, false, true)
+        }
+        switch result {
+        case .success(let answer) where Self.says(answer):
+            if let later { return (.success(later), false, false) }
+            thing.taken = (n, answer)
+            return (result, true, false)
+        case .failure(let error) where error is CancellationError || (error as? URLError)?.code == .cancelled:
+            // Let go of by its asker: its own.
+            return (result, false, false)
+        default:
+            return (later.map { .success($0) } ?? result, false, false)
+        }
+    }
+
+    /// An answer that says what the thing is, for any asker: one with what is there (2xx), or that it is not to be had
+    /// (4xx). Not a 304 (only the asker's own copy holds), nor a 5xx (the Mac's trouble of the moment).
+    private static func says(_ answer: ReadCoalescer.Answer) -> Bool {
+        let status = answer.response.statusCode
+        return (200..<300).contains(status) || (400..<500).contains(status)
+    }
+
+    /// The things kept (tests): none once every read is back.
+    var kept: Int { things.count }
+}

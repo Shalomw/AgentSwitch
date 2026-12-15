@@ -371,6 +371,9 @@ final class AppModel {
         // The pages' first reads kept for the next start and for no network; the same read asked twice shares one.
         api.cache = ResponseCache(fingerprint: profile.fingerprint)
         api.coalescer = ReadCoalescer()
+        // One order per Mac, as its cache: an answer to a read the API before sent is not taken over a later one.
+        api.order = readOrders[profile.fingerprint, default: ReadsInOrder()]
+        readOrders[profile.fingerprint] = api.order
         self.api = api
         // The name the user goes by, and the widget's copy, are this Mac's (review #1037).
         YourName.show(profile.fingerprint)
@@ -464,11 +467,21 @@ final class AppModel {
         registerPush(again: profile?.fingerprint)
         guard let manager, connection != .unauthorized else { return }
         let before = connection.endpoint
+        fronts += 1
+        let front = fronts
         Task {
             let state = await manager.verify()
+            // Still in front from this same return, on the same Mac's connection (review #2638): a check that ends
+            // after the app went behind again, or came forward anew, reads nothing.
+            guard front == fronts, !wentBehind, manager === self.manager else { return }
             if let endpoint = state.endpoint, endpoint == before { await refreshAddresses() }
         }
     }
+
+    /// Returns to the front, and goes behind: a check begun on one return sees by it whether it is still that one.
+    @ObservationIgnored private var fronts = 0
+    /// Each Mac's reads in the order they went out (ReadsInOrder), kept across its connections.
+    @ObservationIgnored private var readOrders: [String: ReadsInOrder] = [:]
 
     func reconnect() {
         guard let manager else { return }
@@ -477,6 +490,7 @@ final class AppModel {
 
     /// The app went behind: no timed retries till it is in front again (`resume` checks then, the count from one).
     func wentBackground() {
+        fronts += 1
         guard let manager else { return }
         Task { await manager.background() }
     }

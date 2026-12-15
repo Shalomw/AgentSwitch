@@ -12,6 +12,9 @@ public struct AgentSwitchAPI: Sendable {
     public var cache: ResponseCache?
     /// Reads asked for again while one is on its way share it; nil, each goes out.
     public var coalescer: ReadCoalescer?
+    /// Reads of one thing taken in the order they were sent, an answer from before not over a later one (review #2639);
+    /// shared by the APIs of one Mac (AppModel), as its cache is. Nil: each answer as it comes.
+    public var order: ReadsInOrder? = ReadsInOrder()
     /// Which browser the browser routes are asked of (docs/profiles-v0.md §5.4): nil, the shared one; else a profile's
     /// own, by its key (`forBrowser`).
     public internal(set) var browserKey: String?
@@ -140,19 +143,37 @@ public struct AgentSwitchAPI: Sendable {
         var req = request(method, endpoint, path, query: query, body: body, timeout: wait, contentType: contentType)
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
         let (transport, endpoints, ordinary) = (self.transport, self.endpoints, base <= requestTimeout)
+        // A read is taken in the order it went out (ReadsInOrder), numbered here where it does go out: those sharing it
+        // take what it comes to. Its copy is kept in the cache in that order too.
+        let read = method == "GET" && body == nil
+        let (order, cache) = (read ? self.order : nil, self.cache)
+        let thing = Self.thing(req)
+        let kept = read && cache != nil && ResponseCache.keeps(path, query: query) ? "cache " + path.joined(separator: "/") : nil
         let send: @Sendable () async throws -> ReadCoalescer.Answer = { [req] in
-            let clock = ContinuousClock()
-            let start = clock.now
-            do {
-                let (data, response) = try await transport.send(req)
-                if ordinary {
-                    let took = clock.now - start
-                    await endpoints.reportAnswer(lease, seconds: Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18)
+            var req = req
+            while true {
+                let n = await order?.begin([thing] + (kept.map { [$0] } ?? []))
+                let clock = ContinuousClock()
+                let start = clock.now
+                let result: Result<ReadCoalescer.Answer, Error>
+                do {
+                    let (data, response) = try await transport.send(req)
+                    if ordinary {
+                        let took = clock.now - start
+                        await endpoints.reportAnswer(lease, seconds: Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18)
+                    }
+                    result = .success(ReadCoalescer.Answer(data: data, response: response))
+                } catch {
+                    if let error = error as? APIError, error.isNetworkFailure { await endpoints.reportFailure(lease) }
+                    result = .failure(error)
                 }
-                return ReadCoalescer.Answer(data: data, response: response)
-            } catch let error as APIError {
-                if error.isNetworkFailure { await endpoints.reportFailure(lease) }
-                throw error
+                guard let order, let n else { return try result.get() }
+                let sent = req.value(forHTTPHeaderField: "If-None-Match")
+                switch await order.end(n, key: thing, cacheKey: kept, sent: sent, result, save: { cache?.save($0, for: path) }) {
+                case .use(let outcome): return try outcome.get()
+                // A 304 for a copy no longer the one taken: read whole, once (it has no If-None-Match to be 304 again).
+                case .again: req.setValue(nil, forHTTPHeaderField: "If-None-Match")
+                }
             }
         }
         let answer: ReadCoalescer.Answer
@@ -162,10 +183,16 @@ public struct AgentSwitchAPI: Sendable {
         } else {
             answer = try await send()
         }
-        if method == "GET", answer.response.statusCode == 200, let cache, ResponseCache.keeps(path, query: query) {
+        if order == nil, method == "GET", answer.response.statusCode == 200, let cache, ResponseCache.keeps(path, query: query) {
             cache.save(answer.data, for: path)
         }
         return (answer.data, answer.response)
+    }
+
+    /// What a read asks for: its path and query as they go out, the address aside.
+    static func thing(_ req: URLRequest) -> String {
+        guard let url = req.url, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return req.url?.absoluteString ?? "" }
+        return parts.percentEncodedPath + "?" + (parts.percentEncodedQuery ?? "")
     }
 
     static func decode<T: Decodable>(_ answer: (Data, HTTPURLResponse)) throws -> T { try decode(answer.0, answer.1) }

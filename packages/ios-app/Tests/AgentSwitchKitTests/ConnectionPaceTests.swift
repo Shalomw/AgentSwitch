@@ -452,6 +452,79 @@ final class ConnectionPaceTests: XCTestCase {
         await manager.stop()
     }
 
+    /// Review #2638 ①: Wi-Fi straight to cellular, nothing between, the same address chosen again: still another
+    /// connection — what was asked on the one before neither counts against it nor is shared with it.
+    func testStraightToAnotherNetworkTheSameAddressIsAnotherConnection() async throws {
+        let prober = FakeProber(["192.168.1.5": .ok])
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober, settleDelay: .milliseconds(10))
+        let oldNetwork = LockedBox(true)
+        let transport = FakeTransport { req, _ in
+            if oldNetwork.value {
+                await uncancelledSleep(.milliseconds(280))
+                throw APIError.transport("the network went")
+            }
+            return (Data(#"{"terminals":[],"agents":[]}"#.utf8), httpResponse(req.url))
+        }
+        var built = AgentSwitchAPI(endpoints: manager, transport: transport, token: "t")
+        built.coalescer = ReadCoalescer()
+        let api = built
+        let before = try await manager.lease()
+        let paths = ScriptedPaths()
+        await manager.startMonitoring(paths)
+        paths.emit(wifi)
+        let old = (0..<3).map { _ in Task { try? await api.terminals() } }
+        try await Task.sleep(for: .milliseconds(30))
+        paths.emit(cellular)
+        try await Task.sleep(for: .milliseconds(60))   // the quiet selection over: the same address
+        let now = try await manager.lease()
+        XCTAssertEqual(now.endpoint, before.endpoint)
+        XCTAssertNotEqual(now.connection, before.connection)
+        oldNetwork.withLock { $0 = false }
+        _ = try await api.terminals()   // its own, not the three on their way
+        let seen = Seen(await manager.states())
+        for task in old { _ = await task.value }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(seen.states, [.connected(lan)], "three failures of the network before: not this one's")
+        await manager.stop()
+    }
+
+    /// Review #2638 ②: a front check on its way is over when the app goes behind: no second /healthz, no selection.
+    func testBehindTheFrontCheckOnItsWayAsksNoMore() async throws {
+        let prober = CheckingProber(check: .unreachable("asleep"), after: .milliseconds(100))
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober)
+        _ = try await manager.endpoint()
+        let seen = Seen(await manager.states())
+        let check = Task { await manager.verify() }
+        try await Task.sleep(for: .milliseconds(20))
+        await manager.background()
+        _ = await check.value
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(prober.checks, 1, "the /healthz on its way, no second one")
+        XCTAssertEqual(seen.states, [.connected(lan)], "nothing given up, nothing selected behind")
+        await manager.stop()
+    }
+
+    /// Review #2638 ②: in front again, the check begun before is over too — its late answer does not show Updating
+    /// over the answer a request had since.
+    func testAnotherFrontCheckEndsTheOneBefore() async throws {
+        let prober = DelayedChecks([.milliseconds(300), .milliseconds(10)])
+        let manager = ConnectionManager(book: book, token: "t", discovery: nil, prober: prober)
+        let first = try await manager.lease()
+        await manager.reportAnswer(first, seconds: 0.01)
+        let old = Task { await manager.verify() }
+        try await Task.sleep(for: .milliseconds(20))
+        await manager.background()
+        try await Task.sleep(for: .milliseconds(10))
+        _ = await manager.verify()
+        let now = try await manager.lease()
+        await manager.reportAnswer(now, seconds: 0.01)   // a page's answer since
+        _ = await old.value
+        let status = await manager.status
+        XCTAssertFalse(status.updating, "the check before, answered late, changes nothing")
+        XCTAssertEqual(prober.checks, 2)
+        await manager.stop()
+    }
+
     // MARK: - in front, behind
 
     func testInFrontAgainTheCountStartsAgainAndBehindNothingWaits() async throws {
@@ -701,6 +774,23 @@ final class CheckingProber: EndpointProber, @unchecked Sendable {
         count.withLock { $0 += 1 }
         await uncancelledSleep(after)
         return check
+    }
+}
+
+/// Front checks (`/healthz` without a token) answered OK, each after its own wait; a selection's probes at once.
+final class DelayedChecks: EndpointProber, @unchecked Sendable {
+    private let waits: [Duration]
+    private let count = LockedBox(0)
+
+    init(_ waits: [Duration]) { self.waits = waits }
+
+    var checks: Int { count.value }
+
+    func probe(_ endpoint: APIEndpoint, token: String?) async -> ProbeOutcome {
+        guard token == nil else { return .ok }
+        let n = count.withLock { $0 += 1; return $0 - 1 }
+        await uncancelledSleep(n < waits.count ? waits[n] : .zero)
+        return .ok
     }
 }
 

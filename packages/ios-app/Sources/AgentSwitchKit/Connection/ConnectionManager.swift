@@ -85,6 +85,8 @@ public actor ConnectionManager: EndpointProviding {
     private var inflight: (round: Int, task: Task<ConnectionState, Never>)?
     /// The current round: a selection's outcome counts only while it is still the one.
     private var generation = 0
+    /// Front checks (`verify`) begun, and the app gone behind: a check sees by it whether it is still the one asked.
+    private var checks = 0
     private var monitor: Task<Void, Never>?
     /// A change between two networks, waiting out `settleDelay`; `settleToken` says which one may still act.
     private var settling: Task<Void, Never>?
@@ -308,8 +310,8 @@ public actor ConnectionManager: EndpointProviding {
 
     /// Asked twice before it is given up: one probe lost on a slow path is not a gone Mac. Not again once the round
     /// is over (the network changed, stopped).
-    private func answers(_ endpoint: APIEndpoint, round: Int) async -> Bool {
-        for _ in 0..<2 where state.endpoint == endpoint && isCurrent(round) {
+    private func answers(_ endpoint: APIEndpoint, round: Int, check: Int? = nil) async -> Bool {
+        for _ in 0..<2 where state.endpoint == endpoint && isCurrent(round) && check.map({ $0 == checks }) ?? true {
             if await prober.probe(endpoint, token: nil) == .ok { return true }
         }
         return false
@@ -324,14 +326,17 @@ public actor ConnectionManager: EndpointProviding {
         behind = false
         failures = 0
         cancelRetry()
+        // Each check its own: one under way is over when the app goes behind or another begins (review #2638).
+        checks += 1
+        let check = checks
         await readFirst()
-        if stopped || !online || state == .unauthorized { return state }
+        if stopped || !online || state == .unauthorized || check != checks { return state }
         guard let endpoint = state.endpoint else { return await reselect() }
         // The check is of this round: the network changing meanwhile starts another, and what this one finds after
         // is let go — an answer already had on the new one is not undone, nor the address it chose (review #2557).
         let round = generation
-        let ok = await answers(endpoint, round: round)
-        guard isCurrent(round), state.endpoint == endpoint else { return state }
+        let ok = await answers(endpoint, round: round, check: check)
+        guard check == checks, isCurrent(round), state.endpoint == endpoint else { return state }
         if ok {
             unanswered = true
             publish()
@@ -345,6 +350,7 @@ public actor ConnectionManager: EndpointProviding {
     /// selects for itself.
     public func background() {
         behind = true
+        checks += 1
         cancelRetry()
     }
 
@@ -466,6 +472,9 @@ public actor ConnectionManager: EndpointProviding {
         cancelRetry()
         guard !stopped else { return }
         supersede()
+        // Another network is another connection, the address the same or not (review #2638: Wi-Fi straight to
+        // cellular): what was asked on the one before neither counts against this one nor is shared with it.
+        connection += 1
         if state == .waitingForNetwork {
             if let kept {
                 set(.connected(kept))
