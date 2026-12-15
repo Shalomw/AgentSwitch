@@ -101,11 +101,15 @@ public enum RoomMarkdown {
                     line = rest
                 }
             }
-            // A lone `~` is a character (lead #1778), in a bare address too (review #1820).
+            // A lone `~` is a character (lead #1778), in a bare address too (review #1820); a `**` next to Chinese
+            // punctuation closes, as in an agent's answer (Markdown.cjkEmphasis: `**未解决。**本次`, lead #2553).
             let marks = Markdown.tildeMarks(for: String(line))
-            var run = (try? AttributedString(markdown: marks.map { Markdown.singleTildes(String(line), marks: $0) } ?? String(line),
+            let tilded = marks.map { Markdown.singleTildes(String(line), marks: $0) } ?? String(line)
+            let source = Markdown.cjkEmphasis(tilded)
+            var run = (try? AttributedString(markdown: source,
                                              options: .init(allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                             failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(line)
+            if source != tilded { while let space = run.range(of: "\u{200B}") { run.removeSubrange(space) } }
             if let marks { run = Markdown.tildesBack(run, marks: marks) }
             if heading {
                 for r in run.runs { run[r.range].inlinePresentationIntent = (r.inlinePresentationIntent ?? []).union(.stronglyEmphasized) }

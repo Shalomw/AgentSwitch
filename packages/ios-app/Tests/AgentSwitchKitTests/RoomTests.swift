@@ -797,6 +797,34 @@ final class RoomTests: XCTestCase {
         XCTAssertEqual(String(RoomMarkdown.attributed("看 [Image #1] ", lineStart: true).characters), "看 [Image #1] ")
     }
 
+    /// Lead #2553: a message read in pieces (words, `code`, `@names`) first had no piece with both ends of a `**`
+    /// around a code span or a mention, and showed the asterisks. Read whole, mentions standing in.
+    func testBoldAroundCodeOrAMentionCloses() {
+        func read(_ text: String) -> (AttributedString, [String]) {
+            let (marked, names) = RoomText.markingMentions(text, handles: ["ios", "you"])
+            return (RoomMarkdown.attributed(marked, lineStart: true), names)
+        }
+        func bold(_ a: AttributedString) -> String {
+            a.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }.map { String(a[$0.range].characters) }.joined()
+        }
+        let (code, _) = read("**2. `env_start_failed` (abc)：「x 未收到启动请求」。**")
+        XCTAssertEqual(String(code.characters), "2. env_start_failed (abc)：「x 未收到启动请求」。")
+        XCTAssertEqual(bold(code), "2. env_start_failed (abc)：「x 未收到启动请求」。", "bold all through, the code too")
+        XCTAssertTrue(code.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true && String(code[$0.range].characters) == "env_start_failed" })
+
+        let (said, names) = read("**@ios 看一下** 和 `@you` 发给 @nobody")
+        XCTAssertEqual(names, ["ios"], "a mention in code is none, nor a name not in the room")
+        let first = try? XCTUnwrap(said.characters.first)
+        XCTAssertEqual(first.flatMap { RoomText.mention($0, of: names) }, "ios")
+        XCTAssertEqual(String(bold(said).dropFirst()), " 看一下", "the mention inside the bold")
+        XCTAssertTrue(String(said.characters).hasSuffix(" 和 @you 发给 @nobody"))
+
+        // Chinese punctuation by the `**`, as in an agent's answer (Markdown.cjkEmphasis).
+        let (cjk, _) = read("**未解决阻塞。**本次")
+        XCTAssertEqual(String(cjk.characters), "未解决阻塞。本次")
+        XCTAssertEqual(bold(cjk), "未解决阻塞。")
+    }
+
     // MARK: - the page's second version (design-room-ui-v2)
 
     func testAttentionTheSummaryCountAndBlockedTasksAreRead() throws {

@@ -237,51 +237,42 @@ enum RoomWords {
         return run
     }
 
-    /// `known`: the room's numbers, `#1572` written alone a link to it (RoomRefs), not in code.
+    /// `known`: the room's numbers, `#1572` written alone a link to it (RoomRefs), not in code. Read as Markdown whole,
+    /// each mention standing in as one character meanwhile (RoomText.markingMentions): a `**` around a code span or a
+    /// `@name` closes (lead #2553).
     static func text(_ text: String, handles: Set<String>, look: InterfaceLook, size: CGFloat = 15, known: RoomRefs.Known? = nil) -> AttributedString {
+        let (marked, names) = RoomText.markingMentions(text, handles: handles)
         var out = AttributedString()
-        var lineStart = true
         var fenced = false
-        for piece in RoomText.pieces(text, handles: handles) {
-            defer {
-                switch piece {
-                case .text(let s), .code(let s): lineStart = s.hasSuffix("\n")
-                case .mention: lineStart = false
-                }
-            }
-            switch piece {
-            case .text(let s):
-                var run = AttributedString()
-                for (i, stretch) in RoomRefs.stretches(s, fenced: &fenced).enumerated() {
-                    let part = RoomMarkdown.attributed(stretch.text, lineStart: i > 0 || lineStart)
-                    run += known.flatMap { stretch.code ? nil : RoomRefs.linked(part, known: $0) } ?? part
-                }
-                for r in run.runs where r.inlinePresentationIntent?.contains(.code) == true {
-                    run[r.range].font = .system(size: size - 1, design: .monospaced)
-                    run[r.range].backgroundColor = Theme.code
-                }
-                out += run
-            case .code(let s):
-                var run = AttributedString(s)
-                run.font = .system(size: size - 1, design: .monospaced)
-                run.backgroundColor = Theme.code
-                out += run
-            case .mention(let name):
-                let me = name == RoomSeat.you
-                var run = AttributedString(me ? " @\(name) " : "@\(name)")
-                if look.isClassic {
-                    run.font = .system(size: size, weight: .medium)
-                    run.foregroundColor = me ? .white : Theme.signal
-                    if me { run.backgroundColor = Theme.signal }
-                } else {
-                    run.font = .system(size: size - 1, weight: .semibold, design: .monospaced)
-                    run.foregroundColor = me ? Theme.base : Theme.ink
-                    if me { run.backgroundColor = Theme.ink }
-                }
-                out += run
-            }
+        for stretch in RoomRefs.stretches(marked, fenced: &fenced) {
+            let part = RoomMarkdown.attributed(stretch.text, lineStart: true)
+            out += known.flatMap { stretch.code ? nil : RoomRefs.linked(part, known: $0) } ?? part
+        }
+        for r in out.runs where r.inlinePresentationIntent?.contains(.code) == true {
+            out[r.range].font = .system(size: size - 1, design: .monospaced)
+            out[r.range].backgroundColor = Theme.code
+        }
+        guard !names.isEmpty else { return out }
+        while let at = out.characters.firstIndex(where: { RoomText.mention($0, of: names) != nil }) {
+            let name = RoomText.mention(out.characters[at], of: names) ?? ""
+            out.replaceSubrange(at..<out.characters.index(after: at), with: mention(name, look: look, size: size))
         }
         return out
+    }
+
+    private static func mention(_ name: String, look: InterfaceLook, size: CGFloat) -> AttributedString {
+        let me = name == RoomSeat.you
+        var run = AttributedString(me ? " @\(name) " : "@\(name)")
+        if look.isClassic {
+            run.font = .system(size: size, weight: .medium)
+            run.foregroundColor = me ? .white : Theme.signal
+            if me { run.backgroundColor = Theme.signal }
+        } else {
+            run.font = .system(size: size - 1, weight: .semibold, design: .monospaced)
+            run.foregroundColor = me ? Theme.base : Theme.ink
+            if me { run.backgroundColor = Theme.ink }
+        }
+        return run
     }
 }
 

@@ -1399,6 +1399,41 @@ public enum RoomText {
 
     private static func wordly(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
 
+    /// Where a mention stands while a message is read as Markdown (`markingMentions`): one character each, in the
+    /// order of the names, from the end of a private-use plane nobody types in.
+    static let mentionBase: UInt32 = 0x10F000
+    static let mentionLimit = 0xFFD
+
+    /// The text with each mention `pieces` finds standing in as one character, and the names in that order — so a
+    /// message is read as Markdown whole and a `**` around a code span or a `@name` closes (lead #2553: split at them
+    /// first, `**2. `code` (x)：「…」。**` had no half with both of its ends, and showed its asterisks). Code spans are
+    /// left as written, for the Markdown to read; a mention in one is none.
+    public static func markingMentions(_ text: String, handles: Set<String>?) -> (text: String, names: [String]) {
+        var out = ""
+        var names: [String] = []
+        for piece in pieces(text, handles: handles) {
+            switch piece {
+            case .text(let s): out += s
+            case .code(let s): out += "`" + s + "`"
+            case .mention(let name):
+                guard names.count < mentionLimit, let mark = Unicode.Scalar(mentionBase + UInt32(names.count)) else {
+                    out += "@" + name
+                    continue
+                }
+                out.unicodeScalars.append(mark)
+                names.append(name)
+            }
+        }
+        return (out, names)
+    }
+
+    /// Which of `markingMentions`' names `c` stands for; nil for a character of the words.
+    public static func mention(_ c: Character, of names: [String]) -> String? {
+        guard c.unicodeScalars.count == 1, let v = c.unicodeScalars.first?.value, v >= mentionBase else { return nil }
+        let i = Int(v - mentionBase)
+        return i < names.count ? names[i] : nil
+    }
+
     /// The names a room's messages may mention: its seats and `all`.
     public static func handles(of seats: [RoomSeat]) -> Set<String> { Set(seats.map(\.handle) + [RoomSeat.all]) }
 }
