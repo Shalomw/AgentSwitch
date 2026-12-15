@@ -15,7 +15,8 @@ import kotlinx.coroutines.flow.conflate
 
 /**
  * The phone's networks as a stream of snapshots (the iPhone's `NWPathMonitor`): which are up — Wi-Fi, cellular, a VPN
- * such as Tailscale — so the connection chooses its address again when that changes. Needs ACCESS_NETWORK_STATE.
+ * such as Tailscale — so the connection chooses its address again when that changes, and says Waiting for Network
+ * while there is none. Needs ACCESS_NETWORK_STATE.
  */
 class AndroidPathMonitor(context: Context) : PathMonitoring {
     private val connectivity: ConnectivityManager? = context.applicationContext.getSystemService(ConnectivityManager::class.java)
@@ -69,6 +70,8 @@ class AndroidPathMonitor(context: Context) : PathMonitoring {
             false
         }
         if (!registered) trySend(NetworkPathSnapshot(satisfied = true, interfaces = emptyList()))
+        // No network at all: no callback comes to say so, and the line is to say Waiting for Network (user #2488).
+        else if (connectivity.activeNetwork == null && synchronized(up) { up.isEmpty() }) tell()
         awaitClose { if (registered) try { connectivity.unregisterNetworkCallback(callback) } catch (_: RuntimeException) { /* gone already */ } }
     }.conflate()
 }

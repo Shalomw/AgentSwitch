@@ -686,6 +686,8 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
             statusWord = if (page.permissions.isEmpty()) page.status.label else "Waiting", simple = simple,
             onBack = { nav.pop() }, onToggle = { show(if (simple) TerminalViewMode.Terminal else TerminalViewMode.Simple) }, onMore = { openMoreMenu(it) },
         )
+        // The connection, under the title as on the lists (user #2488): once it has not been well for a second.
+        if (model.showsConnectionLine) ConnectionBanner(Modifier.padding(horizontal = Theme.Space.l, vertical = Theme.Space.xs))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (simple) {
                 RecordTextSized(textStep) {

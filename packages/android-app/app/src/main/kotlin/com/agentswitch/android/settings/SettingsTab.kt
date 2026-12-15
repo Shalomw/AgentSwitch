@@ -203,9 +203,8 @@ private fun MacHeader(modifier: Modifier) {
     val phase = model.connectionPhase
     val color = when (phase) {
         is ConnectionPhase.Connected -> Theme.done
-        is ConnectionPhase.Slow -> Theme.waiting
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> Theme.secondaryInk
-        is ConnectionPhase.Failing, ConnectionPhase.Lost -> Theme.waiting
+        is ConnectionPhase.Slow, ConnectionPhase.WaitingForNetwork, ConnectionPhase.Lost -> Theme.waiting
+        ConnectionPhase.Connecting, is ConnectionPhase.Updating -> Theme.secondaryInk
         ConnectionPhase.Unpaired, ConnectionPhase.CertificateChanged -> Theme.failed
     }
     Row(modifier.padding(vertical = Theme.Space.xs), horizontalArrangement = Arrangement.spacedBy(Theme.Space.m), verticalAlignment = Alignment.CenterVertically) {

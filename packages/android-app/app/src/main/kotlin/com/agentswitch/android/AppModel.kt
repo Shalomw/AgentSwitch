@@ -7,6 +7,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import com.agentswitch.kit.api.APIError
 import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.Me
@@ -16,7 +17,9 @@ import com.agentswitch.android.platform.Notifier
 import com.agentswitch.android.terminals.TerminalsStore
 import com.agentswitch.kit.api.PinnedSessionTransport
 import com.agentswitch.kit.connection.ConnectionManager
+import com.agentswitch.kit.connection.ConnectionLine
 import com.agentswitch.kit.connection.ConnectionPhase
+import com.agentswitch.kit.connection.LinkSignals
 import com.agentswitch.kit.connection.ConnectionProgress
 import com.agentswitch.kit.connection.ConnectionState
 import com.agentswitch.kit.connection.HTTPEndpointProber
@@ -222,15 +225,38 @@ class AppModel(
     val isPaired: Boolean get() = !macs.isEmpty
     val deviceName: String get() = services?.deviceName ?: "Android"
 
-    /** What the connection line says now (连接中 · 重连中 · 无法连接（第 N 次）· 未找到 Mac · 配对已失效). */
-    val connectionPhase: ConnectionPhase get() = connectionProgress.phase(connection, slow = connectionSlow)
+    /** What the connection line says now (user #2488: Waiting for Network · Connecting · Updating · Mac Not Found · Unpaired). */
+    val connectionPhase: ConnectionPhase get() = connectionProgress.phase(connection, connectionSignals)
 
-    /** Answers come late or one was lost (LinkHealth): the line says Slow, not Unreachable. */
-    var connectionSlow: Boolean by mutableStateOf(false)
+    /** Slow, no network on the phone, nothing answered yet on the address just chosen (the manager's LinkSignals). */
+    var connectionSignals: LinkSignals by mutableStateOf(LinkSignals())
         private set
 
-    /** The connection line is shown: no address in use, or a slow one. */
-    val showsConnectionLine: Boolean get() = connection.endpoint == null || connectionSlow
+    /** When the line shows the phase: a second after things stopped being well, at once for what needs the user. */
+    private var line = ConnectionLine()
+    private var lineDue: Job? = null
+
+    /** The connection line is shown (ConnectionLine): gone the moment all is well. */
+    var showsConnectionLine: Boolean by mutableStateOf(false)
+        private set
+
+    init {
+        // The phase as it changes; the grace running out is a change of its own.
+        scope.launch {
+            snapshotFlow { connectionPhase }.collect { phase ->
+                val now = System.currentTimeMillis()
+                line = line.after(phase, now)
+                showsConnectionLine = line.shows(phase, now)
+                lineDue?.cancel()
+                lineDue = line.due(phase, now)?.let { wait ->
+                    launch {
+                        delay(wait)
+                        showsConnectionLine = line.shows(connectionPhase, System.currentTimeMillis())
+                    }
+                }
+            }
+        }
+    }
 
     /** The pages show what was kept from an earlier run (ResponseCache), from then (ms): said after the state. */
     val keptAt: Long? get() = terminals.keptAt ?: rooms.keptAt
@@ -333,6 +359,7 @@ class AppModel(
         session += 1
         connection = ConnectionState.Idle
         connectionProgress = ConnectionProgress()
+        connectionSignals = LinkSignals()
         routeReport = null
         api = null
         me = null
@@ -366,11 +393,12 @@ class AppModel(
             it.cache = cacheDir?.let { dir -> com.agentswitch.kit.storage.ResponseCache.forMac(dir, profile.fingerprint) }
             it.coalescer = com.agentswitch.kit.storage.ReadCoalescer()
         }
-        connectionSlow = false
+        connectionSignals = LinkSignals()
+        if (!inFront) manager.leave()
         watcher = scope.launch {
             services?.paths()?.let { manager.startMonitoring(it) }
             launch { manager.states().collect { connectionChanged(manager, it) } }
-            launch { manager.slowness().collect { if (manager === this@AppModel.manager) connectionSlow = it } }
+            launch { manager.signals().collect { if (manager === this@AppModel.manager) signalsChanged(it) } }
             manager.reselect()
         }
     }
@@ -380,6 +408,12 @@ class AppModel(
         watcher = null
         manager?.stop()
         manager = null
+    }
+
+    private fun signalsChanged(signals: LinkSignals) {
+        // A network again: what failed without one says nothing of the Mac (Mac Not Found's six minutes start over).
+        if (connectionSignals.offline && !signals.offline) connectionProgress = connectionProgress.online()
+        connectionSignals = signals
     }
 
     private fun connectionChanged(from: ConnectionManager, state: ConnectionState) {
@@ -414,6 +448,11 @@ class AppModel(
                 refreshAddresses()
             }
         }
+    }
+
+    /** Off the screen: the connection makes no retries of its own (Follow in Background's reads look for the Mac themselves). */
+    fun stopped() {
+        manager?.leave()
     }
 
     fun reconnect() {
@@ -528,11 +567,12 @@ class AppModel(
      * The sample screens (a debug build's `uiDemo`): a paired Mac and a connection that were never made, no network.
      * Nothing is saved (the store and the vault of such a model are in memory).
      */
-    fun setDemo(macs: PairedMacs, connection: ConnectionState, progress: ConnectionProgress, routeReport: ConnectionManager.LastReport? = null) {
+    fun setDemo(macs: PairedMacs, connection: ConnectionState, progress: ConnectionProgress, routeReport: ConnectionManager.LastReport? = null, signals: LinkSignals = LinkSignals()) {
         this.macs = macs
         this.connection = connection
         this.connectionProgress = progress
         this.routeReport = routeReport
+        this.connectionSignals = signals
     }
 
     companion object {

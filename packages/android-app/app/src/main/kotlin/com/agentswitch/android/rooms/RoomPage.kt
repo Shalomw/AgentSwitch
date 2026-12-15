@@ -86,6 +86,7 @@ import com.agentswitch.android.design.lookWord
 import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
 import com.agentswitch.android.files.MoreGlyph
+import com.agentswitch.android.terminals.ConnectionBanner
 import com.agentswitch.android.terminals.LookSymbol
 import com.agentswitch.android.terminals.LookSymbolIcon
 import com.agentswitch.android.terminals.ProfileDot
@@ -334,6 +335,8 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
                 ) { MoreGlyph(if (classic) Theme.signal else Theme.ink) }
             },
         )
+        // The connection, under the title as on the lists (user #2488): once it has not been well for a second.
+        if (app.showsConnectionLine) ConnectionBanner(Modifier.padding(horizontal = Theme.Space.l, vertical = Theme.Space.xs))
         // `话题 N` (user #833: the Mac's in its bar; on the phone a line under it, the bar's title kept clear): the room's
         // topics, listed — while it has any, and not when Settings keeps them to the list's Topics.
         if (detail != null && !desk && detail.topics.isNotEmpty() && LocalSettings.current.topicEntry.inBar) {

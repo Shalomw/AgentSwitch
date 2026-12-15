@@ -89,7 +89,7 @@ fun TestScope.manager(
     prober: EndpointProber,
     discovery: ServiceDiscovery? = null,
     settleDelay: Duration = 500.milliseconds,
-    retry: ReconnectPolicy = ConnectionManager.standardRetry,
+    retry: RetrySchedule = RetrySchedule(jitter = 0.0),
 ): ConnectionManager = ConnectionManager(book = book, token = "t", discovery = discovery, prober = prober, settleDelay = settleDelay,
     retry = retry, scope = backgroundScope)
 
@@ -238,7 +238,8 @@ class ConnectionManagerTests {
             if (s.endpoint != null) break
         }
         assertEquals(ConnectionState.Connected(APIEndpoint(host = "100.101.102.103", port = 4713, kind = EndpointKind.Tailnet)), seen.last())
-        assertTrue(seen.contains(ConnectionState.Selecting))
+        // Another network keeps the address in use while one is looked for (user #2488): straight to the better one.
+        assertFalse(seen.contains(ConnectionState.Selecting), "$seen")
         manager.stop()
     }
 

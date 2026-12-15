@@ -14,6 +14,7 @@ import com.agentswitch.kit.api.ProfileColor
 import com.agentswitch.kit.connection.ConnectionManager
 import com.agentswitch.kit.connection.ConnectionProgress
 import com.agentswitch.kit.connection.ConnectionState
+import com.agentswitch.kit.connection.LinkSignals
 import com.agentswitch.kit.connection.ProbeOutcome
 import com.agentswitch.kit.connection.ProbeReport
 import com.agentswitch.kit.pairing.PairedMacs
@@ -46,9 +47,11 @@ val LocalDemo = staticCompositionLocalOf { false }
 object Demo {
     /**
      * The sample screens' state: a paired Mac, the demo terminals and sessions, no network. `offline`: the Mac has not
-     * answered for three tries in a row, the last route choice found nothing.
+     * answered for three tries in a row, the last route choice found nothing. `link` (user #2488): the connection
+     * line's — `nonetwork` (the phone has none), `connecting`, `updating` (an address chosen, nothing answered yet),
+     * `lost` (Mac Not Found).
      */
-    fun model(screen: String?, offline: Boolean = false, phoneScreen: String = "phone-demo0000"): AppModel {
+    fun model(screen: String?, offline: Boolean = false, phoneScreen: String = "phone-demo0000", link: String? = null): AppModel {
         val model = AppModel(store = null, vault = MemoryTokenVault(), services = null)
         val payload = PairingPayload(
             name = "Mac mini", port = 4713, fp = "ab".repeat(32), code = "7K3M-9QZX", lan = listOf("192.168.1.5"), tailnet = listOf("100.101.102.103"),
@@ -99,7 +102,14 @@ object Demo {
             browsers = if (screen == "browserprofiles") DemoBrowser.profileBrowsers else null)
         // The Rooms tab's sample rooms: one with its tasks, its shared folder and who is changing which files.
         model.rooms.setDemo(DemoRooms.list, mapOf(DemoRooms.room to DemoRooms.detail, DemoRooms.desk to DemoRooms.deskDetail), mapOf(DemoRooms.room to DemoRooms.files), DemoRooms.bytes, DemoRooms.attention, DemoRooms.avatars, topics = mapOf(DemoRooms.room to DemoRooms.topics), followed = DemoRooms.followed)
-        model.setDemo(macs, connection, progress, report)
+        var signals = LinkSignals()
+        when (link) {
+            "nonetwork" -> signals = LinkSignals(offline = true)
+            "connecting" -> { connection = ConnectionState.Selecting; progress = progress.after(ConnectionState.Unreachable) }
+            "updating" -> signals = LinkSignals(updating = true)
+            "lost" -> { connection = ConnectionState.Unreachable; progress = ConnectionProgress(everConnected = true, failures = 40, failingSince = System.currentTimeMillis() - 400_000) }
+        }
+        model.setDemo(macs, connection, progress, report, signals)
         open(model, screen, phoneScreen)
         return model
     }

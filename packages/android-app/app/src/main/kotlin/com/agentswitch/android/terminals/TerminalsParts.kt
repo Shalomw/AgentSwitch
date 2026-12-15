@@ -120,9 +120,10 @@ fun ProfileDot(color: ProfileColor, modifier: Modifier = Modifier, side: Dp = 7.
 }
 
 /**
- * The connection line shown on top of the lists (control-v0 §5): 连接中 → 重连中 → 无法连接（第 N 次）→ 未找到 Mac →
- * 配对已失效, so a blip and a Mac that is gone read differently. The phone keeps retrying on its own; Retry only does
- * it now.
+ * The connection line (control-v0 §5; user #2488, Telegram's and WeChat's): Waiting for Network, Connecting, Updating
+ * while things are seen to on their own — shown only once they have lasted a second (AppModel.showsConnectionLine) —
+ * then Mac Not Found, Unpaired and Certificate Changed, which need the user. On top of the lists, and under the title
+ * of a room's and a terminal's page. The phone keeps retrying on its own; Retry only does it now.
  */
 @Composable
 fun ConnectionBanner(modifier: Modifier = Modifier) {
@@ -131,20 +132,15 @@ fun ConnectionBanner(modifier: Modifier = Modifier) {
     // The state, and when what the pages show was read when it is the copy kept from an earlier run.
     val said = phase.text + (model.keptAt?.let { " · Saved " + savedTime(it) } ?: "")
     when (phase) {
-        is ConnectionPhase.Connected -> Unit
-        is ConnectionPhase.Slow ->
-            Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PixelSprite(PixelArt.square, pixel = 2.dp, color = Theme.waiting)
-                Text(said, color = Theme.waiting, style = mono(12))
-            }
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting ->
+        is ConnectionPhase.Connected, is ConnectionPhase.Slow -> Unit
+        ConnectionPhase.WaitingForNetwork, ConnectionPhase.Connecting, is ConnectionPhase.Updating ->
             // As wide as the page, like the other lines: alone in a scroll view this one line made the whole list as
             // narrow as itself (2026-11-11, user: 这是个啥玩意).
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 BrailleSpinner(color = Theme.secondaryInk)
-                Text(lookWord(phase.text) + said.removePrefix(phase.text), color = Theme.secondaryInk, style = mono(12))
+                Text(lookWord(phase.text) + said.removePrefix(phase.text), color = Theme.secondaryInk, style = mono(12), maxLines = 1)
             }
-        is ConnectionPhase.Failing, ConnectionPhase.Lost ->
+        ConnectionPhase.Lost ->
             Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Theme.Space.xs)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     PixelSprite(PixelArt.square, pixel = 2.dp, color = Theme.waiting)
@@ -152,9 +148,7 @@ fun ConnectionBanner(modifier: Modifier = Modifier) {
                     Spacer(Modifier.weight(1f))
                     Text("Retry", Modifier.clickable(role = Role.Button) { model.reconnect() }.padding(horizontal = 6.dp, vertical = 4.dp), color = Theme.signal, style = mono(12))
                 }
-                if (phase == ConnectionPhase.Lost) {
-                    Text("Mac 可能处于睡眠状态或已离线。请查看 Settings › Mac › Troubleshooting。", color = Theme.secondaryInk, style = plain(13))
-                }
+                Text("Mac 可能处于睡眠状态或已离线。请查看 Settings › Mac › Troubleshooting。", color = Theme.secondaryInk, style = plain(13))
             }
         ConnectionPhase.Unpaired ->
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

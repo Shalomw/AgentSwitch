@@ -75,7 +75,8 @@ class MainActivity : ComponentActivity() {
         // Screens with sample data and no Mac (the iPhone's `-uiDemo YES -uiDemoScreen <name>`), debug builds only:
         // `--ez uiDemo true [--es uiDemoScreen <name>]`.
         if (BuildConfig.DEBUG && (intent.getBooleanExtra("uiDemo", false) || intent.getStringExtra("uiDemo") == "YES")) {
-            val model = Demo.model(screen, offline = screen == "offline" || screen == "offlinemac", phoneScreen = PhoneScreen.id(app.settings))
+            // `--es uiDemoLink nonetwork|connecting|updating|lost`: the connection line over any sample screen (user #2488).
+            val model = Demo.model(screen, offline = screen == "offline" || screen == "offlinemac", phoneScreen = PhoneScreen.id(app.settings), link = intent.getStringExtra("uiDemoLink"))
             setContent {
                 CompositionLocalProvider(
                     LocalDemo provides true, LocalDemoScreen provides screen,
@@ -111,7 +112,10 @@ class MainActivity : ComponentActivity() {
         // The Home Screen icon is the look's (platform/HomeIcon.kt): changed while the app is off the screen.
         com.agentswitch.android.platform.HomeIcon.follow(this, app.settings.look)
         super.onStop()
-        if (!demo && !isChangingConfigurations) app.model.leaving()
+        if (!demo && !isChangingConfigurations) {
+            app.model.leaving()
+            app.model.stopped()
+        }
     }
 
     /**

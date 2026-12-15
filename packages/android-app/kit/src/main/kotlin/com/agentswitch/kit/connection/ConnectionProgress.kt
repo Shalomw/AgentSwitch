@@ -3,28 +3,30 @@ package com.agentswitch.kit.connection
 import com.agentswitch.kit.api.APIEndpoint
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * What the connection line says (control-v0 §5), from the state and how the attempts went: 连接中 → 重连中 →
- * 无法连接（第 N 次）→ 未找到 Mac → 配对已失效. "Cannot connect" alone said nothing about whether it was a blip or the
- * Mac being gone for good.
+ * What the connection line says (control-v0 §5; user #2488, Telegram's and WeChat's): Waiting for Network when the
+ * phone itself has none, Connecting while the Mac is looked for, Updating until it answers on the address just chosen,
+ * nothing when all is well; Mac Not Found, Unpaired and Certificate Changed, which need the user, as before. Agreed
+ * word for word with the iPhone (#2496, #2500; room-files connection-2476/batch1-words.md).
  */
 sealed class ConnectionPhase {
     data class Connected(val endpoint: APIEndpoint) : ConnectionPhase()
 
-    /** Connected, but answers come late or one was lost (LinkHealth): not Offline, the same address is kept. */
+    /** Connected, but answers come late or one was lost (LinkHealth): the same address is kept. Not on the line; Settings › Mac says it. */
     data class Slow(val endpoint: APIEndpoint) : ConnectionPhase()
 
-    /** The first connection since the app started. */
+    /** An address was just chosen (or checked again, back in front) and nothing has answered on it yet. */
+    data class Updating(val endpoint: APIEndpoint) : ConnectionPhase()
+
+    /** The phone itself has no network: nothing is tried until it has one. */
+    data object WaitingForNetwork : ConnectionPhase()
+
+    /** No address in use: the Mac is being looked for, or will be again in a moment (the first time, again, the Nth). */
     data object Connecting : ConnectionPhase()
 
-    /** Connected before; looking for a way back, nothing failed yet. */
-    data object Reconnecting : ConnectionPhase()
-
-    /** `attempt` selections in a row found no address that answers. */
-    data class Failing(val attempt: Int) : ConnectionPhase()
-
-    /** Failing for `ConnectionProgress.lostAfter` or longer. */
+    /** Connecting for `ConnectionProgress.lostAfter` or longer. */
     data object Lost : ConnectionPhase()
 
     /** The Mac refused the device token: pair again. */
@@ -35,19 +37,22 @@ sealed class ConnectionPhase {
         get() = when (this) {
             is Connected -> "Connected · ${endpoint.kind.lineTitle}"
             is Slow -> "Slow · ${endpoint.kind.lineTitle}"
+            is Updating -> "Updating"
+            WaitingForNetwork -> "Waiting for Network"
             Connecting -> "Connecting"
-            Reconnecting -> "Reconnecting"
-            is Failing -> "Unreachable · Try $attempt"
             Lost -> "Mac Not Found"
             Unpaired -> "Unpaired"
             CertificateChanged -> "Certificate Changed · Refused"
         }
 
-    /** Still trying on its own, no action needed yet. */
-    val isTransient: Boolean get() = this == Connecting || this == Reconnecting
+    /** All is well: the line says nothing. */
+    val isWell: Boolean get() = this is Connected || this is Slow
 
-    /** A 重试 makes sense (the phone keeps retrying anyway). */
-    val canRetry: Boolean get() = this is Failing || this == Lost
+    /** Still being seen to on its own: the line waits [ConnectionLine.grace] before it says so. */
+    val isTransient: Boolean get() = this == WaitingForNetwork || this == Connecting || this is Updating
+
+    /** A Retry makes sense (the phone keeps retrying anyway). */
+    val canRetry: Boolean get() = this == Lost
 }
 
 /** The history the phase needs, updated on every state change (a new copy each time). Times in milliseconds since 1970. */
@@ -69,17 +74,58 @@ data class ConnectionProgress(
         ConnectionState.Idle, ConnectionState.Selecting, ConnectionState.Unauthorized, is ConnectionState.PinMismatch -> this
     }
 
-    fun phase(state: ConnectionState, slow: Boolean = false, now: Long = System.currentTimeMillis()): ConnectionPhase = when (state) {
-        is ConnectionState.Connected -> if (slow) ConnectionPhase.Slow(state.value) else ConnectionPhase.Connected(state.value)
+    /** The phone has a network again: what failed while it had none says nothing of the Mac (the six minutes start over). */
+    fun online(): ConnectionProgress = copy(failures = 0, failingSince = null)
+
+    fun phase(state: ConnectionState, signals: LinkSignals = LinkSignals(), now: Long = System.currentTimeMillis()): ConnectionPhase = when (state) {
         ConnectionState.Unauthorized -> ConnectionPhase.Unpaired
         is ConnectionState.PinMismatch -> ConnectionPhase.CertificateChanged
-        ConnectionState.Idle, ConnectionState.Selecting, ConnectionState.Unreachable -> {
-            val since = failingSince
-            when {
-                failures <= 0 -> if (everConnected) ConnectionPhase.Reconnecting else ConnectionPhase.Connecting
-                since != null && now - since >= lostAfter.inWholeMilliseconds -> ConnectionPhase.Lost
-                else -> ConnectionPhase.Failing(attempt = failures)
+        // No network on the phone comes first: it is not the Mac that cannot be found.
+        else -> if (signals.offline) ConnectionPhase.WaitingForNetwork else when (state) {
+            is ConnectionState.Connected -> when {
+                signals.updating -> ConnectionPhase.Updating(state.value)
+                signals.slow -> ConnectionPhase.Slow(state.value)
+                else -> ConnectionPhase.Connected(state.value)
+            }
+            else -> {
+                val since = failingSince
+                if (since != null && now - since >= lostAfter.inWholeMilliseconds) ConnectionPhase.Lost else ConnectionPhase.Connecting
             }
         }
+    }
+}
+
+/**
+ * When the line shows the phase (user #2488, agreed with the iPhone #2500): what needs the user at once; what is still
+ * being seen to (Waiting for Network, Connecting, Updating) only once things have not been well for [grace] — counted
+ * from the moment they stopped being well, whichever of the three came after — so a blip says nothing; gone the
+ * moment all is well again.
+ */
+data class ConnectionLine(
+    /** When things stopped being well (milliseconds since 1970); null while they are. */
+    val since: Long? = null,
+) {
+    companion object {
+        val grace: Duration = 1.seconds
+    }
+
+    /** The phase is now [phase]. */
+    fun after(phase: ConnectionPhase, now: Long): ConnectionLine = when {
+        phase.isWell -> ConnectionLine()
+        since != null -> this
+        else -> ConnectionLine(since = now)
+    }
+
+    fun shows(phase: ConnectionPhase, now: Long): Boolean = when {
+        phase.isWell -> false
+        !phase.isTransient -> true
+        else -> since != null && now - since >= grace.inWholeMilliseconds
+    }
+
+    /** Milliseconds until [shows] may change on its own (the grace running out); null: not until the phase changes. */
+    fun due(phase: ConnectionPhase, now: Long): Long? {
+        val since = since ?: return null
+        if (!phase.isTransient) return null
+        return (since + grace.inWholeMilliseconds - now).takeIf { it > 0 }
     }
 }

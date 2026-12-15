@@ -20,7 +20,7 @@ class ConnectionRecoveryTests {
     private val payload = PairingPayload.sample()
     private val book = payload.addressBook
     private val lan = APIEndpoint(host = "192.168.1.5", port = 4713, kind = EndpointKind.Lan)
-    private val fastRetry = ReconnectPolicy(initial = 50.milliseconds, maximum = 80.milliseconds)
+    private val fastRetry = RetrySchedule(steps = listOf(50.milliseconds, 80.milliseconds), jitter = 0.0)
 
     // MARK: - tiers
 
@@ -31,23 +31,24 @@ class ConnectionRecoveryTests {
         assertEquals(ConnectionPhase.Connecting, progress.phase(ConnectionState.Selecting, now = start))
         progress = progress.after(ConnectionState.Connected(lan), at = start)
         assertEquals(ConnectionPhase.Connected(lan), progress.phase(ConnectionState.Connected(lan)))
-        assertEquals(ConnectionPhase.Reconnecting, progress.phase(ConnectionState.Idle, now = start), "connected before: the way back")
-        assertEquals(ConnectionPhase.Reconnecting, progress.phase(ConnectionState.Selecting, now = start))
+        // One word for looking again, however many times (user #2488: no Reconnecting, no Try N).
+        assertEquals(ConnectionPhase.Connecting, progress.phase(ConnectionState.Idle, now = start))
         progress = progress.after(ConnectionState.Unreachable, at = start + 10_000)
-        assertEquals(ConnectionPhase.Failing(attempt = 1), progress.phase(ConnectionState.Unreachable, now = start + 11_000))
+        assertEquals(ConnectionPhase.Connecting, progress.phase(ConnectionState.Unreachable, now = start + 11_000))
         progress = progress.after(ConnectionState.Selecting, at = start + 12_000).after(ConnectionState.Unreachable, at = start + 20_000)
-        assertEquals(ConnectionPhase.Failing(attempt = 2), progress.phase(ConnectionState.Selecting, now = start + 21_000), "a retry keeps the count")
+        assertEquals(2, progress.failures, "a retry keeps the count")
         assertEquals(ConnectionPhase.Lost, progress.phase(ConnectionState.Unreachable, now = start + 10_000 + ConnectionProgress.lostAfter.inWholeMilliseconds))
         assertEquals(ConnectionPhase.Unpaired, progress.phase(ConnectionState.Unauthorized))
         assertEquals(ConnectionPhase.CertificateChanged, progress.phase(ConnectionState.PinMismatch(seen = null)))
         progress = progress.after(ConnectionState.Connected(lan))
         assertEquals(0, progress.failures)
         assertNull(progress.failingSince)
-        assertEquals(ConnectionPhase.Reconnecting, progress.phase(ConnectionState.Idle))
-        assertEquals(listOf("Connecting", "Reconnecting", "Unreachable · Try 3", "Mac Not Found", "Unpaired"),
-            listOf(ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Failing(attempt = 3), ConnectionPhase.Lost, ConnectionPhase.Unpaired).map { it.text })
+        assertEquals(ConnectionPhase.Connecting, progress.phase(ConnectionState.Idle))
+        assertEquals(listOf("Waiting for Network", "Connecting", "Updating", "Mac Not Found", "Unpaired", "Certificate Changed · Refused"),
+            listOf(ConnectionPhase.WaitingForNetwork, ConnectionPhase.Connecting, ConnectionPhase.Updating(lan), ConnectionPhase.Lost, ConnectionPhase.Unpaired, ConnectionPhase.CertificateChanged).map { it.text })
         assertEquals("Connected · LAN", ConnectionPhase.Connected(lan).text)
         assertTrue(ConnectionPhase.Lost.canRetry)
+        assertFalse(ConnectionPhase.Connecting.canRetry)
         assertFalse(ConnectionPhase.Unpaired.canRetry)
     }
 

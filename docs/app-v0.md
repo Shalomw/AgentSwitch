@@ -245,6 +245,12 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
   - **缓存**：页面的第一次读取（终端列表、会话列表、频道列表、一个房间和它最近的消息、一个会话最近一页记录）按 Mac 存在应用的 cache 目录（`responses/<证书指纹前 16 位>/`），原样存 Mac 发来的内容；打开时先显示这份，连接行后面写 `Saved 12:03`（不是今天的写 `11/27 12:03`），新的读到就换掉；断网也能看。往上翻到的更早几页、搜索结果不存。移除 Mac 时清掉；系统清 cache 只是下次打开要等第一次读取。
   - **加载**：同一个读请求在路上时再要一次，就等那一个的回答（`ReadCoalescer`）。带版本号的读取（频道列表、房间）也按路的快慢等。写请求只发一次、不自动重试。
   - **没验证**：没在真的慢网（Tailscale 中转）上走过。
+- **连接与重连，第一批**（2026-12-16，用户 #2488；connection-2476/plan.md 第 1 到 3 条，和 iPhone 对齐的词与规则在 room-files `connection-2476/batch1-words.md`）：
+  - 连接行：还在自己处理的只剩三种：`Waiting for Network`（手机自己没网；`AndroidPathMonitor` 一个网络都没有时也报一次“没网”）、`Connecting`（原来的 Connecting、Reconnecting、`Unreachable · Try N` 合成一种，不报次数）、`Updating`（刚选定地址、或回前台确认过，还没有普通请求拿到回答）。三种都从离开正常那一刻起满 1 秒才出，中间换成另一种不重新计时，恢复立刻收（`ConnectionLine`）。`Mac Not Found`（带 Retry）、`Unpaired`、`Certificate Changed` 照旧立刻出。`Slow` 不再上连接行，Settings › Mac 顶上照旧写。列表页在顶上，房间页、终端页在标题下面
+  - 重试（`RetrySchedule`）：出事那一刻立刻试，之后失败 1 次等 1 秒、2 次 1 秒、3 次 2 秒、4 次 4 秒、5 次起每次 8 秒，各乘 0.8 到 1.2 的随机数。没网不试，请求立刻失败；网一回来计数清零、立刻试。回前台清零。离开屏幕后不排定时重试（开着 Follow in Background 时，后台轮询的请求自己会去找）
+  - 网络变化：有地址时不先清掉，等 0.5 秒后安静地选一次，选出别的才换；一个都没选出，就对旧地址问两次 `/healthz`，通就留着，不通才变成 Connecting
+  - 测试 `ReconnectTests`（11 个）；把每条规则改回旧样子，对应的测试都会失败。演示屏幕可以加 `--es uiDemoLink nonetwork|connecting|updating|lost`
+  - **没验证**：没在真机上切过网络、开关过飞行模式
 - **桌面小组件 Channels**（2026-11-27，用户 #763：安卓小组件也做一下；对照 iPhone 的同名小组件，§5）：
   - 显示与 iPhone 相同：每个频道一行——频道名（调度台前面一个 `◆`，像素外观普通频道前 `#`，暂停的后面 `‖`）、最后一句是谁说的和它的第一行、多久以前、没看的条数（点名你的琥珀色）、等你处理的件数；头上是等你的总数。点某一行打开那个房间（`agentswitch://room/<id>`），点别处打开 Rooms 列表（`agentswitch://rooms`）。
   - 尺寸：可以随意拉伸，放下时 4×2。窄的（宽不到 180 dp）只放一个频道、给它三行字；宽的按高度放得下几行就几行（一行约 52 dp），最多 8 行（`channelsRows`，有测试）。
