@@ -721,7 +721,7 @@ export type ScreenNotice = { readonly id: string; readonly text: string; readonl
 const MAX_NOTICES = 8;
 /** The one notice that says the agent is trying to reach its service again (`troubleLooks`). */
 const TROUBLE_NOTICE = "trouble";
-/** The one notice that says Claude Code is setting itself up on its screen (`setupLooks`). */
+/** The one notice that says the agent is setting itself up on its screen — Claude Code, Antigravity, Codex (`setupLooks`). */
 const SETUP_NOTICE = "setup";
 const NOTICE_LOOKS_MS = [500, 1500];
 
@@ -2667,7 +2667,7 @@ export class TerminalHost {
     s.emit({ type: "notices", notices: [...s.notices] });
   }
 
-  /** Its screen is read for Claude Code's first-run setup (`setupOnScreen`): a notice of its own while it stands. */
+  /** Its screen is read for the agent's first-run setup (`setupOnScreen`): a notice of its own while it stands. */
   private setupLooks(s: Session): void {
     const text = s.status === "exited" ? null : setupOnScreen(this.screenAll(s), s.harness);
     const had = s.notices.find((n) => n.id === SETUP_NOTICE);

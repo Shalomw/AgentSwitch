@@ -805,6 +805,48 @@ describe("terminal host", () => {
     expect(setupOnScreen(["❯ hello", "Select a model"], "claude-code")).toBeNull();
   });
 
+  it("tells the record's screens while Antigravity sets itself up — the terms to agree to — and no longer once it is through (user #2535)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 30 });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "agy", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    const setup = () => host.get(info.id)!.notices.find((n) => n.id === "setup");
+    host.write(info.id, "setup-agy\r");
+    await until(() => setup() !== undefined);
+    expect(setup()!.text).toContain("Antigravity");
+    expect(setup()!.text).toContain("终端视图");
+    host.write(info.id, "setup-done\r");
+    await until(() => setup() === undefined);
+  });
+
+  it("reads Antigravity's and Codex's first-run screens as their setup, and not their screens once through (user #2535)", async () => {
+    const { setupOnScreen } = await import("../src/terminals/screenSetup.js");
+    // Read off Antigravity CLI 1.5.26 and 1.5.31 and the installed Codex in a pty with an empty home, 2026-12-16.
+    const agy = {
+      colours: ["Welcome to Antigravity CLI!", "", "Choose your color scheme:        ╭──────────╮", "  > terminal                     │ > you: add a greeting function │", "    light", "", "    [Next]", "", "  ↑/↓ Navigate · enter Confirm", "                Gemini 3.1 Pro · low"],
+      terms: ["Terms of Service & Data Use", "", "AI coding agents are known to have certain security risks, including autonomous code execution, data", "", "  > [x] Yes, I agree to help improve Antigravity CLI by allowing", "    [Previous]      [Done]", "", "  ↑/↓ Navigate · enter Toggle"],
+      signIn: [" Welcome to the Antigravity CLI. You are currently not signed in.", "", " Select login method:", " > 1. Continue with Google", "   2. Use enterprise SSO", "", "   ↑/↓ Navigate · enter Select"],
+    };
+    const codex = {
+      welcome: ["  Welcome to Codex, OpenAI's command-line coding agent", "", "  Choose how you want to use Codex.", "", "> 1. Sign in with ChatGPT", "     Usage included with Plus, Pro, Business, and Enterprise plans", "", "  Press enter to continue"],
+      otherWay: ["  Welcome to Codex, OpenAI's command-line coding agent", "", "  Sign in another way", "", "> 1. Use an OpenAI API key", "     Pay for what you use", "", "  Press enter to continue", "  Press esc to go back"],
+    };
+    for (const screen of Object.values(agy)) {
+      expect(setupOnScreen(screen, "agy")).toContain("终端视图");
+      expect(setupOnScreen(screen, "codex")).toBeNull();
+    }
+    for (const screen of Object.values(codex)) {
+      expect(setupOnScreen(screen, "codex")).toContain("终端视图");
+      expect(setupOnScreen(screen, "agy")).toBeNull();
+    }
+    // Through: its own prompt.
+    expect(setupOnScreen(["Antigravity CLI 1.5.26", "Gemini API key", "Gemini 4 Neon (Medium)", "~/project", "────────", "> ", "────────", "Gemini 4 Neon (Medium)"], "agy")).toBeNull();
+    expect(setupOnScreen(["╭──────────────────────────────╮", "│ >_ OpenAI Codex (v0.200.0)   │", "│ model: gpt-6-sol high        │", "╰──────────────────────────────╯", "", "› Ask Codex to do anything"], "codex")).toBeNull();
+    // What the screens say has no Chinese full stop (user #1793).
+    for (const screen of [agy.terms, codex.welcome]) expect(setupOnScreen(screen, screen === agy.terms ? "agy" : "codex")).not.toContain("。");
+    expect(setupOnScreen(["Choose the text style that looks best with your terminal"], "claude-code")).not.toContain("。");
+  });
+
   it("offers Claude Code's question about a folder — rows without numbers — and takes a row of it (2026-11-10)", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), choiceLookMs: 30 });
     closers.push(() => host.closeAll());
