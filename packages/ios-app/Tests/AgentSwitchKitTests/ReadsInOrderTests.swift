@@ -261,6 +261,31 @@ final class ReadsInOrderTests: XCTestCase {
         XCTAssertEqual(got.0, "v0", "a 503 says nothing of what is there")
     }
 
+    /// Review #2745: the same read on the network that went, slower, after one on the new network heard copy A holds —
+    /// its failure or a 503 is not given, the 304 is; one that asked about another copy keeps what it came to.
+    func testTroubleAfterA304ForTheSameCopyIsThat304() async throws {
+        for slow in [Scripted(wait: .milliseconds(140), fails: true), Scripted(wait: .milliseconds(140), status: 503, body: #"{"error":"busy"}"#)] {
+            let (api, _) = api([slow, Scripted(status: 304, etag: "\"A\"")])
+            let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+            try await Task.sleep(for: .milliseconds(20))
+            let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+            XCTAssertEqual(new.1, 304)
+            let got: (String, Int)
+            do { got = try await old.value } catch { return XCTFail("\(slow.status): the old trouble given: \(error)") }
+            XCTAssertEqual(got.1, 304, "\(slow.status): the 304 said for A, not the old trouble")
+            let things = await api.order?.kept
+            XCTAssertEqual(things, 0)
+        }
+        let (other, _) = api([Scripted(wait: .milliseconds(140), fails: true), Scripted(wait: .zero, status: 503, body: #"{"error":"busy"}"#),
+                              Scripted(status: 304, etag: "\"A\"")])
+        let failing = Task { try await Self.read(other, ["rooms"], etag: "\"Z\"") }
+        try await Task.sleep(for: .milliseconds(20))
+        let own = try await Self.read(other, ["rooms"], etag: "\"A\"")
+        XCTAssertEqual(own.1, 503, "answered before the 304 was heard: its own")
+        _ = try await Self.read(other, ["rooms"], etag: "\"A\"")
+        do { _ = try await failing.value; XCTFail("asked about Z: its own failure") } catch {}
+    }
+
     /// Review #2725 (Android's #2652): a first reading of the rooms, read again as often as it may be and each time
     /// overtaken by a later 304 for copy A, gives nothing it knows to be old — not B, not an old 404 read as a Mac
     /// without Chat Room: nothing new, and nothing kept.

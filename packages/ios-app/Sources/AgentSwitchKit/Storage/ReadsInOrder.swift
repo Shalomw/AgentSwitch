@@ -15,9 +15,10 @@ public actor ReadsInOrder {
     private struct Thing {
         var waiting: Set<Int> = []
         var taken: (n: Int, answer: ReadCoalescer.Answer)?
-        /// The copy a 304 said held, and the read it answered (review #2699): an answer to a read sent before it
-        /// that is another copy is not taken over it.
-        var confirmed: (n: Int, etag: String)?
+        /// The copy a 304 said held, the read it answered and the 304 itself (review #2699): an answer to a read sent
+        /// before it that is another copy is not taken over it; one before it that asked about the same copy and only
+        /// failed is given it (review #2745).
+        var confirmed: (n: Int, etag: String, answer: ReadCoalescer.Answer)?
     }
     private var things: [String: Thing] = [:]
 
@@ -71,7 +72,7 @@ public actor ReadsInOrder {
         if case .success(let answer) = result, answer.response.statusCode == 304, later == nil, let sent {
             if let taken = thing.taken, taken.answer.response.value(forHTTPHeaderField: "ETag") != sent { return (result, false, true) }
             // It holds for the copy sent: the newest such word kept while reads before it are on their way.
-            if (thing.confirmed?.n ?? 0) < n { thing.confirmed = (n, sent) }
+            if (thing.confirmed?.n ?? 0) < n { thing.confirmed = (n, sent, answer) }
         }
         switch result {
         case .success(let answer) where Self.says(answer):
@@ -87,7 +88,14 @@ public actor ReadsInOrder {
             // Let go of by its asker: its own.
             return (result, false, false)
         default:
-            return (later.map { .success($0) } ?? result, false, false)
+            if let later { return (.success(later), false, false) }
+            // Asked about the copy a read sent after it has already heard holds (review #2745: the same request on the
+            // network that went, slower): its failure, or the Mac's trouble of the moment, is no news to the page
+            // that has that copy — the 304 is.
+            if let sent, let confirmed = thing.confirmed, confirmed.n > n, confirmed.etag == sent, Self.lost(result) {
+                return (.success(confirmed.answer), false, false)
+            }
+            return (result, false, false)
         }
     }
 
@@ -96,6 +104,14 @@ public actor ReadsInOrder {
     private static func says(_ answer: ReadCoalescer.Answer) -> Bool {
         let status = answer.response.statusCode
         return (200..<300).contains(status) || (400..<500).contains(status)
+    }
+
+    /// No answer of the Mac's about the thing: a failure on the way, or a 5xx.
+    private static func lost(_ result: Result<ReadCoalescer.Answer, Error>) -> Bool {
+        switch result {
+        case .success(let answer): return answer.response.statusCode >= 500
+        case .failure: return true
+        }
     }
 
     /// The things kept (tests): none once every read is back.
