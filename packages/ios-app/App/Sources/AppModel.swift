@@ -58,6 +58,12 @@ final class AppModel {
     /// A room's new message for you, on show by itself in the activity until `liveMessageUntil`.
     @ObservationIgnored private var liveMessage: LiveFeed.Room?
     @ObservationIgnored private var liveMessageUntil: Date?
+    @ObservationIgnored private var liveResults = LiveResults()
+    /// A terminal whose turn's end is on show by itself in the activity until `liveResultUntil` (lead #2017).
+    @ObservationIgnored private var liveResult: String?
+    @ObservationIgnored private var liveResultUntil: Date?
+    /// The read of `GET /live` again once the last minute's ends are over: the card then ends (user #2012).
+    @ObservationIgnored private var liveEndsOver: Task<Void, Never>?
     /// The app is in front (the scene is active).
     var inFront = true
     var sheet: HomeSheet?
@@ -278,6 +284,9 @@ final class AppModel {
         liveUnsupported = false
         liveMessages = LiveMessages()
         liveMessage = nil
+        liveResults = LiveResults()
+        liveResult = nil
+        liveEndsOver?.cancel()
         // What a notification asked to open was the Mac before's (review #1711): not opened on this one.
         dropOpenRequests()
         syncLive()
@@ -409,19 +418,23 @@ final class AppModel {
     /// itself for a few seconds — the island expands for it while the app is not in front (`alert`).
     func syncLive(alert: LiveActivities.Alert? = nil) {
         if let until = liveMessageUntil, until <= Date() { liveMessage = nil; liveMessageUntil = nil }
+        if let until = liveResultUntil, until <= Date() { liveResult = nil; liveResultUntil = nil }
         // The members' chosen avatars as pictures, drawn before the state that names them (user #432).
         let classic = InterfaceLook.current.isClassic
         let drawn = LivePictureDrawer.draw(LiveSummary.pictures(liveFeed, classic: classic), classic: classic)
-        let state = LiveSummary.state(terminals: terminals.terminals, feed: liveFeed, message: liveMessage, classic: classic, drawn: drawn)
+        let state = LiveSummary.state(terminals: terminals.terminals, feed: liveFeed, message: liveMessage, result: liveResult, classic: classic, drawn: drawn)
         // The Macs draw the card the same way when they push it (200 names at most, as they take).
         let look = PushRegister.Look(classic: classic, pictures: Array(drawn.sorted().prefix(200)))
         if look != pushRegistrar.look { pushRegistrar.look = look; registerPush() }
         let mac = profile?.name ?? "Mac"
         let live = live
         let previous = liveSync
+        // Where the Mac pushes, it ends the card itself, a minute after the last turn ended (lead #2017): the app does
+        // not end it before.
+        let keep = macPushes
         liveSync = Task {
             await previous?.value
-            await live.sync(state, macName: mac, alert: state?.message != nil ? alert : nil)
+            await live.sync(state, macName: mac, alert: state?.message != nil ? alert : nil, keep: keep)
         }
     }
 
@@ -434,6 +447,19 @@ final class AppModel {
             let feed = try await api.live()
             guard asked == session else { return }
             liveFeed = feed
+            endsOver(feed)
+            // A turn's end by itself (lead #2017), as a message is. No alert of the app's: where the Mac pushes, its push
+            // opens the island; where it does not, the turn's end is told as a notification already (refreshTerminals).
+            if let end = liveResults.receive(feed, watching: inFront ? viewedTerminal : nil), liveMessage == nil {
+                liveResult = end.id
+                liveResultUntil = Date().addingTimeInterval(LiveResults.shown)
+                syncLive()
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(LiveResults.shown))
+                    guard let self, asked == self.session, self.liveResult == end.id else { return }
+                    self.syncLive()
+                }
+            }
             guard let said = liveMessages.receive(feed, watching: inFront ? viewedRoom : nil) else {
                 if let shown = liveMessage { liveMessage = feed.rooms.first { $0.id == shown.id } ?? shown }
                 return
@@ -454,6 +480,22 @@ final class AppModel {
             liveUnsupported = true
         } catch {
             // Not answering now: the rooms on show stay until the next read.
+        }
+    }
+
+    /// The service read again just after the last of its ends is a minute old (`LiveSummary.endedFor`, by its clock):
+    /// the card then says what is on now, or ends.
+    private func endsOver(_ feed: LiveFeed) {
+        liveEndsOver?.cancel()
+        guard let latest = feed.ended.map(\.at).max() else { return }
+        let wait = latest.addingTimeInterval(LiveSummary.endedFor).timeIntervalSince(feed.now) + 0.5
+        guard wait > 0 else { return }
+        let asked = session
+        liveEndsOver = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self, asked == self.session else { return }
+            await self.refreshLive()
+            self.syncLive()
         }
     }
 
@@ -525,7 +567,8 @@ final class AppModel {
         let seen = inFront ? viewedTerminal : nil
         // Where the Mac pushes, it told of those that wait already (push-v2-plan.md §2.8); the turns ended are told here.
         for terminal in fresh where terminal.id != seen && !macPushes { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Needs You", body: terminal.noticeWait) }
-        for terminal in terminalDone.newlyDone(terminals.terminals) where terminal.id != seen {
+        // Where the Mac pushes, a turn's end is on the island (lead #2017): no notification of it here.
+        for terminal in terminalDone.newlyDone(terminals.terminals) where terminal.id != seen && !macPushes {
             notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了")
         }
         await refreshLive()

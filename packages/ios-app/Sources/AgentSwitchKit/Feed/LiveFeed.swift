@@ -225,6 +225,36 @@ public struct LiveMessages: Sendable {
     }
 }
 
+/// A turn's end to show by itself, picked out of each `GET /live` as the Mac's capsule picks one (lead #2017): the latest
+/// of this Mac's ends not seen before — the service already leaves out a turn a room's message started that ended well.
+/// What is there when the phone first reads the service is taken as seen; an end is shown only while it is fresh, as the
+/// Mac's capsule shows it (an app back in front after a while does not show what ended long ago).
+public struct LiveResults: Sendable {
+    /// How long the end is shown by itself.
+    public static let shown: TimeInterval = 6
+    /// An end this long after it came (by the service's clock) is not shown.
+    public static let fresh: TimeInterval = 10
+
+    private var seen: [String: Date] = [:]
+    private var started = false
+
+    public init() {}
+
+    /// The terminal whose turn's end is to be shown, if any. `watching`: the terminal on screen.
+    public mutating func receive(_ feed: LiveFeed, watching: String?) -> LiveFeed.End? {
+        var shown: LiveFeed.End?
+        for end in feed.ended.sorted(by: { $0.at > $1.at }) {
+            let was = seen[end.id]
+            seen[end.id] = max(end.at, was ?? end.at)
+            guard started, shown == nil, end.at > (was ?? .distantPast), end.id != watching,
+                  feed.now.timeIntervalSince(end.at) < Self.fresh else { continue }
+            shown = end
+        }
+        started = true
+        return shown
+    }
+}
+
 extension AgentSwitchAPI {
     /// `GET /live`: the rooms with something going on, and each terminal's room. A service without it says 404.
     public func live() async throws -> LiveFeed {

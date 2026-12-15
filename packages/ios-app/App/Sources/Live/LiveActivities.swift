@@ -24,6 +24,15 @@ final class LiveActivities: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return shownState }
         set { lock.lock(); shownState = newValue; lock.unlock() }
     }
+    /// Since when the summary has had nothing to show while the card was kept for the Mac to end.
+    private var emptyFrom: Date?
+    private var emptySince: Date? {
+        get { lock.lock(); defer { lock.unlock() }; return emptyFrom }
+        set { lock.lock(); emptyFrom = newValue; lock.unlock() }
+    }
+    /// How long a card kept for the Mac to end may stay with nothing to show before the app ends it itself (the Mac's
+    /// end lost, or the Mac gone).
+    static let keepFor: TimeInterval = 30
     /// The activities whose token is being watched.
     private var watching: Set<String> = []
     private var tokenSink: (@Sendable (_ activity: String, _ token: Data?) -> Void)?
@@ -59,7 +68,9 @@ final class LiveActivities: @unchecked Sendable {
         let body: String
     }
 
-    func sync(_ summary: LiveState?, macName: String, alert: Alert? = nil) async {
+    /// `keep`: nothing to show is not ended here at once — the Mac that pushes the card ends it (lead #2017); after
+    /// `keepFor` with nothing to show the app ends it all the same.
+    func sync(_ summary: LiveState?, macName: String, alert: Alert? = nil, keep: Bool = false) async {
         // The look rides with the state: the widget extension reads none of the app's settings (docs/ui-v0.md §8).
         let classic = InterfaceLook.current.isClassic
         let state = summary?.looking(classic: classic)
@@ -71,10 +82,13 @@ final class LiveActivities: @unchecked Sendable {
         let exists = !live().isEmpty
         if let current = live().first { watch(current.id) }
         guard let state else {
-            if exists { await endAll() }
+            let since = emptySince ?? Date()
+            emptySince = since
+            if exists && (!keep || Date().timeIntervalSince(since) >= Self.keepFor) { await endAll() }
             shown = nil
             return
         }
+        emptySince = nil
         guard state != shown || !exists else { return }
         shown = state
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(Self.staleAfter))

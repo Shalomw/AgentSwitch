@@ -52,6 +52,31 @@ final class LiveChatTests: XCTestCase {
         XCTAssertNil(messages.receive(try feed("[\(room("r3", seq: 9, toYou: true, at: ms - 120_000))]"), watching: nil))
     }
 
+    /// A turn's end by itself, as the Mac's capsule picks it (lead #2017): once, while fresh, not for the terminal on
+    /// screen, not another node's.
+    func testATurnsEndPopsOnceWhileFresh() throws {
+        func ends(_ list: [(String, Int)], node: String? = nil) throws -> LiveFeed {
+            let items = list.map { id, ago in
+                #"{"id":"\#(id)","kind":"terminal","title":"T \#(id)","line":"ok","ok":true,"at":\#(ms - ago)"#
+                    + (node.map { #","node":{"id":"\#($0)","name":"studio-mini"}"# } ?? "") + "}"
+            }
+            return try JSONDecoder().decode(LiveFeed.self, from: Data(#"{"rows":[],"rooms":[],"now":\#(ms),"ended":[\#(items.joined(separator: ","))]}"#.utf8))
+        }
+        var results = LiveResults()
+        // What is there when the phone first reads is taken as seen, even just ended.
+        XCTAssertNil(results.receive(try ends([("t1", 1_000)]), watching: nil))
+        XCTAssertNil(results.receive(try ends([("t1", 1_000)]), watching: nil), "the same end again")
+        XCTAssertEqual(results.receive(try ends([("t2", 2_000), ("t1", 1_000)]), watching: nil)?.id, "t2", "a new one")
+        XCTAssertNil(results.receive(try ends([("t2", 2_000)]), watching: nil), "once")
+        XCTAssertEqual(results.receive(try ends([("t1", 500), ("t2", 2_000)]), watching: nil)?.id, "t1", "the same terminal's next turn")
+        XCTAssertNil(results.receive(try ends([("t3", 500)]), watching: "t3"), "the terminal is on screen")
+        XCTAssertNil(results.receive(try ends([("t4", 10_000)]), watching: nil), "ten seconds on: not fresh")
+        XCTAssertNil(results.receive(try ends([("t5", 500)], node: "n2"), watching: nil), "another node's")
+        // Two new at once: the latest.
+        XCTAssertEqual(results.receive(try ends([("t6", 3_000), ("t7", 1_000)]), watching: nil)?.id, "t7")
+        XCTAssertNil(results.receive(try ends([("t6", 3_000), ("t7", 1_000)]), watching: nil), "the other is not shown after")
+    }
+
     func testTheStateCarriesRoomsAndTheMessage() throws {
         let rows = #"[{"kind":"terminal","id":"t1","title":"a","step":"","startedAt":1,"needsYou":false,"seat":{"room":"r1","roomName":"Room r1","handle":"api","face":\#(face)}}]"#
         let quiet = #"{"id":"q","name":"Quiet","unread":0,"forYou":false,"questions":0,"working":0,"last":null,"faces":[]}"#
