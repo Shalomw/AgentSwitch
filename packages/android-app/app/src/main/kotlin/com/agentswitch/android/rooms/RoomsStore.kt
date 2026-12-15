@@ -22,6 +22,7 @@ import com.agentswitch.kit.api.RoomList
 import com.agentswitch.kit.api.RoomMessage
 import com.agentswitch.kit.api.RoomOutbox
 import com.agentswitch.kit.api.RoomOutgoing
+import com.agentswitch.kit.api.RoomReads
 import com.agentswitch.kit.api.RoomSaid
 import com.agentswitch.kit.api.RoomReceipt
 import com.agentswitch.kit.api.RoomSummary
@@ -468,7 +469,8 @@ class RoomPageModel(
     /** Counts the pictures that came after their message was drawn: the timeline keeps its end in sight as they do. */
     var picturesShown: Int by mutableIntStateOf(0)
 
-    private var etag: String? = null
+    /** How the room is read again and again: only what is new, now and then whole (RoomReads). */
+    private val reads = RoomReads()
     private var marking = false
 
     /** The room's shared folder, by where it is on the Mac; empty while it is not known. */
@@ -522,29 +524,53 @@ class RoomPageModel(
         return files.files.firstOrNull { it.path == under }
     }
 
+    /** The page is back on screen (or reads from another address): its next read is whole (RoomReads). */
+    fun readWhole() = reads.again()
+
     suspend fun refresh(api: AgentSwitchAPI?) {
         if (api == null || gone) return
         // The room as it was last time, while this read is on its way (ResponseCache).
         if (detail == null) api.cached(listOf("rooms", id), RoomDetail.serializer())?.let { detail = it.first; keep(it.first.messages) }
-        try {
-            val fresh = api.room(id, etag)
-            if (fresh != null) {
-                if (seenAtOpen == null) seenAtOpen = fresh.first.room.readSeq
-                detail = fresh.first
-                etag = fresh.second
-                keep(fresh.first.messages)
-                // One still Sending… that the Mac had all along (its answer lost): it is the message now.
-                outbox?.seen(id, fresh.first.messages)
+        // Only what is new, now and then whole (batch2-item5.md); exactly as many new as come at most: whole at once.
+        for (round in 0..1) {
+            val ask = reads.next()
+            val fresh = try {
+                api.room(id, ask.etag, ask.after)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: APIError.Http) {
+                reads.failed(ask)
+                if (e.status == 404) gone = true else error = e.message
+                return
+            } catch (e: Exception) {
+                reads.failed(ask)
+                error = e.message ?: e.javaClass.simpleName
+                return
             }
-            error = null
-            markRead(api)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: APIError.Http) {
-            if (e.status == 404) gone = true else error = e.message
-        } catch (e: Exception) {
-            error = e.message ?: e.javaClass.simpleName
+            when (val take = reads.took(ask, fresh, detail)) {
+                RoomReads.Take.Nothing -> Unit
+                RoomReads.Take.Again -> {
+                    kept = java.util.TreeMap()
+                    allMessages = emptyList()
+                    continue
+                }
+                is RoomReads.Take.Room -> {
+                    val room = take.detail
+                    if (seenAtOpen == null) seenAtOpen = room.room.readSeq
+                    if (take.startOver) {
+                        kept = java.util.TreeMap()
+                        allMessages = emptyList()
+                    }
+                    detail = room
+                    keep(room.messages)
+                    // One still Sending… that the Mac had all along (its answer lost): it is the message now.
+                    outbox?.seen(id, room.messages)
+                }
+            }
+            break
         }
+        error = null
+        markRead(api)
     }
 
     /** The shared folder listed again; what was listed stays when the Mac can not be asked. */
@@ -593,7 +619,7 @@ class RoomPageModel(
     /** One the user sent, as the Mac took it: in its place at once (the next read brings the rest). */
     fun took(message: RoomMessage) {
         keep(listOf(message))
-        etag = null
+        reads.forget()
     }
 
     /** Something done to the room or one of its seats, then the room read again; false and why when the Mac refuses. */
@@ -601,7 +627,9 @@ class RoomPageModel(
         if (api == null) return false
         return try {
             work(api)
-            etag = null
+            // What was done may be to an older message (deleted, taken back): the room read whole, as it is now.
+            reads.again()
+            reads.forget()
             refresh(api)
             true
         } catch (e: CancellationException) {
@@ -630,7 +658,7 @@ class RoomPageModel(
                 missed += "没戳到 @$handle：${e.message ?: e.javaClass.simpleName}"
             }
         }
-        etag = null
+        reads.forget()
         refresh(api)
         poking = null
         if (missed.isNotEmpty()) error = missed.joinToString("\n")

@@ -165,6 +165,8 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
     val context = LocalContext.current
 
     WhileStarted(app.connection.endpoint) {
+        // Back on screen, or another address: the room read whole first, only what is new after (RoomReads).
+        model.readWhole()
         while (true) {
             model.refresh(app.api)
             delay(RoomPageModel.pollIntervalMs)

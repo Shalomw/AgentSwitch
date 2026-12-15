@@ -23,9 +23,12 @@ class ResponseCache(val folder: File) {
         fun forMac(caches: File, fingerprint: String): ResponseCache =
             ResponseCache(File(File(caches, "responses"), fingerprint.take(16).lowercase()))
 
-        /** Whether a read is kept: a page's first read, not a later page of it (`before`) nor anything else. */
+        /**
+         * Whether a read is kept: a page's first read, not a later page of it (`before`), nor only what is new
+         * (`after`, RoomReads: kept, it would be the room at the next start), nor anything else.
+         */
         fun keeps(path: List<String>, query: List<URLQueryItem>): Boolean {
-            if (query.any { it.name == "before" || it.name == "q" }) return false
+            if (query.any { it.name == "before" || it.name == "q" || it.name == "after" }) return false
             return when (path.size) {
                 1 -> path[0] in setOf("terminals", "sessions", "rooms")
                 2 -> path[0] == "rooms" && path[1] !in setOf("attention", "search", "avatars")

@@ -66,9 +66,10 @@ suspend fun AgentSwitchAPI.rooms(etag: String?): Pair<RoomList, String?>? =
     }
 
 /** One room with its seats as they are now and its last messages; null: unchanged since `etag`. The room's own talk
- *  (`main=1`, user #568): a topic's replies are read in the topic, but for those sent to the room too. */
-suspend fun AgentSwitchAPI.room(id: String, etag: String?): Pair<RoomDetail, String?>? =
-    versioned(listOf("rooms", id), listOf(URLQueryItem("main", "1")), etag, RoomDetail.serializer())
+ *  (`main=1`, user #568): a topic's replies are read in the topic, but for those sent to the room too. `after`: only the
+ *  messages after it, the earliest [RoomReads.most] (RoomReads), the rest whole. */
+suspend fun AgentSwitchAPI.room(id: String, etag: String?, after: Int? = null): Pair<RoomDetail, String?>? =
+    versioned(listOf("rooms", id), listOfNotNull(URLQueryItem("main", "1"), after?.let { URLQueryItem("after", it.toString()) }), etag, RoomDetail.serializer())
 
 /** A new room with the sessions named seated in it; `problems` says which could not be. */
 suspend fun AgentSwitchAPI.createRoom(name: String, topic: String, terminals: List<String>): RoomDetail =
