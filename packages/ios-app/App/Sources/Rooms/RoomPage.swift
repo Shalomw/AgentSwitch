@@ -346,7 +346,7 @@ struct RoomPage: View {
         // The user's own name and avatar (user #591).
         case "roomname": ownAvatar = true
         // A topic on its page (the Mac's #568): an open one, and a closed one.
-        case "roomtopic": openTopic = 34
+        case "roomtopic", "roomtopicmention": openTopic = 34
         case "roomtopicclosed": openTopic = 31
         // One without a status (user #837): 设状态.
         case "roomtopicnostatus": openTopic = 36
@@ -1226,7 +1226,7 @@ private struct RoomWriter: View {
         @Bindable var model = model
         let offers = RoomMention.query(model.draft).map { RoomMention.offers($0, seats: seats) } ?? []
         VStack(alignment: .leading, spacing: 6) {
-            if !offers.isEmpty { picker(offers) }
+            if !offers.isEmpty { RoomMentionPicker(offers: offers, seats: seats) { model.draft = RoomMention.complete(model.draft, with: $0) } }
             if let n = model.replyTo { replying(n).transition(.move(edge: .bottom).combined(with: .opacity)) }
             if model.sendError != nil { ErrorText(message: $model.sendError) }
             RoomAttachmentStrip(model: model)
@@ -1341,36 +1341,6 @@ private struct RoomWriter: View {
         }
         .foregroundStyle(.secondary)
     }
-
-    /// The members the `@name` being typed may become, the newest-seated last, then `all`.
-    private func picker(_ offers: [String]) -> some View {
-        VStack(spacing: 0) {
-            Text("只有被 @ 的成员会被唤醒").mono(11).foregroundStyle(Theme.inkDim)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 3)
-            ForEach(offers.suffix(6), id: \.self) { handle in
-                let seat = seats.first { $0.handle == handle }
-                Button { model.draft = RoomMention.complete(model.draft, with: handle) } label: {
-                    HStack(spacing: 10) {
-                        if handle == RoomSeat.all { Color.clear.frame(width: 10, height: 10) } else { SeatStateMark(state: seat?.state).frame(width: 10) }
-                        if handle == RoomSeat.all { Color.clear.frame(width: 20, height: 20) } else { RoomFaceView(seat: seat, handle: handle, side: 20) }
-                        Text("@\(handle)").font(.system(size: 14, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink)
-                        Text(handle == RoomSeat.all ? "全体，只有你能用"
-                             : [seat?.card.map { RoomArt.agentName($0.agent) }, seat?.state?.word(in: look)].compactMap { $0 }.joined(separator: " · "))
-                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                        Spacer(minLength: 0)
-                        if let color = seat?.card?.color { ProfileDot(color: color) }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                if handle != offers.suffix(6).last { HairRule() }
-            }
-        }
-        .grounded(Theme.panel, radius: Theme.Radius.card)
-        .framed(look.isClassic ? Theme.line : Theme.ink, radius: Theme.Radius.card)
-    }
 }
 
 /// The name as the room's menu's button (Title Menu): in a glass capsule like the bar's buttons beside it (iOS 26).
@@ -1421,5 +1391,43 @@ private struct SeenAfter: ViewModifier {
                 try? await Task.sleep(for: .seconds(seconds))
                 if !Task.isCancelled { seen() }
             }
+    }
+}
+
+/// The members the `@name` being typed may become, the newest-seated last, then `all`: over the room's box, and over a
+/// topic's (lead #2656) — only those named are woken there too.
+struct RoomMentionPicker: View {
+    let offers: [String]
+    let seats: [RoomSeat]
+    let pick: (String) -> Void
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("只有被 @ 的成员会被唤醒").mono(11).foregroundStyle(Theme.inkDim)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 3)
+            ForEach(offers.suffix(6), id: \.self) { handle in
+                let seat = seats.first { $0.handle == handle }
+                Button { pick(handle) } label: {
+                    HStack(spacing: 10) {
+                        if handle == RoomSeat.all { Color.clear.frame(width: 10, height: 10) } else { SeatStateMark(state: seat?.state).frame(width: 10) }
+                        if handle == RoomSeat.all { Color.clear.frame(width: 20, height: 20) } else { RoomFaceView(seat: seat, handle: handle, side: 20) }
+                        Text("@\(handle)").font(.system(size: 14, weight: .semibold, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink)
+                        Text(handle == RoomSeat.all ? "全体，只有你能用"
+                             : [seat?.card.map { RoomArt.agentName($0.agent) }, seat?.state?.word(in: look)].compactMap { $0 }.joined(separator: " · "))
+                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: 0)
+                        if let color = seat?.card?.color { ProfileDot(color: color) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if handle != offers.suffix(6).last { HairRule() }
+            }
+        }
+        .grounded(Theme.panel, radius: Theme.Radius.card)
+        .framed(look.isClassic ? Theme.line : Theme.ink, radius: Theme.Radius.card)
     }
 }

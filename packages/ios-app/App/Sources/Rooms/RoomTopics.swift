@@ -386,7 +386,12 @@ struct RoomTopicPage: View {
     init(room: RoomPageModel, n: Int, focus: Int? = nil, leave: ((Int) -> Void)? = nil) {
         self.room = room
         self.leave = leave
-        _model = State(initialValue: RoomTopicModel(room: room.id, n: n, around: focus))
+        let model = RoomTopicModel(room: room.id, n: n, around: focus)
+        #if DEBUG
+        // `-uiDemoScreen roomtopicmention`: a `@` typed in the box, the members offered (lead #2656).
+        if DemoRooms.screen == "roomtopicmention" { model.draft = "看一下 @" }
+        #endif
+        _model = State(initialValue: model)
         _focus = State(initialValue: focus)
     }
 
@@ -561,7 +566,15 @@ struct RoomTopicPage: View {
 
     /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.
     private var writer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // The `@name` being typed offers the members, as the room's box does (lead #2656).
+        let offers = RoomMention.query(model.draft).map { RoomMention.offers($0, seats: detail?.seats ?? []) } ?? []
+        return VStack(alignment: .leading, spacing: 8) {
+            if !offers.isEmpty {
+                RoomMentionPicker(offers: offers, seats: detail?.seats ?? []) {
+                    model.draft = RoomMention.complete(model.draft, with: $0)
+                    writing = true
+                }
+            }
             if let closed = info?.closed {
                 HStack(spacing: 6) {
                     LookGlyph(glyph: "✓", symbol: "checkmark.circle.fill", size: 12, weight: .semibold).foregroundStyle(Theme.done)
