@@ -38,6 +38,11 @@ data class RoomOutgoing(
     val state: State = State.Sending,
     /** Why the Mac refused it (Not Sent); null: the way to it failed. */
     val why: String? = null,
+    /**
+     * A send of it may have reached the Mac (it left the phone and no answer came): sent again by itself only to a Mac
+     * known to keep the numbers, until the Mac has it or the user taps Retry (review #2980 on the iPhone's).
+     */
+    val mayBeThere: Boolean = false,
 ) {
     enum class State { Sending, NotSent }
 
@@ -72,12 +77,15 @@ data class RoomOutgoing(
  *   [APIError.Transport] that is `unsent`) stays Sending on any Mac: the Mac cannot have it.
  * - What may have reached the Mac (a wait run out, the line cut): on a Mac known to keep the numbers (its last answer
  *   came with one) it stays Sending and goes again with the same number; on any other it is Not Sent, sent again only
- *   when tapped.
+ *   when tapped. Known so before each send, not only when it failed: the Mac's answers to other rooms meanwhile may
+ *   say it keeps none now; and kept so through a later try that never left the phone (review #2980 on the iPhone's).
  * - Sent again at once when the connection is back ([connected]); while connected but failing, at the retries' pace;
- *   behind ([leave]) not on a timer, only once the connection is checked in front again.
+ *   behind ([leave]) not on a timer, nor on one set before it went behind, only once the connection is checked in
+ *   front again (review #2981).
  * - The Mac refused it ([Refused], or an answer that is an error): Not Sent, with why.
  * - Gone once the Mac has it: from its answer, or a read of the room that holds its number among the user's own
- *   ([seen]) — at once, even while it is on its way (how that send ends is nothing to it then), and the next goes.
+ *   ([seen], which hands on the message as the answer would: review #2984) — at once, even while it is on its way
+ *   (how that send ends is nothing to it then), and the next goes.
  */
 class RoomOutbox(
     private val scope: CoroutineScope,
@@ -107,6 +115,9 @@ class RoomOutbox(
     /** The app is behind: nothing is sent again on a timer. */
     @Volatile private var behind = false
 
+    /** The times it went behind, counted: a timer set before the last one does not end its wait (review #2981). */
+    @Volatile private var leaves = 0L
+
     private val lock = Any()
     private val draining = HashMap<String, Job>()
     /** Each room's message waiting to go again, and what wakes its wait. */
@@ -129,10 +140,13 @@ class RoomOutbox(
         drain(outgoing.room)
     }
 
-    /** Tapped: sent again, with its number, after those waiting now. */
+    /**
+     * Tapped: sent again, with its number, after those waiting now — the user's choice, whether or not the Mac may have
+     * it already; from then on only what that send does counts.
+     */
     fun retry(cid: String) {
         val item = all.value.firstOrNull { it.cid == cid } ?: return
-        all.update { list -> list.filterNot { it.cid == cid } + item.copy(state = RoomOutgoing.State.Sending, why = null) }
+        all.update { list -> list.filterNot { it.cid == cid } + item.copy(state = RoomOutgoing.State.Sending, why = null, mayBeThere = false) }
         drain(item.room)
     }
 
@@ -158,9 +172,13 @@ class RoomOutbox(
         for (room in rooms) drain(room)
     }
 
-    /** Behind: what waits is sent again only once the app is back ([front]). */
+    /**
+     * Behind: what waits is sent again only once the app is back and has checked the connection ([connected]) — a timer
+     * set before is no longer heard, however soon the app is in front again (review #2981).
+     */
     fun leave() {
         behind = true
+        leaves += 1
     }
 
     /** In front again: the retries' pace again; what waits goes once the connection is checked ([connected]). */
@@ -170,16 +188,22 @@ class RoomOutbox(
 
     /**
      * A read of [room]: those whose number it holds among the user's own messages are there (review #2688): off the
-     * line at once, even one on its way, and the room's next goes.
+     * line at once, even one on its way, and the room's next goes. Each one's message is [said] first, as an answer's
+     * is: read in the room, a reply sent to a topic as well stands in the topic at once too, not only once the topic's
+     * own read has it (never, offline), and the other way round (review #2984 on the iPhone's).
      */
     fun seen(room: String, messages: List<RoomMessage>) {
         val cids = RoomOutgoing.numbers(messages)
         if (cids.isEmpty()) return
-        val there = all.value.filter { it.room == room && it.cid in cids }
+        val there = all.value.mapNotNull { item ->
+            if (item.room != room || item.cid !in cids) return@mapNotNull null
+            messages.lastOrNull { it.from == RoomSeat.you && it.cid == item.cid }?.let { item to it }
+        }
         if (there.isEmpty()) return
-        val numbers = there.mapTo(HashSet()) { it.cid }
+        for ((item, message) in there) said(item, message)
+        val numbers = there.mapTo(HashSet()) { it.first.cid }
         all.update { list -> list.filterNot { it.cid in numbers } }
-        for (item in there) {
+        for ((item, _) in there) {
             gone(item)
             stop(item)
             wake(item)
@@ -227,6 +251,12 @@ class RoomOutbox(
         var failures = 0
         while (true) {
             val next = all.value.firstOrNull { it.room == room && it.state == RoomOutgoing.State.Sending } ?: return
+            // It may be on the Mac already, and this Mac is not known to keep the numbers (any more: another room's
+            // answer may have said so while it waited): sent again it could be said twice. A tap (review #2980).
+            if (next.mayBeThere && dedupes != true) {
+                notSent(next.cid, null)
+                continue
+            }
             val woken = synchronized(lock) { wakings }
             val outcome = supervisorScope {
                 val going = async { send(next) }
@@ -259,8 +289,12 @@ class RoomOutbox(
             // Off the line meanwhile (a read held it, Delete): how this send ended is nothing to it; the next goes.
             if (!holds(next.cid)) continue
             val error = outcome.exceptionOrNull()
+            val way = error is APIError && error.isNetworkFailure
             val unsent = error == APIError.Unreachable || (error is APIError.Transport && error.unsent)
-            if (unsent || (error is APIError && error.isNetworkFailure && dedupes == true)) {
+            // It left the phone and no answer came: the Mac may have it, from now on (review #2980).
+            if (way && !unsent) all.update { list -> list.map { if (it.cid == next.cid) it.copy(mayBeThere = true) else it } }
+            val mayBeThere = all.value.firstOrNull { it.cid == next.cid }?.mayBeThere == true
+            if (way && (!mayBeThere || dedupes == true)) {
                 // Kept, and sent again with its number: when the connection is back; while it stands, at the retries' pace.
                 failures += 1
                 wait(room, next.cid, if (error == APIError.Unreachable) null else retry.delay(failures), woken)
@@ -268,17 +302,21 @@ class RoomOutbox(
             }
             // A Mac that may not know it again, and it may have it: sending it twice could say it twice. It waits for a tap.
             val why = when {
-                error is APIError && error.isNetworkFailure -> null
+                way -> null
                 error is Refused -> error.why
                 else -> error?.message?.ifEmpty { null } ?: error?.javaClass?.simpleName
             }
-            all.update { list -> list.map { if (it.cid == next.cid) it.copy(state = RoomOutgoing.State.NotSent, why = why) else it } }
+            notSent(next.cid, why)
         }
+    }
+
+    private fun notSent(cid: String, why: String?) {
+        all.update { list -> list.map { if (it.cid == cid) it.copy(state = RoomOutgoing.State.NotSent, why = why) else it } }
     }
 
     /**
      * [cid], [room]'s first, waits: until the connection is back ([connected]) — or was since [woken] — or it is taken
-     * off the line ([remove], [seen]), or [pace] has gone by in front.
+     * off the line ([remove], [seen]), or [pace] has gone by in front, the app not behind since.
      */
     private suspend fun wait(room: String, cid: String, pace: kotlin.time.Duration?, woken: Long) {
         val wake = CompletableDeferred<Unit>()
@@ -286,10 +324,13 @@ class RoomOutbox(
             if (wakings != woken || all.value.none { it.cid == cid }) return
             wakes[room] = cid to wake
         }
+        val leaves = leaves
         try {
             if (pace == null || behind) {
                 wake.await()
-            } else if (withTimeoutOrNull(pace) { wake.await() } == null && behind) {
+            } else if (withTimeoutOrNull(pace) { wake.await() } == null && (behind || this.leaves != leaves)) {
+                // Behind when it is due, or since it was set (back in front before the connection's check, review
+                // #2981): it waits for that check.
                 wake.await()
             }
         } finally {

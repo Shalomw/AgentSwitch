@@ -196,6 +196,90 @@ class RoomOutboxTests {
         assertEquals(RoomOutgoing.State.NotSent, box.items.value.single().state)
     }
 
+    /**
+     * Review #2980 on the iPhone's, in its order: A may be on the Mac (its answer lost on a Mac that kept the numbers) and
+     * waits, C behind it; meanwhile another room's answer comes without a number. Woken, A is asked again before it
+     * goes: Not Sent, C goes on, and A goes again only when tapped.
+     */
+    @Test
+    fun whatMayBeThereIsAskedAgainBeforeItGoesAndAnotherRoomsAnswerMeanwhileCounts() = runTest {
+        val mac = Mac()
+        val box = outbox(mac)
+        box.submit(out("seed0000", room = "a"))
+        runCurrent()
+        assertEquals(true, box.dedupes)
+        mac.script.addLast(timedOut)
+        box.submit(out("aaaaaaaa1", room = "a"))
+        box.submit(out("cccccccc3", room = "a"))
+        runCurrent()
+        assertEquals(listOf(RoomOutgoing.State.Sending, RoomOutgoing.State.Sending), box.items.value.map { it.state }, "a Mac that keeps the numbers: A waits to go again, C behind it")
+        mac.keepsNumbers = false
+        box.submit(out("bbbbbbbb2", room = "b"))
+        runCurrent()
+        assertEquals(false, box.dedupes, "the other room's answer came without the number")
+        box.connected()
+        runCurrent()
+        assertEquals(listOf("seed0000", "aaaaaaaa1", "bbbbbbbb2", "cccccccc3"), mac.sent.map { it.cid }, "A not sent again by itself; C goes")
+        assertEquals(listOf("aaaaaaaa1"), box.items.value.map { it.cid })
+        assertEquals(RoomOutgoing.State.NotSent, box.items.value.single().state)
+        assertNull(box.items.value.single().why, "the way failed: no why from the Mac")
+        box.connected()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(4, mac.sent.size, "nor later")
+        box.retry("aaaaaaaa1")
+        runCurrent()
+        assertEquals("aaaaaaaa1", mac.sent.last().cid, "the user's tap sends it")
+        assertTrue(box.items.value.isEmpty())
+    }
+
+    /** Review #2980: that it may be there is kept until the Mac has it or the user taps, through a try that never left. */
+    @Test
+    fun whatMayBeThereStaysSoThroughATryThatNeverLeftThePhone() = runTest {
+        val mac = Mac()
+        val box = outbox(mac)
+        box.submit(out("seed0000", room = "a"))
+        runCurrent()
+        mac.script.addLast(timedOut)
+        mac.script.addLast(refused)
+        box.submit(out("aaaaaaaa1", room = "a"))
+        runCurrent()
+        box.connected()
+        runCurrent()
+        assertEquals(listOf("seed0000", "aaaaaaaa1", "aaaaaaaa1"), mac.sent.map { it.cid }, "again with its number; this time it never left")
+        assertEquals(RoomOutgoing.State.Sending, box.items.value.single().state)
+        mac.keepsNumbers = false
+        box.submit(out("bbbbbbbb2", room = "b"))
+        runCurrent()
+        box.connected()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(listOf("seed0000", "aaaaaaaa1", "aaaaaaaa1", "bbbbbbbb2"), mac.sent.map { it.cid }, "the first try may have reached the Mac")
+        assertEquals(RoomOutgoing.State.NotSent, box.items.value.single().state)
+    }
+
+    /** The tap is the user's choice: what may be there goes, and from then on only what that send does counts. */
+    @Test
+    fun aTapSendsWhatMayBeThereAndStartsItAfresh() = runTest {
+        val mac = Mac(keepsNumbers = false)
+        val box = outbox(mac)
+        box.submit(out("seed0000"))
+        runCurrent()
+        mac.script.addLast(timedOut)
+        box.submit(out("aaaaaaaa1"))
+        runCurrent()
+        assertEquals(RoomOutgoing.State.NotSent, box.items.value.single().state)
+        // Tapped while the way is out: that send never leaves, and it goes once the connection is back.
+        mac.script.addLast(refused)
+        box.retry("aaaaaaaa1")
+        runCurrent()
+        assertEquals(RoomOutgoing.State.Sending, box.items.value.single().state, "what never left the phone the Mac cannot have")
+        box.connected()
+        runCurrent()
+        assertEquals(listOf("seed0000", "aaaaaaaa1", "aaaaaaaa1", "aaaaaaaa1"), mac.sent.map { it.cid })
+        assertTrue(box.items.value.isEmpty())
+    }
+
     @Test
     fun whatTheMacRefusesIsNotSentWithWhyAndTheNextGoes() = runTest {
         val mac = Mac()
@@ -304,6 +388,39 @@ class RoomOutboxTests {
         assertEquals(5, mac.sent.size)
     }
 
+    /**
+     * Review #2981 on the iPhone's: a timer set in front, the app behind and back before it is due. It does not send it:
+     * in front again the connection is checked first, and that check's [RoomOutbox.connected] sends it.
+     */
+    @Test
+    fun aTimerSetBeforeTheAppWentBehindDoesNotSendItOnceBackBeforeTheConnectionIsChecked() = runTest {
+        val mac = Mac()
+        val box = outbox(mac)
+        mac.script.addLast(refused)
+        box.submit(out("aaaaaaaa1"))
+        runCurrent()
+        assertEquals(1, mac.sent.size)
+        advanceTimeBy(300)
+        box.leave()
+        box.front()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(1, mac.sent.size, "not on the timer from before it went behind")
+        assertEquals(RoomOutgoing.State.Sending, box.items.value.single().state)
+        box.connected()
+        runCurrent()
+        assertEquals(2, mac.sent.size)
+        assertTrue(box.items.value.isEmpty())
+        // A timer set after it is back in front is the retries' pace again.
+        mac.script.addLast(refused)
+        box.submit(out("bbbbbbbb2"))
+        runCurrent()
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(4, mac.sent.size)
+        assertTrue(box.items.value.isEmpty())
+    }
+
     /** The connection back while the send was still out: the wait after it does not miss that. */
     @Test
     fun aConnectionBackWhileItWasOutIsNotMissed() = runTest {
@@ -358,6 +475,32 @@ class RoomOutboxTests {
     }
 
     /** Review #2688 ③: a read that holds one on its way takes it at once; how that send ends is nothing to it then. */
+    @Test
+    fun aReadThatHoldsItHandsOnItsMessageAsAnAnswerWould() = runTest {
+        // Review #2984 on the iPhone's: a reply to topic 5 and the room, its answer slow; the room's read has it first.
+        // The topic's page shows it at once too (offline it would wait for the topic's own read for ever), and the
+        // other way round.
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val said = mutableListOf<Pair<String, RoomMessage>>()
+        val box = RoomOutbox(backgroundScope, send = { gate.await(); throw timedOut }, said = { o, m -> said += o.cid to m },
+            retry = RetrySchedule(jitter = 0.0))
+        box.submit(RoomOutgoing(cid = "aaaaaaaa1", room = "r", text = "hi", topic = 5, alsoRoom = true, at = 0))
+        box.submit(RoomOutgoing(cid = "bbbbbbbb2", room = "r", text = "there", topic = 5, at = 0))
+        runCurrent()
+        val a = RoomMessage(seq = 18, from = RoomSeat.you, text = "hi", at = 1, topic = 5, alsoRoom = true, cid = "aaaaaaaa1")
+        val member = RoomMessage(seq = 19, from = "web", text = "there", at = 1, topic = 5, cid = "bbbbbbbb2")
+        box.seen("r", listOf(message(17, "before", null), a, member))
+        assertEquals(listOf("aaaaaaaa1" to a), said, "its message, as the read has it; a member's with the same number is not")
+        assertEquals(listOf("bbbbbbbb2"), box.items.value.map { it.cid })
+        val b = RoomMessage(seq = 20, from = RoomSeat.you, text = "there", at = 1, topic = 5, cid = "bbbbbbbb2")
+        box.seen("r", listOf(b))
+        assertEquals(listOf("aaaaaaaa1" to a, "bbbbbbbb2" to b), said)
+        assertTrue(box.items.value.isEmpty())
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, said.size, "the stopped send says nothing more")
+    }
+
     @Test
     fun aReadThatHoldsOneOnItsWayTakesItAtOnceAndItsLateFailureIsNothing() = runTest {
         for (keeps in listOf(null, true)) {
