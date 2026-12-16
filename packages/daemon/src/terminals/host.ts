@@ -521,7 +521,7 @@ type RetryTicket = {
 };
 
 /** `call`: the agent's own id of the tool call the request is for, where its hooks gave one (`Session.calls`). */
-type Pending = { readonly ask: PermissionAsk; readonly resolve: (r: PermissionReply | null) => void; readonly timer: NodeJS.Timeout; readonly call?: string };
+type Pending = { readonly ask: PermissionAsk; readonly resolve: (r: PermissionReply | null) => void; readonly timer: NodeJS.Timeout; readonly call?: string; resume?: TerminalStatus };
 type Chunk = { readonly seq: number; readonly data: string };
 
 const DEFAULT_BUFFER_BYTES = 2 * 1024 * 1024;
@@ -1923,7 +1923,7 @@ export class TerminalHost {
     // The agent goes on: what waited for you on its screen was answered. (Not Grok's: its title says for how long
     // its screen waits, `titled` — a sub-agent of its goes on working beside a question that still stands.)
     // (Nor Antigravity's: each reading of its status line says whether it still waits.)
-    if (call.event !== "SessionStart" && s.attention && s.harness !== "grok" && s.harness !== "agy") { s.attention = false; if (s.status === "waiting" && !s.pending.size) this.setStatus(s, "working"); }
+    if (!agentId && call.event !== "SessionStart" && s.attention && s.harness !== "grok" && s.harness !== "agy") { s.attention = false; if (s.status === "waiting" && !s.pending.size) this.setStatus(s, "working"); }
     switch (call.event) {
       // A request answered in the terminal itself leaves its hook waiting here (Claude Code does not end it): what the
       // agent does next tells us — the tool ran (PostToolUse), the turn ended (Stop), or the user typed on (UserPromptSubmit).
@@ -1992,10 +1992,16 @@ export class TerminalHost {
           if (s.calls.size >= MAX_OPEN_CALLS) s.calls.clear();
           s.calls.set(p.tool_use_id, { tool: String(p.tool_name ?? ""), input: JSON.stringify(p.tool_input ?? null) });
         }
-        this.using(s, String(p.tool_name ?? ""), input);
-        this.subagentUsing(s, agentId, String(p.agent_type ?? ""), String(p.tool_name ?? ""), input);
-        // A sub-agent going on beside a request that waits for you leaves the terminal waiting for you.
-        if (!(agentId && s.pending.size)) this.setStatus(s, "working");
+        if (agentId) {
+          // A sub-agent's tool call belongs to that sub-agent alone: record it on the sub-agent without
+          // overwriting the main session's activity or flipping a resting/waiting main session to `working`
+          // (review #2842, lead #2843, review #2844).
+          this.subagentUsing(s, agentId, String(p.agent_type ?? ""), String(p.tool_name ?? ""), input);
+        } else {
+          this.using(s, String(p.tool_name ?? ""), input);
+          this.subagentUsing(s, null, "", String(p.tool_name ?? ""), input);
+          this.setStatus(s, "working");
+        }
         const refused = this.opts.floor?.(String(p.tool_name ?? ""), input, s.cwd) ?? null;
         return refused ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: refused } } : null;
       }
@@ -2014,7 +2020,7 @@ export class TerminalHost {
         const exact = call
           ? same.find((x) => x.call === call) ?? same.find((x) => !x.call && JSON.stringify(x.ask.input) === input)
           : same.find((x) => JSON.stringify(x.ask.input) === input) ?? (same.length === 1 ? same[0] : undefined);
-        if (exact) this.settle(s, exact.ask.id, null, "working");
+        if (exact) this.settle(s, exact.ask.id, null, exact.resume ?? "working");
         // Between two tool calls of Claude Code's own turn (not a sub-agent's), what must not wait for the turn's end
         // is put in front of it (docs/chatroom-v0.md §5): the user's words in a room.
         if (s.harness === "claude-code" && !agentId) {
@@ -2048,7 +2054,7 @@ export class TerminalHost {
       case "Notification": {
         const kind = String(p.notification_type ?? "");
         if (kind === "permission_prompt" || s.pending.size) this.setStatus(s, "waiting");
-        else if (kind === "idle_prompt") this.setStatus(s, "idle");
+        else if (!agentId && kind === "idle_prompt") this.setStatus(s, "idle");
         return null;
       }
       // pi's extension (piExtension.ts): every tool call is checked here first; a refusal blocks it.
@@ -2189,7 +2195,10 @@ export class TerminalHost {
         const tied = new Set([...s.pending.values()].map((x) => x.call));
         const wanted = JSON.stringify(input);
         const call = [...s.calls].reverse().find(([id, c]) => c.tool === tool && c.input === wanted && !tied.has(id))?.[0];
-        const reply = await this.ask(s, tool, input, signal, call);
+        // If a background sub-agent asks permission while the main session is idle (or only waiting on earlier
+        // idle-origin sub-agent requests), settling it restores `idle` rather than stranding main in `working`.
+        const resume: TerminalStatus = agentId && (s.status === "idle" || (s.status === "waiting" && s.pending.size > 0 && [...s.pending.values()].every((x) => x.resume === "idle"))) ? "idle" : "working";
+        const reply = await this.ask(s, tool, input, signal, call, resume);
         if (!reply) return null;   // nobody answered: the agent asks in the terminal
         if (reply.decision === "deny") return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: "在 AgentSwitch 上被拒绝。" } } };
         // A question's answers go back in the call's own input, as Claude Code's dialog puts them: an allow without
@@ -2944,7 +2953,7 @@ export class TerminalHost {
     return this.sessions.get(id)?.lastTurn ?? null;
   }
 
-  private ask(s: Session, tool: string, input: unknown, signal?: AbortSignal, call?: string): Promise<PermissionReply | null> {
+  private ask(s: Session, tool: string, input: unknown, signal?: AbortSignal, call?: string, resume: TerminalStatus = "working"): Promise<PermissionReply | null> {
     if (s.status === "exited" || signal?.aborted) return Promise.resolve(null);
     const id = randomUUID().slice(0, 8);
     const questions = askQuestions(tool, input);
@@ -2952,9 +2961,10 @@ export class TerminalHost {
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(s, id, null), this.o.permissionTimeoutMs);
       timer.unref();
-      const gone = () => { if (s.pending.has(id)) this.settle(s, id, null, "working"); };
+      const gone = () => { const cur = s.pending.get(id); if (cur) this.settle(s, id, null, cur.resume ?? "working"); };
       signal?.addEventListener("abort", gone, { once: true });
-      s.pending.set(id, { ask, resolve: (d) => { signal?.removeEventListener("abort", gone); resolve(d); }, timer, ...(call ? { call } : {}) });
+      if (resume === "working") { for (const x of s.pending.values()) x.resume = "working"; }
+      s.pending.set(id, { ask, resolve: (d) => { signal?.removeEventListener("abort", gone); resolve(d); }, timer, ...(call ? { call } : {}), resume });
       this.setStatus(s, "waiting");
       s.emit({ type: "permission", request: ask });
     });
@@ -2971,7 +2981,7 @@ export class TerminalHost {
     const decision = reply?.decision ?? null;
     s.emit({ type: "permission_resolved", id, decision });
     if (decision) s.attention = false;   // answered from a screen: the agent's own prompt for it is gone too
-    if (s.status === "waiting" && !s.pending.size && !s.attention) this.setStatus(s, after ?? (decision ? "working" : "waiting"));
+    if (s.status === "waiting" && !s.pending.size && !s.attention) this.setStatus(s, after ?? (decision ? (p.resume ?? "working") : "waiting"));
   }
 
   private settleAll(s: Session, after: TerminalStatus): void {

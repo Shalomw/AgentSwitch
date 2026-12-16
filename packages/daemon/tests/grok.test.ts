@@ -319,6 +319,42 @@ describe("a Grok terminal", () => {
     expect(host.lastTurn(info.id)).toMatchObject({ ok: false, line: "rate_limit: try again later" });
   });
 
+  it("keeps a resting Grok session idle and host.say working when late subagentType tool events arrive after main Stop (review #2842, #2844)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "grok", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown>) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+
+    // 1. Main working: sub-agent tool call records on subagent only, leaving main activity intact.
+    await hook("UserPromptSubmit", { session_id: PARENT, prompt: "work" });
+    await hook("PreToolUse", { session_id: PARENT, tool_name: "read_file", tool_input: { target_file: "/w/main.ts" }, tool_use_id: "gm-1" });
+    await hook("SubagentStart", { session_id: PARENT, subagentId: CHILD, subagentType: "general-purpose", description: "Check logs" });
+    await hook("PreToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "ls -a" }, tool_use_id: "gc-1" });
+    expect(now().status).toBe("working");
+    expect(now().activity).toEqual({ tool: "Read", target: "/w/main.ts" });
+    expect(now().subagents[0]!.activity).toEqual({ tool: "Bash", target: "ls -a" });
+
+    // 2. Main Stop -> idle; late background Grok sub-agent PreToolUse -> PostToolUse -> StopCancelled -> SubagentStop:
+    //    main must stay idle with activity null, subagents clear to [], and host.say returns true on empty input.
+    await hook("Stop", { session_id: PARENT, reason: "end_turn", last_assistant_message: "main done" });
+    expect(now()).toMatchObject({ status: "idle", activity: null, subagents: [] });
+    await hook("PreToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "git status" }, tool_use_id: "gc-2" });
+    expect(now().status).toBe("idle");
+    expect(now().activity).toBeNull();
+    expect(now().subagents).toMatchObject([{ id: CHILD, type: "general-purpose", activity: { tool: "Bash", target: "git status" } }]);
+    await hook("PostToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "git status" }, tool_use_id: "gc-2" });
+    expect(now().status).toBe("idle");
+    await hook("StopCancelled", { session_id: CHILD, subagentType: "general-purpose" });
+    await hook("SubagentStop", { session_id: CHILD, subagentId: CHILD, subagentType: "general-purpose" });
+    expect(now()).toMatchObject({ status: "idle", activity: null, subagents: [] });
+    expect(await host.say(info.id, "after grok bg")).toBe(true);
+  });
+
   it("is named by its session's title alone, and waits for as long as its title says its screen does (the answer given there is in no hook)", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
     closers.push(() => host.closeAll());

@@ -275,6 +275,74 @@ describe("terminal host", () => {
     expect(claudeHookSettings("hook").hooks).toMatchObject({ SubagentStart: expect.any(Array), SubagentStop: expect.any(Array) });
   });
 
+  it("keeps a resting Claude Code session idle and main activity intact when background sub-agent tool events arrive late (review #2842, #2844)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), autoRetryDelayMs: 80 });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+
+    // 1. While main is working, a sub-agent's PreToolUse updates only its own entry and preserves main activity;
+    //    when the sub-agent stops, main stays working until main's own Stop arrives.
+    await hook("UserPromptSubmit", { prompt: "work" });
+    await hook("PreToolUse", { tool_name: "Read", tool_input: { file_path: "/w/main.ts" }, tool_use_id: "m1" });
+    await hook("SubagentStart", { agent_id: "a1", agent_type: "Explore" });
+    await hook("PreToolUse", { agent_id: "a1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "git diff" }, tool_use_id: "c1" });
+    expect(now().status).toBe("working");
+    expect(now().activity).toEqual({ tool: "Read", target: "/w/main.ts" });
+    expect(now().subagents).toMatchObject([{ id: "a1", activity: { tool: "Bash", target: "git diff" } }]);
+    await hook("SubagentStop", { agent_id: "a1", agent_type: "Explore" });
+    expect(now().subagents).toEqual([]);
+    expect(now().status).toBe("working");
+    expect(now().activity).toEqual({ tool: "Read", target: "/w/main.ts" });
+
+    // 2. Main Stop returns idle; late background sub-agent PreToolUse -> PostToolUse -> StopCancelled -> SubagentStop
+    //    must never flip main back to working or overwrite main activity, and host.say must succeed on empty input.
+    await hook("Stop", { last_assistant_message: "main done" });
+    expect(now()).toMatchObject({ status: "idle", activity: null, subagents: [] });
+    await hook("PreToolUse", { agent_id: "bg", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls -la" }, tool_use_id: "bg-1" });
+    expect(now().status).toBe("idle");
+    expect(now().activity).toBeNull();
+    expect(now().subagents).toMatchObject([{ id: "bg", type: "Explore", activity: { tool: "Bash", target: "ls -la" } }]);
+    await hook("PostToolUse", { agent_id: "bg", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls -la" }, tool_use_id: "bg-1" });
+    expect(now().status).toBe("idle");
+    await hook("StopCancelled", { agent_id: "bg" });
+    await hook("SubagentStop", { agent_id: "bg", agent_type: "Explore" });
+    expect(now()).toMatchObject({ status: "idle", activity: null, subagents: [] });
+    expect(await host.say(info.id, "after bg")).toBe(true);
+
+    // 3. Background sub-agent PermissionRequest while main is idle shows the card (`waiting`) and returns to `idle`
+    //    once answered (instead of stranding main in `working`).
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("PreToolUse", { agent_id: "bg2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "rm tmp" }, tool_use_id: "bg-2" });
+    const asked = hook("PermissionRequest", { agent_id: "bg2", tool_name: "Bash", tool_input: { command: "rm tmp" } });
+    await until(() => now().permissions.length === 1);
+    expect(now().status).toBe("waiting");
+    host.decide(info.id, now().permissions[0]!.id, "allow");
+    await asked;
+    expect(now().status).toBe("idle");
+    await hook("SubagentStop", { agent_id: "bg2", agent_type: "Explore" });
+    expect(now()).toMatchObject({ status: "idle", subagents: [] });
+    expect(await host.say(info.id, "after perm")).toBe(true);
+
+    // 4. Background sub-agent PreToolUse while main is in pending auto-retry after 503 must not cancel main's retry.
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: "retry-me" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(now().status).toBe("idle");
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+    await hook("PreToolUse", { agent_id: "bg3", agent_type: "Explore", tool_name: "Read", tool_input: { file_path: "/w/x.ts" }, tool_use_id: "bg-3" });
+    expect(now().status).toBe("idle");
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+    await hook("SubagentStop", { agent_id: "bg3", agent_type: "Explore" });
+  });
+
   it("a screen that (re)connects gets every request waiting, whole: one answered while it was away is gone", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
     closers.push(() => host.closeAll());
