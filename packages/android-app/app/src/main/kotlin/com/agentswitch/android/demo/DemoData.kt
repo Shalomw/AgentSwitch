@@ -431,7 +431,7 @@ object DemoData {
         get() = listOf(
             ProbeReport(endpoint = APIEndpoint("192.168.1.5", 4713, EndpointKind.Bonjour), outcome = ProbeOutcome.Ok, seconds = 0.3),
             ProbeReport(endpoint = APIEndpoint("192.168.31.20", 4713, EndpointKind.Lan), outcome = null, seconds = 0.0),
-            ProbeReport(endpoint = APIEndpoint("100.101.102.103", 4713, EndpointKind.Tailnet), outcome = ProbeOutcome.Unreachable("请求超时。"), seconds = 4.0),
+            ProbeReport(endpoint = APIEndpoint("100.101.102.103", 4713, EndpointKind.Tailnet), outcome = ProbeOutcome.Unreachable("请求超时"), seconds = 4.0),
         )
 
     // MARK: proxies (docs/clash-v0.md §9, docs/profiles-v0.md §4.2, docs/browser-v0.md §7.6)

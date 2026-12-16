@@ -92,7 +92,7 @@ object Demo {
             for (i in 0 until 3) progress = progress.after(ConnectionState.Unreachable, at = start + i * 30_000L)
             report = ConnectionManager.LastReport(
                 at = System.currentTimeMillis() - 20_000,
-                reports = DemoData.routeReport.map { ProbeReport(endpoint = it.endpoint, outcome = ProbeOutcome.Unreachable("请求超时。"), seconds = 4.0) },
+                reports = DemoData.routeReport.map { ProbeReport(endpoint = it.endpoint, outcome = ProbeOutcome.Unreachable("请求超时"), seconds = 4.0) },
             )
         }
         // The Files tab's made-up disk (`filesscoped`: as a device given only one folder sees it).

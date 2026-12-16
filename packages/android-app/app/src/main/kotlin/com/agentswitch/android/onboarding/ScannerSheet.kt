@@ -247,9 +247,9 @@ private fun DrawScope.corners(color: Color, stroke: Float, half: Float, extent: 
 @Composable
 private fun Problem(status: CameraStatus, context: Context) {
     val sentence = when (status) {
-        CameraStatus.NoPermission -> "未获得相机权限。请在系统设置中允许 AgentSwitch 使用相机。"
-        CameraStatus.NoCamera -> "此设备无可用的相机。"
-        else -> "无法打开相机。"
+        CameraStatus.NoPermission -> "未获得相机权限，请在系统设置中允许 AgentSwitch 使用相机"
+        CameraStatus.NoCamera -> "此设备无可用的相机"
+        else -> "无法打开相机"
     }
     Column(
         Modifier.fillMaxSize().background(Theme.base).padding(16.dp),
@@ -258,7 +258,7 @@ private fun Problem(status: CameraStatus, context: Context) {
     ) {
         CameraGlyph(Theme.secondaryInk, Theme.base)
         Text(sentence, color = Theme.ink, style = plain(17), textAlign = TextAlign.Center)
-        Text("可改用「Paste Pairing Link」。", color = Theme.secondaryInk, style = plain(13), textAlign = TextAlign.Center)
+        Text("可改用「Paste Pairing Link」", color = Theme.secondaryInk, style = plain(13), textAlign = TextAlign.Center)
         if (status == CameraStatus.NoPermission) {
             SquareButton("Open Settings", {
                 try {

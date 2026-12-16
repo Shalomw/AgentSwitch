@@ -23,7 +23,7 @@ sealed class PairingError(message: String) : Exception(message) {
 
     /** More than 10 attempts a minute from this address (429, Retry-After: 60). */
     data object RateLimited : PairingError("配对尝试过于频繁，请一分钟后重试")
-    data object Unreachable : PairingError("无法连接此 Mac。请确认手机与 Mac 在同一局域网，或均已登录 Tailscale。")
+    data object Unreachable : PairingError("无法连接此 Mac，请确认手机与 Mac 在同一局域网，或均已登录 Tailscale")
     data class PinMismatch(val seen: String?) : PairingError("Mac 的证书指纹与二维码不一致，已中止配对")
 
     /** [detail] is the cause; [message] adds "配对失败：". */

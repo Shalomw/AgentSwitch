@@ -92,8 +92,8 @@ private fun PairForm(payload: PairingPayload, pairing: Boolean, setPairing: (Boo
         FormSection(
             "This Device",
             footer = when {
-                known != null -> "已与「${known.name}」配对，将更新此配对。"
-                !model.macs.isEmpty -> "将添加这台 Mac 并切换到它，其他 Mac 的配对保留。"
+                known != null -> "已与「${known.name}」配对，将更新此配对"
+                !model.macs.isEmpty -> "将添加这台 Mac 并切换到它，其他 Mac 的配对保留"
                 else -> null
             },
         ) {
