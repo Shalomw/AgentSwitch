@@ -206,6 +206,8 @@ struct MainBar: View {
     /// Where the Terminals title is, in the bar: its help is given there.
     @State private var titleFrame: CGRect = .zero
     private nonisolated static let space = "mainBar"
+    /// The least the title is given: its mark and a few letters, with its margins.
+    private static let titleLeast: CGFloat = 80
     let state: MainWindowState
     let head: TerminalHead
     let actions: MainBarActions
@@ -238,7 +240,11 @@ struct MainBar: View {
                     NodeChoice(state: state, nodes: nodes, ownName: ownName, actions: actions)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxX } action: { startsEnd = $0 }
-                Spacer(minLength: 0)
+                // The start gives way first (review #3481: a long node's name pushed the title onto Files and + out of
+                // the window): the end's buttons keep their room, the title at least its mark and a little, and the
+                // node's name is cut short in what is left.
+                .layoutPriority(1)
+                Spacer(minLength: state.page != .terminals || !head.name.isEmpty ? Self.titleLeast : 0)
                 // The page's own actions, side by side in the classic look (ToolbarPixelButton).
                 HStack(spacing: look.isClassic ? 0 : 4) {
                     // The Files column (docs/files-v0.md §0), on every page: at the folder of the pane in focus on
@@ -320,6 +326,8 @@ struct MainBar: View {
 private struct BarTitlePlace: Layout {
     let start: CGFloat
     let end: CGFloat
+    /// The widest a title is drawn.
+    static let widest: CGFloat = 460
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
@@ -330,8 +338,10 @@ private struct BarTitlePlace: Layout {
         let low = bounds.minX + max(0, start)
         let high = end > start ? bounds.minX + min(end, bounds.width) : bounds.maxX
         let room = max(0, high - low)
-        // What it needs (at most its 460), not what it would take: offered more, its frame takes it all.
-        let width = min(title.sizeThatFits(.unspecified).width, room)
+        // What it needs, at most 460 (as before), and then what it draws in that: a title that has put its git away is
+        // narrower than the one asked for, and it is that one that is put in the middle (review #3482).
+        let offered = min(title.sizeThatFits(.unspecified).width, room, Self.widest)
+        let width = min(title.sizeThatFits(ProposedViewSize(width: offered, height: bounds.height)).width, offered)
         let x = max(low, min(bounds.midX - width / 2, high - width))
         title.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height))
     }
@@ -373,7 +383,8 @@ struct NodeChoice: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(state.node.map { "@ \($0.name)" } ?? ownName).foregroundStyle(state.node == nil ? Look.ink2 : Color.signal)
-                    LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 9).foregroundStyle(Look.ink2)
+                        .truncationMode(.tail)
+                    LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 9).foregroundStyle(Look.ink2).fixedSize()
                 }
                 .mono(12)
                 .lineLimit(1)
@@ -384,7 +395,8 @@ struct NodeChoice: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
-            .fixedSize()
+            // As wide as its name, or narrower in a narrow window: the name is cut at its end (review #3481).
+            .fixedSize(horizontal: false, vertical: true)
             .help("Use AgentSwitch on Another Node")
             .accessibilityLabel("Node")
         }
@@ -552,7 +564,6 @@ private struct DispatchTitleView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(maxWidth: 460)
     }
 }
 
@@ -588,7 +599,6 @@ struct TerminalTitle: View {
             line(git: false)
         }
         .padding(.horizontal, 12)
-        .frame(maxWidth: 460)
     }
 
     private func line(git shown: Bool) -> some View {

@@ -40,6 +40,7 @@ private struct TerminalWindowBar: View {
         ZStack {
             WindowDragArea(tip: BarTip(rect: titleFrame, text: model.help))
             TerminalTitle(name: model.folder, git: model.gitWords, status: model.info?.status)
+                .frame(maxWidth: 460)
                 .allowsHitTesting(false)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("terminalWindowBar")) } action: { titleFrame = $0 }
         }
