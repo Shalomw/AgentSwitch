@@ -164,7 +164,9 @@ final class DaemonClientTests: XCTestCase {
         XCTAssertNotNil(session(a))
         XCTAssertTrue(session(a) === session(b))
         XCTAssertTrue(session(a) === URLSessionTransport.shared.session)
-        XCTAssertFalse(session(a) === URLSessionTransport().session, "a transport of its own is a session of its own")
+        let own = DaemonClient(port: 3, transport: URLSessionTransport())
+        XCTAssertNotNil(session(own))
+        XCTAssertFalse(session(a) === session(own), "a client given a transport of its own has a session of its own")
         // And the shared one carries one client's request after another's to a service that keeps its connections.
         let server = KeepAliveServer(body: #"{"ok":true}"#)
         defer { server.stop() }
@@ -252,7 +254,7 @@ final class FakeDaemonIntegrationTests: XCTestCase {
     }
 }
 
-/// A loopback server that keeps each connection open and answers every request on it, counting both.
+/// A loopback server that keeps each connection open and answers every request on it, counting the requests.
 final class KeepAliveServer: @unchecked Sendable {
     let port: Int
     private let fd: Int32
