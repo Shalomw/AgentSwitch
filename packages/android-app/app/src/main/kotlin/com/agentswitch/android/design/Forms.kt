@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
@@ -60,8 +60,11 @@ fun NavBar(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     Column(modifier.fillMaxWidth().background(ground).windowInsetsPadding(WindowInsets.statusBars)) {
-        Box(Modifier.fillMaxWidth().height(48.dp)) {
-            Row(Modifier.align(Alignment.CenterStart).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, content = leading)
+        // 48dp, or as tall as the title and its subtitle are at a larger text size (lead #3334: cut off at 200%). The
+        // two sides lie within that height and never make it taller (`matchParentSize`): the classic `‹` of back is a
+        // little taller than 48dp at 100% and was always held to the bar, so nothing moves at 100%.
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Row(Modifier.matchParentSize().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, content = leading)
             Column(Modifier.align(Alignment.Center).padding(horizontal = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     mark?.invoke()
@@ -70,7 +73,7 @@ fun NavBar(
                 }
                 subtitle?.invoke()
             }
-            Row(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing)
+            Row(Modifier.matchParentSize().padding(end = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically, content = trailing)
         }
         HairRule()
     }

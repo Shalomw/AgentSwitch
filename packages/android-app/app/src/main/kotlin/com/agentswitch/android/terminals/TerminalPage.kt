@@ -23,6 +23,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -71,8 +72,15 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -87,6 +95,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.text.input.TextFieldState
 import com.agentswitch.android.design.become
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -808,8 +817,11 @@ private fun PageBar(
     val classic = LocalLook.current.isClassic
     var more by remember { mutableStateOf(Rect.Zero) }
     Column(Modifier.fillMaxWidth().background(ground).windowInsetsPadding(WindowInsets.statusBars)) {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.padding(start = 8.dp)) { BarBack(onBack, "Terminals") }
+        // 48dp, or as tall as its name and state are at a larger text size (lead #3334). Back lies within that height
+        // and never makes it taller (`besideTitle`): its classic `‹` is a little taller than 48dp at 100% and was always
+        // held to the bar, so nothing moves at 100%. The buttons are 48dp.
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.padding(start = 8.dp).besideTitle()) { BarBack(onBack, "Terminals") }
             Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
                 Column(Modifier.glitch(status, whenChanged = { it == TerminalStatus.Waiting || it == TerminalStatus.Exited }), horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -840,6 +852,27 @@ private fun PageBar(
         }
         HairRule()
     }
+}
+
+/**
+ * In a bar sized by `height(IntrinsicSize.Min)`: what it stands for never makes the bar taller (it asks for no height),
+ * and it is still measured within the bar's height as it comes.
+ */
+private fun Modifier.besideTitle(): Modifier = this then BesideTitle
+
+private data object BesideTitle : ModifierNodeElement<BesideTitleNode>() {
+    override fun create() = BesideTitleNode()
+    override fun update(node: BesideTitleNode) {}
+}
+
+private class BesideTitleNode : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = 0
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = 0
 }
 
 @Composable

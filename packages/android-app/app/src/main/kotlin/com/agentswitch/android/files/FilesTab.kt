@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -220,7 +221,8 @@ fun TerminalChooser(picks: List<MacPick>, session: FilesSession, onDelivered: ()
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.62f).background(Theme.base, shape).clickable(none, null) { }
                 .then(if (session.inTab) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars)),
         ) {
-            Box(Modifier.fillMaxWidth().height(52.dp)) {
+            // 52dp, or as tall as its two lines are at a larger text size (lead #3334).
+            Box(Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Row(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) { BarWord("Cancel", { session.choosing = null }) }
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Add to Reply", color = Theme.ink, style = plain(17, FontWeight.SemiBold))
