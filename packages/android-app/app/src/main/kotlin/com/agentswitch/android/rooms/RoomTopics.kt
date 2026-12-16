@@ -153,15 +153,21 @@ internal fun TopicFromLine(n: Int, root: RoomMessage?, open: () -> Unit) {
 
 /** One topic's page: its messages as the Mac gives them, the box to answer in it, and what the user does to it. */
 @Stable
-class RoomTopicModel(val room: RoomPageModel, val n: Int) {
+class RoomTopicModel(val room: RoomPageModel, val n: Int) : RoomWriting {
     /** The message it hangs from first, then its replies; null before the first read. */
     var messages: List<RoomMessage>? by mutableStateOf(null)
         private set
-    var draft: String by mutableStateOf("")
+    override var error: String? by mutableStateOf(null)
+    override val roomId: String get() = room.id
+
+    /** What is written in the topic's box, and the pictures and files waiting to go with it, as the room's (user #3113). */
+    override val writing = RoomDraft { error = it }
+    var draft: String
+        get() = writing.text
+        set(value) { writing.text = value }
 
     /** 同时发送到群: the reply stands in the room's talk too. Off by default (README A). */
     var alsoRoom: Boolean by mutableStateOf(false)
-    var error: String? by mutableStateOf(null)
 
     /** Writing what it came to, before it is closed. */
     var closing: Boolean by mutableStateOf(false)
@@ -217,13 +223,13 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
 
     /**
      * The reply goes (user #2488; batch2-send.md): the box is emptied at once and the reply stands at the end of the
-     * topic, Sending… until the Mac has it ([RoomsStore.outbox]).
+     * topic, Sending… until the Mac has it ([RoomsStore.outbox]), which puts its pictures into the room's shared folder
+     * first, as the room's (user #3113).
      */
     fun send(store: RoomsStore, api: AgentSwitchAPI?) {
-        val text = draft.trim()
-        if (api == null || text.isEmpty()) return
-        store.say(RoomOutgoing(cid = RoomOutgoing.newCid(), room = room.id, text = text, topic = n, alsoRoom = alsoRoom))
-        draft = ""
+        if (api == null) return
+        val (text, going) = writing.take() ?: return
+        store.say(RoomOutgoing(cid = RoomOutgoing.newCid(), room = room.id, text = text, topic = n, alsoRoom = alsoRoom, attachments = going.size), going)
         alsoRoom = false
         error = null
     }
@@ -265,6 +271,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     val info = topic.info
     val closed = info?.closed
     var menu by remember { mutableStateOf<PixelBox?>(null) }
+    var preparing by remember { mutableStateOf(false) }
     val demo = app.rooms.demoTopics[model.id]?.get(n)
 
     WhileStarted(app.connection.endpoint) {
@@ -349,13 +356,17 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
             HairRule()
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Pictures and files, as the room's box takes them (user #3113): `+`, a picture pasted, the strip above.
+            RoomAttachmentStrip(topic, preparing)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RoomPlusButton(topic, roomFilesStart(detail?.seats.orEmpty())) { preparing = it }
                 PlainField(
                     topic.draft, { topic.draft = it },
-                    Modifier.weight(1f).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+                    Modifier.weight(1f).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp)
+                        .then(rememberRoomPaste(topic) { preparing = it }),
                     placeholder = "回复话题…", singleLine = false,
                 )
-                BarWord("Send", { topic.send(app.rooms, app.api) }, enabled = topic.draft.isNotBlank() && app.api != null, color = Theme.signal)
+                BarWord("Send", { topic.send(app.rooms, app.api) }, enabled = topic.writing.canSend && app.api != null, color = Theme.signal)
             }
             // 同时发送到群 (README A: off unless asked): the room sees it, but it wakes nobody `@`-named there.
             Row(

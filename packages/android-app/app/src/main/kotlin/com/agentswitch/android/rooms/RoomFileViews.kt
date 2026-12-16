@@ -486,7 +486,7 @@ private fun TextBody(text: String, truncated: Boolean) {
  * the first member seated works in; null: where the Mac starts this phone). `preparing`: told while picks are read.
  */
 @Composable
-fun RoomPlusButton(model: RoomPageModel, start: String?, preparing: (Boolean) -> Unit) {
+fun RoomPlusButton(model: RoomWriting, start: String?, preparing: (Boolean) -> Unit) {
     val context = LocalContext.current
     val classic = LocalLook.current.isClassic
     val nav = LocalNav.current
@@ -512,7 +512,7 @@ fun RoomPlusButton(model: RoomPageModel, start: String?, preparing: (Boolean) ->
                     }
                 }
                 model.error = null
-                model.attach(read) { data -> ImagePrep.decode(data, 168) }
+                model.writing.attach(read) { data -> ImagePrep.decode(data, 168) }
                 if (read.size < files.size) model.error = "有 ${files.size - read.size} 个文件无法读取或超过 25 MB，没有添加。"
                 if (said != null) model.error = said
             } finally {
@@ -547,8 +547,8 @@ fun RoomPlusButton(model: RoomPageModel, start: String?, preparing: (Boolean) ->
         if (context.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) takePicture.launch(null)
         else askCamera.launch(android.Manifest.permission.CAMERA)
     }
-    fun macFiles() = nav.present("roomfilesmac:${model.id}") {
-        MacFilesSheet(terminal = model.id, start = start, onPick = { picks -> nav.dismiss("roomfilesmac:${model.id}"); model.attachMac(picks) }, onClose = { nav.dismiss("roomfilesmac:${model.id}") })
+    fun macFiles() = nav.present("roomfilesmac:${model.roomId}") {
+        MacFilesSheet(terminal = model.roomId, start = start, onPick = { picks -> nav.dismiss("roomfilesmac:${model.roomId}"); model.writing.attachMac(picks) }, onClose = { nav.dismiss("roomfilesmac:${model.roomId}") })
     }
     fun paste() {
         val images = pastedImages(context)
@@ -566,7 +566,7 @@ fun RoomPlusButton(model: RoomPageModel, start: String?, preparing: (Boolean) ->
         PixelBox(head = null, cancel = null, actions = rows, anchor = at, width = PixelBox.menuWidth)
     }
 
-    val enabled = model.attachmentRoom > 0
+    val enabled = model.writing.room > 0
     Box(
         Modifier.size(38.dp).alpha(if (enabled) 1f else 0.4f)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
@@ -585,7 +585,7 @@ fun RoomPlusButton(model: RoomPageModel, start: String?, preparing: (Boolean) ->
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun rememberRoomPaste(model: RoomPageModel, preparing: (Boolean) -> Unit): Modifier {
+fun rememberRoomPaste(model: RoomWriting, preparing: (Boolean) -> Unit): Modifier {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val busy by androidx.compose.runtime.rememberUpdatedState(preparing)
@@ -595,7 +595,7 @@ fun rememberRoomPaste(model: RoomPageModel, preparing: (Boolean) -> Unit): Modif
             val uris = ArrayList<android.net.Uri>()
             val rest = transferableContent.consume { item: android.content.ClipData.Item -> item.uri?.let { uris.add(it) } != null }
             if (uris.isEmpty()) return rest
-            val room = model.attachmentRoom
+            val room = model.writing.room
             if (room <= 0) { model.error = "一条消息最多带 ${RoomFilePath.maxPerMessage} 个文件。"; return rest }
             scope.launch {
                 busy(true)
@@ -607,7 +607,7 @@ fun rememberRoomPaste(model: RoomPageModel, preparing: (Boolean) -> Unit): Modif
                         }
                     }
                     model.error = null
-                    model.attach(read) { data -> ImagePrep.decode(data, 168) }
+                    model.writing.attach(read) { data -> ImagePrep.decode(data, 168) }
                     if (read.size < uris.size) model.error = "有 ${uris.size - read.size} 张图片无法读取或超出数量，没有添加。"
                 } finally {
                     busy(false)
@@ -620,13 +620,13 @@ fun rememberRoomPaste(model: RoomPageModel, preparing: (Boolean) -> Unit): Modif
 
 /** The pictures and files waiting to go with the next message, above the box: each small, with its `×`; and how far they have gone. */
 @Composable
-fun RoomAttachmentStrip(model: RoomPageModel, preparing: Boolean) {
-    val items = model.attachments
+fun RoomAttachmentStrip(model: RoomWriting, preparing: Boolean) {
+    val items = model.writing.attachments
     if (items.isEmpty() && !preparing) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (items.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(end = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (item in items) key(item.id) { AttachmentTile(item, removable = true) { model.detach(item.id) } }
+                for (item in items) key(item.id) { AttachmentTile(item, removable = true) { model.writing.detach(item.id) } }
             }
         }
         if (preparing) {

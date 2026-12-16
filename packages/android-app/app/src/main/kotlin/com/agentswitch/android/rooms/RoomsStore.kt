@@ -347,13 +347,96 @@ class RoomsStore(
  */
 class RoomAttachment(val id: Long, val name: String, val data: ByteArray, val thumbnail: Bitmap?, val macPath: String? = null, val isFolder: Boolean = false)
 
+/**
+ * What is being written in a box and the pictures and files waiting to go with it: the room's writer's, a topic's (user
+ * #3113: a topic's box takes pictures as the room's does). Each file stands in the box as its `[Image #1]` / `[File …]`
+ * token (RoomAttachTokens); a token deleted from the box takes its file off. `said`: what the user is to be told (more
+ * than a message takes).
+ */
+@Stable
+class RoomDraft(private val said: (String) -> Unit) {
+    private var typed: String by mutableStateOf("")
+    var text: String
+        get() = typed
+        set(value) { if (value != typed) { typed = value; tokensChanged() } }
+
+    /** The pictures and files picked for the next message, in the order they were picked. */
+    var attachments: List<RoomAttachment> by mutableStateOf(emptyList())
+        private set
+
+    private val tokens = RoomAttachTokens()
+    private var next = 0L
+
+    val canSend: Boolean get() = typed.isNotBlank() || attachments.isNotEmpty()
+
+    /** How many more the next message can take. */
+    val room: Int get() = RoomFilePath.maxPerMessage - attachments.size
+
+    /** Picked pictures join the ones waiting; what is over the most a message takes is left out and said. */
+    fun attach(picked: List<Pair<String, ByteArray>>, thumbnail: (ByteArray) -> Bitmap?) {
+        val taken = picked.take(room.coerceAtLeast(0))
+        val made = taken.map { (name, data) -> RoomAttachment(next++, name, data, thumbnail(data)) }
+        attachments = attachments + made
+        // Each stands in the box as its token, at the end of what is written.
+        text = RoomAttachTokens.appended(made.map { tokens.add(it.id.toString(), it.name) }, text)
+        if (taken.size < picked.size) said("一条消息最多带 ${RoomFilePath.maxPerMessage} 个文件，多出的没有添加。")
+    }
+
+    /** Files and folders of the Mac's join the ones waiting, by their paths (one already there is not added twice). */
+    fun attachMac(picks: List<MacPick>) {
+        val new = picks.filter { p -> attachments.none { it.macPath == p.path } }
+        val taken = new.take(room.coerceAtLeast(0))
+        val made = taken.map { RoomAttachment(next++, it.name, ByteArray(0), null, it.path, it.isFolder) }
+        attachments = attachments + made
+        text = RoomAttachTokens.appended(made.map { tokens.add(it.id.toString(), it.name) }, text)
+        if (taken.size < new.size) said("一条消息最多带 ${RoomFilePath.maxPerMessage} 个文件，多出的没有添加。")
+    }
+
+    fun detach(id: Long) {
+        attachments = attachments.filter { it.id != id }
+        tokens.forget(id.toString())?.let { text = RoomAttachTokens.removing(it, text) }
+    }
+
+    /** A token deleted from the box takes its file off. */
+    private fun tokensChanged() {
+        if (typed.isEmpty() && attachments.isEmpty()) { tokens.clear(); return }
+        val gone = tokens.gone(typed).toSet()
+        if (gone.isNotEmpty()) attachments = attachments.filter { it.id.toString() !in gone }
+    }
+
+    /**
+     * What goes, the box emptied: the words and the files. The Mac takes no message without words: files alone go with
+     * a word saying what they are. Null: nothing to send.
+     */
+    fun take(): Pair<String, List<RoomAttachment>>? {
+        if (!canSend) return null
+        val going = attachments
+        val pictures = going.all { it.thumbnail != null }
+        val words = typed.trim().ifEmpty {
+            if (pictures) { if (going.size == 1) "（图片）" else "（${going.size} 张图片）" } else if (going.size == 1) "（文件）" else "（${going.size} 个文件）"
+        }
+        typed = ""
+        attachments = emptyList()
+        tokens.clear()
+        return words to going
+    }
+}
+
+/** A page whose box takes pictures and files (RoomPlusButton, rememberRoomPaste, RoomAttachmentStrip): the room's, a topic's. */
+interface RoomWriting {
+    /** The room whose shared folder the files go into. */
+    val roomId: String
+    val writing: RoomDraft
+    var error: String?
+}
+
 /** One room's page: the room as the Mac last gave it, what is being written, and what the user does in it. */
 @Stable
 class RoomPageModel(
     val id: String, detail: RoomDetail? = null, files: RoomFiles? = null, val demoBytes: Map<String, ByteArray> = emptyMap(),
     /** What the user sent here and the Mac has not said back yet (RoomsStore.outbox): a read that holds one says it. */
     val outbox: RoomOutbox? = null,
-) {
+) : RoomWriting {
     private var read: RoomDetail? by mutableStateOf(detail)
     var detail: RoomDetail?
         get() = read
@@ -365,14 +448,14 @@ class RoomPageModel(
     /** The room was deleted (here or elsewhere): the page closes. */
     var gone: Boolean by mutableStateOf(false)
         private set
-    var error: String? by mutableStateOf(null)
-    private var draftText: String by mutableStateOf("")
-    var draft: String
-        get() = draftText
-        set(value) { if (value != draftText) { draftText = value; tokensChanged() } }
+    override var error: String? by mutableStateOf(null)
+    override val roomId: String get() = id
 
-    /** The `[Image #1]` / `[File …]` tokens standing in the box for the pictures (RoomAttachTokens), by each one's id. */
-    private val attachTokens = RoomAttachTokens()
+    /** What is written in the room's box, and the pictures and files waiting to go with it. */
+    override val writing = RoomDraft { error = it }
+    var draft: String
+        get() = writing.text
+        set(value) { writing.text = value }
 
     private var replyingTo: Int? by mutableStateOf(null)
 
@@ -459,12 +542,7 @@ class RoomPageModel(
         private set
 
     /** The pictures picked for the next message, in the order they were picked. */
-    var attachments: List<RoomAttachment> by mutableStateOf(emptyList())
-        private set
-
-    /** Where a picked picture is on the Mac once it is there: a second try does not put it there again. */
-    private val put = HashMap<Long, String>()
-    private var nextAttachment = 0L
+    val attachments: List<RoomAttachment> get() = writing.attachments
 
     /** A message's pictures the Mac would not give (refused, too large, gone): drawn as files, and not asked for again. */
     val noPicture = mutableStateMapOf<String, Boolean>()
@@ -486,46 +564,7 @@ class RoomPageModel(
     /** The room's shared folder, by where it is on the Mac; empty while it is not known. */
     val folder: String get() = detail?.folder?.ifEmpty { null } ?: files?.folder ?: ""
 
-    val canSend: Boolean get() = draft.isNotBlank() || attachments.isNotEmpty()
-
-    /** How many more pictures the next message can take. */
-    val attachmentRoom: Int get() = RoomFilePath.maxPerMessage - attachments.size
-
-    /** Picked pictures join the ones waiting; what is over the most a message takes is left out and said. */
-    fun attach(picked: List<Pair<String, ByteArray>>, thumbnail: (ByteArray) -> Bitmap?) {
-        val taken = picked.take(attachmentRoom.coerceAtLeast(0))
-        val made = taken.map { (name, data) -> RoomAttachment(nextAttachment++, name, data, thumbnail(data)) }
-        attachments = attachments + made
-        // Each stands in the box as its token, at the end of what is written.
-        draft = RoomAttachTokens.appended(made.map { attachTokens.add(it.id.toString(), it.name) }, draft)
-        if (taken.size < picked.size) error = "一条消息最多带 ${RoomFilePath.maxPerMessage} 个文件，多出的没有添加。"
-    }
-
-    /** Files and folders of the Mac's join the ones waiting, by their paths (one already there is not added twice). */
-    fun attachMac(picks: List<MacPick>) {
-        val new = picks.filter { p -> attachments.none { it.macPath == p.path } }
-        val taken = new.take(attachmentRoom.coerceAtLeast(0))
-        val made = taken.map { RoomAttachment(nextAttachment++, it.name, ByteArray(0), null, it.path, it.isFolder) }
-        attachments = attachments + made
-        draft = RoomAttachTokens.appended(made.map { attachTokens.add(it.id.toString(), it.name) }, draft)
-        if (taken.size < new.size) error = "一条消息最多带 ${RoomFilePath.maxPerMessage} 个文件，多出的没有添加。"
-    }
-
-    fun detach(id: Long) {
-        attachments = attachments.filter { it.id != id }
-        put.remove(id)
-        attachTokens.forget(id.toString())?.let { draft = RoomAttachTokens.removing(it, draft) }
-    }
-
-    /** A token deleted from the box takes its picture off. */
-    private fun tokensChanged() {
-        if (draftText.isEmpty() && attachments.isEmpty()) { attachTokens.clear(); return }
-        val gone = attachTokens.gone(draftText).toSet()
-        if (gone.isNotEmpty()) {
-            attachments = attachments.filter { it.id.toString() !in gone }
-            gone.forEach { put.remove(it.toLong()) }
-        }
-    }
+    val canSend: Boolean get() = writing.canSend
 
     /** A file of the shared folder as the Mac last listed it (its size), by where it is on the Mac. */
     fun listed(path: String): com.agentswitch.kit.api.RoomFile? {
@@ -626,18 +665,9 @@ class RoomPageModel(
      * what they are.
      */
     fun send(store: RoomsStore, api: AgentSwitchAPI?) {
-        if (api == null || !canSend) return
-        val going = attachments
-        val pictures = going.all { it.thumbnail != null }
-        val text = draft.trim().ifEmpty {
-            if (pictures) { if (going.size == 1) "（图片）" else "（${going.size} 张图片）" } else if (going.size == 1) "（文件）" else "（${going.size} 个文件）"
-        }
-        val outgoing = RoomOutgoing(cid = RoomOutgoing.newCid(), room = id, text = text, replyTo = replyTo, attachments = going.size)
-        store.say(outgoing, going, put.filterKeys { k -> going.any { it.id == k } })
-        draft = ""
-        attachments = emptyList()
-        attachTokens.clear()
-        put.clear()
+        if (api == null) return
+        val (text, going) = writing.take() ?: return
+        store.say(RoomOutgoing(cid = RoomOutgoing.newCid(), room = id, text = text, replyTo = replyTo, attachments = going.size), going)
         replyTo = null
     }
 

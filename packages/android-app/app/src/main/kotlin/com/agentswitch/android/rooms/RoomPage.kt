@@ -908,11 +908,7 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
                 Modifier.fillMaxWidth().grounded(if (classic) Theme.panel else Color.Transparent, 22.dp).framed(Theme.line, 22.dp).padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                // Files on Mac opens where the first member seated works.
-                val app = LocalAppModel.current
-                val start = seats.filter { !it.isUser && it.left == null }.mapNotNull { it.terminal }
-                    .firstNotNullOfOrNull { t -> app.terminals.terminals.firstOrNull { it.id == t }?.workdir }
-                RoomPlusButton(model, start) { preparing = it }
+                RoomPlusButton(model, roomFilesStart(seats)) { preparing = it }
                 Box(Modifier.weight(1f).padding(vertical = 9.dp)) {
                     PlainField(
                         model.draft, { model.draft = it }, Modifier.fillMaxWidth().heightIn(max = 140.dp).then(rememberRoomPaste(model) { preparing = it }).focusRequester(focus),
@@ -927,6 +923,14 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
             }
         }
     }
+}
+
+/** Where Files on Mac opens for a room's box (the room's, a topic's): the folder the first member seated works in. */
+@Composable
+internal fun roomFilesStart(seats: List<RoomSeat>): String? {
+    val app = LocalAppModel.current
+    return seats.filter { !it.isUser && it.left == null }.mapNotNull { it.terminal }
+        .firstNotNullOfOrNull { t -> app.terminals.terminals.firstOrNull { it.id == t }?.workdir }
 }
 
 /** The members the `@name` being typed may become, the newest-seated last, then `all`; the rule said on top. */

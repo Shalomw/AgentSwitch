@@ -32,11 +32,17 @@ class RoomSendTest {
     /** A Mac whose answers each wait for their gate, by the order asked; `lost`: the answer never comes back. */
     private class Mac : HTTPTransport {
         val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        /** What each request carried, by the order asked. */
+        val bodies: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val gates = HashMap<Int, CompletableDeferred<Unit>>()
         val lost = HashSet<Int>()
 
         override suspend fun send(request: HTTPRequest): Pair<ByteArray, HTTPResponse> {
-            val n = synchronized(asked) { asked += request.method + " " + request.url.substringAfter(":4713").substringBefore("?"); asked.size - 1 }
+            val n = synchronized(asked) {
+                asked += request.method + " " + request.url.substringAfter(":4713").substringBefore("?")
+                bodies += request.body?.decodeToString() ?: ""
+                asked.size - 1
+            }
             gates[n]?.await()
             if (n in lost) throw APIError.Transport("timed out")
             val body = if (request.method == "PUT") {
@@ -122,6 +128,33 @@ class RoomSendTest {
             gate.complete(Unit)
             assertTrue(store.outbox.items.value.isEmpty())
             assertEquals(3, slow.asked.size)
+        }
+    }
+
+    /**
+     * A topic's box takes pictures as the room's does (user #3113): each stands in the box as its token, one whose token
+     * is deleted is taken off, and the reply goes into the topic with the rest, put into the room's shared folder first.
+     */
+    @Test
+    fun aTopicsReplyTakesPicturesAsTheRoomsDoes() {
+        val mac = Mac()
+        sending(mac) { store ->
+            val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "tok")
+            val topic = RoomTopicModel(RoomPageModel("r", outbox = store.outbox), 5)
+            topic.writing.attach(listOf("a.png" to byteArrayOf(1), "b.png" to byteArrayOf(2))) { null }
+            assertEquals(listOf("a.png", "b.png"), topic.writing.attachments.map { it.name })
+            assertEquals("[Image #1] [Image #2] ", topic.draft)
+            topic.draft = "[Image #2] look"
+            assertEquals(listOf("b.png"), topic.writing.attachments.map { it.name }, "a's token deleted: a is off")
+            topic.alsoRoom = true
+            topic.send(store, api)
+            assertEquals("", topic.draft)
+            assertTrue(topic.writing.attachments.isEmpty())
+            assertEquals(listOf("PUT /rooms/r/files/content", "POST /rooms/r/messages"), mac.asked.toList())
+            val said = mac.bodies[1]
+            assertTrue("\"files\":[\"p0.png\"]" in said && "\"topic\":5" in said && "\"alsoRoom\":true" in said, said)
+            assertTrue(store.outbox.items.value.isEmpty())
+            assertTrue(store.holding().isEmpty())
         }
     }
 }
