@@ -389,15 +389,19 @@ function tomlKeyAt(text: string, at: number): { readonly parts: string[]; readon
  *  form the old line match missed got a second `[projects."…"]`, and Codex — and ChatGPT's app — would not start.) */
 type ProjectsLine = { readonly line: number; readonly path: readonly string[]; readonly table: readonly string[]; readonly header: boolean; readonly value?: string };
 
-/** For each line, whether it starts inside a multi-line string (`"""…"""`, `\'\'\'…\'\'\'`), as TOML reads them: strings on one line,
- *  escapes and comments taken into account (a `"""` in a comment opens nothing). null: one is still open at the end of
- *  the file, which is then not read at all. */
-function insideStrings(lines: readonly string[]): boolean[] | null {
+/** For each line, whether it starts inside a value rather than at a key or a header: in a multi-line string
+ *  (`"""…"""`, `\'\'\'…\'\'\'`) or in an array or inline table spread over lines (Codex takes both; review #3485). Strings on
+ *  one line, escapes and comments are taken into account (a `"""` or a `{` in a comment opens nothing; a header's own
+ *  brackets are not counted). null: something is still open at the end of the file, which is then not read at all. */
+function insideValues(lines: readonly string[]): boolean[] | null {
   const inside: boolean[] = [];
   let open: '"""' | "\'\'\'" | null = null;
+  let depth = 0;
   for (const line of lines) {
-    inside.push(open !== null);
-    for (let i = 0; i < line.length;) {
+    inside.push(open !== null || depth > 0);
+    // A header: its brackets are not a value's.
+    let i: number = open === null && depth === 0 && /^[ \t]*\[/.test(line) ? line.length : 0;
+    while (i < line.length) {
       if (open) {
         if (open === '"""' && line[i] === "\\") { i += 2; continue; }
         if (line.startsWith(open, i)) {
@@ -420,14 +424,16 @@ function insideStrings(lines: readonly string[]): boolean[] | null {
         i = j + 1;
         continue;
       }
+      if (c === "{" || c === "[") depth++;
+      else if (c === "}" || c === "]") { if (--depth < 0) return null; }
       i++;
     }
   }
-  return open ? null : inside;
+  return open || depth ? null : inside;
 }
 
 function projectsIn(lines: readonly string[]): ProjectsLine[] | null {
-  const inside = insideStrings(lines);
+  const inside = insideValues(lines);
   if (!inside) return null;
   const found: ProjectsLine[] = [];
   let table: readonly string[] = [];
@@ -440,7 +446,7 @@ function projectsIn(lines: readonly string[]): ProjectsLine[] | null {
     if (head) {
       const many = text[head[0].length] === "[";
       const key = tomlKeyAt(text, head[0].length + (many ? 1 : 0));
-      const close = key ? text.slice(key.end).match(many ? /^\]\][ \t]*(?:#.*)?$/ : /^\][ \t]*(?:#.*)?$/) : null;
+      const close = key ? text.slice(key.end).match(many ? /^\]\][ \t]*(?:#.*)?$/s : /^\][ \t]*(?:#.*)?$/s) : null;
       if (!key || !close) {
         if (/projects/.test(text)) return null;
         table = ["\0unread"];
@@ -452,7 +458,7 @@ function projectsIn(lines: readonly string[]): ProjectsLine[] | null {
       continue;
     }
     const key = tomlKeyAt(text, 0);
-    const value = key ? /^[ \t]*=[ \t]*(.*)$/.exec(text.slice(key.end)) : null;
+    const value = key ? /^[ \t]*=[ \t]*(.*)$/s.exec(text.slice(key.end)) : null;
     if (!key || !value) continue;
     const path = [...table, ...key.parts];
     if (path[0] === "projects") found.push({ line: n, path, table, header: false, value: value[1]! });
@@ -464,7 +470,7 @@ function projectsIn(lines: readonly string[]): ProjectsLine[] | null {
 function levelOf(read: readonly ProjectsLine[], key: string): { readonly trusted: boolean } | null {
   const at = read.find((e) => !e.header && e.path.length === 3 && e.path[1] === key && e.path[2] === "trust_level");
   // The value itself, right after its `=`: a `= "trusted"` in a comment behind another value is not it (review #3469).
-  return at ? { trusted: /^(["'])trusted\1[ \t]*(?:#.*)?$/.test(at.value ?? "") } : null;
+  return at ? { trusted: /^(["'])trusted\1[ \t]*(?:#.*)?$/s.test(at.value ?? "") } : null;
 }
 
 export function trustInCodex(path: string, keys: readonly string[]): Change {

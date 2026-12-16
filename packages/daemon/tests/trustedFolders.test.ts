@@ -192,10 +192,19 @@ describe("trusted folders", () => {
     same(`a = "say \\"\\"\\" here" # '\'\'\nb = 'x"""'\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
     same(`a = """\nfirst\\"""\n"""\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
     same(`a = """\n[projects."${key}"]\n`, "skipped");
+    same(`a = [\n[projects."${key}"]\n`, "skipped");
+    // A trusted one whose comment goes on past U+2028 is found as trusted.
+    same(`["projects"."${key}"]\ntrust_level = "trusted" # text \u2028 line\n`, "already");
     // Neither taken for the folder's trust nor added to: a `= "trusted"` in a comment, a table in a string of an array
     // (review #3469, #3471). What another agent's trust is read from is not believed either.
     const notTrust = [
       `["projects"."${key}"]\ntrust_level = "untrusted" # old = "trusted"\n`,
+      // Keys inside an inline table spread over lines are its own (review #3485); a comment going on past U+2028 is
+      // still the comment (#3486).
+      `["projects"."${key}"]\nextra = {\n  trust_level = "trusted"\n}\ntrust_level = "untrusted"\n`,
+      `unrelated = {\nprojects."${key}".trust_level = "trusted"\n}\n`,
+      `["projects"."${key}"]\ntrust_level = "untrusted" # text \u2028 line\n`,
+      `projects."${key}".trust_level = "untrusted" # text \u2029 line\n`,
       `project_doc_fallback_filenames = ["""\n["projects"."${key}"]\ntrust_level = "trusted"\n"""]\n`,
       `x = ['\'\'\n[projects."${key}"]\n\'\'\']\n`,
     ];
@@ -213,6 +222,8 @@ describe("trusted folders", () => {
     for (const text of [
       `["projects".${JSON.stringify(work)}]\ntrust_level = "untrusted" # old = "trusted"\n`,
       `some_strings = ["""\n["projects".${JSON.stringify(work)}]\ntrust_level = "trusted"\n"""]\n`,
+      `["projects".${JSON.stringify(work)}]\nextra = {\n  trust_level = "trusted"\n}\ntrust_level = "untrusted"\n`,
+      `unrelated = {\nprojects.${JSON.stringify(work)}.trust_level = "trusted"\n}\n`,
     ]) {
       writeFileSync(file, text);
       expect(trustedElsewhere("codex", work, [file])).toEqual([]);
