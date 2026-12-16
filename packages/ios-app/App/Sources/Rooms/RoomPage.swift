@@ -825,11 +825,14 @@ struct RoomPage: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { withAnimation(.easeOut(duration: 0.4)) { if flash == seq { flash = nil } } }
                 }
             }
-            // One more answering at the end, the end in sight: it stays there.
+            // One more answering at the end, the end in sight: it stays there. The box taking the keyboard: the end
+            // kept above it (at the end when it came up: the keyboard itself takes the end out of sight). Neither while
+            // a message jumped to lands (#3112: the search closed, the box took its focus back with the page still at
+            // its end, and the hit was scrolled back off).
             .onChange(of: detail.typing.map(\.handle)) { _, now in
-                if atEnd, !now.isEmpty { DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } } }
+                if atEnd, !now.isEmpty { DispatchQueue.main.async { followEnd(proxy, animated: true) } }
             }
-            .onChange(of: writing) { _, on in if on && atEnd { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo("end", anchor: .bottom) } } }
+            .onChange(of: writing) { _, on in if on && atEnd { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { followEnd(proxy, animated: false) } } }
             // Over the timeline, not in it: in it, its height moved what is read.
             .overlay(alignment: .top) { if model.readingAbove || aboveFailed { ReadingAbove(failed: aboveFailed).padding(.top, 8) } }
             .overlay(alignment: .bottomTrailing) {
@@ -839,6 +842,12 @@ struct RoomPage: View {
                 }
             }
         }
+    }
+
+    /// To the end, no jump landing.
+    private func followEnd(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard Date() >= marks.quietUntil else { return }
+        if animated { withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) } } else { proxy.scrollTo("end", anchor: .bottom) }
     }
 
     /// The page above read, all that is here drawn; drawn from at once, the top still near. Counted as many as are drawn
