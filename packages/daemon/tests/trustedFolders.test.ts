@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { markRemote } from "../src/core/caller.js";
 import { buildDaemon, type DaemonConfig } from "../src/daemon.js";
 import { agentLauncher } from "../src/terminals/launch.js";
-import { claudeConfigFile, loadTrustedFolders, pretrust, sharedTrust, trustState, saveTrustedFolders, trustedRootOf, trustInClaude, trustInCodex, trustRefusal } from "../src/terminals/trustedFolders.js";
+import { claudeConfigFile, loadTrustedFolders, pretrust, sharedTrust, trustState, saveTrustedFolders, trustedElsewhere, trustedRootOf, trustInClaude, trustInCodex, trustRefusal } from "../src/terminals/trustedFolders.js";
 import { TARGETS_PATH } from "./helpers.js";
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), "agentswitch-trust-")));
@@ -153,6 +153,85 @@ describe("trusted folders", () => {
     const empty = join(root, "codex2");
     expect(pretrust("codex", cwd, { CODEX_HOME: empty }, [join(root, "work")])).toBe("written");
     expect(readFileSync(join(empty, "config.toml"), "utf8")).toBe(`[projects.${JSON.stringify(cwd)}]\ntrust_level = "trusted"\n`);
+  });
+
+  it("Codex: a folder it already has, written another way, gets no second table (user #3444: Codex and ChatGPT's app would not start)", () => {
+    const root = temp(), file = join(root, "config.toml");
+    const key = "/Users/someone/CodexProjects";
+    const same = (text: string, outcome: string) => {
+      writeFileSync(file, text);
+      expect(trustInCodex(file, [key]).outcome).toBe(outcome);
+      expect(readFileSync(file, "utf8")).toBe(text);
+    };
+    // As ChatGPT's app writes it: the table's own name quoted too (the user's config.toml, 2026-12-16).
+    same(`["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`[ "projects" . '${key}' ]   # mine\ntrust_level = 'trusted'\n`, "already");
+    // Escaped, the same key to TOML.
+    same(`[projects."/Users/someone/\\u0043odexProjects"]\ntrust_level = "trusted"\n`, "already");
+    // Dotted at the top, or under [projects]; made that way with no level, it is not added to.
+    same(`model = "x"\nprojects."${key}".trust_level = "trusted"\n`, "already");
+    same(`[projects]\n"${key}".trust_level = "trusted"\n`, "already");
+    same(`model = "x"\nprojects."${key}".other = 1\n`, "skipped");
+    same(`[projects]\n"${key}" = { trust_level = "trusted" }\n`, "skipped");
+    same(`["projects"."${key}"]\ntrust_level = "untrusted"\n`, "skipped");
+    // Windows line ends: found, and what is added keeps them.
+    same(`model = "x"\r\n\r\n[projects."${key}"]\r\ntrust_level = "trusted"\r\n`, "already");
+    writeFileSync(file, `model = "x"\r\n`);
+    trustInCodex(file, [key]);
+    expect(readFileSync(file, "utf8")).toBe(`model = "x"\r\n\r\n[projects.${JSON.stringify(key)}]\r\ntrust_level = "trusted"\r\n`);
+    // A header inside a multi-line string is not one; an array of projects tables is not added to.
+    writeFileSync(file, `note = """\n[projects."${key}"]\n"""\n`);
+    trustInCodex(file, [key]);
+    expect(readFileSync(file, "utf8")).toBe(`note = """\n[projects."${key}"]\n"""\n\n[projects.${JSON.stringify(key)}]\ntrust_level = "trusted"\n`);
+    same(`[[projects]]\nx = 1\n`, "skipped");
+    // A byte-order mark before the first header (review #3467); a `"""` in a comment opens no string, one in a string on
+    // one line neither, and a file whose string never closes is not touched.
+    same(`\uFEFF["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`\uFEFFprojects."${key}".trust_level = "trusted"\n`, "already");
+    same(`developer_instructions = """ok""" # """\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`a = "say \\"\\"\\" here" # '\'\'\nb = 'x"""'\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`a = """\nfirst\\"""\n"""\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`a = """\n[projects."${key}"]\n`, "skipped");
+    same(`a = [\n[projects."${key}"]\n`, "skipped");
+    // A trusted one whose comment goes on past U+2028 is found as trusted.
+    same(`["projects"."${key}"]\ntrust_level = "trusted" # text \u2028 line\n`, "already");
+    // Neither taken for the folder's trust nor added to: a `= "trusted"` in a comment, a table in a string of an array
+    // (review #3469, #3471). What another agent's trust is read from is not believed either.
+    const notTrust = [
+      `["projects"."${key}"]\ntrust_level = "untrusted" # old = "trusted"\n`,
+      // Keys inside an inline table spread over lines are its own (review #3485); a comment going on past U+2028 is
+      // still the comment (#3486).
+      `["projects"."${key}"]\nextra = {\n  trust_level = "trusted"\n}\ntrust_level = "untrusted"\n`,
+      `unrelated = {\nprojects."${key}".trust_level = "trusted"\n}\n`,
+      `["projects"."${key}"]\ntrust_level = "untrusted" # text \u2028 line\n`,
+      `projects."${key}".trust_level = "untrusted" # text \u2029 line\n`,
+      `project_doc_fallback_filenames = ["""\n["projects"."${key}"]\ntrust_level = "trusted"\n"""]\n`,
+      `x = ['\'\'\n[projects."${key}"]\n\'\'\']\n`,
+    ];
+    for (const text of notTrust) {
+      writeFileSync(file, text);
+      const outcome = trustInCodex(file, [key]).outcome;
+      if (outcome !== "skipped") expect(readFileSync(file, "utf8")).toBe(`${text}\n[projects.${JSON.stringify(key)}]\ntrust_level = "trusted"\n`);
+      else expect(readFileSync(file, "utf8")).toBe(text);
+    }
+    // Read the same way when another agent's trust is looked up.
+    const work = join(root, "work");
+    mkdirSync(work);
+    writeFileSync(file, `["projects".${JSON.stringify(work)}]\ntrust_level = "trusted"\n`);
+    expect(trustedElsewhere("codex", work, [file])).toContain(work);
+    for (const text of [
+      `["projects".${JSON.stringify(work)}]\ntrust_level = "untrusted" # old = "trusted"\n`,
+      `some_strings = ["""\n["projects".${JSON.stringify(work)}]\ntrust_level = "trusted"\n"""]\n`,
+      `["projects".${JSON.stringify(work)}]\nextra = {\n  trust_level = "trusted"\n}\ntrust_level = "untrusted"\n`,
+      `unrelated = {\nprojects.${JSON.stringify(work)}.trust_level = "trusted"\n}\n`,
+    ]) {
+      writeFileSync(file, text);
+      expect(trustedElsewhere("codex", work, [file])).toEqual([]);
+      // Shared from that file alone, nothing is written into a fresh config.
+      const fresh = join(root, `fresh-${text.length}`);
+      expect(pretrust("codex", work, { CODEX_HOME: fresh }, { folders: [], only: [], shared: () => ({ codex: [file] }) }, () => undefined)).toBeNull();
+      expect(existsSync(join(fresh, "config.toml"))).toBe(false);
+    }
   });
 
   it("Codex: a profile's config.toml linked to the user's own is changed there, the link kept", () => {

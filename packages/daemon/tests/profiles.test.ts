@@ -2,7 +2,7 @@
  *  sessions linked in and nothing of the account carried over; the current one is what new terminals start under; the
  *  Mac's own folder is never written to. */
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1114,6 +1114,67 @@ describe("a Codex profile that signs in with a ChatGPT account (§6.2)", () => {
     store.keepLinked("codex", key.id);
     store.keepLinked("codex", "default");
     expect(store.homeOf("codex", key.id)).toBeNull();
+  });
+
+  it("shares the Mac's folder of thread locks, so a thread open in the Mac's own Codex is not written from it too (user #3465)", () => {
+    const { own, home, userHome, store } = codexWorld();
+    const team = store.create("codex", "Team", "subscription");
+    const dir = store.homeOf("codex", team.id)!;
+    expect(readlinkSync(join(dir, "thread-writer-locks"))).toBe(join(own, "thread-writer-locks"));
+    expect(lstatSync(join(own, "thread-writer-locks")).isDirectory()).toBe(true);
+    // A profile from before, whose Codex made a folder of its own: its lock files go, the link takes its place.
+    const old = store.create("codex", "Old", "subscription");
+    const oldDir = store.homeOf("codex", old.id)!;
+    rmSync(join(oldDir, "thread-writer-locks"));
+    mkdirSync(join(oldDir, "thread-writer-locks"));
+    writeFileSync(join(oldDir, "thread-writer-locks", "0199-a.lock"), "");
+    store.keepLinked("codex", old.id);
+    expect(readlinkSync(join(oldDir, "thread-writer-locks"))).toBe(join(own, "thread-writer-locks"));
+    // Anything else in it — another file, a lock file with something in it, a folder or a link by a lock's name — and
+    // the folder is left as it is, everything in it, not linked (review #3498).
+    const odd = store.create("codex", "Odd", "subscription");
+    const oddDir = store.homeOf("codex", odd.id)!;
+    const oddLocks = join(oddDir, "thread-writer-locks");
+    const kinds: [string, () => void, () => void][] = [
+      ["notes.txt", () => writeFileSync(join(oddLocks, "notes.txt"), "mine"), () => expect(readFileSync(join(oddLocks, "notes.txt"), "utf8")).toBe("mine")],
+      ["full lock", () => writeFileSync(join(oddLocks, "0199-b.lock"), "held"), () => expect(readFileSync(join(oddLocks, "0199-b.lock"), "utf8")).toBe("held")],
+      ["folder", () => { mkdirSync(join(oddLocks, "0199-c.lock")); writeFileSync(join(oddLocks, "0199-c.lock", "memo.txt"), "m"); }, () => expect(readFileSync(join(oddLocks, "0199-c.lock", "memo.txt"), "utf8")).toBe("m")],
+      ["link", () => symlinkSync(join(own, "AGENTS.md"), join(oddLocks, "0199-d.lock")), () => expect(lstatSync(join(oddLocks, "0199-d.lock")).isSymbolicLink()).toBe(true)],
+    ];
+    for (const [name, make, kept] of kinds) {
+      rmSync(oddLocks, { recursive: true, force: true });
+      mkdirSync(oddLocks);
+      writeFileSync(join(oddLocks, "0199-a.lock"), "");
+      make();
+      store.keepLinked("codex", odd.id);
+      expect(lstatSync(oddLocks).isSymbolicLink(), name).toBe(false);
+      expect(existsSync(join(oddLocks, "0199-a.lock")), name).toBe(true);
+      kept();
+    }
+    expect(readFileSync(join(own, "AGENTS.md"), "utf8")).toBe("be brief\n");
+    // Held by a Codex of the profile still running (review #3499): kept until no one has it open, then linked.
+    const held = { pids: [4242] as number[] | null };
+    const asked: string[][] = [];
+    const busy = new ProfileStore({ home, userHome, holders: (files) => { asked.push([...files]); return held.pids; } });
+    const busyDir = busy.homeOf("codex", old.id)!;
+    rmSync(join(busyDir, "thread-writer-locks"));
+    mkdirSync(join(busyDir, "thread-writer-locks"));
+    writeFileSync(join(busyDir, "thread-writer-locks", "0199-e.lock"), "");
+    busy.keepLinked("codex", old.id);
+    expect(asked).toEqual([[join(busyDir, "thread-writer-locks", "0199-e.lock")]]);
+    expect(lstatSync(join(busyDir, "thread-writer-locks")).isSymbolicLink()).toBe(false);
+    expect(existsSync(join(busyDir, "thread-writer-locks", "0199-e.lock"))).toBe(true);
+    // Could not be told (no lsof): kept too.
+    held.pids = null;
+    busy.keepLinked("codex", old.id);
+    expect(lstatSync(join(busyDir, "thread-writer-locks")).isSymbolicLink()).toBe(false);
+    held.pids = [];
+    busy.keepLinked("codex", old.id);
+    expect(readlinkSync(join(busyDir, "thread-writer-locks"))).toBe(join(own, "thread-writer-locks"));
+    // Isolated, it has its own again.
+    store.isolateCodex(team.id, []);
+    expect(existsSync(join(dir, "thread-writer-locks"))).toBe(false);
+    expect(existsSync(join(own, "thread-writer-locks"))).toBe(true);
   });
 
   it("goes with its folder, the sessions staying where they are", () => {

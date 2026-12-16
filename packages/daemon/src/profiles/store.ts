@@ -15,8 +15,9 @@ import type { AddonPlace } from "./addons.js";
 import { moveCodexSession } from "./context.js";
 import { DEFAULT_DIRECT, directRule } from "../util/directRules.js";
 import { changeClaudeCopies, claudeCopyOptions, claudeCopyState, prepareClaudeCopies, type ClaudeCopies, type ClaudeCopyList } from "./claudeCopies.js";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -107,9 +108,15 @@ const CLAUDE_PROJECT_CARRIED = ["hasTrustDialogAccepted", "hasCompletedProjectOn
 /** The same for Codex (docs/profiles-v0.md §6.1–6.2): the user's own set-up — `config.toml` too, which holds no account
  *  (Codex writes through the link: the hooks' trust, a trusted folder, a model chosen land in the Mac's own) — and the
  *  sessions, which Codex finds under a linked `sessions/` both ways. What stays the profile's own: `auth.json`,
- *  `installation_id`, the databases, the caches, the locks. */
+ *  `installation_id`, the databases, the caches — and, linked like the sessions, the threads' writer locks (below). */
 const CODEX_LINKED = ["config.toml", "AGENTS.md", "AGENTS.override.md", "skills", "rules", "prompts", "plugins"] as const;
 const CODEX_SESSIONS = ["sessions", "archived_sessions"] as const;
+/** Codex's lock on a thread being written (`thread-writer-locks/<thread>.lock`, 0.169 on: a second Codex that opens the
+ *  thread only reads it, "Close it there and press R to continue here"). It holds only within one Codex home, so a
+ *  profile linked to the Mac's sessions shares the Mac's folder of locks too: a thread open in the Mac's own Codex, or
+ *  in ChatGPT's app, is not written from a profile at the same time, which would mix the two into one record (user
+ *  #3465, 2026-12-16). An isolated profile keeps its own, with its own sessions. */
+const CODEX_LOCKS = "thread-writer-locks";
 /** What a Codex profile with a folder all its own (isolated, 2026-11-22) may be given a copy of when it is made: the
  *  Mac's own settings, instructions and what was added to it. Never its sign-in, its sessions or its state. */
 export const CODEX_COPYABLE = ["config.toml", "AGENTS.md", "skills", "rules", "prompts", "plugins"] as const;
@@ -120,7 +127,24 @@ const DEVICE = /^[0-9a-f]{16,128}$/;
 const MAX_SESSIONS = 4000;
 type SessionNotes = Record<string, Record<string, { p: string; at: number }>>;
 
-export type ProfileStoreOptions = { /** `$AGENTSWITCH_HOME`. */ readonly home: string; readonly userHome?: string; readonly now?: () => number };
+export type ProfileStoreOptions = {
+  /** `$AGENTSWITCH_HOME`. */ readonly home: string; readonly userHome?: string; readonly now?: () => number;
+  /** Tests: the pids that have any of these files open (lsof); null when that could not be told. */
+  readonly holders?: (files: readonly string[]) => number[] | null;
+};
+
+/** The pids that have any of `files` open, by lsof (which exits 1 when some are not open, printing the ones that are);
+ *  null when it could not be asked. */
+function lsofHolders(files: readonly string[]): number[] | null {
+  if (!files.length) return [];
+  const pids = (out: unknown) => String(out ?? "").split("\n").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  try {
+    return pids(execFileSync("lsof", ["-t", "--", ...files], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch (err) {
+    const e = err as { status?: number | null; stdout?: unknown };
+    return e.status === 1 ? pids(e.stdout) : null;
+  }
+}
 
 export class ProfileStore {
   private readonly dir: string;
@@ -129,6 +153,7 @@ export class ProfileStore {
    *  is written into the agent's own files (a conversation stays what its own CLI made). */
   private readonly sessionsFile: string;
   private sessions: SessionNotes | null = null;
+  private readonly holders: (files: readonly string[]) => number[] | null;
   private readonly userHome: string;
   private readonly now: () => number;
 
@@ -138,6 +163,7 @@ export class ProfileStore {
     this.sessionsFile = join(this.dir, "sessions.json");
     this.userHome = o.userHome ?? homedir();
     this.now = o.now ?? Date.now;
+    this.holders = o.holders ?? lsofHolders;
   }
 
   /** Every agent's profiles, `Default` first. */
@@ -665,7 +691,7 @@ export class ProfileStore {
     const own = join(this.userHome, ".codex"), home = join(this.dir, "codex", id, "home");
     mkdirSync(home, { recursive: true, mode: 0o700 });
     // The links go, each replaced by a copy where one is asked for; what the profile has of its own stays.
-    for (const name of [...CODEX_LINKED, ...CODEX_SESSIONS]) {
+    for (const name of [...CODEX_LINKED, ...CODEX_SESSIONS, CODEX_LOCKS]) {
       const at = join(home, name);
       let link = false;
       try { link = lstatSync(at).isSymbolicLink(); } catch { /* not there */ }
@@ -699,6 +725,26 @@ export class ProfileStore {
       if (!existsSync(target) || present(join(home, name))) continue;
       symlinkSync(target, join(home, name));
     }
+    // The locks: the Mac's folder, made if Codex has not yet. A profile's own folder from before goes, and the link takes
+    // its place, only when all it holds is Codex's empty lock files that no process has open — a Codex of this profile
+    // still running holds its thread's (review #3499), and the profile keeps its own until then, so its next start writes
+    // under the same locks as that one: each one looked at, removed one by one, then the folder, which is removed only
+    // if empty — anything else in it (a lock file with something in it, a folder, a link) and it is left as it is,
+    // unlinked (review #3498); one come meanwhile keeps the folder too, though empty locks already removed stay gone
+    // (Codex makes a thread's lock again when it opens it).
+    const locks = join(home, CODEX_LOCKS);
+    mkdirSync(join(own, CODEX_LOCKS), { recursive: true, mode: 0o700 });
+    try {
+      if (lstatSync(locks).isDirectory()) {
+        const names = readdirSync(locks);
+        const empty = (name: string) => { try { const st = lstatSync(join(locks, name)); return name.endsWith(".lock") && st.isFile() && st.size === 0; } catch { return false; } };
+        if (names.every(empty) && this.holders(names.map((name) => join(locks, name)))?.length === 0) {
+          for (const name of names) unlinkSync(join(locks, name));
+          rmdirSync(locks);
+        }
+      }
+    } catch { /* not there, or something came meanwhile: left as it is */ }
+    if (!present(locks)) symlinkSync(join(own, CODEX_LOCKS), locks);
   }
 
   private read(): File {

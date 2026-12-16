@@ -223,12 +223,8 @@ function claudeTrusted(text: string, keys: readonly string[]): string[] {
 
 function codexTrusted(text: string, key: string): boolean {
   const lines = text.split("\n");
-  const at = lines.findIndex((l) => headerRe(key).test(l));
-  if (at < 0) return false;
-  for (let i = at + 1; i < lines.length && !/^[ \t]*\[/.test(lines[i]!); i++) {
-    if (/^[ \t]*trust_level[ \t]*=/.test(lines[i]!)) return /=[ \t]*["']trusted["']/.test(lines[i]!);
-  }
-  return false;
+  const read = projectsIn(lines);
+  return read !== null && levelOf(read, key)?.trusted === true;
 }
 
 /** Claude Code's own file of settings and per-folder records for this environment (its `getGlobalClaudeFile`). */
@@ -336,49 +332,185 @@ export function trustInAgy(path: string, keys: readonly string[]): Change {
   });
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 /** TOML's basic string for a key (JSON's escapes are TOML's). */
 const tomlKey = (s: string) => JSON.stringify(s);
 
-/** `[projects."<key>"]` (or with a literal string) as a header line. */
-function headerRe(key: string): RegExp {
-  return new RegExp(`^[ \\t]*\\[[ \\t]*projects[ \\t]*\\.[ \\t]*(?:${escapeRe(tomlKey(key))}|'${escapeRe(key)}')[ \\t]*\\][ \\t]*(?:#.*)?$`);
+const TOML_ESCAPES: Readonly<Record<string, string>> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", e: "\x1b", '"': '"', "\\": "\\" };
+
+/** A dotted key at `at` in `text` (`projects."/a b".'c'`, bare parts too), each part as TOML reads it — escapes
+ *  included, so `"\u9879"` is the same key as `"项"` — and where it ends; null where there is none. */
+function tomlKeyAt(text: string, at: number): { readonly parts: string[]; readonly end: number } | null {
+  const parts: string[] = [];
+  let i = at;
+  const blanks = () => { while (text[i] === " " || text[i] === "\t") i++; };
+  blanks();
+  for (;;) {
+    if (text[i] === '"') {
+      let out = "";
+      for (i++; i < text.length && text[i] !== '"'; i++) {
+        if (text[i] !== "\\") { out += text[i]; continue; }
+        const e = text[++i] ?? "";
+        const digits = e === "u" ? 4 : e === "U" ? 8 : e === "x" ? 2 : 0;
+        if (digits) {
+          const hex = text.slice(i + 1, i + 1 + digits);
+          if (hex.length !== digits || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+          const point = parseInt(hex, 16);
+          if (point > 0x10ffff) return null;
+          out += String.fromCodePoint(point);
+          i += digits;
+        } else if (e in TOML_ESCAPES) out += TOML_ESCAPES[e];
+        else return null;
+      }
+      if (i >= text.length) return null;
+      parts.push(out);
+      i++;
+    } else if (text[i] === "'") {
+      const close = text.indexOf("'", i + 1);
+      if (close < 0) return null;
+      parts.push(text.slice(i + 1, close));
+      i = close + 1;
+    } else {
+      const bare = /^[A-Za-z0-9_-]+/.exec(text.slice(i));
+      if (!bare) return null;
+      parts.push(bare[0]);
+      i += bare[0].length;
+    }
+    blanks();
+    if (text[i] !== ".") return { parts, end: i };
+    i++;
+    blanks();
+  }
+}
+
+/** What config.toml says under `projects`, line by line: each `[projects…]` header, and each key whose full path
+ *  starts with `projects` (dotted at the top, or under a `[projects…]` header), with the table it was written in.
+ *  null: something about `projects` this cannot read (a header it cannot take apart, `[[projects]]`), so it is left
+ *  alone. Lines inside a multi-line string are passed over. (User #3444, 2026-12-16: a folder Codex already had in a
+ *  form the old line match missed got a second `[projects."…"]`, and Codex — and ChatGPT's app — would not start.) */
+type ProjectsLine = { readonly line: number; readonly path: readonly string[]; readonly table: readonly string[]; readonly header: boolean; readonly value?: string };
+
+/** For each line, whether it starts inside a value rather than at a key or a header: in a multi-line string
+ *  (`"""…"""`, `\'\'\'…\'\'\'`) or in an array or inline table spread over lines (Codex takes both; review #3485). Strings on
+ *  one line, escapes and comments are taken into account (a `"""` or a `{` in a comment opens nothing; a header's own
+ *  brackets are not counted). null: something is still open at the end of the file, which is then not read at all. */
+function insideValues(lines: readonly string[]): boolean[] | null {
+  const inside: boolean[] = [];
+  let open: '"""' | "\'\'\'" | null = null;
+  let depth = 0;
+  for (const line of lines) {
+    inside.push(open !== null || depth > 0);
+    // A header: its brackets are not a value's.
+    let i: number = open === null && depth === 0 && /^[ \t]*\[/.test(line) ? line.length : 0;
+    while (i < line.length) {
+      if (open) {
+        if (open === '"""' && line[i] === "\\") { i += 2; continue; }
+        if (line.startsWith(open, i)) {
+          // Up to two more quotes right before the end are the string's own.
+          let q = 3;
+          while (q < 5 && line[i + q] === open[0]) q++;
+          i += q;
+          open = null;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      const c = line[i]!;
+      if (c === "#") break;
+      if (line.startsWith('"""', i) || line.startsWith("\'\'\'", i)) { open = line.startsWith('"""', i) ? '"""' : "\'\'\'"; i += 3; continue; }
+      if (c === '"' || c === "'") {
+        let j = i + 1;
+        while (j < line.length && line[j] !== c) j += c === '"' && line[j] === "\\" ? 2 : 1;
+        i = j + 1;
+        continue;
+      }
+      if (c === "{" || c === "[") depth++;
+      else if (c === "}" || c === "]") { if (--depth < 0) return null; }
+      i++;
+    }
+  }
+  return open || depth ? null : inside;
+}
+
+function projectsIn(lines: readonly string[]): ProjectsLine[] | null {
+  const inside = insideValues(lines);
+  if (!inside) return null;
+  const found: ProjectsLine[] = [];
+  let table: readonly string[] = [];
+  for (let n = 0; n < lines.length; n++) {
+    if (inside[n]) continue;
+    // A byte-order mark before the first line is not part of its key (the file is written back as it was).
+    const raw = lines[n]!.replace(/\r$/, "");
+    const text = n === 0 ? raw.replace(/^\uFEFF/, "") : raw;
+    const head = /^[ \t]*\[/.exec(text);
+    if (head) {
+      const many = text[head[0].length] === "[";
+      const key = tomlKeyAt(text, head[0].length + (many ? 1 : 0));
+      const close = key ? text.slice(key.end).match(many ? /^\]\][ \t]*(?:#.*)?$/s : /^\][ \t]*(?:#.*)?$/s) : null;
+      if (!key || !close) {
+        if (/projects/.test(text)) return null;
+        table = ["\0unread"];
+        continue;
+      }
+      if (key.parts[0] === "projects" && many) return null;
+      table = many ? ["\0array", ...key.parts] : key.parts;
+      if (key.parts[0] === "projects") found.push({ line: n, path: key.parts, table, header: true });
+      continue;
+    }
+    const key = tomlKeyAt(text, 0);
+    const value = key ? /^[ \t]*=[ \t]*(.*)$/s.exec(text.slice(key.end)) : null;
+    if (!key || !value) continue;
+    const path = [...table, ...key.parts];
+    if (path[0] === "projects") found.push({ line: n, path, table, header: false, value: value[1]! });
+  }
+  return found;
+}
+
+/** The folder's `trust_level` in what `projectsIn` read, however its key was written: whether it says trusted; null: none. */
+function levelOf(read: readonly ProjectsLine[], key: string): { readonly trusted: boolean } | null {
+  const at = read.find((e) => !e.header && e.path.length === 3 && e.path[1] === key && e.path[2] === "trust_level");
+  // The value itself, right after its `=`: a `= "trusted"` in a comment behind another value is not it (review #3469).
+  return at ? { trusted: /^(["'])trusted\1[ \t]*(?:#.*)?$/s.test(at.value ?? "") } : null;
 }
 
 export function trustInCodex(path: string, keys: readonly string[]): Change {
   return rewrite(path, (text) => {
     const source = text ?? "";
-    // Projects kept some other way (an inline table, or keys under `[projects]`) are not edited: a second definition
-    // of the same table would make the whole file unreadable to Codex.
-    if (/^[ \t]*projects[ \t]*=/m.test(source)) return { outcome: "skipped", note: `${path} keeps projects inline; left alone` };
     const lines = source.split("\n");
+    // A file with Windows line ends keeps them in what is added.
+    const end = /\r\n/.test(source) ? "\r" : "";
     let changed = false;
     for (const key of keys) {
-      if (/^[ \t]*\[[ \t]*projects[ \t]*\][ \t]*(?:#.*)?$/m.test(lines.join("\n")) && lines.some((l) => l.trimStart().startsWith(`${tomlKey(key)}`) || l.trimStart().startsWith(`'${key}'`))) {
-        return { outcome: "skipped", note: `${path} keeps ${key} under [projects]; left alone` };
+      // Read again for each folder: what an earlier one added is in it.
+      const read = projectsIn(lines);
+      if (!read) return { outcome: "skipped", note: `${path} has a projects table this cannot read; left alone` };
+      // Projects kept some other way (`projects = { … }`): a second definition of the same table would make the whole
+      // file unreadable to Codex.
+      if (read.some((e) => !e.header && e.path.length === 1)) return { outcome: "skipped", note: `${path} keeps projects inline; left alone` };
+      const level = levelOf(read, key);
+      if (level) {
+        if (level.trusted) continue;
+        // The user said no to this very folder in Codex: that stays.
+        return { outcome: "skipped", note: `${key} is marked otherwise in ${path}; left as the user set it` };
       }
-      const at = lines.findIndex((l) => headerRe(key).test(l));
-      if (at >= 0) {
-        let end = at + 1;
-        while (end < lines.length && !/^[ \t]*\[/.test(lines[end]!)) end++;
-        const level = lines.slice(at + 1, end).find((l) => /^[ \t]*trust_level[ \t]*=/.test(l));
-        if (level) {
-          if (/=[ \t]*["']trusted["']/.test(level)) continue;
-          // The user said no to this very folder in Codex: that stays.
-          return { outcome: "skipped", note: `${key} is marked otherwise in ${path}; left as the user set it` };
-        }
-        lines.splice(at + 1, 0, `trust_level = "trusted"`);
+      // The folder's table made some other way than by its own header (`projects."<key>".x = …` at the top, or
+      // `"<key>" = { … }` under `[projects]`): a header for it now would be its second definition.
+      if (read.some((e) => !e.header && e.path[1] === key && e.table.length < 2)) {
+        return { outcome: "skipped", note: `${path} keeps ${key} some other way; left alone` };
+      }
+      const header = read.find((e) => e.header && e.path.length === 2 && e.path[1] === key);
+      if (header) {
+        lines.splice(header.line + 1, 0, `trust_level = "trusted"${end}`);
         changed = true;
         continue;
       }
       // Appended after whatever is there, which is left as it is (only the file's last line break is reused).
       if (lines[lines.length - 1] === "") lines.pop();
-      lines.push(...(lines.length ? [""] : []), `[projects.${tomlKey(key)}]`, `trust_level = "trusted"`, "");
+      lines.push(...(lines.length ? [end] : []), `[projects.${tomlKey(key)}]${end}`, `trust_level = "trusted"${end}`, "");
       changed = true;
     }
     if (!changed) return { outcome: "already" };
     const out = lines.join("\n");
-    return out.endsWith("\n") ? out : `${out}\n`;
+    return out.endsWith("\n") ? out : `${out}${end}\n`;
   });
 }
