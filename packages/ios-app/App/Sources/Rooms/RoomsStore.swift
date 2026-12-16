@@ -284,9 +284,13 @@ final class RoomPageModel {
     /// When the reading that `detail` now stands for was asked — one the Mac answered (a new room, or "unchanged"
     /// against the version shown) — not a copy kept on the phone: what a Retry kept is let go by (review #1251).
     private(set) var confirmedAt: ContinuousClock.Instant?
-    /// The readings in the order they were asked: an answer to one asked before the one last taken is late, and
-    /// dropped (review #1251).
-    @ObservationIgnored private var order = ReadOrder()
+    /// How the room is read again and again (batch2-item5.md): only what is new, now and then whole; answers and
+    /// failures in the order the reads were asked, one asked before the one last taken late, and dropped (review #1251,
+    /// #2755).
+    @ObservationIgnored private var reads = RoomReads()
+    /// The times the page let go of the messages it had and started again (review #2759): a page above read before is
+    /// not its.
+    @ObservationIgnored private var timeline = 0
     /// The room was deleted (here or elsewhere): the page closes.
     private(set) var gone = false
     var error: String?
@@ -310,7 +314,6 @@ final class RoomPageModel {
     var sendError: String?
     /// What the user had seen when the page opened: later messages that name the user are marked until it closes.
     private(set) var seenAtOpen: Int?
-    @ObservationIgnored private var etag: String?
     @ObservationIgnored private var marking = false
 
     static let pollInterval: Duration = .seconds(2)
@@ -395,33 +398,65 @@ final class RoomPageModel {
             let reading = CACurrentMediaTime()
             let kept = api.cached(["rooms", id], as: RoomDetail.self)
             OpenClock.mark("kept room read in \(OpenClock.ms(since: reading))ms, \(kept.map { "\($0.value.messages.count) messages" } ?? "none")")
-            if let kept { take(kept.value, kept: true) }
+            if let kept {
+                take(kept.value, kept: true)
+                reads.known(kept.value.messages)
+            }
         }
-        let mine = order.ask()
-        let startedAt = ContinuousClock.now
-        do {
+        // Only what is new, now and then whole (RoomReads); exactly as many new as come at most: whole at once.
+        for _ in 0..<2 {
+            let ask = reads.next()
+            let startedAt = ContinuousClock.now
             let asking = CACurrentMediaTime()
-            let fresh = try await api.room(id, etag: etag)
+            let fresh: (room: RoomDetail, etag: String?)?
+            do {
+                fresh = try await api.room(id, etag: ask.etag, after: ask.after)
+            } catch APIError.http(let status, _) where status == 404 {
+                // Late, after a later reading was taken: not this room's state now — no closing the page on it, no
+                // stale error over what is shown (review #1276, #2760). Taken, it stands for this reading in the order.
+                guard reads.failed(ask) else { return }
+                gone = true
+                return
+            } catch {
+                guard reads.failed(ask) else { return }
+                self.error = error.localizedDescription
+                return
+            }
+            switch reads.took(ask, fresh.map { ($0.room, $0.etag) }, before: detail) {
             // One asked later has been taken already: this answer is older than what is shown — even "unchanged",
-            // which was against the version it was asked with.
-            guard order.take(mine) else { return }
-            if let fresh { take(fresh.room); etag = fresh.etag }
+            // which was against the version it was asked with. Nothing, not even the error cleared nor the room read.
+            case .late: return
+            case .same: break
+            case .again(let came):
+                // What came holds the user's own too, Sending until said; the rest is read whole now.
+                read?(id, came)
+                startOver()
+                continue
+            case .room(let room, let came, let startOver):
+                older = RoomReads.above(older, before: detail, detail: room, came: came, startOver: startOver)
+                if startOver { timeline += 1 }
+                // Every message that came is the outbox's to look at, not only the last ones the room keeps (#2754).
+                take(room, came: came)
+            }
             // What is shown is the Mac's as of when this was asked, not a copy kept from before.
             confirmedAt = startedAt
             if first { OpenClock.mark("room read from the Mac in \(OpenClock.ms(since: asking))ms") }
-            error = nil
-            await markRead(api)
-            if first { OpenClock.mark("marked read") }
-        } catch APIError.http(let status, _) where status == 404 {
-            // Late, after a later reading was taken: not this room's state now — no closing the page on it, no stale
-            // error over what is shown (review #1276). Taken, it stands for this reading in the order too.
-            guard order.take(mine) else { return }
-            gone = true
-        } catch {
-            guard order.take(mine) else { return }
-            self.error = error.localizedDescription
+            break
         }
+        error = nil
+        await markRead(api)
+        if first { OpenClock.mark("marked read") }
     }
+
+    /// The page lets go of the messages it has: those of a read now are not known to reach them (review #2759, #2777).
+    private func startOver() {
+        timeline += 1
+        older = []
+        detail = detail?.with(messages: [])
+    }
+
+    /// The next read is whole: the page back on screen, another address (RoomReads).
+    func readWhole() { reads.again() }
 
     /// The timeline's messages with those the Mac said back to the outbox that this page's read has not yet: in the
     /// room's own talk, after what it has.
@@ -483,9 +518,13 @@ final class RoomPageModel {
             var failed = false
             while tries < Self.revealPages, let top = shown.first?.seq, top > seq {
                 tries += 1
+                let era = timeline
                 let page = try? await api.roomMessages(id, before: top, limit: 200, main: true)
                 guard still(jump) else { return nil }
                 guard let page else { failed = true; break }
+                // The page started over meanwhile (review #2759): what was above its old first is not above its first
+                // now — read on from where it is.
+                guard era == timeline else { continue }
                 guard !page.messages.isEmpty else { break }
                 older = (page.messages + older).sorted { $0.seq < $1.seq }
             }
@@ -512,17 +551,32 @@ final class RoomPageModel {
         return try await api.roomMessages(id, query: q, limit: 100).messages
     }
 
-    private func take(_ fresh: RoomDetail, kept: Bool = false) {
+    /// `came`: the messages the answer brought (an after's may be more than the room keeps); nil: the room's.
+    private func take(_ fresh: RoomDetail, came: [RoomMessage]? = nil, kept: Bool = false) {
         if seenAtOpen == nil { seenAtOpen = fresh.room.readSeq }
         noteYourName(fresh, kept: kept)
         detail = fresh
         // What the Mac has of the user's: off the outbox (a copy kept on the phone says only what was).
-        if !kept { read?(id, fresh.messages) }
+        if !kept { read?(id, came ?? fresh.messages) }
     }
 
-    /// Read again whole now: the Mac said a message of the user's back.
+    /// Read again now, not "unchanged": the Mac said a message of the user's back, which the page shows meanwhile. Only
+    /// what is new is asked for, after the last message read — not after the user's own, which others' may come before.
     func readAgain(_ api: AgentSwitchAPI?) async {
-        etag = nil
+        reads.forget()
+        await refresh(api)
+    }
+
+    /// One the user deleted or took back, above the room's last messages: as a read would have it now — the read after
+    /// reaches only the room's last ones.
+    private func markDeleted(_ seq: Int) {
+        if let i = older.firstIndex(where: { $0.seq == seq }) { older[i] = older[i].asDeleted() }
+    }
+
+    /// Something the user did to the room: it is read whole, as it is now (what was done may be to an older message).
+    private func readAfterDoing(_ api: AgentSwitchAPI) async {
+        reads.again()
+        reads.forget()
         await refresh(api)
     }
 
@@ -574,8 +628,7 @@ final class RoomPageModel {
         guard let api else { return false }
         do {
             try await work(api)
-            etag = nil
-            await refresh(api)
+            await readAfterDoing(api)
             return true
         } catch {
             self.error = error.localizedDescription
@@ -597,8 +650,7 @@ final class RoomPageModel {
         } catch {
             missed.append(error.localizedDescription)
         }
-        etag = nil
-        await refresh(api)
+        await readAfterDoing(api)
         if !missed.isEmpty { self.error = missed.joined(separator: "\n") }
     }
 
@@ -609,11 +661,11 @@ final class RoomPageModel {
         do {
             try await api.deleteRoomMessage(room: id, seq: seq, tell: tell)
             if replyTo == seq { replyTo = nil }
+            markDeleted(seq)
         } catch {
             self.error = error.localizedDescription
         }
-        etag = nil
-        await refresh(api)
+        await readAfterDoing(api)
     }
 
     /// 撤回 (user #288, on the phone #888): deleted, and its sender and those who had it taken back to before it. Who
@@ -623,12 +675,12 @@ final class RoomPageModel {
         do {
             let missed = try await api.recallRoomMessage(room: id, seq: seq)
             if replyTo == seq { replyTo = nil }
+            markDeleted(seq)
             if !missed.isEmpty { self.error = "这些成员没能退回，已发消息让它们忽略：" + missed.map { "@\($0.handle)：\($0.why)" }.joined(separator: "；") }
         } catch {
             self.error = error.localizedDescription
         }
-        etag = nil
-        await refresh(api)
+        await readAfterDoing(api)
     }
 
     func delete(_ api: AgentSwitchAPI?) async {

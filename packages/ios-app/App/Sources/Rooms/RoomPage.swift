@@ -7,6 +7,17 @@ import SwiftUI
 /// no frames; a reply's quote in one line; on the user's own message for others, how many have read it. 话题 lists its
 /// topics, ⌕ searches, 👥 opens the members; ⋯ has the board of the topics with a status (user #837: no tasks, only
 /// topics). The room is read again every few seconds while the page is on screen, and what is in it is then seen.
+/// Back on screen: what changed meanwhile to older messages (deleted, taken back) is read whole (RoomReads). A modifier
+/// of its own: the page's body takes long enough to type-check (lead #1601).
+private struct ReadsWholeInFront: ViewModifier {
+    let model: RoomPageModel
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content.onChange(of: phase) { _, now in if now == .active { model.readWhole() } }
+    }
+}
+
 struct RoomPage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
@@ -149,6 +160,8 @@ struct RoomPage: View {
         .task(id: app.connection.endpoint) {
             // What the room's reads hold of the user's is off the outbox.
             model.read = { [weak rooms = app.rooms] room, messages in rooms?.outbox.seen(room, messages) }
+            // Opened, or another address: read whole first, then only what is new (RoomReads).
+            model.readWhole()
             while !Task.isCancelled {
                 // Read only from the Mac the room is on: another one shown has no such room (and its answer is not
                 // this one's).
@@ -162,7 +175,8 @@ struct RoomPage: View {
             guard let at = model.confirmedAt, let seats = model.detail?.seats else { return }
             app.rooms.retries.settle(mac: model.mac, seats: seats, askedAt: at)
         }
-        // The Mac said a message of the user's back: the room read again whole, the message shown meanwhile.
+        .modifier(ReadsWholeInFront(model: model))
+        // The Mac said a message of the user's back: the room read again, the message shown meanwhile.
         .onChange(of: app.rooms.said[model.id]?.last?.seq) { _, seq in
             if seq != nil, app.profile?.fingerprint == model.mac { Task { await model.readAgain(app.api) } }
         }

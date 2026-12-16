@@ -158,10 +158,15 @@ extension AgentSwitchAPI {
         }
     }
 
-    /// One room with its seats as they are now and its last messages; nil: unchanged since `etag`.
-    public func room(_ id: String, etag: String?) async throws -> (room: RoomDetail, etag: String?)? {
+    /// One room with its seats as they are now and its last messages (`after`: only those after that number, the
+    /// earliest `RoomReads.most`); nil: unchanged since `etag`.
+    /// A read of its own, never one already on its way (review #2776): an older read of the same address and version
+    /// that comes back late says the room as it was, and shared it would be taken as this one, in this one's turn.
+    public func room(_ id: String, etag: String?, after: Int? = nil) async throws -> (room: RoomDetail, etag: String?)? {
         // The room's own talk (`main`): a topic's replies are read in the topic, but those sent to the room as well.
-        guard let got: (folder: RoomDetail, etag: String?) = try await versioned(["rooms", id], query: [URLQueryItem(name: "main", value: "1")], etag: etag) else { return nil }
+        var query = [URLQueryItem(name: "main", value: "1")]
+        if let after { query.append(URLQueryItem(name: "after", value: String(after))) }
+        guard let got: (folder: RoomDetail, etag: String?) = try await versioned(["rooms", id], query: query, etag: etag, alone: true) else { return nil }
         return (got.folder, got.etag)
     }
 

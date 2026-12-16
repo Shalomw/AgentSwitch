@@ -20,9 +20,10 @@ public final class ResponseCache: Sendable {
             .appendingPathComponent(String(fingerprint.prefix(16)).lowercased(), isDirectory: true))
     }
 
-    /// Whether a read is kept: a page's first read, not a later page of it (`before`) nor anything else.
+    /// Whether a read is kept: a page's first read, not a later page of it (`before`), nor only what is new in it
+    /// (`after`: the next start shows the room whole, as its last whole read had it), nor anything else.
     public static func keeps(_ path: [String], query: [URLQueryItem]) -> Bool {
-        if query.contains(where: { $0.name == "before" || $0.name == "q" }) { return false }
+        if query.contains(where: { ["before", "after", "q"].contains($0.name) }) { return false }
         switch path.count {
         case 1: return ["terminals", "sessions", "rooms"].contains(path[0])
         case 2: return path[0] == "rooms" && !["attention", "search", "avatars"].contains(path[1])

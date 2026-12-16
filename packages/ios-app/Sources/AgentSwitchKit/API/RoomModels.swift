@@ -350,6 +350,13 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         self.at = at
     }
 
+    /// Deleted (删除, 撤回) as a read would have it now: no words, no files, its place kept — for a copy above the room's
+    /// last messages, which a read of the room does not reach.
+    public func asDeleted() -> RoomMessage {
+        RoomMessage(seq: seq, from: from, to: to, replyTo: replyTo, text: "", at: at, files: [], task: task, expects: expects, deleted: true, aside: aside,
+                    rewound: rewound, relayed: relayed, topic: topic, alsoRoom: alsoRoom, thread: thread, cid: cid)
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         seq = try c.decode(Int.self, forKey: .seq)
@@ -1133,6 +1140,12 @@ public struct RoomDetail: Decodable, Sendable, Hashable {
             if !kept.isEmpty { made[n] = kept }
         }
         return made
+    }
+
+    /// The same room with other messages: those an `after` read added to the ones the page had (RoomReads).
+    public func with(messages: [RoomMessage]) -> RoomDetail {
+        RoomDetail(room: room, seats: seats, messages: messages, receipts: receipts, problems: problems, notes: notes, tasks: tasks, folder: folder,
+                   claims: claims, taskStats: taskStats, reads: reads, topics: topics, threads: threads)
     }
 
     public func seat(_ handle: String) -> RoomSeat? { seats.first { $0.handle == handle } }

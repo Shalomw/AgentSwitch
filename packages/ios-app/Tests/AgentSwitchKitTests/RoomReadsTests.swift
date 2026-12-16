@@ -1,0 +1,255 @@
+import Foundation
+import XCTest
+@testable import AgentSwitchKit
+
+/// Batch 2 item 5 (batch2-item5.md; lead #2711, iPhone #2718): a room's page reads only what is new, now and then whole;
+/// review #2754–#2777 as on Android.
+final class RoomReadsTests: XCTestCase {
+    private let t0 = ContinuousClock.now
+    private let lan = APIEndpoint(host: "192.168.1.5", port: 4713, kind: .lan)
+
+    private static func m(_ seq: Int, _ text: String = "", deleted: Bool = false) -> RoomMessage {
+        RoomMessage(seq: seq, from: "ui", text: text.isEmpty ? "说 \(seq)" : text, deleted: deleted)
+    }
+
+    private static func room(_ seqs: some Sequence<Int>, name: String = "周末小组", last: Int? = nil) -> RoomDetail {
+        let messages = seqs.map { m($0) }
+        return RoomDetail(room: RoomInfo(id: "r1", name: name, lastSeq: last ?? messages.last?.seq ?? 0), seats: [], messages: messages)
+    }
+
+    private func at(_ seconds: Int) -> ContinuousClock.Instant { t0 + .seconds(seconds) }
+
+    /// The page's room after a take, as RoomPageModel puts it.
+    private func shown(_ take: RoomReads.Take, before: RoomDetail?) -> RoomDetail? {
+        if case .room(let detail, _, _) = take { return detail }
+        return before
+    }
+
+    // MARK: - after
+
+    func testWithMessagesItAsksForThoseAfterAndAddsThemInOrderOnce() {
+        var reads = RoomReads()
+        let first = reads.next(now: at(0))
+        XCTAssertNil(first.after, "the first read is whole")
+        let page = shown(reads.took(first, (Self.room(1...5), "\"w1\""), before: nil, now: at(0)), before: nil)
+        let ask = reads.next(now: at(2))
+        XCTAssertEqual(ask.after, 5)
+        XCTAssertNil(ask.etag, "an after's version is not a whole one's")
+        let take = reads.took(ask, (Self.room(6...7, name: "改了名"), "\"a1\""), before: page, now: at(2))
+        guard case .room(let detail, let came, let startOver) = take else { return XCTFail("\(take)") }
+        XCTAssertEqual(detail.messages.map(\.seq), Array(1...7))
+        XCTAssertEqual(came.map(\.seq), [6, 7])
+        XCTAssertFalse(startOver)
+        XCTAssertEqual(detail.room.name, "改了名", "the rest stands in place of what was")
+        let more = reads.next(now: at(4))
+        XCTAssertEqual(more.after, 7)
+        XCTAssertNil(more.etag, "another after: the version of the one before is not its")
+    }
+
+    /// Review #2754: the room keeps its last 200; every one that came goes to the page, and what falls off the top
+    /// stays in the timeline.
+    func testEveryOneThatCameIsThePagesThoughTheRoomKeepsItsLast() {
+        var reads = RoomReads()
+        let page = shown(reads.took(reads.next(now: at(0)), (Self.room(1...200), nil), before: nil, now: at(0)), before: nil)
+        let ask = reads.next(now: at(2))
+        let take = reads.took(ask, (Self.room(201...500), nil), before: page, now: at(2))
+        guard case .room(let detail, let came, _) = take else { return XCTFail("\(take)") }
+        XCTAssertEqual(detail.messages.map(\.seq), Array(301...500))
+        XCTAssertEqual(came.count, 300)
+        let older = RoomReads.above([Self.m(-1)], before: page, detail: detail, came: came, startOver: false)
+        XCTAssertEqual(older.map(\.seq), [-1] + Array(1...300), "the timeline loses none of them")
+    }
+
+    // MARK: - whole
+
+    func testWholeFirstAfterAFailureAfterAgainAndEveryThirtySeconds() {
+        var reads = RoomReads()
+        var page: RoomDetail?
+        func read(_ s: Int, _ seqs: ClosedRange<Int>) -> Int? {
+            let ask = reads.next(now: at(s))
+            page = shown(reads.took(ask, (Self.room(seqs), nil), before: page, now: at(s)), before: page)
+            return ask.after
+        }
+        XCTAssertNil(read(0, 1...3))
+        XCTAssertEqual(read(2, 4...4), 3)
+        let lost = reads.next(now: at(4))
+        XCTAssertEqual(lost.after, 4)
+        XCTAssertTrue(reads.failed(lost))
+        XCTAssertNil(read(6, 1...5), "the connection back: whole")
+        XCTAssertEqual(read(8, 6...6), 5)
+        reads.again()
+        XCTAssertNil(read(10, 1...6), "on screen again: whole")
+        XCTAssertEqual(read(39, 7...7), 6)
+        XCTAssertNil(reads.next(now: at(40)).after, "30 s since the last whole read")
+    }
+
+    /// What an after cannot see (deleted, taken back) is seen by the whole read: its messages stand in place of the
+    /// page's, number by number.
+    func testAWholeReadPutsTheRoomsLastInPlaceOfWhatThePageHad() {
+        var reads = RoomReads()
+        let page = shown(reads.took(reads.next(now: at(0)), (Self.room(1...5), nil), before: nil, now: at(0)), before: nil)
+        reads.again()
+        let ask = reads.next(now: at(2))
+        var now = Self.room(1...5)
+        now = now.with(messages: now.messages.map { $0.seq == 3 ? Self.m(3, "这条消息已删除", deleted: true) : $0 })
+        guard case .room(let detail, _, let startOver) = reads.took(ask, (now, nil), before: page, now: at(2)) else { return XCTFail() }
+        XCTAssertFalse(startOver)
+        XCTAssertEqual(detail.message(3)?.deleted, true)
+    }
+
+    /// Review #2777: exactly as many as an after brings at most — there may be more: they are said to the outbox, the
+    /// page lets go of what it has and reads whole at once, with nothing between.
+    func testExactlyTheMostAnAfterBringsIsReadWholeAtOnce() {
+        var reads = RoomReads()
+        let page = shown(reads.took(reads.next(now: at(0)), (Self.room(1...3), nil), before: nil, now: at(0)), before: nil)
+        let ask = reads.next(now: at(2))
+        XCTAssertEqual(ask.after, 3)
+        guard case .again(let came) = reads.took(ask, (Self.room(4...1003), nil), before: page, now: at(2)) else { return XCTFail() }
+        XCTAssertEqual(came.count, 1000)
+        let whole = reads.next(now: at(2))
+        XCTAssertNil(whole.after)
+        // The page has let go: the whole read starts it again, not over again.
+        guard case .room(let detail, _, let startOver) = reads.took(whole, (Self.room(1004...1203), nil), before: nil, now: at(2)) else { return XCTFail() }
+        XCTAssertFalse(startOver)
+        XCTAssertEqual(detail.messages.count, 200)
+        XCTAssertEqual(reads.next(now: at(4)).after, 1203)
+
+        var fewer = RoomReads()
+        let had = shown(fewer.took(fewer.next(now: at(0)), (Self.room(1...3), nil), before: nil, now: at(0)), before: nil)
+        guard case .room = fewer.took(fewer.next(now: at(2)), (Self.room(4...1002), nil), before: had, now: at(2)) else { return XCTFail("999: all there is") }
+    }
+
+    /// Review #2759: a whole read of a full page all after what the page has (an answer's, or the copy kept from
+    /// before) may not reach it: the page starts over from it. One that reaches it, or is not full, does not.
+    func testAWholeReadThatDoesNotReachWhatThePageHasStartsItOver() {
+        var reads = RoomReads()
+        reads.known(Self.room(1...10).messages)
+        let ask = reads.next(now: at(0))
+        XCTAssertNil(ask.after, "a copy kept from before is no whole read")
+        guard case .room(_, _, let startOver) = reads.took(ask, (Self.room(500...699), nil), before: Self.room(1...10), now: at(0)) else { return XCTFail() }
+        XCTAssertTrue(startOver)
+        XCTAssertEqual(reads.next(now: at(2)).after, 699)
+
+        var reaching = RoomReads()
+        reaching.known(Self.room(1...10).messages)
+        guard case .room(_, _, let overlaps) = reaching.took(reaching.next(now: at(0)), (Self.room(10...209), nil), before: nil, now: at(0)) else { return XCTFail() }
+        XCTAssertFalse(overlaps)
+
+        var short = RoomReads()
+        short.known(Self.room(1...10).messages)
+        guard case .room(_, _, let few) = short.took(short.next(now: at(0)), (Self.room(500...699).with(messages: Array(Self.room(500...698).messages)), nil), before: nil, now: at(0)) else { return XCTFail() }
+        XCTAssertFalse(few, "fewer than a page: the room has no more")
+        XCTAssertEqual(RoomReads.above([Self.m(1)], before: Self.room(2...3), detail: Self.room(500...699), came: [], startOver: true), [])
+    }
+
+    /// One deleted or taken back above the room's last messages, which no read reaches: as a read would have it now.
+    func testADeletedCopyHasNoWordsNorFilesAndKeepsItsPlace() {
+        let one = RoomMessage(seq: 7, from: "ui", replyTo: 3, text: "看 a.png", at: 9, files: ["a.png"], topic: 2, alsoRoom: true, cid: "c7")
+        let gone = one.asDeleted()
+        XCTAssertTrue(gone.deleted)
+        XCTAssertEqual(gone.text, "")
+        XCTAssertEqual(gone.files, [])
+        XCTAssertEqual([gone.seq, gone.replyTo, gone.topic], [7, 3, 2])
+        XCTAssertEqual(gone.at, 9)
+        XCTAssertTrue(gone.alsoRoom)
+        XCTAssertEqual(gone.cid, "c7")
+    }
+
+    // MARK: - versions
+
+    /// Review #2756: each kind's version is its own, an after's only for the same after; a 304 brings back the room as
+    /// that kind's last answer had it, when the other kind's came since.
+    func testTheVersionsAreKeptApartAndA304BringsBackItsOwnRoom() {
+        var reads = RoomReads()
+        var page: RoomDetail? = nil
+        let whole = reads.next(now: at(0))
+        page = shown(reads.took(whole, (Self.room(1...3, name: "A"), "\"w1\""), before: page, now: at(0)), before: page)
+        let after = reads.next(now: at(2))
+        XCTAssertEqual(after.after, 3)
+        XCTAssertNil(after.etag)
+        page = shown(reads.took(after, (Self.room([], name: "B", last: 3), "\"a1\""), before: page, now: at(2)), before: page)
+        XCTAssertEqual(page?.room.name, "B")
+        XCTAssertEqual(page?.messages.map(\.seq), [1, 2, 3])
+        let again = reads.next(now: at(4))
+        XCTAssertEqual(again.after, 3)
+        XCTAssertEqual(again.etag, "\"a1\"", "the same after: its own version")
+        XCTAssertEqual(reads.took(again, nil, before: page, now: at(4)), .same)
+        reads.again()
+        let back = reads.next(now: at(6))
+        XCTAssertNil(back.after)
+        XCTAssertEqual(back.etag, "\"w1\"", "a whole read is asked with a whole one's version")
+        let take = reads.took(back, nil, before: page, now: at(6))
+        guard case .room(let restored, _, false) = take else { return XCTFail("\(take)") }
+        XCTAssertEqual(restored.room.name, "A", "the room as the whole read had it")
+        XCTAssertEqual(reads.took(reads.next(now: at(8)), nil, before: restored, now: at(8)), .room(Self.room([1, 2, 3], name: "B", last: 3), messages: [], startOver: false))
+    }
+
+    /// The page put in something no answer had (the user's own, said back): the next answer is no 304, and its after is
+    /// still the last read.
+    func testForgottenTheNextAnswerIsWhole() {
+        var reads = RoomReads()
+        let page = shown(reads.took(reads.next(now: at(0)), (Self.room(1...3), "\"w1\""), before: nil, now: at(0)), before: nil)
+        _ = reads.took(reads.next(now: at(2)), (Self.room([], last: 3), "\"a1\""), before: page, now: at(2))
+        reads.forget()
+        let ask = reads.next(now: at(4))
+        XCTAssertEqual(ask.after, 3)
+        XCTAssertNil(ask.etag)
+        reads.again()
+        XCTAssertNil(reads.next(now: at(6)).etag)
+    }
+
+    // MARK: - order
+
+    /// Review #2755, #2760: answers and failures in the order asked, whole or after: a late one leaves the page as it
+    /// is — no room, no error, no whole read asked for.
+    func testLateAnswersAndFailuresAreLetGo() {
+        var reads = RoomReads()
+        let page = shown(reads.took(reads.next(now: at(0)), (Self.room(1...3), nil), before: nil, now: at(0)), before: nil)
+        let old = reads.next(now: at(2))
+        reads.again()
+        let new = reads.next(now: at(2))
+        XCTAssertEqual(old.after, 3)
+        XCTAssertNil(new.after)
+        _ = reads.took(new, (Self.room(1...5), nil), before: page, now: at(2))
+        XCTAssertEqual(reads.took(old, (Self.room([4]), nil), before: page, now: at(3)), .late)
+        XCTAssertFalse(reads.failed(old))
+        XCTAssertEqual(reads.next(now: at(4)).after, 5, "a late failure asks for no whole read")
+
+        let first = reads.next(now: at(6))
+        let second = reads.next(now: at(6))
+        XCTAssertTrue(reads.failed(second))
+        XCTAssertEqual(reads.took(first, (Self.room([6]), nil), before: page, now: at(7)), .late, "a later failure was taken")
+    }
+
+    // MARK: - the Mac
+
+    /// `after` goes in the query; every read of the room is its own (review #2776); an after's answer is not kept for the
+    /// next start, a whole one's is.
+    func testTheReadAsksAfterGoesAloneAndIsNotKept() async throws {
+        let transport = FakeTransport { req, _ in
+            try await Task.sleep(for: .milliseconds(100))
+            let after = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "after" }
+            let messages = after == nil ? #"[{"seq":1,"from":"ui","text":"一"}]"# : #"[{"seq":2,"from":"ui","text":"二"}]"#
+            let body = #"{"room":{"id":"r1","name":"周末小组","lastSeq":2,"readSeq":0},"seats":[],"messages":"# + messages + "}"
+            return (Data(body.utf8), httpResponse(req.url))
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        var built = AgentSwitchAPI(endpoints: FixedEndpoint(lan), transport: transport, token: "t")
+        built.coalescer = ReadCoalescer()
+        built.cache = ResponseCache(folder: folder)
+        let api = built
+        async let a = api.room("r1", etag: nil)
+        async let b = api.room("r1", etag: nil)
+        _ = try await (a, b)
+        XCTAssertEqual(transport.requests.count, 2, "not shared with the same read on its way")
+        XCTAssertEqual(api.cached(["rooms", "r1"], as: RoomDetail.self)?.value.messages.map(\.seq), [1])
+        let got = try await api.room("r1", etag: nil, after: 1)
+        XCTAssertEqual(got?.room.messages.map(\.seq), [2])
+        let query = URLComponents(url: try XCTUnwrap(transport.requests.last?.url), resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(query.first { $0.name == "after" }?.value, "1")
+        XCTAssertEqual(query.first { $0.name == "main" }?.value, "1")
+        XCTAssertEqual(api.cached(["rooms", "r1"], as: RoomDetail.self)?.value.messages.map(\.seq), [1], "the next start shows the whole read")
+        XCTAssertFalse(ResponseCache.keeps(["rooms", "r1"], query: [URLQueryItem(name: "main", value: "1"), URLQueryItem(name: "after", value: "1")]))
+    }
+}
