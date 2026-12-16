@@ -4,12 +4,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.agentswitch.kit.design.PixelIcon
@@ -119,6 +125,8 @@ fun LookSwitch(
 
 /**
  * Sharp equal-width zero-jump segmented switch for Pixel mode (mirrors Mac & iOS `PixelSegmentedSwitch`).
+ * Uses equal-width segments whenever every label fits cleanly; automatically falls back to natural-width
+ * horizontal scrolling under large system font scales (e.g. 200%) so counts and labels are never clipped.
  */
 @Composable
 fun PixelSegmentedSwitch(
@@ -127,30 +135,92 @@ fun PixelSegmentedSwitch(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(34.dp)
-            .background(Theme.base, RectangleShape)
-            .border(1.dp, Theme.line, RectangleShape),
-    ) {
-        for ((i, label) in labels.withIndex()) {
-            if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Theme.line))
-            val active = i == selected
+    if (labels.isEmpty()) return
+    val boldStyle = mono(13, FontWeight.SemiBold)
+    val normalStyle = mono(13, FontWeight.Normal)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val equalPadPx = with(density) { 12.dp.toPx() }
+        val scrollPadPx = with(density) { 20.dp.toPx() }
+        val dividerPx = with(density) { 1.dp.toPx() }
+        val availablePx = with(density) { maxWidth.toPx() }
+        val labelWidthsPx = labels.map { label ->
+            measurer.measure(label, style = boldStyle, maxLines = 1, softWrap = false).size.width.toFloat()
+        }
+        val dividersTotalPx = dividerPx * (labels.size - 1)
+        val equalSlotPx = (availablePx - dividersTotalPx) / labels.size
+        val fitsEqual = (labelWidthsPx.max() + equalPadPx) <= equalSlotPx
+        val naturalWidthsPx = labelWidthsPx.map { it + scrollPadPx }
+        val fitsProportional = !fitsEqual && (naturalWidthsPx.sum() + dividersTotalPx) <= availablePx
+
+        if (fitsEqual || fitsProportional) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .defaultMinSize(minHeight = 34.dp)
+                    .background(Theme.base, RectangleShape)
+                    .border(1.dp, Theme.line, RectangleShape),
+            ) {
+                for ((i, label) in labels.withIndex()) {
+                    if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Theme.line))
+                    val active = i == selected
+                    val segWeight = if (fitsEqual) 1f else naturalWidthsPx[i].coerceAtLeast(1f)
+                    Box(
+                        Modifier
+                            .weight(segWeight)
+                            .fillMaxHeight()
+                            .background(if (active) Theme.fill else Color.Transparent, RectangleShape)
+                            .selectable(selected = active, role = Role.RadioButton) { onSelect(i) }
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) Theme.onFill else Theme.secondaryInk,
+                            style = if (active) boldStyle else normalStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        } else {
             Box(
                 Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(if (active) Theme.fill else Color.Transparent, RectangleShape)
-                    .selectable(selected = active, role = Role.RadioButton) { onSelect(i) },
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .background(Theme.base, RectangleShape)
+                    .border(1.dp, Theme.line, RectangleShape),
             ) {
-                Text(
-                    text = label,
-                    color = if (active) Theme.onFill else Theme.secondaryInk,
-                    style = mono(13, if (active) FontWeight.SemiBold else FontWeight.Normal),
-                    maxLines = 1,
-                )
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .height(IntrinsicSize.Min)
+                        .defaultMinSize(minHeight = 34.dp),
+                ) {
+                    for ((i, label) in labels.withIndex()) {
+                        if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(Theme.line))
+                        val active = i == selected
+                        Box(
+                            Modifier
+                                .fillMaxHeight()
+                                .background(if (active) Theme.fill else Color.Transparent, RectangleShape)
+                                .selectable(selected = active, role = Role.RadioButton) { onSelect(i) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (active) Theme.onFill else Theme.secondaryInk,
+                                style = if (active) boldStyle else normalStyle,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
