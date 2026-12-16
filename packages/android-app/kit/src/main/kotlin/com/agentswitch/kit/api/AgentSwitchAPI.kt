@@ -142,12 +142,15 @@ class AgentSwitchAPI(
 
     // MARK: - plumbing
 
-    /** A GET, retried once (on whatever endpoint is selected then) after a transport failure. */
-    suspend fun <T> get(path: List<String>, reply: KSerializer<T>, query: List<URLQueryItem> = emptyList()): T =
+    /**
+     * A GET, retried once (on whatever endpoint is selected then) after a transport failure. `alone`: neither it nor its
+     * retry shares a read of the same already on its way ([exchange]).
+     */
+    suspend fun <T> get(path: List<String>, reply: KSerializer<T>, query: List<URLQueryItem> = emptyList(), alone: Boolean = false): T =
         try {
-            perform("GET", path, query, null, reply)
+            perform("GET", path, query, null, reply, alone = alone)
         } catch (e: APIError.Transport) {
-            perform("GET", path, query, null, reply)
+            perform("GET", path, query, null, reply, alone = alone)
         }
 
     suspend fun <T, B> post(path: List<String>, body: B, bodySerializer: KSerializer<B>, reply: KSerializer<T>): T =
@@ -196,8 +199,9 @@ class AgentSwitchAPI(
         reply: KSerializer<T>,
         timeout: Duration? = null,
         contentType: String = "application/json",
+        alone: Boolean = false,
     ): T {
-        val (data, response) = exchange(method, path, query, body, timeout = timeout, contentType = contentType)
+        val (data, response) = exchange(method, path, query, body, timeout = timeout, contentType = contentType, alone = alone)
         return decode(data, response, reply)
     }
 

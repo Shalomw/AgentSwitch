@@ -11,7 +11,9 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import com.agentswitch.kit.storage.ReadCoalescer
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -71,7 +73,8 @@ class RoomTopicReadTest {
     private fun scene(body: suspend CoroutineScope.(Mac, AgentSwitchAPI, RoomsStore, RoomPageModel, RoomTopicModel) -> Unit) = runBlocking {
         val mac = Mac()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "tok")
+        // As the app's: the same read asked twice shares one (AppModel), but for those sent alone.
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "tok").also { it.coalescer = ReadCoalescer() }
         try {
             withTimeout(5_000) {
                 val store = RoomsStore(scope) { api }
@@ -131,5 +134,33 @@ class RoomTopicReadTest {
         gate.complete(Unit)
         reading.join()
         assertEquals(listOf(5, 18), seqs(topic), "review #3039")
+    }
+
+    /**
+     * Review #3051: the same topic open twice (a page each). A's read is out before B's reply goes; the room's read finds
+     * the reply; B reads then. B's read is its own, not a share of A's from before: the reply stays on B's page.
+     */
+    @Test
+    fun theSameTopicOpenTwiceDoesNotShareARead() = scene { mac, api, store, room, a ->
+        val b = RoomTopicModel(room, 5)
+        store.listen("r") { b.took(it) }
+        a.load(api)
+        b.load(api)
+        val gate = CompletableDeferred<Unit>().also { mac.topicGate = it }
+        val aReading = launch { a.load(api, force = true) }
+        mac.topicOut.await()
+        b.alsoRoom = true
+        b.draft = "hi"
+        b.send(store, api)
+        room.refresh(api)
+        assertTrue(store.outbox.items.value.isEmpty())
+        val asked = mac.asked.count { it == "GET /rooms/r/messages" }
+        val bReading = launch(start = CoroutineStart.UNDISPATCHED) { b.load(api, force = true) }
+        gate.complete(Unit)
+        aReading.join()
+        bReading.join()
+        assertEquals(listOf(5, 18), seqs(b), "review #3051")
+        assertEquals(asked + 1, mac.asked.count { it == "GET /rooms/r/messages" }, "B's read went to the Mac itself")
+        assertEquals(listOf(5, 18), seqs(a))
     }
 }
