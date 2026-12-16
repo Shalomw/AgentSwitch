@@ -280,7 +280,14 @@ final class RoomsStore {
 @Observable
 final class RoomPageModel {
     let id: String
-    private(set) var detail: RoomDetail?
+    /// The room's messages as the page shows them: the room as last read, what is above it, and what was deleted here
+    /// (RoomTimeline).
+    private(set) var timeline: RoomTimeline
+    /// The room as last read (its last messages).
+    var detail: RoomDetail? { timeline.detail }
+    /// Messages above the room's last page: those that fell off its top, and those read to reach one further up (a
+    /// search's hit, a quote's original).
+    var older: [RoomMessage] { timeline.older }
     /// When the reading that `detail` now stands for was asked — one the Mac answered (a new room, or "unchanged"
     /// against the version shown) — not a copy kept on the phone: what a Retry kept is let go by (review #1251).
     private(set) var confirmedAt: ContinuousClock.Instant?
@@ -290,7 +297,7 @@ final class RoomPageModel {
     @ObservationIgnored private var reads = RoomReads()
     /// The times the page let go of the messages it had and started again (review #2759): a page above read before is
     /// not its.
-    @ObservationIgnored private var timeline = 0
+    @ObservationIgnored private var startedOver = 0
     /// The room was deleted (here or elsewhere): the page closes.
     private(set) var gone = false
     var error: String?
@@ -299,8 +306,6 @@ final class RoomPageModel {
     @ObservationIgnored private var attachTokens = RoomAttachTokens()
     /// The message being answered.
     var replyTo: Int?
-    /// Messages above the room's last page, read to reach one further up (a search's hit, a quote's original).
-    private(set) var older: [RoomMessage] = []
     /// A message to bring into view and mark for a moment (a search's hit, a quote tapped, 等你处理).
     var focus: Int?
     /// The pictures and files picked here to go with the next message (`RoomMessage.maxFiles` at most).
@@ -323,7 +328,7 @@ final class RoomPageModel {
 
     init(id: String, detail: RoomDetail? = nil, mac: String? = YourName.mac) {
         self.id = id
-        self.detail = detail
+        self.timeline = RoomTimeline(detail: detail)
         self.mac = mac
         seenAtOpen = detail?.room.readSeq
         noteYourName(detail, kept: true)
@@ -433,10 +438,9 @@ final class RoomPageModel {
                 startOver()
                 continue
             case .room(let room, let came, let startOver):
-                older = RoomReads.above(older, before: detail, detail: room, came: came, startOver: startOver)
-                if startOver { timeline += 1 }
+                if startOver { startedOver += 1 }
                 // Every message that came is the outbox's to look at, not only the last ones the room keeps (#2754).
-                take(room, came: came)
+                take(room, came: came, startOver: startOver)
             }
             // What is shown is the Mac's as of when this was asked, not a copy kept from before.
             confirmedAt = startedAt
@@ -450,9 +454,8 @@ final class RoomPageModel {
 
     /// The page lets go of the messages it has: those of a read now are not known to reach them (review #2759, #2777).
     private func startOver() {
-        timeline += 1
-        older = []
-        detail = detail?.with(messages: [])
+        startedOver += 1
+        timeline.startOver()
     }
 
     /// The next read is whole: the page back on screen, another address (RoomReads).
@@ -469,12 +472,11 @@ final class RoomPageModel {
 
     /// The messages the timeline shows: the room's, with what was read above them.
     var shown: [RoomMessage] {
-        guard let detail else { return [] }
-        guard let first = detail.messages.first?.seq else { return older }
         #if DEBUG
-        return older.filter { $0.seq < first } + detail.messages + demoSaid
+        guard detail?.messages.isEmpty == false else { return timeline.shown }
+        return timeline.shown + demoSaid
         #else
-        return older.filter { $0.seq < first } + detail.messages
+        return timeline.shown
         #endif
     }
 
@@ -483,7 +485,7 @@ final class RoomPageModel {
 
     /// The message by number, wherever the page has it.
     func message(_ seq: Int) -> RoomMessage? {
-        detail?.message(seq) ?? older.first { $0.seq == seq }
+        timeline.message(seq)
     }
 
     /// A message looked for by number: had, none in the room, or not to be read now (review #1696).
@@ -518,15 +520,15 @@ final class RoomPageModel {
             var failed = false
             while tries < Self.revealPages, let top = shown.first?.seq, top > seq {
                 tries += 1
-                let era = timeline
+                let era = startedOver
                 let page = try? await api.roomMessages(id, before: top, limit: 200, main: true)
                 guard still(jump) else { return nil }
                 guard let page else { failed = true; break }
                 // The page started over meanwhile (review #2759): what was above its old first is not above its first
                 // now — read on from where it is.
-                guard era == timeline else { continue }
+                guard era == startedOver else { continue }
                 guard !page.messages.isEmpty else { break }
-                older = (page.messages + older).sorted { $0.seq < $1.seq }
+                timeline.putAbove(page.messages)
             }
             if !(shown.contains { $0.seq == seq }) {
                 return failed ? "没能往前读到 #\(seq)，稍后再试" : tries >= Self.revealPages ? "#\(seq) 太早了：往前读了 \(Self.revealPages * 200) 条还没到，可以搜它的字" : "群里没有 #\(seq)"
@@ -552,10 +554,10 @@ final class RoomPageModel {
     }
 
     /// `came`: the messages the answer brought (an after's may be more than the room keeps); nil: the room's.
-    private func take(_ fresh: RoomDetail, came: [RoomMessage]? = nil, kept: Bool = false) {
+    private func take(_ fresh: RoomDetail, came: [RoomMessage]? = nil, startOver: Bool = false, kept: Bool = false) {
         if seenAtOpen == nil { seenAtOpen = fresh.room.readSeq }
         noteYourName(fresh, kept: kept)
-        detail = fresh
+        timeline.show(fresh, came: came ?? [], startOver: startOver)
         // What the Mac has of the user's: off the outbox (a copy kept on the phone says only what was).
         if !kept { read?(id, came ?? fresh.messages) }
     }
@@ -567,10 +569,10 @@ final class RoomPageModel {
         await refresh(api)
     }
 
-    /// One the user deleted or took back, above the room's last messages: as a read would have it now — the read after
-    /// reaches only the room's last ones.
+    /// One the user deleted or took back: shown so at once and from then on — above the room's last messages no read
+    /// reaches it, and a read asked before would bring its words back (review #3055).
     private func markDeleted(_ seq: Int) {
-        if let i = older.firstIndex(where: { $0.seq == seq }) { older[i] = older[i].asDeleted() }
+        timeline.deleted(seq)
     }
 
     /// Something the user did to the room: it is read whole, as it is now (what was done may be to an older message).

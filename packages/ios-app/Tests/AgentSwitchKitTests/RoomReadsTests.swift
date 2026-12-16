@@ -56,8 +56,11 @@ final class RoomReadsTests: XCTestCase {
         guard case .room(let detail, let came, _) = take else { return XCTFail("\(take)") }
         XCTAssertEqual(detail.messages.map(\.seq), Array(301...500))
         XCTAssertEqual(came.count, 300)
-        let older = RoomReads.above([Self.m(-1)], before: page, detail: detail, came: came, startOver: false)
-        XCTAssertEqual(older.map(\.seq), [-1] + Array(1...300), "the timeline loses none of them")
+        var timeline = RoomTimeline(detail: page)
+        timeline.putAbove([Self.m(-1)])
+        timeline.show(detail, came: came)
+        XCTAssertEqual(timeline.older.map(\.seq), [-1] + Array(1...300), "the timeline loses none of them")
+        XCTAssertEqual(timeline.shown.map(\.seq), [-1] + Array(1...500))
     }
 
     // MARK: - whole
@@ -139,7 +142,10 @@ final class RoomReadsTests: XCTestCase {
         short.known(Self.room(1...10).messages)
         guard case .room(_, _, let few) = short.took(short.next(now: at(0)), (Self.room(500...699).with(messages: Array(Self.room(500...698).messages)), nil), before: nil, now: at(0)) else { return XCTFail() }
         XCTAssertFalse(few, "fewer than a page: the room has no more")
-        XCTAssertEqual(RoomReads.above([Self.m(1)], before: Self.room(2...3), detail: Self.room(500...699), came: [], startOver: true), [])
+        var timeline = RoomTimeline(detail: Self.room(2...3))
+        timeline.putAbove([Self.m(1)])
+        timeline.show(Self.room(500...699), came: Self.room(500...699).messages, startOver: true)
+        XCTAssertEqual(timeline.shown.map(\.seq), Array(500...699), "nothing of before")
     }
 
     /// One deleted or taken back above the room's last messages, which no read reaches: as a read would have it now.
@@ -153,6 +159,37 @@ final class RoomReadsTests: XCTestCase {
         XCTAssertEqual(gone.at, 9)
         XCTAssertTrue(gone.alsoRoom)
         XCTAssertEqual(gone.cid, "c7")
+    }
+
+    /// Review #3055: deleted here while the room's last had it — the next whole read leaves it above, and a read asked
+    /// before the deletion brings its words back: shown deleted all the same. A page read above later too.
+    func testDeletedHereStaysDeletedWhateverComes() {
+        var timeline = RoomTimeline()
+        timeline.show(Self.room(1...200))
+        timeline.deleted(1)
+        XCTAssertEqual(timeline.message(1)?.deleted, true, "at once")
+        // A read asked before the deletion: #1 with its words.
+        timeline.show(Self.room(1...200), came: Self.room(1...200).messages)
+        XCTAssertEqual(timeline.message(1)?.deleted, true, "a read from before brings no words back")
+        timeline.show(Self.room(2...201), came: Self.room(2...201).messages)
+        XCTAssertEqual(timeline.older.map(\.seq), [1])
+        XCTAssertEqual(timeline.message(1)?.deleted, true, "fallen off the top, still deleted")
+        XCTAssertEqual(timeline.message(1)?.text, "")
+        timeline.deleted(150)
+        timeline.startOver()
+        timeline.show(Self.room(100...299))
+        timeline.putAbove(Self.room(1...99).messages + [Self.m(150)])
+        XCTAssertEqual(timeline.message(1)?.deleted, true, "a page above read after")
+        XCTAssertEqual(timeline.message(150)?.deleted, true)
+        XCTAssertEqual(timeline.message(2)?.deleted, false, "only those deleted here")
+
+        // The user's own, said back and deleted before a read had it; an after asked before brings it with many more.
+        var own = RoomTimeline()
+        own.show(Self.room(1...200))
+        own.deleted(201)
+        own.show(Self.room(251...450), came: Self.room(201...450).messages)
+        XCTAssertEqual(own.message(201)?.deleted, true, "come with an after and fallen above at once")
+        XCTAssertEqual(own.message(202)?.deleted, false)
     }
 
     // MARK: - versions

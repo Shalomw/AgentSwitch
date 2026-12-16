@@ -165,15 +165,67 @@ public struct RoomReads: Sendable {
     }
 }
 
-extension RoomReads {
-    /// What the timeline keeps above the room's messages once `detail` is shown: what it had above (`older`, and those of
-    /// `before` that fall off its top) and every one an answer brought that the room's last `whole` leave out (review
-    /// #2754), each by its number, the newest copy kept. None when the page starts over (review #2759).
-    public static func above(_ older: [RoomMessage], before: RoomDetail?, detail: RoomDetail, came: [RoomMessage], startOver: Bool) -> [RoomMessage] {
-        if startOver { return [] }
+/// What a room's page shows of its messages: the room as last read (`detail`, its last `RoomReads.whole`) and what is
+/// above it (`older`: what fell off its top, what an answer brought beyond it, the pages read above).
+/// - Nothing falls off the page as the room moves on: every message an answer brought stays (review #2754), until the
+///   page starts over (review #2759).
+/// - One the user deleted or took back here is shown deleted from then on, whatever comes: a read asked before it, or
+///   a copy above the room's last that no read reaches any more (review #3055).
+public struct RoomTimeline: Sendable, Equatable {
+    public private(set) var detail: RoomDetail?
+    public private(set) var older: [RoomMessage] = []
+    /// The messages deleted or taken back on this page, by number.
+    private var deletedHere: Set<Int> = []
+
+    public init(detail: RoomDetail? = nil) {
+        self.detail = detail
+    }
+
+    /// The room as an answer has it (or a copy kept from before): what had been shown above it and fell off its top
+    /// stays, with `came` (every message the answer brought); `startOver`: what the page had is let go first.
+    public mutating func show(_ room: RoomDetail, came: [RoomMessage] = [], startOver: Bool = false) {
+        if startOver {
+            older = []
+        } else if let first = room.messages.first?.seq {
+            var kept: [Int: RoomMessage] = [:]
+            for m in older + (detail?.messages ?? []) + came where m.seq < first { kept[m.seq] = m }
+            older = marked(kept.values.sorted { $0.seq < $1.seq })
+        }
+        detail = deletedHere.isEmpty ? room : room.with(messages: marked(room.messages))
+    }
+
+    /// The page lets go of its messages: those read next are not known to reach them (review #2759, #2777).
+    public mutating func startOver() {
+        older = []
+        detail = detail?.with(messages: [])
+    }
+
+    /// A page read above the first shown.
+    public mutating func putAbove(_ page: [RoomMessage]) {
+        older = marked((page + older).sorted { $0.seq < $1.seq })
+    }
+
+    /// Deleted or taken back here, the Mac said so: shown deleted at once, and from then on.
+    public mutating func deleted(_ seq: Int) {
+        deletedHere.insert(seq)
+        older = marked(older)
+        if let detail { self.detail = detail.with(messages: marked(detail.messages)) }
+    }
+
+    /// The messages shown, oldest first: those above the room's, then the room's.
+    public var shown: [RoomMessage] {
+        guard let detail else { return [] }
         guard let first = detail.messages.first?.seq else { return older }
-        var kept: [Int: RoomMessage] = [:]
-        for m in older + (before?.messages ?? []) + came where m.seq < first { kept[m.seq] = m }
-        return kept.values.sorted { $0.seq < $1.seq }
+        return older.filter { $0.seq < first } + detail.messages
+    }
+
+    /// A message by number, wherever the page has it.
+    public func message(_ seq: Int) -> RoomMessage? {
+        detail?.message(seq) ?? older.first { $0.seq == seq }
+    }
+
+    private func marked(_ messages: [RoomMessage]) -> [RoomMessage] {
+        guard !deletedHere.isEmpty else { return messages }
+        return messages.map { deletedHere.contains($0.seq) && !$0.deleted ? $0.asDeleted() : $0 }
     }
 }
