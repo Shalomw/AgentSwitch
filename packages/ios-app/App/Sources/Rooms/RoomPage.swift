@@ -31,6 +31,8 @@ struct RoomPage: View {
     @State private var ownAvatar = false
     @State private var adding = false
     @State private var editing = false
+    /// The page's width, of which the room's menu's button takes what the bar's buttons leave (lead #3321).
+    @State private var pageWidth: CGFloat = 0
     @State private var confirmDelete = false
     /// The message the user asked to delete, while its confirmation is open (user #278).
     @State private var deletingMessage: RoomMessage?
@@ -120,12 +122,15 @@ struct RoomPage: View {
     var body: some View {
         let detail = model.detail
         page(detail)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .toolbar {
             // Two looks of the bar, Settings › Topics (user #971): either way the name is seen whole.
             let titleMenu = RoomHeaderStyle.load(headerStyle) == .titleMenu
             ToolbarItem(placement: .principal) {
                 if titleMenu {
-                    Menu { findItems(detail); roomItems(detail) } label: { titleButton(detail, menu: true).modifier(TitleCapsule()) }
+                    Menu { findItems(detail); roomItems(detail) } label: {
+                        WidthCap(most: titleMenuWidth(detail)) { titleButton(detail, menu: true).modifier(TitleCapsule()) }
+                    }
                         .tint(Theme.ink)
                         .disabled(detail == nil)
                         .accessibilityHint("群的菜单")
@@ -501,29 +506,37 @@ struct RoomPage: View {
                 }
             }
             if let detail {
-                let n = detail.sessions.count
-                let faces = detail.strip
-                let paused = detail.room.paused ? " · Paused" : ""
-                let line = faces.isEmpty ? "\(n) \(n == 1 ? "Session" : "Sessions")\(paused)" : paused
-                HStack(spacing: 0) {
-                    if !faces.isEmpty { RoomTitleFaces(seats: faces) }
-                    if let endsAt = detail.room.endsAt {
-                        // `23 分钟后解散`, said again every minute.
-                        TimelineView(.everyMinute) { tick in
-                            // The words of when keep their room; the count gives way first.
-                            HStack(spacing: 0) {
-                                Text("\(line) · ").lineLimit(1).truncationMode(.middle)
-                                Text(RoomLifetime.says(endsAt: endsAt, now: tick.date)).lineLimit(1).fixedSize().layoutPriority(1)
-                            }
-                        }
-                    } else if !line.isEmpty {
-                        Text(line).lineLimit(1)
-                    }
+                if let endsAt = detail.room.endsAt {
+                    // `23 分钟后解散`, said again every minute.
+                    TimelineView(.everyMinute) { tick in titleLine(detail, endsAt: endsAt, now: tick.date) }
+                } else {
+                    titleLine(detail, endsAt: nil, now: .now)
                 }
-                .mono(11).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// The widest the room's menu's button may be, centred between the back button and the topics one (lead #3321):
+    /// a menu's label is laid out as wide as it would be, not as wide as the bar lets it, so it is told. Nil until the
+    /// page is measured.
+    private func titleMenuWidth(_ detail: RoomDetail?) -> CGFloat? {
+        guard pageWidth > 0 else { return nil }
+        var side: CGFloat = 64
+        if RoomTopicEntry.load(topicEntry).bar, let detail {
+            let open = RoomTopicList.badge(detail).open
+            side = max(side, 88 + (open > 0 ? 8 * CGFloat(String(open).count) : 0))
+        }
+        return max(pageWidth - 2 * side, 0)
+    }
+
+    /// Under the name: as much as the bar has room for, never without the pause nor the time (lead #3321).
+    private func titleLine(_ detail: RoomDetail, endsAt: Int64?, now: Date) -> some View {
+        let seats = detail.strip
+        let ways = RoomTitleLine.ways(seats: seats, sessions: detail.sessions.count, paused: detail.room.paused,
+                                      life: endsAt.map { RoomLifetime.says(endsAt: $0, now: now) },
+                                      lifeShort: endsAt.map { RoomLifetime.saysShort(endsAt: $0, now: now) })
+        return RoomTitleLineView(seats: seats, ways: ways).mono(11).foregroundStyle(.secondary)
     }
 
     /// Messages are written and not handed over (§2 暂停).
@@ -1330,6 +1343,23 @@ private struct RoomWriter: View {
                 .buttonStyle(.plain).accessibilityLabel("Close")
         }
         .foregroundStyle(.secondary)
+    }
+}
+
+/// Its one view no wider than `most`, also where it is asked how wide it would be (lead #3321): a menu's label is.
+private struct WidthCap: Layout {
+    let most: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        guard let most else { return view.sizeThatFits(proposal) }
+        let size = view.sizeThatFits(ProposedViewSize(width: min(proposal.width ?? most, most), height: proposal.height))
+        return CGSize(width: min(size.width, most), height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                              proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

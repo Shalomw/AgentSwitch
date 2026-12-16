@@ -43,11 +43,63 @@ public enum RoomTitleMembers {
     public static let faces = 4
 
     public static func words(_ seats: [RoomSeat]) -> String {
+        let more = seats.count - faces
+        return more > 0 ? "+\(more) · \(word(seats))" : word(seats)
+    }
+
+    /// What matters most of `seats`: `2 个等你`, else `2 个工作中`, else `3 位成员`.
+    public static func word(_ seats: [RoomSeat]) -> String {
         let needs = seats.filter { $0.dot == .amber || $0.dot == .red }.count
         let busy = seats.filter { $0.dot == .spinner }.count
-        let word = needs > 0 ? "\(needs) 个等你" : busy > 0 ? "\(busy) 个工作中" : "\(seats.count) 位成员"
-        let more = seats.count - faces
-        return more > 0 ? "+\(more) · \(word)" : word
+        return needs > 0 ? "\(needs) 个等你" : busy > 0 ? "\(busy) 个工作中" : "\(seats.count) 位成员"
+    }
+}
+
+/// The whole line under the room's name (user #3113; lead #3321, as the phone's review #3320): the faces and their
+/// words (`n Sessions` while none is seated), whether it is paused, when it dissolves. Where the bar is narrow, said
+/// narrower, never without the pause nor the time: `ways`, widest first, of which the page shows the first that fits.
+public enum RoomTitleLine {
+    /// One way to say it: the first `faces` of the strip, then `text`.
+    public struct Way: Sendable, Hashable {
+        public let faces: Int
+        public let text: String
+        public init(faces: Int, text: String) { self.faces = faces; self.text = text }
+    }
+
+    /// Widest first: every face and all the words; when it dissolves said short (`RoomLifetime.saysShort`); the words
+    /// without `+n`; a face fewer at a time, down to one; that face, the pause and the time; the pause and the time;
+    /// paused said as the list's widget says it, `‖ 5h后解散`. While it is neither paused nor dissolving, the one face
+    /// and its word are the last.
+    public static func ways(seats: [RoomSeat], sessions: Int, paused: Bool, life: String?, lifeShort: String?) -> [Way] {
+        let tail = [paused ? "Paused" : nil, life].compactMap { $0 }
+        let short = [paused ? "Paused" : nil, lifeShort ?? life].compactMap { $0 }
+        func line(_ parts: [String]...) -> String { parts.flatMap { $0 }.joined(separator: " · ") }
+        var ways: [Way] = []
+        if seats.isEmpty {
+            let head = ["\(sessions) \(sessions == 1 ? "Session" : "Sessions")"]
+            ways.append(Way(faces: 0, text: line(head, tail)))
+            ways.append(Way(faces: 0, text: line(head, short)))
+            if !short.isEmpty { ways.append(Way(faces: 0, text: line(short))) }
+        } else {
+            let most = min(seats.count, RoomTitleMembers.faces)
+            ways.append(Way(faces: most, text: line([RoomTitleMembers.words(seats)], tail)))
+            ways.append(Way(faces: most, text: line([RoomTitleMembers.words(seats)], short)))
+            for k in stride(from: most, through: 1, by: -1) {
+                ways.append(Way(faces: k, text: line([RoomTitleMembers.word(seats)], short)))
+            }
+            if !short.isEmpty {
+                ways.append(Way(faces: 1, text: line(short)))
+                ways.append(Way(faces: 0, text: line(short)))
+            }
+        }
+        if paused { ways.append(Way(faces: 0, text: ["‖", lifeShort ?? life].compactMap { $0 }.joined(separator: " "))) }
+        var seen = Set<Way>()
+        return ways.filter { seen.insert($0).inserted }
+    }
+
+    /// All of it, for the screen reader whatever way is shown: the widest.
+    public static func spoken(seats: [RoomSeat], sessions: Int, paused: Bool, life: String?) -> String {
+        ways(seats: seats, sessions: sessions, paused: paused, life: life, lifeShort: nil)[0].text
     }
 }
 

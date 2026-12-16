@@ -65,6 +65,17 @@ final class RoomLifetimeTests: XCTestCase {
         XCTAssertEqual(ends(in: -90), "即将解散", "past, until the service has dissolved it")
     }
 
+    /// Lead #3321: said short where the line under the room's name is narrow, rounded as the long one.
+    func testTheWordsOfWhenItEndsSaidShort() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func ends(in seconds: Double) -> String { RoomLifetime.saysShort(endsAt: Int64((now.timeIntervalSince1970 + seconds) * 1000), now: now) }
+        XCTAssertEqual(ends(in: 22 * 60 + 30), "23m后解散")
+        XCTAssertEqual(ends(in: 5 * 3600 - 120), "5h后解散")
+        XCTAssertEqual(ends(in: 3 * 86_400 - 600), "3d后解散")
+        XCTAssertEqual(ends(in: 30), "即将解散")
+        XCTAssertEqual(ends(in: -90), "即将解散")
+    }
+
     func testTheEndedAreTheSessionsSittingWithTheirSessionOver() {
         let d = RoomDetail(room: RoomInfo(id: "r", name: "R"), seats: [
             RoomSeat(handle: RoomSeat.you, isUser: true),

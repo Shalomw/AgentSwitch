@@ -58,6 +58,50 @@ final class RoomPresenceTests: XCTestCase {
         XCTAssertFalse(RoomTitleMembers.words(try seats(["waiting"])).contains("。"))
     }
 
+    /// Lead #3321 (as the phone's review #3320): where the bar is narrow, the line under the room's name says less —
+    /// the time short, then no `+n`, then a face fewer at a time — and never loses the pause nor the time.
+    func testNarrowerTheLineLosesFacesAndWordsButNeitherThePauseNorTheTime() throws {
+        func seats(_ states: [String]) throws -> [RoomSeat] {
+            try states.enumerated().map { i, s in
+                try seat(s == "failed" ? #"{"handle":"m\#(i)","kind":"session","state":"idle","failed":{"at":1,"line":"x"}}"#
+                                       : #"{"handle":"m\#(i)","kind":"session","state":"\#(s)"}"#)
+            }
+        }
+        typealias Way = RoomTitleLine.Way
+        let six = try seats(["waiting", "failed", "busy", "busy", "idle", "idle"])
+        let sixPaused = RoomTitleLine.ways(seats: six, sessions: 6, paused: true, life: "5 小时后解散", lifeShort: "5h后解散")
+        XCTAssertEqual(sixPaused, [
+            Way(faces: 4, text: "+2 · 2 个等你 · Paused · 5 小时后解散"),
+            Way(faces: 4, text: "+2 · 2 个等你 · Paused · 5h后解散"),
+            Way(faces: 4, text: "2 个等你 · Paused · 5h后解散"),
+            Way(faces: 3, text: "2 个等你 · Paused · 5h后解散"),
+            Way(faces: 2, text: "2 个等你 · Paused · 5h后解散"),
+            Way(faces: 1, text: "2 个等你 · Paused · 5h后解散"),
+            Way(faces: 1, text: "Paused · 5h后解散"),
+            Way(faces: 0, text: "Paused · 5h后解散"),
+            Way(faces: 0, text: "‖ 5h后解散"),
+        ])
+        // Neither paused nor dissolving: the one face and its word last; four or fewer, no `+n` to leave out.
+        XCTAssertEqual(RoomTitleLine.ways(seats: try seats(["busy", "idle", "idle"]), sessions: 3, paused: false, life: nil, lifeShort: nil),
+                       [Way(faces: 3, text: "1 个工作中"), Way(faces: 2, text: "1 个工作中"), Way(faces: 1, text: "1 个工作中")])
+        // Only paused: nothing shorter to say of it.
+        XCTAssertEqual(RoomTitleLine.ways(seats: try seats(["idle"]), sessions: 1, paused: true, life: nil, lifeShort: nil),
+                       [Way(faces: 1, text: "1 位成员 · Paused"), Way(faces: 1, text: "Paused"), Way(faces: 0, text: "Paused"), Way(faces: 0, text: "‖")])
+        // None seated: how many sessions, then without them.
+        XCTAssertEqual(RoomTitleLine.ways(seats: [], sessions: 3, paused: false, life: "23 分钟后解散", lifeShort: "23m后解散"),
+                       [Way(faces: 0, text: "3 Sessions · 23 分钟后解散"), Way(faces: 0, text: "3 Sessions · 23m后解散"), Way(faces: 0, text: "23m后解散")])
+        XCTAssertEqual(RoomTitleLine.ways(seats: [], sessions: 1, paused: false, life: nil, lifeShort: nil), [Way(faces: 0, text: "1 Session")])
+        // None seated and paused: the same last.
+        XCTAssertEqual(RoomTitleLine.ways(seats: [], sessions: 3, paused: true, life: "23 分钟后解散", lifeShort: "23m后解散").last,
+                       Way(faces: 0, text: "‖ 23m后解散"))
+        // Every way keeps the pause and the time; the screen reader hears the widest.
+        for way in sixPaused {
+            XCTAssertTrue((way.text.contains("Paused") || way.text.hasPrefix("‖")) && way.text.contains("后解散"), "\(way)")
+        }
+        XCTAssertEqual(RoomTitleLine.spoken(seats: six, sessions: 6, paused: true, life: "5 小时后解散"), "+2 · 2 个等你 · Paused · 5 小时后解散")
+        XCTAssertFalse(sixPaused.contains { $0.text.contains("。") })
+    }
+
     func testTheLine() {
         XCTAssertNil(RoomTyping.line([]))
         XCTAssertEqual(RoomTyping.line(["a"]), "@a 正在输入…")

@@ -5,25 +5,39 @@ import SwiftUI
 // room's name, each ringed in its state's colour, a tap there opening the members; and at the timeline's end each one
 // answering now, its face and three dots hopping in a bubble.
 
+/// The line under the room's name (user #3113; lead #3321, as the phone's review #3320): the first of
+/// `RoomTitleLine.ways` that fits the bar, its faces then its words; heard whole, as the widest says it.
+struct RoomTitleLineView: View {
+    let seats: [RoomSeat]
+    let ways: [RoomTitleLine.Way]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            ForEach(ways, id: \.self) { way in
+                HStack(spacing: 4) {
+                    if way.faces > 0 { RoomTitleFaces(seats: Array(seats.prefix(way.faces))) }
+                    Text(way.text).lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(seats.isEmpty ? ways.first?.text ?? "" : "Members")
+        .accessibilityValue(seats.isEmpty ? "" : ways.first?.text ?? "")
+    }
+}
+
 /// The members under the room's name, in place of the Members bar (user #2462, #3113; concept #2470): their faces
-/// overlapping, four at most — those that need the user first (`RoomDetail.strip`) — each ringed in its state's colour
-/// (amber what waits for the user, red what went wrong, the working colour while it works, none otherwise), then
-/// `RoomTitleMembers.words`.
+/// overlapping, those that need the user first (`RoomDetail.strip`), as many as the line has room for — each ringed in
+/// its state's colour (amber what waits for the user, red what went wrong, the working colour while it works, none
+/// otherwise).
 struct RoomTitleFaces: View {
     let seats: [RoomSeat]
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
-        let words = RoomTitleMembers.words(seats)
-        HStack(spacing: 4) {
-            HStack(spacing: -4) {
-                ForEach(seats.prefix(RoomTitleMembers.faces)) { face($0) }
-            }
-            Text(words).lineLimit(1)
+        HStack(spacing: -4) {
+            ForEach(seats) { face($0) }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Members")
-        .accessibilityValue(words)
     }
 
     @ViewBuilder private func face(_ seat: RoomSeat) -> some View {

@@ -1655,11 +1655,24 @@ public enum RoomLifetime {
     /// `23 分钟后解散`, `5 小时后解散`, `3 天后解散`; under a minute left (or past, until the service has dissolved it):
     /// `即将解散`. Rounded up, so it never says less time than there is.
     public static func says(endsAt: Int64, now: Date = Date()) -> String {
+        guard let (n, unit) = left(endsAt: endsAt, now: now) else { return "即将解散" }
+        return "\(n) \(unit == "m" ? "分钟" : unit == "h" ? "小时" : "天")后解散"
+    }
+
+    /// `says`, short, where the line under the room's name is narrow (lead #3321, as the phone's review #3320):
+    /// `23m后解散`, `5h后解散`, `3d后解散`; under a minute `即将解散` as it is.
+    public static func saysShort(endsAt: Int64, now: Date = Date()) -> String {
+        guard let (n, unit) = left(endsAt: endsAt, now: now) else { return "即将解散" }
+        return "\(n)\(unit)后解散"
+    }
+
+    /// How long is left, rounded up, and in what: `m`, `h` or `d`; nil under a minute.
+    private static func left(endsAt: Int64, now: Date) -> (Int, String)? {
         let left = Double(endsAt) / 1000 - now.timeIntervalSince1970
-        guard left >= 60 else { return "即将解散" }
-        if left < 3600 { return "\(Int((left / 60).rounded(.up))) 分钟后解散" }
-        if left < 86_400 { return "\(Int((left / 3600).rounded(.up))) 小时后解散" }
-        return "\(Int((left / 86_400).rounded(.up))) 天后解散"
+        guard left >= 60 else { return nil }
+        if left < 3600 { return (Int((left / 60).rounded(.up)), "m") }
+        if left < 86_400 { return (Int((left / 3600).rounded(.up)), "h") }
+        return (Int((left / 86_400).rounded(.up)), "d")
     }
 }
 
