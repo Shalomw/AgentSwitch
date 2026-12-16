@@ -68,6 +68,10 @@ struct RoomPage: View {
     @State private var drawnRows = RoomPage.firstRows
     static let firstRows = 40
     static let moreRows = 30
+    /// The batches drawn as the top came near, each once the row it was drawn above was put back in place: the top
+    /// still near then, the next batch is drawn (lead #3112: a fling stopped at the top drew one batch more and no
+    /// more, the top's being near unchanged; it stood at 100 of 200).
+    @State private var batches = 0
     /// The page is on screen and at its end: from now on the top coming near is the user scrolling up.
     @State private var settled = false
     /// How far above the top of what is drawn the rows before it are drawn.
@@ -690,12 +694,13 @@ struct RoomPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if hidden > 0 {
                         // Scrolled near the top of what is drawn: the rows above it, the same row staying in place.
+                        // Near: the batches drawn so far, so that one more, the top still near, is another change.
                         Color.clear.frame(height: 1)
-                            .onGeometryChange(for: Bool.self) { $0.frame(in: .named("roomTimeline")).maxY > -Self.nearTop } action: { near in
+                            .onGeometryChange(for: Int.self) { $0.frame(in: .named("roomTimeline")).maxY > -Self.nearTop ? batches : -1 } action: { near in
                                 // Not while the page first lays out, at the top before it is put at the end.
-                                guard near, settled, let top = rows.first?.id else { return }
+                                guard near >= 0, settled, let top = rows.first?.id else { return }
                                 drawnRows += Self.moreRows
-                                DispatchQueue.main.async { proxy.scrollTo(top, anchor: .top) }
+                                DispatchQueue.main.async { proxy.scrollTo(top, anchor: .top); batches += 1 }
                             }
                     } else if atStart {
                         RoomOpening(detail: detail)
