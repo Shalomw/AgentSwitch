@@ -3,7 +3,6 @@ package com.agentswitch.android.terminals
 import android.graphics.Bitmap
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -127,15 +126,24 @@ class TerminalPageModel(
     /** "1 secret sealed" after a reply the sealer changed; cleared by the next one. */
     var sealedNote: String? by mutableStateOf(null)
         private set
-    var sending: Boolean by mutableStateOf(false)
-        private set
+    /**
+     * The reply being written, its words, files, and whether one is on its way: the terminal's, shared by every page of
+     * it ([TerminalReply], lead #3314). Once the terminal [ended], one nobody opens again.
+     */
+    val reply: TerminalReply = ReplyDrafts.of(terminal.id)
+
+    /** A reply or command on its way, from this page or another of the terminal ([TerminalReply.sending]). */
+    var sending: Boolean
+        get() = reply.sending
+        private set(value) { reply.sending = value }
 
     /**
      * Pictures and files being read for the reply, from when they are given until their placeholders are in the box:
      * no reply goes meanwhile, or its words would go without them (review #3135, #3179).
      */
-    var reading: Int by mutableIntStateOf(0)
-        private set
+    var reading: Int
+        get() = reply.reading
+        private set(value) { reply.reading = value }
 
     val screen: TerminalScreenController = TerminalScreenController(fontSize)
     private var api: AgentSwitchAPI? = null
@@ -632,8 +640,9 @@ class TerminalPageModel(
                 refs += withFile.zip(staged).map { (f, s) -> TerminalAttachmentRef(token = f.token, upload = s.id) }
             }
             val result = api.sendTerminalInput(id, text = text, sealed = sealed, attachments = refs)
-            // Only the files it took leave the reply: a command sent from a menu (`/model`) takes none, and the reply
-            // being written keeps its own (review #3253).
+            // Only the files it took leave the reply, by which they are, from the reply as it is now: a command sent
+            // from a menu (`/model`) takes none, and the reply being written keeps its own (review #3253); one taken
+            // out meanwhile, here or on another page of the terminal, stays out (lead #3314).
             val went = files.map { it.id }.toSet()
             draftFiles = draftFiles.filter { it.id !in went }
             val notes = mutableListOf<String>()
@@ -736,28 +745,19 @@ class TerminalPageModel(
     )
 
     /**
-     * The files of the reply being written, in the order they were added; kept with its words while the page is closed
-     * (`ReplyDrafts`), so the page opened again has them, and the next one picked counts on from them (lead #3171).
+     * The files of the reply being written, in the order they were added ([TerminalReply.files]): kept with its words
+     * while the page is closed, so the page opened again has them, and the next one picked counts on from them (lead
+     * #3171); the same on every page of the terminal (lead #3314).
      */
-    private var kept: List<DraftFile> by mutableStateOf(ReplyDrafts.files[terminal.id].orEmpty())
     var draftFiles: List<DraftFile>
-        get() = kept
-        private set(value) {
-            kept = value
-            if (ended) return
-            if (value.isEmpty()) ReplyDrafts.files.remove(id) else ReplyDrafts.files[id] = value
-        }
-
-    /** The reply's words, kept with its files while the page is closed; not once the terminal [ended]. */
-    fun keepReplyText(text: String) {
-        if (ended) return
-        if (text.isEmpty()) ReplyDrafts.text.remove(id) else ReplyDrafts.text[id] = text
-    }
+        get() = reply.files
+        private set(value) { reply.files = value }
 
     /**
      * The terminal is gone, closed from here or removed as the Mac says: the reply kept for it goes, and nothing of this
-     * page writes it back, not a reply or command that lands later, the words still being collected, nor a file picked
-     * late; the page lingers a moment as it leaves (review #3284). Left by Back, or a close that failed, it is kept.
+     * page writes it back, not a reply or command that lands later, the words still being typed, nor a file picked
+     * late; they go to [reply], which nobody opens again. The page lingers a moment as it leaves (review #3284). Left by
+     * Back, or a close that failed, it is kept.
      */
     var ended: Boolean = false
         private set

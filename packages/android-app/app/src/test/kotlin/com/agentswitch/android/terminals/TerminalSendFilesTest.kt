@@ -1,5 +1,6 @@
 package com.agentswitch.android.terminals
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import com.agentswitch.kit.api.APIEndpoint
 import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.EndpointKind
@@ -62,25 +63,34 @@ class TerminalSendFilesTest {
     private val terminal = TerminalInfo(id = "t1", harness = "claude", cwd = "/tmp/demo", name = "demo", status = TerminalStatus.Idle, createdAt = 0, lastOutputAt = 0)
     private val a = MacPick("/tmp/demo/a.txt", isFolder = false)
     private val b = MacPick("/tmp/demo/b.txt", isFolder = false)
+    private val c = MacPick("/tmp/demo/c.txt", isFolder = false)
+
+    /** A page of the terminal on `mac`, its work in `scope` (the page's own: cancelled as it leaves). */
+    private fun open(mac: Mac, scope: CoroutineScope): TerminalPageModel {
+        val api = AgentSwitchAPI(endpoints = FixedEndpoint(APIEndpoint(host = "192.168.1.5", port = 4713, kind = EndpointKind.Lan)), transport = mac, token = "tok")
+        return TerminalPageModel(terminal, 12f, showsScreen = false, screenId = "phone-test", scope = scope).also { it.start(api, null) }
+    }
 
     /** A page on a Mac that holds every reply until `mac.gate` opens. */
     private fun withPage(test: suspend CoroutineScope.(Mac, TerminalPageModel) -> Unit) = runBlocking {
         val mac = Mac()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        // A reply's files are kept while the app runs (ReplyDrafts): none from another test.
+        // A reply is kept while the app runs (ReplyDrafts): none from another test.
         ReplyDrafts.forget(terminal.id)
         try {
-            withTimeout(5_000) {
-                val api = AgentSwitchAPI(endpoints = FixedEndpoint(APIEndpoint(host = "192.168.1.5", port = 4713, kind = EndpointKind.Lan)), transport = mac, token = "tok")
-                val page = TerminalPageModel(terminal, 12f, showsScreen = false, screenId = "phone-test", scope = scope)
-                page.start(api, null)
-                test(mac, page)
-            }
+            withTimeout(5_000) { test(mac, open(mac, scope)) }
         } finally {
             scope.cancel()
             ReplyDrafts.forget(terminal.id)
         }
     }
+
+    /** What is kept of the terminal's reply: its files' names and its words; null once nothing is. */
+    private fun keptFiles() = ReplyDrafts[terminal.id]?.files?.map { it.name }
+    private fun keptText() = ReplyDrafts[terminal.id]?.box?.text?.toString()
+
+    /** Typed in the page's box. */
+    private fun TerminalPageModel.type(text: String) = reply.box.setTextAndPlaceCursorAtEnd(text)
 
     /** Review #3175: a picture given while the reply goes is refused and said, not lost later; after, it is taken. */
     @Test
@@ -150,29 +160,29 @@ class TerminalSendFilesTest {
         val first = page.addMacFiles(listOf(a)).single()
         assertTrue(page.send("/model", sealed = false))
         assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
-        assertEquals(listOf("a.txt"), ReplyDrafts.files[terminal.id].orEmpty().map { it.name })
+        assertEquals(listOf("a.txt"), keptFiles())
         assertTrue(page.send("看 $first", sealed = false))
         assertTrue("/tmp/demo/a.txt" in mac.bodies[1], mac.bodies[1])
         assertTrue(page.draftFiles.isEmpty())
-        assertNull(ReplyDrafts.files[terminal.id])
+        assertEquals(emptyList(), keptFiles())
     }
 
     /** Review #3252: the terminal closed from its page, what was kept for its reply goes; not when closing failed. */
     @Test
     fun aClosedTerminalKeepsNoReply() = withPage { mac, page ->
         page.addMacFiles(listOf(a))
-        ReplyDrafts.text[terminal.id] = "看 [File #1]"
+        page.type("看 [File #1]")
         mac.closeFails = true
         assertFalse(page.close())
-        assertEquals(listOf("a.txt"), ReplyDrafts.files[terminal.id].orEmpty().map { it.name })
-        assertEquals("看 [File #1]", ReplyDrafts.text[terminal.id])
+        assertEquals(listOf("a.txt"), keptFiles())
+        assertEquals("看 [File #1]", keptText())
         // Not closed: what is written on is kept as before.
-        page.keepReplyText("看 [File #1] 再")
-        assertEquals("看 [File #1] 再", ReplyDrafts.text[terminal.id])
+        page.type("看 [File #1] 再")
+        assertEquals("看 [File #1] 再", keptText())
         mac.closeFails = false
         assertTrue(page.close())
-        assertNull(ReplyDrafts.files[terminal.id])
-        assertNull(ReplyDrafts.text[terminal.id])
+        assertNull(keptFiles())
+        assertNull(keptText())
     }
 
     /**
@@ -182,38 +192,38 @@ class TerminalSendFilesTest {
     @Test
     fun nothingWritesTheReplyBackOnceTheTerminalEnded() = withPage { mac, page ->
         page.addMacFiles(listOf(a))
-        page.keepReplyText("看 [File #1]")
+        page.type("看 [File #1]")
         val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false) }
         assertTrue(page.sending)
         assertTrue(page.close())
-        assertNull(ReplyDrafts.files[terminal.id])
-        assertNull(ReplyDrafts.text[terminal.id])
+        assertNull(keptFiles())
+        assertNull(keptText())
 
         mac.gate.complete(Unit)
         assertTrue(going.await())
         assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
-        page.keepReplyText("看 [File #1] 再")
+        page.type("看 [File #1] 再")
         page.addMacFiles(listOf(b))
-        assertNull(ReplyDrafts.files[terminal.id])
-        assertNull(ReplyDrafts.text[terminal.id])
+        assertNull(keptFiles())
+        assertNull(keptText())
     }
 
     @Test
     fun nothingWritesTheReplyBackOnceTheMacRemovedIt() = withPage { mac, page ->
         page.addMacFiles(listOf(a))
-        page.keepReplyText("看 [File #1]")
+        page.type("看 [File #1]")
         val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false) }
         page.handle(TerminalEvent.Removed)
         assertTrue(page.removed)
-        assertNull(ReplyDrafts.files[terminal.id])
-        assertNull(ReplyDrafts.text[terminal.id])
+        assertNull(keptFiles())
+        assertNull(keptText())
 
         mac.gate.complete(Unit)
         assertTrue(going.await())
-        page.keepReplyText("看 [File #1] 再")
+        page.type("看 [File #1] 再")
         page.addMacFiles(listOf(b))
-        assertNull(ReplyDrafts.files[terminal.id])
-        assertNull(ReplyDrafts.text[terminal.id])
+        assertNull(keptFiles())
+        assertNull(keptText())
     }
 
     /**
@@ -244,5 +254,117 @@ class TerminalSendFilesTest {
         assertTrue(page.send("看 $second", sealed = false))
         assertTrue("/tmp/demo/b.txt" in mac.bodies[1], mac.bodies[1])
         assertTrue(page.draftFiles.isEmpty())
+    }
+
+    /**
+     * Lead #3314 (the iPhone's review #3310): the terminal opened again over its page still open (a notification tapped
+     * over a sheet on it), the old page's `/model` on its way; the new page has the same reply, takes no file and sends
+     * nothing meanwhile, takes `a` out and writes on. The command lands: `a` is not written back, the words stay; `b`
+     * given then is `[File #1]`, on both pages.
+     */
+    @Test
+    fun anOldPagesCommandLandingLateLeavesWhatTheNewPageWrote() = withPage { mac, old ->
+        old.addMacFiles(listOf(a))
+        old.type("看 [File #1]")
+        val going = async(start = CoroutineStart.UNDISPATCHED) { old.send("/model", sealed = false) }
+        val over = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val new = open(mac, over)
+            assertEquals(listOf("a.txt"), new.draftFiles.map { it.name })
+            assertEquals("看 [File #1]", new.reply.box.text.toString())
+            assertTrue(new.sending)
+            assertEquals(emptyList<String>(), new.addMacFiles(listOf(b)))
+            assertEquals("正在发送，稍后再粘", new.refusal())
+            assertFalse(new.send("写点别的", sealed = false))
+            // `a`'s placeholder deleted from the box, and other words.
+            new.type("写点别的")
+            new.keepDraftFiles("写点别的")
+            assertTrue(new.draftFiles.isEmpty())
+
+            mac.gate.complete(Unit)
+            assertTrue(going.await())
+            assertEquals(emptyList(), keptFiles())
+            assertEquals("写点别的", keptText())
+            assertTrue(old.draftFiles.isEmpty())
+            assertEquals(listOf("[File #1]"), new.addMacFiles(listOf(b)))
+            assertEquals(listOf("b.txt"), old.draftFiles.map { it.name })
+            assertEquals(listOf("b.txt"), keptFiles())
+        } finally {
+            over.cancel()
+        }
+    }
+
+    /**
+     * The old page's reply lands after a file was taken out on the page over it: it takes off the files that went, by
+     * which they are, from the reply as it is now; the one taken out stays out, the one left in stays.
+     */
+    @Test
+    fun anOldPagesReplyTakesOffOnlyTheFilesThatWent() = withPage { _, over ->
+        // The page under it, whose Mac holds its reply.
+        val held = Mac()
+        val under = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val old = open(held, under)
+            old.addMacFiles(listOf(a, b, c))
+            val going = async(start = CoroutineStart.UNDISPATCHED) { old.send("看 [File #1] [File #3]", sealed = false) }
+            assertEquals(listOf("a.txt", "b.txt", "c.txt"), over.draftFiles.map { it.name })
+            // × on c, over it.
+            over.removeDraftFile(over.draftFiles.last())
+            held.gate.complete(Unit)
+            assertTrue(going.await())
+            assertTrue("/tmp/demo/a.txt" in held.bodies[0] && "/tmp/demo/c.txt" in held.bodies[0], held.bodies[0])
+            assertEquals(listOf("b.txt"), over.draftFiles.map { it.name })
+            assertEquals(listOf("b.txt"), keptFiles())
+        } finally {
+            under.cancel()
+        }
+    }
+
+    /** Files still read on the old page: the page over it sends nothing until they are in, then goes with them. */
+    @Test
+    fun nothingGoesFromAPageOverOneStillReadingFiles() = withPage { mac, old ->
+        mac.gate.complete(Unit)
+        val done = CompletableDeferred<Unit>()
+        val reading = async(start = CoroutineStart.UNDISPATCHED) { old.whileReading { done.await(); old.addMacFiles(listOf(a)) } }
+        val over = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val new = open(mac, over)
+            assertEquals(1, new.reading)
+            assertFalse(new.send("写", sealed = false))
+            assertTrue(mac.asked.isEmpty())
+            done.complete(Unit)
+            assertNull(reading.await())
+            assertEquals(0, new.reading)
+            assertTrue(new.send("看 [File #1]", sealed = false))
+            assertTrue("/tmp/demo/a.txt" in mac.bodies[0], mac.bodies[0])
+        } finally {
+            over.cancel()
+        }
+    }
+
+    /** Back while the old page's command is on its way: its work ends with it, and the reply is free for the next page. */
+    @Test
+    fun aPageLeftWhileItsCommandGoesLeavesTheReplyFree() = runBlocking {
+        val mac = Mac()
+        ReplyDrafts.forget(terminal.id)
+        val first = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val second = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val old = open(mac, first)
+            old.addMacFiles(listOf(a))
+            val going = first.async(start = CoroutineStart.UNDISPATCHED) { old.send("/model", sealed = false) }
+            assertTrue(old.sending)
+            old.stop()
+            first.cancel()
+            assertTrue(runCatching { going.await() }.isFailure)
+            val new = open(mac, second)
+            assertFalse(new.sending)
+            assertEquals(listOf("a.txt"), new.draftFiles.map { it.name })
+            assertEquals(listOf("[File #2]"), new.addMacFiles(listOf(b)))
+        } finally {
+            first.cancel()
+            second.cancel()
+            ReplyDrafts.forget(terminal.id)
+        }
     }
 }

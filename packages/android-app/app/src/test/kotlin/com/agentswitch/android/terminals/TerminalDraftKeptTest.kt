@@ -1,5 +1,6 @@
 package com.agentswitch.android.terminals
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import com.agentswitch.kit.api.MacPick
 import com.agentswitch.kit.api.TerminalInfo
 import com.agentswitch.kit.api.TerminalStatus
@@ -43,15 +44,17 @@ class TerminalDraftKeptTest {
         again.keepDraftFiles("看 [File #2]")
         assertEquals(listOf("b.txt"), page().draftFiles.map { it.name })
         again.keepDraftFiles("")
-        assertNull(ReplyDrafts.files["t1"])
+        assertEquals(emptyList(), ReplyDrafts["t1"]?.files)
     }
 
     @Test
     fun aClosedTerminalKeepsNothing() {
         page().addMacFiles(listOf(MacPick("/tmp/demo/a.txt", isFolder = false)))
-        ReplyDrafts.text["t1"] = "看 [File #1]"
+        ReplyDrafts.of("t1").box.setTextAndPlaceCursorAtEnd("看 [File #1]")
         ReplyDrafts.forget("t1")
-        assertTrue(page().draftFiles.isEmpty())
-        assertNull(ReplyDrafts.text["t1"])
+        assertNull(ReplyDrafts["t1"])
+        val again = page()
+        assertTrue(again.draftFiles.isEmpty())
+        assertEquals("", again.reply.box.text.toString())
     }
 }

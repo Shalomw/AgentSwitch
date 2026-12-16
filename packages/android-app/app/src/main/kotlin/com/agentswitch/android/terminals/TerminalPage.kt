@@ -254,8 +254,9 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     val id = opened.id
     val simple = mode == TerminalViewMode.Simple
 
-    // The reply's field (lead #3144: a field over a state, so the keyboard offers it pictures), the caret at the end.
-    val reply = remember { TextFieldState(ReplyDrafts.text[id].orEmpty()) }
+    // The reply's field (lead #3144: a field over a state, so the keyboard offers it pictures): the terminal's reply,
+    // the same on every page of it and kept while they are closed (lead #3314).
+    val reply = page.reply.box
     var replying by remember { mutableStateOf(false) }
     var sealing by remember { mutableStateOf(false) }
     var showKeys by remember { mutableStateOf(false) }
@@ -329,12 +330,9 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     }
     // The reply box is for this phone: the size is its own.
     LaunchedEffect(replying) { if (replying) page.userActed() }
-    // A placeholder deleted from the box takes its file out; the reply is kept while the page is closed.
+    // A placeholder deleted from the box takes its file out.
     LaunchedEffect(reply) {
-        snapshotFlow { reply.text.toString() }.collect { text ->
-            page.keepDraftFiles(text)
-            page.keepReplyText(text)
-        }
+        snapshotFlow { reply.text.toString() }.collect { text -> page.keepDraftFiles(text) }
     }
     LaunchedEffect(said) {
         if (said == null) return@LaunchedEffect

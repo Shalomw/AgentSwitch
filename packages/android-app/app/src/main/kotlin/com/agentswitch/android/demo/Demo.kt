@@ -1,5 +1,6 @@
 package com.agentswitch.android.demo
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.agentswitch.android.AppModel
 import com.agentswitch.android.MainTab
@@ -147,7 +148,7 @@ object Demo {
             }
             screen == "filesreply" -> {
                 model.tab = MainTab.Terminals; model.openTerminalRequest = "a1b2c3d4"
-                ReplyDrafts.text["a1b2c3d4"] = "对照一下 "
+                ReplyDrafts.of("a1b2c3d4").box.setTextAndPlaceCursorAtEnd("对照一下 ")
                 model.files.handoff = FilesStore.Handoff("a1b2c3d4", listOf(
                     MacPick(path = "${DemoFiles.project}/src/app.ts", isFolder = false),
                     MacPick(path = "${DemoFiles.project}/.env", isFolder = false, sensitive = true),
