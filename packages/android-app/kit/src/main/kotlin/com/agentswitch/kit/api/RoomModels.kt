@@ -151,7 +151,22 @@ data class RoomSeat(
     val from: String? = null,
     /** The user's seat only: the name the user goes by, the same in every room (user #591); null: "You". */
     val name: String? = null,
+    /** Its work now is for another room, or for the user in its terminal (the Mac's #636): not answering here. */
+    val elsewhere: Boolean = false,
+    /** Its agent is compacting its context now (the Mac's #344). */
+    val compacting: Boolean = false,
+    /** Its last turn ended in an error and it has not worked since (the Mac's #350); null: none. */
+    val failed: Failed? = null,
+    /** It waits to try its service again: whatever the Mac says of it, given and not null ([retrying]). */
+    @SerialName("retrying") val retryingSaid: JsonElement? = null,
 ) {
+    /** How its last turn failed: when, in milliseconds (which failure it is), and the error's line. */
+    @Serializable
+    data class Failed(val at: Long? = null, val line: String? = null)
+
+    /** It waits to try its service again (the iPhone's `retrying`). */
+    val retrying: Boolean get() = retryingSaid != null && retryingSaid !is JsonNull
+
     /** How a member was taken back (the iPhone's `RoomSeat.Rewound`). */
     @Serializable
     data class Rewound(val at: Long = 0, val why: String = "recall", val seq: Int = 0, val marked: Boolean = false) {

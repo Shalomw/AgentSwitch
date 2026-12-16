@@ -93,8 +93,9 @@ fun RoomFaceView(face: RoomFace?, modifier: Modifier = Modifier, you: Boolean = 
                 .semantics { contentDescription = RoomWords.you },
             contentAlignment = Alignment.Center,
         ) {
+            // Its own line height: the default one (24sp) is taller than a small face and pushed the word down.
             Text("YOU", color = if (classic) Color.White else Theme.base, fontSize = (side.value * 0.38f).sp, fontWeight = FontWeight.Bold,
-                fontFamily = if (classic) FontFamily.Default else Fonts.mono, maxLines = 1)
+                fontFamily = if (classic) FontFamily.Default else Fonts.mono, maxLines = 1, lineHeight = (side.value * 0.46f).sp)
         }
         return
     }
@@ -171,7 +172,8 @@ fun ClassicAvatarView(emoji: String?, bg: Int, handle: String, modifier: Modifie
         contentAlignment = Alignment.Center,
     ) {
         if (emoji != null) Text(emoji, fontSize = (side.value * 0.58f).sp, maxLines = 1, lineHeight = (side.value * 0.7f).sp)
-        else Text(com.agentswitch.kit.api.RoomAvatar.initials(handle), color = ground, fontSize = (side.value * 0.4f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        else Text(com.agentswitch.kit.api.RoomAvatar.initials(handle), color = ground, fontSize = (side.value * 0.4f).sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            lineHeight = (side.value * 0.48f).sp)
     }
 }
 

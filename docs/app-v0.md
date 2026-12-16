@@ -335,6 +335,11 @@ iPhone: AgentSwitch (SwiftUI)                        Mac: AgentSwitch.app (菜�
     - 审计 #3286：只读尺寸不够，坏了的 PNG 头还在，尺寸照样读得出；`BitmapFactory` 整张解也不够，像素坏了或截断的它在 Android 15 上照样给回一张部分空白的图。`ImagePrep.pictureType` 改用 `ImageDecoder` 缩到 64 像素解一次，不收半张图（`setOnPartialImageListener { false }`），解不开就算读不到。JVM 测试跑不了 Android 的解码，在模拟器（Android 15）上用临时探针对过：好的 PNG、JPEG、3000×2000 的 PNG 和 2.6 MB 的 JPEG 都读到（最慢 12 毫秒），IDAT 数据开头 6 字节清零的两张（一张手机上压的，一张 Mac 上做的）、截断一半的、只有头的都读不到（Mac 上做的那张和截断的，`BitmapFactory` 照样解出半张），真的 `GivenPictures` 一好一坏只收好的、坏的算一张读不到
   - 测试：`RoomTopicKeptTest`（再开话题框还在、别的话题各有各的、框的话给现在的页面、离开群就清空），`TerminalDraftKeptTest`（再开附件还在、接着编号、删标记和关终端清掉），`TextLogicTests.testWhatWentLeavesTheBoxWhatWasTypedSinceStays`，`PastedWordsTests`，`GivenPicturesTests`（问类型抛错只问一次、非空坏图、好坏混着、键盘给的非图片、GIF 原样），`RoomTopicKeptTest.aTopicLeftIsLetGoOf`；话题自己建框、框的话给第一次开的页面、终端附件不存、读不到当成没有图、发出后标记留着，各有一条挂
   - 模拟器真点（临时服务、编的群、假 agent、编的图）：话题里写字、粘图、勾同时发送到群，回到群再进话题，三样都在，发出带图、框清空；装新版后剪贴板上留着 Gboard 的地址，`+` › 粘贴图片说读不到、请重新复制（原来说剪贴板中无图片），Chrome 里重新复制后就能粘；终端粘图写字，离开再进来图和字都在，再粘是 `[Image #2]`；暂停服务进程按住回复时接着打 new，放开后这条带着两张图发出，框里只剩 new
+- **群页标题下的成员**（2026-12-16，用户 #3113，lead #3118，照 iPhone b0dcca0e）：标题下的 `n Sessions` 换成成员叠在一起的小头像（最多 4 个，经典外观是圆的、像素外观是方的；外圈按状态上色：琥珀等你、红色出错、工作中的颜色在工作，没事的不加圈），后面一句最要紧的：`+2 · 2 个等你`（出错的也算等你），没有等你的说 `n 个工作中`，都没有说 `n 位成员`，不超过 4 个时没有 `+n`；房间里还没有成员时照旧写 `n Sessions`，暂停和多久后解散照旧跟在后面。点这一行打开成员（右上的 Members 照旧）。安卓原来没有成员栏，也没有菜单里的 `Members · n`，所以只换了这一行
+  - Kit：`RoomSeat` 读 Mac 给的 `failed`（时间和那行错）、`retrying`、`elsewhere`、`compacting`；`RoomPresence.kt` 的 `RoomSeat.dot`（出错的红，退出的不算）、`RoomDetail.strip`（坐着的成员、不含你，等你的在前、工作中的其次、其余按坐下的先后）、`RoomTitleMembers.words`。测试 `RoomPresenceTests` 4 条
+  - 头像那一排是 `RoomTitleFaces`（`rooms/RoomTitleFaces.kt`），读屏读作 Members 和那句话
+  - 模拟器（演示房间）两种外观都看过：三个头像、工作中的那个带圈，`1 个工作中 · 5 小时后解散`；点这一行开成员
+  - 顺手修的（lead #3302）：小头像里的字偏下，标题下 15dp 那排经典外观的首字母（`DO`）、话题条和引用行里的 `YOU` 都是。`RoomParts.kt` 的 `ClassicAvatarView` 首字母和 `RoomFaceView` 的 `YOU` 没设行高，吃了默认的 24sp，比小头像还高；现在各按头像边长给行高，两种外观前后截图对过，别的没动
 - **桌面小组件 Channels**（2026-11-27，用户 #763：安卓小组件也做一下；对照 iPhone 的同名小组件，§5）：
   - 显示与 iPhone 相同：每个频道一行——频道名（调度台前面一个 `◆`，像素外观普通频道前 `#`，暂停的后面 `‖`）、最后一句是谁说的和它的第一行、多久以前、没看的条数（点名你的琥珀色）、等你处理的件数；头上是等你的总数。点某一行打开那个房间（`agentswitch://room/<id>`），点别处打开 Rooms 列表（`agentswitch://rooms`）。
   - 尺寸：可以随意拉伸，放下时 4×2。窄的（宽不到 180 dp）只放一个频道、给它三行字；宽的按高度放得下几行就几行（一行约 52 dp），最多 8 行（`channelsRows`，有测试）。

@@ -110,6 +110,7 @@ import com.agentswitch.kit.api.RoomMessage
 import com.agentswitch.kit.api.RoomReaders
 import com.agentswitch.kit.api.RoomRow
 import com.agentswitch.kit.api.RoomSeat
+import com.agentswitch.kit.api.strip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.agentswitch.kit.api.RoomText
 import com.agentswitch.kit.api.RoomTopicWords
@@ -318,9 +319,17 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
             if (desk) "Dispatch" else detail?.room?.name ?: "Room",
             subtitle = {
                 if (detail != null) {
+                    // The members' faces and what matters most of them (user #3113; how many sessions while none is
+                    // seated), whether it is paused, when it is dissolved. A tap: the members.
                     val n = detail.sessions.size
+                    val faces = detail.strip
                     val life = RoomLife.says(detail.room.endsAt, now)
-                    Text("$n ${if (n == 1) "Session" else "Sessions"}${if (detail.room.paused) " · Paused" else ""}${life?.let { " · $it" } ?: ""}", color = Theme.secondaryInk, style = mono(11), maxLines = 1)
+                    val paused = if (detail.room.paused) " · Paused" else ""
+                    val line = (if (faces.isEmpty()) "$n ${if (n == 1) "Session" else "Sessions"}$paused" else paused) + (life?.let { " · $it" } ?: "")
+                    Row(Modifier.clickable(role = Role.Button, onClickLabel = "Members") { members() }, verticalAlignment = Alignment.CenterVertically) {
+                        if (faces.isNotEmpty()) RoomTitleFaces(faces)
+                        if (line.isNotEmpty()) Text(line, color = Theme.secondaryInk, style = mono(11), maxLines = 1)
+                    }
                 }
             },
             leading = { if (!desk) BarBack({ nav.pop(); scope.launch { app.rooms.refresh(app.api) } }, "Rooms") },
