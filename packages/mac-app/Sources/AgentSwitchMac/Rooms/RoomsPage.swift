@@ -227,6 +227,8 @@ private struct RoomsListEdge: View {
     static func clamped(_ width: Double) -> CGFloat { Swift.min(Swift.max(CGFloat(width), min), max) }
 
     @Binding var width: Double
+    /// As wide as the list is shown: less than `width` while the window is too narrow for it (review #2964).
+    var shown: CGFloat?
     @State private var hovering = false
     @State private var dragging = false
     /// The width when the drag began.
@@ -246,7 +248,7 @@ private struct RoomsListEdge: View {
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { value in
                             dragging = true
-                            let from = start ?? Self.clamped(width)
+                            let from = start ?? shown ?? Self.clamped(width)
                             start = from
                             width = Double(Self.clamped(Double(from + value.translation.width)))
                         }
@@ -275,15 +277,25 @@ private struct RoomsColumns: View {
     /// the list is put away first, and the stage then goes over the talk only if it still does not fit.
     private var membersFit: Bool {
         guard width > 0, !model.topicsPage, model.room != nil else { return true }
-        let room = width - (list ? RoomsListEdge.clamped(listWidth) + Look.panelGap : 0) - Self.membersWidth
+        let room = width - (list ? listShown + Look.panelGap : 0) - Self.membersWidth
         return room - (look.isClassic ? (list ? 2 : 1) : 0) >= model.roomLeast
+    }
+
+    /// The list as wide as it was dragged — less, down to its least, while the talk alone would not fit beside it (review
+    /// #2964: dragged to 460 points, at 850 the talk's Send and ⋯ went past the window's edge, Retry cut). The dragged
+    /// width is kept, for a wider window; the members' list is put away before the list gives up any of it.
+    private var listShown: CGFloat {
+        let wanted = RoomsListEdge.clamped(listWidth)
+        guard width > 0, !model.topicsPage, model.room != nil, model.talkLeast > 0 else { return wanted }
+        let room = width - Look.panelGap - (look.isClassic ? 1 : 0) - model.talkLeast
+        return max(RoomsListEdge.min, min(wanted, room))
     }
 
     var body: some View {
         HStack(spacing: 0) {
             if list {
-                RoomsList(model: model).frame(width: RoomsListEdge.clamped(listWidth) + Look.panelGap)
-                    .overlay(alignment: .trailing) { RoomsListEdge(width: $listWidth) }
+                RoomsList(model: model).frame(width: listShown + Look.panelGap)
+                    .overlay(alignment: .trailing) { RoomsListEdge(width: $listWidth, shown: listShown) }
                 // The classic look's place kept as it was (a clear point); the pixel look's columns are decks now.
                 if look.isClassic { HairRule(color: .clear, vertical: true) }
             }
@@ -710,7 +722,10 @@ private struct RoomView: View {
             // A topic open at the side (user #568), over the talk's right edge, not beside it: the talk keeps its
             // width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡).
             talk.frame(maxWidth: .infinity)
-            // As wide as the room has to be for the stage to lie beside the talk, laid so by the layout.
+            // As narrow as the talk can be, and as wide as the room has to be for the stage to lie beside it: laid so
+            // by the layout.
+            Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { model.talkLeast = $0 }
             Color.clear.allowsHitTesting(false).accessibilityHidden(true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { least = $0; model.roomLeast = $0 }
             // The stage beside the talk (user #368), when something is on it and it is out; over it when the room is
@@ -1563,9 +1578,9 @@ private struct RoomWriter: View {
 /// less than it can be, the stage is laid over the talk's right instead, as wide as it would be beside it (lead #2926:
 /// beside it, it was given a sliver, an empty strip at 980 points).
 ///
-/// Its subviews: the talk; a gauge, laid as wide as the room has to be for the stage to lie beside the talk (the talk's
-/// least alone while the stage is away); and while the stage is out, what dims the talk under it (nothing while it is
-/// beside it), the rule at its edge and the stage.
+/// Its subviews: the talk; two gauges, laid as narrow as the talk can be, and as wide as the room has to be for the stage
+/// to lie beside the talk (the talk's least again while the stage is away); and while the stage is out, what dims the
+/// talk under it (nothing while it is beside it), the rule at its edge and the stage.
 private struct RoomTalkAndStage: Layout {
     /// The stage beside the talk is never narrower: a file, a screen, a page still read in it.
     static let stageLeast: CGFloat = 340
@@ -1576,10 +1591,11 @@ private struct RoomTalkAndStage: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count >= 2 else { return }
-        let talk = subviews[0], gauge = subviews[1], side = Array(subviews.dropFirst(2))
+        guard subviews.count >= 3 else { return }
+        let talk = subviews[0], gauge = subviews[2], side = Array(subviews.dropFirst(3))
         let height = bounds.height
         let talkLeast = talk.sizeThatFits(ProposedViewSize(width: 0, height: height)).width
+        subviews[1].place(at: bounds.origin, proposal: ProposedViewSize(width: talkLeast, height: 0))
         guard side.count == 3 else {
             talk.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
             gauge.place(at: bounds.origin, proposal: ProposedViewSize(width: talkLeast, height: 0))
