@@ -80,6 +80,11 @@ final class TerminalReplyDraftTests: XCTestCase {
         opener.finish()
         await reading?.value
         XCTAssertEqual(r.reading, 0)
+        // Read, its placeholder not yet put in the box (review #3346): still nothing goes, or the words would go alone.
+        XCTAssertEqual(r.pending, ["[Image #2]"])
+        let beforeItIsIn = await r.send(r.text, fromBox: true) { await mac.take($0) }
+        XCTAssertFalse(beforeItIsIn)
+        XCTAssertTrue(mac.sent.isEmpty)
         show(r)
         XCTAssertEqual(r.text, "[Image #1] [Image #2] ")
         let went = await r.send(r.text, fromBox: true) { await mac.take($0) }
@@ -131,6 +136,22 @@ final class TerminalReplyDraftTests: XCTestCase {
         XCTAssertEqual(mac.sent, [[]])
         XCTAssertEqual(r.files.map(\.name), ["a"])
         XCTAssertEqual(r.text, "看 [Image #1] ")
+    }
+
+    /// Review #3345: an answer picked whose words hold the reply's placeholder takes no file; the reply keeps its words
+    /// and its picture.
+    @MainActor
+    func testAnAnswerPickedTakesNoneOfTheReplysFiles() async {
+        let r = TerminalReply<Picture>(), mac = Mac()
+        mac.open()
+        r.text = "草稿 "
+        give(r, "draft")
+        show(r)
+        let went = await r.send("查看 [Image #1]", fromBox: false) { await mac.take($0) }
+        XCTAssertTrue(went)
+        XCTAssertEqual(mac.sent, [[]])
+        XCTAssertEqual(r.files.map(\.name), ["draft"])
+        XCTAssertEqual(r.text, "草稿 [Image #1] ")
     }
 
     /// Review #3310: a page left with a command on its way, the terminal opened again: the new page has the same reply,

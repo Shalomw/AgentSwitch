@@ -71,15 +71,17 @@ public final class TerminalReply<Item: TerminalReplyItem> {
         }
     }
 
-    /// A reply sent by `go` with the files whose placeholders stand in `words`: not while another is on its way or files
-    /// are read for it, asked as it runs (review #3179). True when it went: the files it took are taken off by which
-    /// they are, from the files as they are now (review #3310); from the box, what went leaves the words too and what
-    /// was typed on meanwhile stays (review #3211). A command from a menu takes no file and leaves the words.
+    /// A reply sent by `go`: not while another is on its way or files are read for it, asked as it runs (review #3179);
+    /// from the box, not while a placeholder read is still to be put in it either, or the words would go without its file
+    /// (review #3346). True when it went. From the box it takes the files whose placeholders stand in `words`, which are
+    /// then taken off by which they are, from the files as they are now (review #3310), and what went leaves the words
+    /// while what was typed on meanwhile stays (review #3211). A command from a menu or an answer picked takes no file,
+    /// whatever its words say (review #3345), and leaves the reply as it is.
     public func send(_ words: String, fromBox: Bool, by go: @MainActor ([Item]) async -> Bool) async -> Bool {
-        guard !sending, reading == 0 else { return false }
+        guard !sending, reading == 0, !fromBox || pending.isEmpty else { return false }
         sending = true
         defer { sending = false }
-        let took = files.filter { words.contains($0.token) }
+        let took = fromBox ? files.filter { words.contains($0.token) } : []
         guard await go(took) else { return false }
         let went = Set(took.map(\.id))
         files.removeAll { went.contains($0.id) }

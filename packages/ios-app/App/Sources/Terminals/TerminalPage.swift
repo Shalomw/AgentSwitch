@@ -1037,7 +1037,9 @@ struct TerminalPage: View {
     }
 
     private var canSend: Bool {
-        !page.sending && page.reading == 0 && page.status != .exited && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Nor while a picture read is still to be put in the box (review #3346).
+        !page.sending && page.reading == 0 && page.draft.pending.isEmpty && page.status != .exited
+            && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Typed straight in, unless it looks like a secret: then asked which way.
