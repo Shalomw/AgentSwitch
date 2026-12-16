@@ -399,12 +399,12 @@ enum DemoStorage {
         rooms: [StorageReport.Room(id: DemoRooms.roomId, name: "接口联调", bytes: 176_160_768, files: 214),
                 StorageReport.Room(id: "r2", name: "周报", bytes: 12_582_912, files: 31),
                 StorageReport.Room(id: "r3", name: "设计评审", bytes: 4_096, files: 1)],
-        places: [StorageReport.Place(key: "release-update", group: "cache", label: "下载的更新包", note: "安装完成后就用不到了；下次更新会重新下载。",
+        places: [StorageReport.Place(key: "release-update", group: "cache", label: "下载的更新包", note: "安装完成后就用不到了；下次更新会重新下载",
                                      bytes: 98_566_144, items: 1, busy: "更新正在下载或等待安装"),
-                 StorageReport.Place(key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来。", bytes: 41_943_040, items: 320),
-                 StorageReport.Place(key: "attachments", group: "orphan", label: "已结束终端收到的附件", note: "终端已经不在了，发给它的图片和文件没人再用。", bytes: 23_068_672, items: 12),
-                 StorageReport.Place(key: "uploads", group: "orphan", label: "没发出去的上传", note: "选了文件但一天内没有发出去。", bytes: 3_145_728, items: 4),
-                 StorageReport.Place(key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "会移到废纸篓，需要时还能找回。", bytes: 67_108_864, items: 3)])
+                 StorageReport.Place(key: "kept-pictures", group: "cache", label: "会话图片的副本", note: "原图已经不在的旧会话，里面的图片会显示不出来", bytes: 41_943_040, items: 320),
+                 StorageReport.Place(key: "attachments", group: "orphan", label: "已结束终端收到的附件", note: "终端已经不在了，发给它的图片和文件没人再用", bytes: 23_068_672, items: 12),
+                 StorageReport.Place(key: "uploads", group: "orphan", label: "没发出去的上传", note: "选了文件但一天内没有发出去", bytes: 3_145_728, items: 4),
+                 StorageReport.Place(key: "room-folders", group: "orphan", label: "已删除群留下的共享文件夹", note: "会移到废纸篓，需要时还能找回", bytes: 67_108_864, items: 3)])
 
     static let files = RoomFiles(folder: "/Users/me/AgentSwitch/room-files/demo", files: [
         RoomFile(path: "shots/clash-rules.png", size: 1_258_291, modifiedAt: Date().timeIntervalSince1970 * 1000 - 86_400_000),

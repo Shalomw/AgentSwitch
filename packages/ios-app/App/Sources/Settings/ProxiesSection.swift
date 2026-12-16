@@ -104,8 +104,8 @@ struct ProxyFormView: View {
                 if let problem { Text(problem).font(.footnote).foregroundStyle(Theme.waiting) }
                 if current != nil, case .profile = target { Button("Check Exit") { run { try await check($0) } }.disabled(busy) }
             } footer: {
-                Text((current == nil ? (isBrowser ? "浏览器现在直接从这台 Mac 出去。" : "这个配置现在从这台 Mac 自己的出口出去。") : "")
-                     + (fingerprint == nil ? "" : "指纹在 Mac 上更换。"))
+                Text([current == nil ? (isBrowser ? "浏览器现在直接从这台 Mac 出去" : "这个配置现在从这台 Mac 自己的出口出去") : nil,
+                      fingerprint == nil ? nil : "指纹在 Mac 上更换"].compactMap { $0 }.joined(separator: "，"))
             }
             Section {
                 LabeledContent("Server") {
@@ -127,14 +127,15 @@ struct ProxyFormView: View {
             } header: {
                 SectionLabel("Proxy")
             } footer: {
-                Text("可以把整条代理地址（http://用户名:密码@主机:端口）直接粘进 Server，用户名和密码会自己分到下面两栏。"
-                     + (isBrowser ? ProxyText.browserHint : ProxyText.profileHint) + ProxyText.passwordHint)
+                Text(["可以把整条代理地址（http://用户名:密码@主机:端口）直接粘进 Server，用户名和密码会自己分到下面两栏",
+                      isBrowser ? ProxyText.browserHint : ProxyText.profileHint,
+                      ProxyText.passwordHint].joined(separator: "，"))
             }
             if restartNeeded {
                 Section {
                     Button("Restart Browser") { run { try await restart($0) } }.disabled(busy)
                 } footer: {
-                    Text(ProxyText.restartHint + "重新启动后已打开的标签按网址恢复。")
+                    Text(ProxyText.restartHint + "，重新启动后已打开的标签按网址恢复")
                 }
             }
         }
@@ -173,7 +174,7 @@ struct ProxyFormView: View {
         Task {
             do { try await work(api); error = nil } catch APIError.http(status: 404, message: "not found") {
                 // The Mac's listener for phones does not know the route: an AgentSwitch from before proxies were a phone's.
-                error = "这台 Mac 上的 AgentSwitch 还不能从手机设代理：在 Mac 上更新 AgentSwitch。"
+                error = "这台 Mac 上的 AgentSwitch 还不能从手机设代理：在 Mac 上更新 AgentSwitch"
             } catch {
                 model.handle(error)
                 self.error = error.localizedDescription

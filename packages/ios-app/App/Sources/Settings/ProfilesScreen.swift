@@ -233,7 +233,7 @@ struct ProfileDetailView: View {
         busy = true
         Task {
             do { try await work(api); error = nil }
-            catch APIError.http(status: 404, message: _) { error = "这台 Mac 上的 AgentSwitch 还不能从手机管理配置：在 Mac 上更新 AgentSwitch。" }
+            catch APIError.http(status: 404, message: _) { error = "这台 Mac 上的 AgentSwitch 还不能从手机管理配置：在 Mac 上更新 AgentSwitch" }
             catch { model.handle(error); self.error = error.localizedDescription }
             busy = false
         }
@@ -463,7 +463,7 @@ struct ProfileAddonsView: View {
     private func load() async {
         guard let api = model.api else { return }
         do { data = try await api.profileAddons(agent: agent) }
-        catch APIError.http(status: 404, message: _) { error = "这台 Mac 上的 AgentSwitch 还不能从手机看 Add-Ons：在 Mac 上更新 AgentSwitch。" }
+        catch APIError.http(status: 404, message: _) { error = "这台 Mac 上的 AgentSwitch 还不能从手机看 Add-Ons：在 Mac 上更新 AgentSwitch" }
         catch { model.handle(error); self.error = error.localizedDescription }
     }
 
@@ -482,7 +482,7 @@ struct ProfileAddonsView: View {
         Task {
             do {
                 let results = try await work(api)
-                error = results.first { !$0.ok }.map { $0.said.isEmpty ? "没有改成。" : $0.said }
+                error = results.first { !$0.ok }.map { $0.said.isEmpty ? "没有改成" : $0.said }
             } catch { model.handle(error); self.error = error.localizedDescription }
             await load()
             busy = false

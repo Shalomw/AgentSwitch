@@ -101,7 +101,7 @@ final class ClashModel {
     /// What was edited is kept — a rule template's own rules, or the DNS template's own text (`template` nil);
     /// `text` nil: the built-in one again. What the Mac says is wrong with it is the answer.
     func keep(_ template: ClashTemplate?, text: String?) async -> String? {
-        guard let api, var next = view?.settings else { return "还没有读到设置。" }
+        guard let api, var next = view?.settings else { return "还没有读到设置" }
         if let template { next.templates[template].rules = text.map(ClashText.lines) } else { next.dns.text = text }
         do {
             view = try await api.saveClash(next)
@@ -151,7 +151,7 @@ struct ClashScreen: View {
                     if let phone = view.phone, phone.on { onPhone(phone) }
                 }
             } else if clash.loaded {
-                Section { Text("这台 Mac 上的 AgentSwitch 还不能从手机管理 Clash：在 Mac 上更新 AgentSwitch。").foregroundStyle(.secondary) }
+                Section { Text("这台 Mac 上的 AgentSwitch 还不能从手机管理 Clash：在 Mac 上更新 AgentSwitch").foregroundStyle(.secondary) }
             }
         }
         .navigationTitle("Clash")
@@ -177,7 +177,7 @@ struct ClashScreen: View {
         .confirmationDialog("移除这个订阅？", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive) { clash.run { try await $0.removeClashSource() } }
         } message: {
-            Text("Clash Verge 会继续用它上次取到的那一份，直到你在那里切走或删掉 AgentSwitch 订阅。")
+            Text("Clash Verge 会继续用它上次取到的那一份，直到你在那里切走或删掉 AgentSwitch 订阅")
         }
     }
 
@@ -241,8 +241,8 @@ struct ClashScreen: View {
         } header: {
             SectionLabel("Subscription")
         } footer: {
-            Text(view.source == nil ? "AgentSwitch 从这个订阅出发，加上给 Claude 和 OpenAI 单独的分组，再交给 Clash Verge。链接由 Mac 保管，这里只显示它的主机名。"
-                                    : "换一个订阅会忘掉为 Claude 和 OpenAI 选过的节点。")
+            Text(view.source == nil ? "AgentSwitch 从这个订阅出发，加上给 Claude 和 OpenAI 单独的分组，再交给 Clash Verge，链接由 Mac 保管，这里只显示它的主机名"
+                                    : "换一个订阅会忘掉为 Claude 和 OpenAI 选过的节点")
         }
     }
 
@@ -279,8 +279,8 @@ struct ClashScreen: View {
         } header: {
             SectionLabel("Subscriptions")
         } footer: {
-            Text((view.subscriptions ?? []).count > 1 ? "有多份订阅时，所有节点合在一起，分组和规则都由 AgentSwitch 生成。链接由 Mac 保管，这里只显示它的主机名。"
-                 : "AgentSwitch 从订阅出发，加上给 Claude 和 OpenAI 单独的分组，再交给 Clash Verge。可以再加几份，节点合在一起用。链接由 Mac 保管，这里只显示它的主机名。")
+            Text((view.subscriptions ?? []).count > 1 ? "有多份订阅时，所有节点合在一起，分组和规则都由 AgentSwitch 生成，链接由 Mac 保管，这里只显示它的主机名"
+                 : "AgentSwitch 从订阅出发，加上给 Claude 和 OpenAI 单独的分组，再交给 Clash Verge，可以再加几份，节点合在一起用，链接由 Mac 保管，这里只显示它的主机名")
         }
     }
 
@@ -306,7 +306,7 @@ struct ClashScreen: View {
                 LabeledContent("Edit") { Text(view.dns.custom ? "Edited" : "Template").mono(13) }
             }
             if view.dns.on, view.dns.overridden {
-                Text("Clash Verge 自己的“DNS 覆写”开着：内核用的是它那一份，这里的 DNS 不起作用。").font(.footnote).foregroundStyle(Theme.waiting)
+                Text("Clash Verge 自己的“DNS 覆写”开着：内核用的是它那一份，这里的 DNS 不起作用").font(.footnote).foregroundStyle(Theme.waiting)
             }
             if let group = view.defaultGroup, !view.ownRules {
                 Toggle("Rename \(group) to Manual", isOn: Binding(get: { view.settings.renameDefault }, set: { on in clash.change { $0.renameDefault = on } }))
@@ -314,7 +314,7 @@ struct ClashScreen: View {
         } header: {
             SectionLabel("Rules")
         } footer: {
-            Text("Only My Rules：订阅的分组和规则都不要，只留它的节点，其余走 Manual；国内模版跟着打开。规则模版打开就加进 Clash，关掉就拿走，都立刻生效。Only My Rules 和 DNS 改的是订阅正文，要 Clash Verge 重新取一次才生效。")
+            Text("Only My Rules：订阅的分组和规则都不要，只留它的节点，其余走 Manual；国内模版跟着打开，规则模版打开就加进 Clash，关掉就拿走，都立刻生效，Only My Rules 和 DNS 改的是订阅正文，要 Clash Verge 重新取一次才生效")
         }
     }
 
@@ -339,7 +339,7 @@ struct ClashScreen: View {
         } header: {
             SectionLabel("Go Direct")
         } footer: {
-            Text("这些地址不经任何节点，直接连出去。向左滑删除。")
+            Text("这些地址不经任何节点，直接连出去，向左滑删除")
         }
     }
 
@@ -377,7 +377,7 @@ struct ClashScreen: View {
         } header: {
             SectionLabel("Routing Check")
         } footer: {
-            Text("每一类流量各发一条连接，看 Mac 上的内核把它送去了哪里。")
+            Text("每一类流量各发一条连接，看 Mac 上的内核把它送去了哪里")
         }
     }
 }
@@ -445,10 +445,10 @@ private struct ClashServiceSection: View {
 
     private var footer: String {
         guard let state else { return "" }
-        if nodes.isEmpty { return "没有选节点：\(service.title) 的流量照订阅里原有的规则走。在 Nodes 里选几个。" }
-        if nodes.allSatisfy(state.missing.contains) { return "选的节点在现在这个订阅里一个都没有（标着 Gone）：\(service.title) 的流量照订阅里原有的规则走。在 Nodes 里重新选几个；用不着的向左滑拿掉。" }
-        let groups = "Clash 里是两组：\(state.auto) 按从上到下的顺序用第一个连得上的节点；\(state.group) 决定 \(service.title) 的流量走哪里。"
-        return live ? groups + "点一行就改用那一个。" : groups + "Clash Verge 用上 AgentSwitch 订阅之后，可以在这里点选用哪一个。"
+        if nodes.isEmpty { return "没有选节点：\(service.title) 的流量照订阅里原有的规则走，在 Nodes 里选几个" }
+        if nodes.allSatisfy(state.missing.contains) { return "选的节点在现在这个订阅里一个都没有（标着 Gone）：\(service.title) 的流量照订阅里原有的规则走，在 Nodes 里重新选几个；用不着的向左滑拿掉" }
+        let groups = "Clash 里是两组：\(state.auto) 按从上到下的顺序用第一个连得上的节点；\(state.group) 决定 \(service.title) 的流量走哪里"
+        return live ? groups + "，点一行就改用那一个" : groups + "，Clash Verge 用上 AgentSwitch 订阅之后，可以在这里点选用哪一个"
     }
 }
 
@@ -486,7 +486,7 @@ private struct ClashNodesScreen: View {
                 } header: {
                     SectionLabel("Chosen")
                 } footer: {
-                    Text("从上到下，用第一个连得上的。")
+                    Text("从上到下，用第一个连得上的")
                 }
             }
             Section {
@@ -570,7 +570,7 @@ private struct ClashSubscriptionScreen: View {
                     Button("Rename…") { name = subscription.name; renaming = true }
                     Button("Remove", role: .destructive) { confirmRemove = true }.disabled(clash.fetching)
                 } footer: {
-                    Text("移除后，它的节点从 Clash 的分组里拿掉；为 Claude、OpenAI 选的节点里属于它的也一并去掉。")
+                    Text("移除后，它的节点从 Clash 的分组里拿掉；为 Claude、OpenAI 选的节点里属于它的也一并去掉")
                 }
             }
         }
@@ -634,8 +634,8 @@ private struct ClashAllNodesScreen: View {
             } header: {
                 SectionLabel(ClashText.nodeCount(shown: shown.count, off: table.filter(\.off).count))
             } footer: {
-                Text(canLeaveOut ? "点一行停用或恢复这个节点。停用的节点不进任何分组，也不会被 Claude、OpenAI 用到。"
-                                 : "停用单个节点需要先打开 Only My Rules：订阅自带的分组里去不掉单个节点。")
+                Text(canLeaveOut ? "点一行停用或恢复这个节点，停用的节点不进任何分组，也不会被 Claude、OpenAI 用到"
+                                 : "停用单个节点需要先打开 Only My Rules：订阅自带的分组里去不掉单个节点")
             }
         }
         .searchable(text: $query, prompt: "Search")
@@ -682,9 +682,9 @@ private struct ClashTextScreen: View {
 
     private var help: String {
         switch template {
-        case .domestic?: return "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,cn 或 PROCESS-NAME,WeChat；不写去向（这里的都直连）。空行和 # 开头的行不算。"
-        case .block?: return "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,doubleclick.net；不写去向（这里的都拦截）。空行和 # 开头的行不算。"
-        case nil: return "这是订阅里 dns: 下面的整段内容（YAML，不含 dns: 这一行），打开开关后它会替换掉订阅自带的那一段。改完要等 Clash Verge 重新取一次订阅才生效。"
+        case .domestic?: return "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,cn 或 PROCESS-NAME,WeChat；不写去向（这里的都直连），空行和 # 开头的行不算"
+        case .block?: return "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,doubleclick.net；不写去向（这里的都拦截），空行和 # 开头的行不算"
+        case nil: return "这是订阅里 dns: 下面的整段内容（YAML，不含 dns: 这一行），打开开关后它会替换掉订阅自带的那一段，改完要等 Clash Verge 重新取一次订阅才生效"
         }
     }
 
@@ -702,7 +702,7 @@ private struct ClashTextScreen: View {
                 Section {
                     Button("Use Built-In", role: .destructive) { keep(nil) }.disabled(saving)
                 } footer: {
-                    Text("丢掉你自己改的这一份，用回内置的模版。")
+                    Text("丢掉你自己改的这一份，用回内置的模版")
                 }
             }
         }
@@ -775,7 +775,7 @@ private struct ClashSourceSheet: View {
                 } header: {
                     SectionLabel("Link")
                 } footer: {
-                    Text("Mac 现在就去取一次，之后按这份订阅自己的 Auto Update 间隔再取。链接经这条加密的连接发给 Mac，由它保管，不留在这台 iPhone 上。")
+                    Text("Mac 现在就去取一次，之后按这份订阅自己的 Auto Update 间隔再取，链接经这条加密的连接发给 Mac，由它保管，不留在这台 iPhone 上")
                 }
                 if let profiles = clash.view?.profiles, !profiles.isEmpty {
                     Section {
@@ -788,13 +788,13 @@ private struct ClashSourceSheet: View {
                     } header: {
                         SectionLabel("From Clash Verge")
                     } footer: {
-                        Text("Mac 的 Clash Verge 里已有的订阅：点一个拿过来用。")
+                        Text("Mac 的 Clash Verge 里已有的订阅：点一个拿过来用")
                     }
                 }
                 Section {
                     Button("Choose File…") { picking = true }
                 } footer: {
-                    Text("一份 Clash 的 yaml 配置。文件不会自己更新。")
+                    Text("一份 Clash 的 yaml 配置，文件不会自己更新")
                 }
             }
             .navigationTitle("Subscription")
@@ -818,7 +818,7 @@ private struct ClashSourceSheet: View {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url), data.count <= 8_000_000, let yaml = String(data: data, encoding: .utf8), !yaml.isEmpty else {
-            problem = "读不了这个文件，或者它超过 8 MB、不是文本。"
+            problem = "读不了这个文件，或者它超过 8 MB、不是文本"
             return
         }
         let name = url.lastPathComponent

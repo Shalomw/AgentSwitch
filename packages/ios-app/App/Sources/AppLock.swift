@@ -96,14 +96,14 @@ final class AppLock {
     /// A failed check in words, not the system's own (`未能完成操作。(com.apple.LocalAuthentication 错误 6。)`); nil
     /// when the user or the system just stopped it.
     nonisolated static func said(_ error: Error?) -> String? {
-        guard let error else { return "没能解锁，再点一次试试。" }
+        guard let error else { return "没能解锁，再点一次试试" }
         switch (error as? LAError)?.code {
         case .userCancel?, .appCancel?, .systemCancel?, .notInteractive?: return nil
-        case .authenticationFailed?: return "没有认出来，再点一次试试。"
-        case .biometryLockout?: return "面容 ID 试错太多次，暂时被锁了，请用设备密码解锁。"
-        case .biometryNotAvailable?: return "AgentSwitch 现在用不了面容 ID：到 设置 › AgentSwitch 里打开“面容 ID”。"
-        case .passcodeNotSet?: return "这台设备没设密码，开不了解锁保护。"
-        default: return "没能解锁，再点一次试试。"
+        case .authenticationFailed?: return "没有认出来，再点一次试试"
+        case .biometryLockout?: return "面容 ID 试错太多次，暂时被锁了，请用设备密码解锁"
+        case .biometryNotAvailable?: return "AgentSwitch 现在用不了面容 ID：到 设置 › AgentSwitch 里打开“面容 ID”"
+        case .passcodeNotSet?: return "这台设备没设密码，开不了解锁保护"
+        default: return "没能解锁，再点一次试试"
         }
     }
 }

@@ -74,9 +74,9 @@ struct SpeechVoiceView: View {
             }
             Section {
                 if SpeechVoices.onlyCompact {
-                    Text("当前仅安装了基础声音，朗读效果较为生硬。").foregroundStyle(Theme.waiting)
+                    Text("当前仅安装了基础声音，朗读效果较为生硬").foregroundStyle(Theme.waiting)
                 }
-                Text("前往 设置 › 辅助功能 › 朗读内容 › 声音 › 中文（中国大陆），下载标有「增强」或「高音质」的声音。")
+                Text("前往 设置 › 辅助功能 › 朗读内容 › 声音 › 中文（中国大陆），下载标有「增强」或「高音质」的声音")
                     .font(.footnote)
             } header: {
                 SectionLabel("More Voices")

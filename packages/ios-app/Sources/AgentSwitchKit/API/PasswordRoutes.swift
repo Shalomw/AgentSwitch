@@ -155,7 +155,7 @@ public enum PasswordSearch {
 
 extension AgentSwitchAPI {
     /// A Mac from before the book answers 404: said so, in place of `not found`.
-    public static let passwordsTooOld = "这台 Mac 的 AgentSwitch 还没有密码本：先把它更新到新版。"
+    public static let passwordsTooOld = "这台 Mac 的 AgentSwitch 还没有密码本：先把它更新到新版"
 
     public func passwords() async throws -> [PasswordEntry] {
         struct Answer: Decodable { let entries: [PasswordEntry] }

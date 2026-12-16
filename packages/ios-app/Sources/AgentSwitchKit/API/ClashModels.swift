@@ -320,7 +320,7 @@ public struct ClashCheckRow: Decodable, Equatable, Sendable, Identifiable {
     public var problem: String? {
         guard ok == false, let expect else { return nil }
         let should = expect.kind == "group" ? "应该走 \(expect.group ?? "") 这一组" : expect.kind == "direct" ? "应该直连" : "应该被拦截"
-        return observed.outcome == "unknown" ? "\(should)，但内核没有列出这条连接（节点没有回应，或没有连上）。" : "\(should)，实际不是。"
+        return observed.outcome == "unknown" ? "\(should)，但内核没有列出这条连接（节点没有回应，或没有连上）" : "\(should)，实际不是"
     }
 }
 
@@ -395,13 +395,13 @@ public struct ClashView: Decodable, Equatable, Sendable {
     /// What is still to do, in order; empty when nothing is. Said from the phone: Clash Verge is on the Mac, and
     /// adding AgentSwitch's subscription to it is done there (the address it takes it by works on the Mac alone).
     public var todo: [String] {
-        guard found else { return ["Mac 上没有找到 Clash Verge。"] }
-        guard running else { return ["Mac 上的 Clash Verge 没有在运行：在 Mac 上打开它。"] }
+        guard found else { return ["Mac 上没有找到 Clash Verge"] }
+        guard running else { return ["Mac 上的 Clash Verge 没有在运行：在 Mac 上打开它"] }
         var steps: [String] = []
-        if source == nil { steps.append("先在下面添加一份订阅：一条链接、一个文件，或者从 Clash Verge 导入。") }
-        else if !active { steps.append("在 Mac 的 Clash Verge 里添加并切换到 AgentSwitch 订阅（Mac 上 AgentSwitch 的 Clash 页有一键添加）。") }
-        else if !upToDate { steps.append("订阅的正文变了（分组、规则集或 DNS）：在 Mac 的 Clash Verge 里更新一次 AgentSwitch 订阅，或者等它自己来取（每小时一次）。") }
-        if tun == false { steps.append("打开 Mac 上 Clash Verge 的 TUN 模式。") }
+        if source == nil { steps.append("先在下面添加一份订阅：一条链接、一个文件，或者从 Clash Verge 导入") }
+        else if !active { steps.append("在 Mac 的 Clash Verge 里添加并切换到 AgentSwitch 订阅（Mac 上 AgentSwitch 的 Clash 页有一键添加）") }
+        else if !upToDate { steps.append("订阅的正文变了（分组、规则集或 DNS）：在 Mac 的 Clash Verge 里更新一次 AgentSwitch 订阅，或者等它自己来取（每小时一次）") }
+        if tun == false { steps.append("打开 Mac 上 Clash Verge 的 TUN 模式") }
         return steps
     }
 

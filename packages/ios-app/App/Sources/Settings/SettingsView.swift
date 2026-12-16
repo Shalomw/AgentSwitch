@@ -58,7 +58,7 @@ struct SettingsView: View {
             .confirmationDialog("移除「\(model.profile?.name ?? "Mac")」？", isPresented: $confirmForget, titleVisibility: .visible) {
                 Button("Remove", role: .destructive) { model.forget() }
             } message: {
-                Text(model.macs.servers.count > 1 ? "将切换到其他已配对的 Mac。" : "之后需要重新扫码配对。")
+                Text(model.macs.servers.count > 1 ? "将切换到其他已配对的 Mac" : "之后需要重新扫码配对")
             }
             .sheet(isPresented: $addingMac) { AddMacSheet() }
             .task(id: connected) { await loadProxies(); await loadRoomSettings() }
@@ -251,7 +251,7 @@ private struct TopicsSection: View {
         } header: {
             SectionLabel("Topics")
         } footer: {
-            Text("Topics 入口：群列表最上面，一页看完所有群里你关注的话题，能直接回复。群顶部按钮：群的顶栏「话题」，列出这个群的全部话题。")
+            Text("Topics 入口：群列表最上面，一页看完所有群里你关注的话题，能直接回复\n群顶部按钮：群的顶栏「话题」，列出这个群的全部话题")
         }
     }
 }

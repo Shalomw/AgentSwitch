@@ -38,7 +38,7 @@ struct PasswordsView: View {
                 }
             } else if loaded {
                 Section {
-                    Text(entries.isEmpty ? "密码本还是空的。点 + 新建一条，或导入浏览器导出的 CSV。" : "没有找到「\(query)」。")
+                    Text(entries.isEmpty ? "密码本还是空的，点 + 新建一条，或导入浏览器导出的 CSV" : "没有找到「\(query)」")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
@@ -71,7 +71,7 @@ struct PasswordsView: View {
             Button("Import") { if let csv = pendingCSV { pendingCSV = nil; Task { await send(csv.text) } } }
             Button("Cancel", role: .cancel) { pendingCSV = nil }
         } message: {
-            Text("会把文件里的密码发到这台 Mac 的密码本；同名同账号的会被替换。")
+            Text("会把文件里的密码发到这台 Mac 的密码本；同名同账号的会被替换")
         }
     }
 
@@ -95,7 +95,7 @@ struct PasswordsView: View {
         }
         guard let data = try? Data(contentsOf: url), data.count <= 20_000_000,
               let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16), !text.isEmpty else {
-            error = "读不了这个文件，或者它超过 20 MB、不是文本。"
+            error = "读不了这个文件，或者它超过 20 MB、不是文本"
             return
         }
         pendingCSV = PendingCSV(name: url.lastPathComponent, text: text)
@@ -113,7 +113,7 @@ struct PasswordsView: View {
         guard let api = model.api else { return }
         do {
             let r = try await api.importPasswords(csv: csv)
-            said = "新增 \(r.added)、替换 \(r.replaced)、跳过 \(r.skipped)。"
+            said = "新增 \(r.added)、替换 \(r.replaced)、跳过 \(r.skipped)"
             await load()
         } catch { model.handle(error); self.error = error.localizedDescription }
     }
@@ -180,7 +180,7 @@ struct PasswordDetailView: View {
                 LabeledContent("Account") {
                     HStack(spacing: Theme.Space.m) {
                         Text(entry.account.isEmpty ? "—" : entry.account).foregroundStyle(entry.account.isEmpty ? .secondary : .primary).lineLimit(1).textSelection(.enabled)
-                        if !entry.account.isEmpty { action("Copy") { UIPasteboard.general.string = entry.account; said = "账号已复制。" } }
+                        if !entry.account.isEmpty { action("Copy") { UIPasteboard.general.string = entry.account; said = "账号已复制" } }
                     }
                 }
                 if !entry.tags.isEmpty {
@@ -216,7 +216,7 @@ struct PasswordDetailView: View {
         .toolbar { ToolbarItem(placement: .principal) { PasswordsTitle(title: entry.name) } }
         .confirmationDialog("删除「\(entry.name)」？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await remove() } }
-        } message: { Text("删除后无法恢复。") }
+        } message: { Text("删除后无法恢复") }
         .sheet(isPresented: $editing) {
             PasswordEditor(draft: PasswordDraft(editing: entry), reveal: { await fetch("显示原来的密码") }) { saved in entry = saved; forget() }
         }
@@ -279,7 +279,7 @@ struct PasswordDetailView: View {
             guard let s = await fetch(field == .code ? "复制两步验证码" : "复制密码", fresh: field == .code) else { return }
             guard let text = field == .code ? s.totp?.code : s.password else { return }
             SecretClipboard.copy(text)
-            said = (field == .code ? "验证码" : "密码") + "已复制，60 秒后从剪贴板清掉。"
+            said = (field == .code ? "验证码" : "密码") + "已复制，60 秒后从剪贴板清掉"
         }
     }
 

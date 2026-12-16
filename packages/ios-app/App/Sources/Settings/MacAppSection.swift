@@ -22,13 +22,13 @@ struct MacAppSection: View {
                     LabeledContent("Install New Version") { Text(staged).mono(13) }
                 }
             } else if installing {
-                Text("正在安装。Mac 上的 AgentSwitch 将重启，结果将显示在对话中。")
+                Text("正在安装，Mac 上的 AgentSwitch 将重启，结果将显示在对话中")
                     .foregroundStyle(.secondary)
             } else {
                 LabeledContent("Version") { Text(update?.running ?? "—").mono(13) }
             }
             if wait?.unconfirmed == true {
-                Text("安装结果未确认：3 分钟内未收到 Mac 的结果。请在 Mac 上查看 AgentSwitch 的版本。")
+                Text("安装结果未确认：3 分钟内未收到 Mac 的结果，请在 Mac 上查看 AgentSwitch 的版本")
                     .font(.footnote).foregroundStyle(Theme.waiting)
             } else if !installing, let last = update?.failure {
                 Text(last.reverted ? "上次更新失败，已恢复至上一版本：\(last.reason)" : "上次更新未安装：\(last.reason)")
@@ -38,14 +38,14 @@ struct MacAppSection: View {
         } header: {
             SectionLabel("Mac App")
         } footer: {
-            Text("安装时正在进行的任务将中断；新版本无法启动时将自动恢复至上一版本。")
+            Text("安装时正在进行的任务将中断；新版本无法启动时将自动恢复至上一版本")
         }
         .task(id: mac) { await load() }
         .task(id: Following(mac: mac, installing: installing)) { if installing { await follow() } }
         .confirmationDialog("安装新版本？", isPresented: $confirming, titleVisibility: .visible) {
             Button("Install and Restart") { Task { await install() } }
         } message: {
-            Text("正在进行的任务将中断。")
+            Text("正在进行的任务将中断")
         }
     }
 

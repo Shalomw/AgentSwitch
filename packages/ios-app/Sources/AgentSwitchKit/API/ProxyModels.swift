@@ -80,8 +80,8 @@ public struct ProxyDraft: Sendable, Equatable {
     /// What stands in the way of `Apply`, once something has been typed.
     public var problem: String? {
         if server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
-        if site == nil { return "代理地址须写作 scheme://host:port（http、https、socks4、socks5）。" }
-        if !password.isEmpty, user.isEmpty { return "带密码的代理需要用户名。" }
+        if site == nil { return "代理地址须写作 scheme://host:port（http、https、socks4、socks5）" }
+        if !password.isEmpty, user.isEmpty { return "带密码的代理需要用户名" }
         return nil
     }
 
@@ -149,11 +149,11 @@ public enum ProxyText {
         return site(proxy.server) ?? proxy.server
     }
 
-    public static let passwordHint = "密码在这台 iPhone 上封成密文再发给 Mac，只能用于这个代理自己的地址；使用时由 Mac 的凭据网关解密。"
-    public static let browserHint = "更换代理立即生效，无需重新启动浏览器。"
-    public static let profileHint = "这个配置名下的终端和它自己的浏览器都从这个代理出去；已经开着的终端要重新开才换。"
+    public static let passwordHint = "密码在这台 iPhone 上封成密文再发给 Mac，只能用于这个代理自己的地址；使用时由 Mac 的凭据网关解密"
+    public static let browserHint = "更换代理立即生效，无需重新启动浏览器"
+    public static let profileHint = "这个配置名下的终端和它自己的浏览器都从这个代理出去；已经开着的终端要重新开才换"
     /// The exit's time zone differs from the one the running browser was started in.
-    public static let restartHint = "时区随代理出口变化，将在浏览器下次启动时生效。"
+    public static let restartHint = "时区随代理出口变化，将在浏览器下次启动时生效"
 }
 
 /// The shared browser's way out, as a phone is told it (`GET /browser/identity`): the fingerprint in a line (its text

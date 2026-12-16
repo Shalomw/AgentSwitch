@@ -34,7 +34,7 @@ struct MacDetailsView: View {
                 case .waitingForNetwork:
                     Text(model.connectionPhase.text).mono(13).foregroundStyle(.secondary)
                 case .unauthorized:
-                    Text("配对已失效，请重新配对。").foregroundStyle(Theme.failed)
+                    Text("配对已失效，请重新配对").foregroundStyle(Theme.failed)
                 case .pinMismatch(let seen):
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
                         Text("服务器证书与配对时不一致，已拒绝连接").foregroundStyle(Theme.failed)
@@ -49,7 +49,7 @@ struct MacDetailsView: View {
                 } header: {
                     SectionLabel("Last Route Choice")
                 } footer: {
-                    Text("\(report.at.formatted(date: .omitted, time: .standard)) · 同时探测所有地址，按顺序选用第一个可用地址。")
+                    Text("\(report.at.formatted(date: .omitted, time: .standard)) · 同时探测所有地址，按顺序选用第一个可用地址")
                 }
             }
             TroubleshootingSection(profile: profile)
@@ -69,7 +69,7 @@ struct MacDetailsView: View {
             } header: {
                 SectionLabel("Certificate Fingerprint")
             } footer: {
-                Text("与 Mac 上「配对」页显示的指纹一致，即为同一台 Mac。")
+                Text("与 Mac 上「配对」页显示的指纹一致，即为同一台 Mac")
             }
         }
     }
@@ -110,7 +110,7 @@ private struct WorkdirSection: View {
                 Text(problem).font(.footnote).foregroundStyle(Theme.waiting)
             }
         } footer: {
-            Text("未指定目录的任务在此目录下各自新建子目录。在 Mac 上修改。")
+            Text("未指定目录的任务在此目录下各自新建子目录，在 Mac 上修改")
         }
     }
 }
@@ -150,7 +150,7 @@ private struct TroubleshootingSection: View {
         } header: {
             SectionLabel("Troubleshooting")
         } footer: {
-            Text("连接中断时会自动重试，无需停留在此页面。")
+            Text("连接中断时会自动重试，无需停留在此页面")
         }
     }
 }
