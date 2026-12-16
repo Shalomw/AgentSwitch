@@ -146,6 +146,8 @@ export type BrowserAgentsOptions = {
   readonly engineAskMs?: number;
   /** Tests: how long a file handed to a page is kept (`UPLOAD_KEEP_MS`). */
   readonly uploadKeepMs?: number;
+  /** Tests: the clock a file handed to a page is dated and swept by (`Date.now`). */
+  readonly now?: () => number;
   readonly log?: (line: string) => void;
   /** The gate's fill (fill.ts): an agent with no gate in front types a ciphertext and the page gets its value (user
    *  #312: 一定要易用). Absent: a ciphertext is typed as the text it is. */
@@ -564,7 +566,7 @@ export class BrowserAgents {
       if (tool === "browser_tabs" && args.action === "select" && after) this.quietly(() => this.opts.host.fronted(after));
       for (const tab of new Set([target, after])) if (tab && this.opts.host.get(tab)) this.quietly(() => this.opts.host.setStatus(tab, "idle"));
       if (!target && after && shown) this.quietly(() => this.opts.host.setAction(after, { tool, description: shown }));
-      sweep(conn.outputDir, this.opts.uploadKeepMs ?? UPLOAD_KEEP_MS);
+      sweep(conn.outputDir, this.opts.uploadKeepMs ?? UPLOAD_KEEP_MS, (this.opts.now ?? Date.now)());
       if (!answer) return;
       if (uploaded.length && !failed(answer)) {
         const onto = target ?? after;
@@ -668,7 +670,7 @@ export class BrowserAgents {
   private stage(conn: Connection, paths: unknown): { readonly copy: string; readonly shown: string }[] | string {
     const files = this.uploads(paths);
     if (typeof files === "string") return files;
-    const batch = join(conn.outputDir, UPLOADS_DIR, `${Date.now()}-${randomBytes(3).toString("hex")}`);
+    const batch = join(conn.outputDir, UPLOADS_DIR, `${(this.opts.now ?? Date.now)()}-${randomBytes(3).toString("hex")}`);
     try {
       return files.map((file, i) => {
         const dir = join(batch, String(i));

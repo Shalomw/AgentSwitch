@@ -981,14 +981,19 @@ describe("a session with no gate in front (a terminal's agent, 2026-10-08)", () 
     const host = new BrowserHost({ driver, profileDir: join(root, "profile"), files: { protected: { roots: [], exempt: [] }, home: root }, ownPorts: () => [4711], log: () => undefined, mac: true });
     hosts.push(host);
     const engines: FakeConnection[] = [];
-    const agents = new BrowserAgents({ host, dir: join(root, "browser"), uploadKeepMs: 40, log: () => undefined,
+    // A clock of its own: a slow machine's call takes no part of the time a file is kept (CI, 2026-12-16).
+    let clock = 1_000_000;
+    const agents = new BrowserAgents({ host, dir: join(root, "browser"), uploadKeepMs: 40, now: () => clock, log: () => undefined,
       engine: async (opts) => { const c = new FakeConnection(opts, host); engines.push(c); return c; } });
     writeFileSync(join(root, "a.txt"), "a");
     const c = await connect(agents, agents.mint(CODEX));
     await c.call("browser_file_upload", { paths: [join(root, "a.txt")] });
     const uploads = join(engines[0]!.opts.outputDir, "uploads");
     expect(readdirSync(uploads)).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 60));
+    clock += 39;
+    await c.call("browser_snapshot");
+    expect(readdirSync(uploads)).toHaveLength(1);
+    clock += 1;
     await c.call("browser_snapshot");
     expect(readdirSync(uploads)).toEqual([]);
     // The connection's folder goes with the connection, uploads and all.
