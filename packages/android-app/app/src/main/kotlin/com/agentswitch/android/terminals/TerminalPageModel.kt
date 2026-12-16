@@ -495,7 +495,10 @@ class TerminalPageModel(
                 }
                 screen.write("\r\n\u001b[2m[exited · code ${event.code?.toString() ?: "?"}]\u001b[0m\r\n")
             }
-            TerminalEvent.Removed -> removed = true
+            TerminalEvent.Removed -> {
+                end()
+                removed = true
+            }
         }
     }
 
@@ -741,8 +744,28 @@ class TerminalPageModel(
         get() = kept
         private set(value) {
             kept = value
+            if (ended) return
             if (value.isEmpty()) ReplyDrafts.files.remove(id) else ReplyDrafts.files[id] = value
         }
+
+    /** The reply's words, kept with its files while the page is closed; not once the terminal [ended]. */
+    fun keepReplyText(text: String) {
+        if (ended) return
+        if (text.isEmpty()) ReplyDrafts.text.remove(id) else ReplyDrafts.text[id] = text
+    }
+
+    /**
+     * The terminal is gone, closed from here or removed as the Mac says: the reply kept for it goes, and nothing of this
+     * page writes it back, not a reply or command that lands later, the words still being collected, nor a file picked
+     * late; the page lingers a moment as it leaves (review #3284). Left by Back, or a close that failed, it is kept.
+     */
+    var ended: Boolean = false
+        private set
+
+    private fun end() {
+        ended = true
+        ReplyDrafts.forget(id)
+    }
 
     /**
      * While a reply is on its way no file joins the next (lead #3182): its answer empties the files and the page then
@@ -948,12 +971,12 @@ class TerminalPageModel(
     }
 
     /** Closes the terminal (and, `deleteRecord`, the session it wrote): true when it is closed. */
-    /** The terminal ended and taken off the list: the reply kept for it goes too (review #3252); not when it failed. */
+    /** The terminal ended and taken off the list: the reply kept for it goes too (review #3252, [end]); not when it failed. */
     suspend fun close(deleteRecord: Boolean = false): Boolean {
-        val api = api ?: return true.also { ReplyDrafts.forget(id) }
+        val api = api ?: return true.also { end() }
         return try {
             api.closeTerminal(id, deleteRecord = deleteRecord)
-            ReplyDrafts.forget(id)
+            end()
             true
         } catch (e: CancellationException) {
             throw e

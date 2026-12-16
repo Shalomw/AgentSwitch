@@ -8,6 +8,7 @@ import com.agentswitch.kit.api.HTTPRequest
 import com.agentswitch.kit.api.HTTPResponse
 import com.agentswitch.kit.api.HTTPTransport
 import com.agentswitch.kit.api.MacPick
+import com.agentswitch.kit.api.TerminalEvent
 import com.agentswitch.kit.api.TerminalInfo
 import com.agentswitch.kit.api.TerminalStatus
 import java.util.Collections
@@ -165,8 +166,52 @@ class TerminalSendFilesTest {
         assertFalse(page.close())
         assertEquals(listOf("a.txt"), ReplyDrafts.files[terminal.id].orEmpty().map { it.name })
         assertEquals("看 [File #1]", ReplyDrafts.text[terminal.id])
+        // Not closed: what is written on is kept as before.
+        page.keepReplyText("看 [File #1] 再")
+        assertEquals("看 [File #1] 再", ReplyDrafts.text[terminal.id])
         mac.closeFails = false
         assertTrue(page.close())
+        assertNull(ReplyDrafts.files[terminal.id])
+        assertNull(ReplyDrafts.text[terminal.id])
+    }
+
+    /**
+     * Review #3284: a command still on its way when the terminal is closed, or the Mac says it was removed, lands after;
+     * nothing of the page, which lingers as it leaves, writes the kept reply back: the files, the words, a file picked late.
+     */
+    @Test
+    fun nothingWritesTheReplyBackOnceTheTerminalEnded() = withPage { mac, page ->
+        page.addMacFiles(listOf(a))
+        page.keepReplyText("看 [File #1]")
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false) }
+        assertTrue(page.sending)
+        assertTrue(page.close())
+        assertNull(ReplyDrafts.files[terminal.id])
+        assertNull(ReplyDrafts.text[terminal.id])
+
+        mac.gate.complete(Unit)
+        assertTrue(going.await())
+        assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
+        page.keepReplyText("看 [File #1] 再")
+        page.addMacFiles(listOf(b))
+        assertNull(ReplyDrafts.files[terminal.id])
+        assertNull(ReplyDrafts.text[terminal.id])
+    }
+
+    @Test
+    fun nothingWritesTheReplyBackOnceTheMacRemovedIt() = withPage { mac, page ->
+        page.addMacFiles(listOf(a))
+        page.keepReplyText("看 [File #1]")
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false) }
+        page.handle(TerminalEvent.Removed)
+        assertTrue(page.removed)
+        assertNull(ReplyDrafts.files[terminal.id])
+        assertNull(ReplyDrafts.text[terminal.id])
+
+        mac.gate.complete(Unit)
+        assertTrue(going.await())
+        page.keepReplyText("看 [File #1] 再")
+        page.addMacFiles(listOf(b))
         assertNull(ReplyDrafts.files[terminal.id])
         assertNull(ReplyDrafts.text[terminal.id])
     }

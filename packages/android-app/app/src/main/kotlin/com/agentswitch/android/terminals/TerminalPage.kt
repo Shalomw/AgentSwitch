@@ -317,8 +317,8 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     LaunchedEffect(page.status) { if (simple) record.refresh(model.api) }
     LaunchedEffect(page.removed) {
         if (page.removed) {
+            // The reply kept for it went with the model's `end` (review #3284).
             TerminalViewMode.forget(settings, page.id)
-            ReplyDrafts.forget(page.id)
             model.terminals.remove(page.id)
             nav.pop()
         }
@@ -329,7 +329,7 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     LaunchedEffect(reply) {
         snapshotFlow { reply.text.toString() }.collect { text ->
             page.keepDraftFiles(text)
-            if (text.isEmpty()) ReplyDrafts.text.remove(id) else ReplyDrafts.text[id] = text
+            page.keepReplyText(text)
         }
     }
     LaunchedEffect(said) {
