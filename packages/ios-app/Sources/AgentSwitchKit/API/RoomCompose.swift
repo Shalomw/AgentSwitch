@@ -127,6 +127,33 @@ public struct RoomDraftFiles<Item: RoomDraftItem> {
 
 extension RoomDraftFiles: Sendable where Item: Sendable {}
 
+/// A box that takes files, a room's or a topic's: its words, what waits to go with them, and what is said above it when
+/// some did not join.
+@MainActor
+public protocol RoomFilesBox: AnyObject {
+    associatedtype Item: RoomDraftItem
+    var draft: String { get set }
+    var files: RoomDraftFiles<Item> { get set }
+    var sendError: String? { get set }
+}
+
+extension RoomFilesBox {
+    /// A lot picked (Photos, the Files app, the camera, the clipboard): the box waits for it from the moment it is
+    /// picked, not once its bytes are in (review #3241: words sent meanwhile went alone, the picture into the next
+    /// message). `load` reads it into items and says how many could not be. Let go of once, whatever comes of it — the
+    /// items, none, a failure; their tokens join the end of the words.
+    @discardableResult
+    public func attach(loading load: @escaping @MainActor () async -> (items: [Item], unread: Int)) -> Task<Void, Never> {
+        files.startReading()
+        return Task { @MainActor in
+            let got = await load()
+            let (tokens, why) = self.files.add(got.items, unread: got.unread)
+            self.draft = RoomAttachTokens.appended(tokens, to: self.draft)
+            self.sendError = why
+        }
+    }
+}
+
 /// The sessions to seat, searched (the Mac's add-sessions search, 2026-11-23): by name, agent, model, profile and
 /// folder at once, case aside.
 public enum RoomSessionSearch {

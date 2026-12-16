@@ -72,4 +72,48 @@ final class RoomDraftFilesTests: XCTestCase {
         files.startReading()
         XCTAssertEqual(files.add(pictures(1, from: 5)).tokens, ["[Image #1]"])
     }
+
+    @MainActor
+    private final class Box: RoomFilesBox {
+        var draft = ""
+        var files = RoomDraftFiles<File>()
+        var sendError: String?
+    }
+
+    /// From the pick, not from the bytes (review #3241, #3248): a slow lot A, a quick lot B after it. While A is read
+    /// the box does not send, B in or not; A let in, both are there, each with its token.
+    @MainActor
+    func testABoxWaitsFromThePickTillTheLastLotIsIn() async {
+        let box = Box()
+        box.draft = "看下"
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let a = box.attach(loading: {
+            for await _ in gate { break }
+            return ([File(key: "a", name: "a.jpg")], 0)
+        })
+        XCTAssertTrue(box.files.busy, "waited for as soon as it is picked")
+        let b = box.attach(loading: { ([File(key: "b", name: "b.jpg")], 0) })
+        await b.value
+        XCTAssertEqual(box.files.items.map(\.key), ["b"])
+        XCTAssertTrue(box.files.busy, "B is in, A is not: nothing goes yet")
+        open.yield()
+        open.finish()
+        await a.value
+        XCTAssertFalse(box.files.busy)
+        XCTAssertEqual(box.files.items.map(\.key), ["b", "a"])
+        XCTAssertEqual(box.draft, "看下 [Image #1] [Image #2] ")
+    }
+
+    /// A lot that comes to nothing lets go all the same: none picked after all says nothing, none read says so.
+    @MainActor
+    func testALotThatComesToNothingLetsGoAndSaysWhy() async {
+        let box = Box()
+        await box.attach(loading: { ([], 0) }).value
+        XCTAssertFalse(box.files.busy)
+        XCTAssertNil(box.sendError)
+        await box.attach(loading: { ([], 2) }).value
+        XCTAssertFalse(box.files.busy)
+        XCTAssertEqual(box.sendError, "有 2 个文件读不出来或超过 25 MB，没有加上。")
+        XCTAssertEqual(box.draft, "")
+    }
 }
