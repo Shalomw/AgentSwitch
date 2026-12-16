@@ -20,6 +20,15 @@ struct RootView: View {
             return .handled
         })
         .background(SceneHook { [lock] scene in LockCover.shared.attach(scene, lock: lock) })
+        // Said once a Mac is paired: over whatever is on the screen (BannerWindow). Before, on the pairing page.
+        .onChange(of: model.banner, initial: true) { _, said in shout(said) }
+        // Paired: what the pairing page said is done with.
+        .onChange(of: model.isPaired) { _, paired in if paired { model.banner = nil } }
+    }
+
+    private func shout(_ said: String?) {
+        guard let said, model.isPaired else { return BannerWindow.shared.hide() }
+        BannerWindow.shared.show(said) { [model] in if model.banner == said { model.banner = nil } }
     }
 
     /// `-uiDemoScreen widgets` or `widgetslock`: the Channels widget's views alone (ChannelsWidgetDemo); `island`: the
@@ -240,6 +249,105 @@ enum TabIcons {
 private struct PendingLink: Identifiable {
     let text: String
     var id: String { text }
+}
+
+/// What the app says in passing (`AppModel.banner`) once a Mac is paired, in a window of its own over the pages, the
+/// sheets and what is shown full screen; under the lock's and a box's (PixelBoxWindow) windows. Set from a room page or
+/// a link's page it was shown only on the pairing page, not on the screen then (lead #3507). Away when tapped or after
+/// a few seconds; only the strip takes a touch, the page under it the rest, and it never takes the keyboard.
+@MainActor
+final class BannerWindow {
+    static let shared = BannerWindow()
+    private var window: PassWindow?
+    private var shown = 0
+
+    static let seconds: Double = 4
+
+    func show(_ text: String, gone: @escaping @MainActor () -> Void) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        shown += 1
+        let mine = shown
+        let away: @MainActor () -> Void = { [weak self] in
+            guard let self, self.shown == mine else { return }
+            self.hide()
+            gone()
+        }
+        let w = window ?? PassWindow(windowScene: scene)
+        w.windowLevel = .alert - 1
+        w.backgroundColor = .clear
+        let host = UIHostingController(rootView: BannerStrip(text: text, close: away) { [weak w] rect in w?.strip = rect }
+            .environment(\.interfaceLook, InterfaceLook.current))
+        host.view.backgroundColor = .clear
+        w.strip = .zero
+        w.rootViewController = host
+        // Locked: under the lock's window, and out of VoiceOver's way (as PixelBoxWindow).
+        w.accessibilityElementsHidden = LockCover.shared.up
+        w.isHidden = false
+        window = w
+        if !LockCover.shared.up { UIAccessibility.post(notification: .announcement, argument: text) }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(BannerWindow.seconds))
+            away()
+        }
+    }
+
+    func hide() {
+        shown += 1
+        window?.isHidden = true
+        window?.rootViewController = nil
+        window = nil
+    }
+
+    /// Takes a touch only on the strip.
+    final class PassWindow: UIWindow {
+        var strip: CGRect = .zero
+
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            strip.contains(point) ? super.hitTest(point, with: event) : nil
+        }
+    }
+}
+
+/// The strip: the classic look's a rounded card of material, the pixel look's a square on the cell grid, an ink frame
+/// and a dithered shadow; at the top, under the status bar.
+private struct BannerStrip: View {
+    let text: String
+    let close: @MainActor () -> Void
+    let placed: (CGRect) -> Void
+    @Environment(\.interfaceLook) private var look
+
+    var body: some View {
+        VStack {
+            strip
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { placed($0) }
+                .onTapGesture { close() }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(text)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { close() }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.top, 6)
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var strip: some View {
+        let words = Text(text).font(.footnote).foregroundStyle(Theme.ink).multilineTextAlignment(.center)
+            .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+        if look.isClassic {
+            words.padding(.horizontal, 16).padding(.vertical, 10)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .floatingShadow()
+        } else {
+            words.padding(.horizontal, 12).padding(.vertical, 8)
+                .background(Theme.base)
+                .overlay(Rectangle().strokeBorder(Theme.ink, lineWidth: 1))
+                .background(DitherShadow().offset(x: 4, y: 4))
+        }
+    }
 }
 
 /// Hands over the window scene the root is in, once it is on the screen.
