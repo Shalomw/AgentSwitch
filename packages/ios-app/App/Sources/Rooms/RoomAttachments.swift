@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import PhotosUI
 import QuickLook
 import SwiftUI
@@ -354,7 +356,7 @@ private struct RoomFileTile: View {
                 } else if look.isClassic {
                     Image(systemName: FileIcon.symbol(for: ref.name)).font(.system(size: 20, weight: .light)).foregroundStyle(Theme.signal)
                 } else {
-                    PixelSprite(rows: RoomArt.file, pixel: 3, color: Theme.ink)
+                    PixelIconView(icon: .doc, tier: .bar, color: Theme.ink)
                 }
             }
             .frame(width: 38, height: 38)
@@ -429,14 +431,9 @@ extension RoomAttachment: RoomDraftItem {
 }
 
 /// A box that takes files: the room's, a topic's (user #3113). `+`, a picture pasted and the strip above work on
-/// either, with the same rules (`RoomDraftFiles`).
-@MainActor
-protocol RoomAttaching: AnyObject {
-    var draft: String { get set }
-    var files: RoomDraftFiles<RoomAttachment> { get set }
-    /// Why a file was not taken, or the last message did not go: said above the box.
-    var sendError: String? { get set }
-}
+/// either, with the same rules (`RoomDraftFiles`, `RoomFilesBox`); `sendError`: why a file was not taken, or the last
+/// message did not go, said above the box.
+protocol RoomAttaching: RoomFilesBox where Item == RoomAttachment {}
 
 extension RoomAttaching {
     /// The pictures and files picked here to go with the next message.
@@ -455,14 +452,29 @@ extension RoomAttaching {
     }
 
     /// Pictures and files picked here join what waits above the box, as far as a message takes them; each stands in
-    /// the box as its token, at the end of what is written.
-    func attach(_ picked: [UploadFile]) async {
-        guard !picked.isEmpty else { return }
-        files.startReading()
-        let made = await Task.detached(priority: .userInitiated) { RoomAttachment.prepared(picked) }.value
-        let (tokens, why) = files.add(made.ready, unread: made.unread)
-        draft = RoomAttachTokens.appended(tokens, to: draft)
-        sendError = why
+    /// the box as its token, at the end of what is written. The box waits for them from the pick (review #3241):
+    /// `load` gets their bytes, and how many it could not, then they are made small off the main thread.
+    @discardableResult
+    func attach(reading load: @escaping @MainActor () async -> (files: [UploadFile], unread: Int)) -> Task<Void, Never> {
+        attach(loading: {
+            let got = await load()
+            let picked = got.files
+            guard !picked.isEmpty else { return ([], got.unread) }
+            let made = await Task.detached(priority: .userInitiated) { RoomAttachment.prepared(picked) }.value
+            return (made.ready, made.unread + got.unread)
+        })
+    }
+
+    /// Files had at once: the camera's photo, pictures pasted (`unread`: those that could not be made files).
+    @discardableResult
+    func attach(_ picked: [UploadFile], unread: Int = 0) -> Task<Void, Never> {
+        attach(reading: { (picked, unread) })
+    }
+
+    /// Pictures pasted into the box (its Paste, the keyboard's), as JPEG.
+    func attach(pasted images: [UIImage]) {
+        let made = PickedFiles.files(from: images)
+        attach(made, unread: images.count - made.count)
     }
 
     func removeAttachment(_ id: UUID) {
@@ -505,7 +517,7 @@ struct RoomAttachmentStrip<Model: RoomAttaching & Observable>: View {
             } else {
                 // A file: its kind and its name.
                 VStack(spacing: 3) {
-                    Image(systemName: item.isFolder ? "folder" : item.onMac ? FileIcon.symbol(for: item.name) : "doc").font(.system(size: 17)).foregroundStyle(Theme.secondaryInk)
+                    LookGlyph(icon: item.isFolder ? .folder : .doc, symbol: item.isFolder ? "folder" : item.onMac ? FileIcon.symbol(for: item.name) : "doc", size: 17, weight: .regular, tier: .bar).foregroundStyle(Theme.secondaryInk)
                     Text(item.name).mono(9).foregroundStyle(Theme.secondaryInk).lineLimit(1).truncationMode(.middle)
                 }
                 .padding(.horizontal, 3)
@@ -569,23 +581,28 @@ struct RoomAttachMenu<Model: RoomAttaching & Observable>: View {
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
-            Task { await model.attach(await PickedFiles.photos(items)) }
+            // Waited for from here, while Photos hands the bytes over (review #3241); those it does not, said.
+            model.attach(reading: {
+                let got = await PickedFiles.photos(items)
+                return (got, items.count - got.count)
+            })
         }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
-                Task {
+                guard !urls.isEmpty else { return }
+                // Those not read (too big, or unreadable) said with the rest that did not join (review #3248).
+                model.attach(reading: {
                     let (files, skipped) = await Task.detached(priority: .userInitiated) { PickedFiles.read(urls) }.value
-                    if !files.isEmpty { await model.attach(files) }
-                    if !skipped.isEmpty { model.sendError = "未加上：\(skipped.joined(separator: "、"))（超过 50 MB 或无法读取）" }
-                }
+                    return (files, skipped.count)
+                })
             case .failure(let failure): model.sendError = failure.localizedDescription
             }
         }
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { data in
                 takingPhoto = false
-                if let data { Task { await model.attach([UploadFile(name: "photo.jpg", type: "image/jpeg", data: data)]) } }
+                if let data { model.attach([UploadFile(name: "photo.jpg", type: "image/jpeg", data: data)]) }
             }
             .ignoresSafeArea()
         }
@@ -607,7 +624,7 @@ struct RoomAttachMenu<Model: RoomAttaching & Observable>: View {
     private func pasteImages() {
         let images = PickedFiles.pastedImages()
         guard !images.isEmpty else { model.sendError = "剪贴板中无图片"; return }
-        Task { await model.attach(images) }
+        model.attach(images)
     }
 }
 

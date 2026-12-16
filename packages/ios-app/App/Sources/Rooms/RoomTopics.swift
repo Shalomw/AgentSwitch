@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import Observation
 import SwiftUI
 
@@ -46,9 +48,9 @@ struct RoomTopicStatusBar: View {
                         Divider()
                         Button("去掉状态", systemImage: "minus.circle", role: .destructive) { drop(status) }
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: look.isClassic ? 3 : 4) {
                             RoomStatusTag(status: status)
-                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.inkDim)
+                            LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 8, weight: .bold, tier: .micro).foregroundStyle(Theme.inkDim)
                         }
                     }
                     .accessibilityLabel("状态：\(status.says)")
@@ -65,7 +67,7 @@ struct RoomTopicStatusBar: View {
                             if let owner = status.owner { RoomFaceView(seat: detail.seat(owner), handle: owner, side: 18) }
                             Text(RoomStatusMenus.ownerWord(status.owner)).font(.system(size: 13, design: look.isClassic ? .default : .monospaced))
                                 .foregroundStyle(status.owner == nil ? Theme.inkDim : Theme.ink).lineLimit(1)
-                            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.inkDim)
+                            LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 8, weight: .bold, tier: .micro).foregroundStyle(Theme.inkDim)
                         }
                     }
                     .accessibilityLabel("负责：\(RoomStatusMenus.ownerWord(status.owner))")
@@ -88,9 +90,18 @@ struct RoomTopicStatusBar: View {
                         Button("交给 " + RoomStatusMenus.ownerWord(h)) { track(owner: h) }
                     }
                 } label: {
-                    Label("设状态", systemImage: "plus.circle")
-                        .font(.system(size: 13.5, weight: .medium, design: look.isClassic ? .default : .monospaced))
-                        .foregroundStyle(Theme.signal)
+                    Group {
+                        if look.isClassic {
+                            Label("设状态", systemImage: "plus.circle")
+                        } else {
+                            HStack(spacing: 5) {
+                                PixelIconView(icon: .plusCircle, tier: .inline)
+                                Text("设状态")
+                            }
+                        }
+                    }
+                    .font(.system(size: 13.5, weight: .medium, design: look.isClassic ? .default : .monospaced))
+                    .foregroundStyle(Theme.signal)
                 }
                 Spacer(minLength: 0)
             }
@@ -146,8 +157,12 @@ struct RoomTopicFoot: View {
                 }
                 Text(RoomTopicWords.replies(info.replies)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.signal).fixedSize()
                 if info.unseen {
-                    Text("新").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white)
-                        .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Theme.signal))
+                    if look.isClassic {
+                        Text("新").font(.system(size: 10.5, weight: .bold)).foregroundStyle(.white)
+                            .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Theme.signal))
+                    } else {
+                        PixelBadge(text: "新")
+                    }
                 }
                 if let last = info.last {
                     Text("最后 \(RoomWords.who(last.from)) · \(RoomWords.time(last.date))")
@@ -217,7 +232,7 @@ struct RoomFromTopicLine: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: 4) {
-                Image(systemName: "arrow.turn.down.right").font(.system(size: 10, weight: .semibold))
+                LookGlyph(icon: .arrowTurnDownRight, symbol: "arrow.turn.down.right", size: 10, weight: .semibold, tier: .micro)
                 Text("回复了话题「\(title)」").font(.system(size: 12)).lineLimit(1)
             }
             .foregroundStyle(Theme.inkDim)
@@ -481,7 +496,7 @@ struct RoomTopicPage: View {
             if !chain { ToolbarItem(placement: .primaryAction) {
                 let following = info?.followed ?? false
                 Button { Task { if await model.mark(app.api, follow: !following) { await room.refresh(app.api) } } } label: {
-                    Image(systemName: following ? "bell.fill" : "bell")
+                    LookGlyph(icon: following ? .bellFilled : .bell, symbol: following ? "bell.fill" : "bell", size: 15, weight: .regular, tier: .bar)
                 }
                 .tint(look.isClassic ? Theme.signal : Theme.ink)
                 .disabled(!model.writable)
@@ -540,7 +555,7 @@ struct RoomTopicPage: View {
                         .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 2)
                         ForEach(rows.dropFirst()) { row($0, detail: detail, handles: handles, outgoing: outgoing[$0.id]).id($0.id) }
                     } else if !model.loaded {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                        PixelSpinner(color: Theme.secondaryInk).frame(maxWidth: .infinity).padding(.top, 40)
                     }
                     if let error = model.error {
                         Text(error).font(.system(size: 13)).foregroundStyle(Theme.failed).padding(.horizontal, 14).padding(.top, 10)
@@ -623,21 +638,33 @@ struct RoomTopicPage: View {
                 RoomAttachMenu(model: model, room: room.id, seats: detail?.seats ?? [], writing: $writing)
                     .disabled(!model.writable)
                 ReplyTextView(prompt: "回复话题…", text: $model.draft, pending: $pending, focused: $writing, lines: 1...5,
-                              onImages: model.attachmentRoom == 0 ? nil : { images in Task { await model.attach(PickedFiles.files(from: images)) } })
+                              onImages: model.attachmentRoom == 0 ? nil : { images in model.attach(pasted: images) })
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background {
                         if look.isClassic { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel) }
                         else { Rectangle().fill(Theme.panel).overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1)) }
                     }
-                Button {
-                    model.send(into: app.rooms, api: app.api)
-                    Task { await model.load(app.api, seen: nil) }
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(model.canSend ? Theme.signal : Theme.inkDim)
+                if look.isClassic {
+                    Button {
+                        model.send(into: app.rooms, api: app.api)
+                        Task { await model.load(app.api, seen: nil) }
+                    } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(model.canSend ? Theme.signal : Theme.inkDim)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.canSend)
+                    .accessibilityLabel("Send")
+                } else {
+                    Button {
+                        model.send(into: app.rooms, api: app.api)
+                        Task { await model.load(app.api, seen: nil) }
+                    } label: {
+                        PixelIconView(icon: .send, tier: .bar)
+                    }
+                    .buttonStyle(SquareIconButtonStyle(active: model.canSend, side: 34))
+                    .disabled(!model.canSend)
+                    .accessibilityLabel("Send")
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.canSend)
-                .accessibilityLabel("Send")
             }
             Toggle(isOn: $model.alsoRoom) {
                 VStack(alignment: .leading, spacing: 1) {

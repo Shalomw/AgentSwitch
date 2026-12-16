@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import PhotosUI
 import SwiftUI
 
@@ -241,7 +243,7 @@ struct RoomPage: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { openSampleSheets() }
         }
         #endif
-        .confirmationDialog("删除 #\(deletingMessage?.seq ?? 0)？", isPresented: Binding(get: { deletingMessage != nil }, set: { if !$0 { deletingMessage = nil } }),
+        .confirmationDialog("删除 #\(String(deletingMessage?.seq ?? 0))？", isPresented: Binding(get: { deletingMessage != nil }, set: { if !$0 { deletingMessage = nil } }),
                             titleVisibility: .visible, presenting: deletingMessage) { m in
             Button("删除", role: .destructive) { deletingMessage = nil; Task { await model.deleteMessage(m.seq, tell: false, api: app.api) } }
             if m.to.contains(where: { $0 != RoomSeat.you }) {
@@ -429,7 +431,7 @@ struct RoomPage: View {
                 ctx.fill(CGRect(x: 30, y: 40, width: 60, height: 50))
             }
             Task {
-                await model.attach([UploadFile(name: "photo.jpg", type: "image/jpeg", data: photo), UploadFile(name: "report.pdf", type: "application/pdf", data: Data("%PDF-1.4".utf8))])
+                await model.attach([UploadFile(name: "photo.jpg", type: "image/jpeg", data: photo), UploadFile(name: "report.pdf", type: "application/pdf", data: Data("%PDF-1.4".utf8))]).value
                 model.attach(mac: [MacPick(path: "/Users/demo/Projects/web/src/login.ts", isFolder: false), MacPick(path: "/Users/demo/Projects/web/docs", isFolder: true)])
                 model.draft += "看下这几个"
             }
@@ -495,7 +497,7 @@ struct RoomPage: View {
                     .font(.headline).foregroundStyle(Theme.ink).lineLimit(1)
                 if menu {
                     if look.isClassic { Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary) }
-                    else { Text("▾").mono(12).foregroundStyle(.secondary) }
+                    else { PixelIconView(icon: .chevronDown, tier: .micro, color: Theme.secondaryInk) }
                 }
             }
             if let detail {
@@ -549,7 +551,7 @@ struct RoomPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button { resumeEnded() } label: {
-                if resuming { ProgressView().controlSize(.small) } else { ButtonWord(ended.count > 1 ? "Resume All" : "Resume") }
+                if resuming { PixelSpinner(color: Theme.base, classicSmall: true) } else { ButtonWord(ended.count > 1 ? "Resume All" : "Resume") }
             }
             .buttonStyle(SquareButtonStyle(prominent: true, expand: false))
             .disabled(resuming)
@@ -574,7 +576,7 @@ struct RoomPage: View {
 
     private func carryingLine(_ says: String) -> some View {
         HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
+            PixelSpinner(color: Theme.secondaryInk, classicSmall: true)
             Text(says).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2)
             Spacer(minLength: 0)
         }
@@ -831,12 +833,16 @@ struct RoomPage: View {
     private func topicsButton(_ detail: RoomDetail) -> some View {
         let badge = RoomTopicList.badge(detail)
         return Button { topicList = true } label: {
-            HStack(spacing: 3) {
-                if look.isClassic { Image(systemName: "bubble.left.and.text.bubble.right") } else { Text("话题").mono(14, weight: .medium) }
-                if badge.open > 0 { Text("\(badge.open)").font(.system(size: 13, weight: .semibold).monospacedDigit()) }
+            HStack(spacing: 4) {
+                if look.isClassic {
+                    Image(systemName: "bubble.left.and.text.bubble.right")
+                } else {
+                    PixelIconView(icon: .topics, tier: .bar)
+                }
+                if badge.open > 0 { Text(verbatim: "\(badge.open)").font(.system(size: 13, weight: .semibold, design: look.isClassic ? .default : .monospaced)).monospacedDigit() }
             }
             .overlay(alignment: .topTrailing) {
-                if badge.news { Circle().fill(Theme.signal).frame(width: 7, height: 7).offset(x: 5, y: -2) }
+                if badge.news { PixelDot(color: Theme.signal, size: look.isClassic ? 7 : 5).offset(x: 5, y: -2) }
             }
         }
         .accessibilityLabel("话题 \(badge.open)")
@@ -1082,7 +1088,7 @@ struct RoomMessageRow: View {
                 Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 30, height: 30).background(Circle().fill(part >= 1 ? Theme.signal : Theme.inkDim.opacity(0.6)))
             } else {
-                PixelSprite(rows: RoomArt.reply, pixel: 2.5, color: part >= 1 ? Theme.signal : Theme.inkDim)
+                PixelIconView(icon: .reply, tier: .bar, color: part >= 1 ? Theme.signal : Theme.inkDim)
                     .frame(width: 30, height: 30)
             }
         }
@@ -1212,7 +1218,7 @@ struct RoomMessageRow: View {
                     (Text(RoomWords.who(quoted.from) + "：").font(.system(size: Self.quoteSize, weight: .semibold)) + Text(RoomWords.inline(RoomRow.quoteLine(quoted.text), size: Self.quoteSize)).font(.system(size: Self.quoteSize)))
                         .foregroundStyle(.secondary).lineLimit(1)
                 } else {
-                    Text("#\(n)").mono(12).foregroundStyle(.secondary)
+                    Text(verbatim: "#\(n)").mono(12).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1280,13 +1286,13 @@ private struct RoomWriter: View {
                 // UIKit's text view, as the terminal's reply box has: its Paste takes a picture off the clipboard, which
                 // becomes one of the message's files (user #458: 群聊消息框手机上不能直接粘贴图).
                 ReplyTextView(prompt: placeholder, text: $model.draft, pending: $pending, focused: $writing, lines: 1...6,
-                              onImages: model.attachmentRoom == 0 ? nil : { images in Task { await model.attach(PickedFiles.files(from: images)) } })
+                              onImages: model.attachmentRoom == 0 ? nil : { images in model.attach(pasted: images) })
                     .padding(.vertical, 7)
                 Button(action: send) {
                     if look.isClassic {
                         Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
                     } else {
-                        Text("→").font(.system(size: 16, weight: .bold, design: .monospaced))
+                        PixelIconView(icon: .send, tier: .bar)
                     }
                 }
                 .buttonStyle(SquareIconButtonStyle(active: model.canSend, side: 34))
@@ -1317,8 +1323,8 @@ private struct RoomWriter: View {
 
     private func replying(_ n: Int) -> some View {
         HStack(spacing: 8) {
-            if look.isClassic { Image(systemName: "arrowshape.turn.up.left").font(.system(size: 12)) } else { PixelSprite(rows: RoomArt.reply, pixel: 2, color: Theme.secondaryInk) }
-            Text("回复 \(RoomWords.who(model.message(n)?.from ?? "#\(n)"))").mono(12).lineLimit(1)
+            if look.isClassic { Image(systemName: "arrowshape.turn.up.left").font(.system(size: 12)) } else { PixelIconView(icon: .reply, tier: .inline, color: Theme.secondaryInk) }
+            Text(verbatim: "回复 \(RoomWords.who(model.message(n)?.from ?? "#\(n)"))").mono(12).lineLimit(1)
             Spacer(minLength: 0)
             Button { model.replyTo = nil } label: { LookGlyph(glyph: "×", symbol: "xmark", size: 15) }
                 .buttonStyle(.plain).accessibilityLabel("Close")
@@ -1329,11 +1335,21 @@ private struct RoomWriter: View {
 
 /// The name as the room's menu's button (Title Menu): in a glass capsule like the bar's buttons beside it (iOS 26).
 private struct TitleCapsule: ViewModifier {
+    @Environment(\.interfaceLook) private var look
+
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.padding(.horizontal, 16).padding(.vertical, 4).glassEffect(.regular.interactive(), in: Capsule())
+        if look.isClassic {
+            if #available(iOS 26.0, *) {
+                content.padding(.horizontal, 16).padding(.vertical, 4).glassEffect(.regular.interactive(), in: Capsule())
+            } else {
+                content
+            }
         } else {
             content
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Theme.panel)
+                .overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1))
         }
     }
 }
