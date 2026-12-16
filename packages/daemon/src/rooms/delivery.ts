@@ -15,7 +15,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentName, type SeatLookup, type SeatState } from "./state.js";
+import { agentName, type SeatLive, type SeatLookup, type SeatState } from "./state.js";
 import { YOU } from "./names.js";
 import { MAX_SESSION_TEXT, type Message, type Room, type RoomStore, type Seat } from "./store.js";
 
@@ -251,10 +251,16 @@ export class RoomDelivery {
   /** Whether this terminal's agent can be woken while it rests. */
   canWake(terminal: string): boolean { return this.wakes.has(terminal); }
 
+  /** Whether a waiting hook program is currently listening (or was seen moments ago) and takes messages directly
+   *  without typing into the terminal (`host.say`). */
+  waitingNow(terminal: string): boolean {
+    return this.waiters.has(terminal) || (this.wakes.has(terminal) && this.now() - (this.seen.get(terminal) ?? 0) < GONE_MS);
+  }
+
   /** Everything that has not arrived is looked at again: after a message, a seat, a pause, and every little while (a
    *  session's state changes without the rooms being told). */
   look(): void {
-    const idle = new Set<string>();
+    const idle = new Map<string, SeatLive>();
     for (const room of this.o.store.list()) {
       for (const [seq, of] of Object.entries(room.receipts)) {
         for (const [handle, receipt] of Object.entries(of)) {
@@ -267,17 +273,18 @@ export class RoomDelivery {
           if (seat.muted) { this.o.store.setReceipt(room.id, Number(seq), handle, "queued"); continue; }
           // At work by its state, at rest on its own screen (the turn's end was lost): its state is put right first.
           if (LATER.has(live.state) && !(live.state === "busy" && this.o.settle?.(seat.terminal))) { this.o.store.setReceipt(room.id, Number(seq), handle, "queued"); continue; }
-          idle.add(seat.terminal);
+          idle.set(seat.terminal, live);
         }
       }
     }
-    for (const terminal of idle) this.give(terminal);
+    for (const [terminal, live] of idle) this.give(terminal, live);
   }
 
   /** A resting session is given what waits for it, by whichever way it has. */
-  private give(terminal: string): void {
+  private give(terminal: string, live?: SeatLive): void {
     const waiter = this.waiters.get(terminal);
     if (waiter) {
+      if (live?.sayBlocked && !live.sayBlockedTypingOnly) return;
       const text = this.take(terminal);
       if (text) waiter({ text });
       return;

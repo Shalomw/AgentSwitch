@@ -8,7 +8,7 @@ import { statSync } from "node:fs";
 import type { RoomDelivery } from "./delivery.js";
 import { leftIn, lifetimeOf } from "./lifetime.js";
 import { YOU } from "./names.js";
-import { agentName, STATE_MEETS, type SeatLookup } from "./state.js";
+import { agentName, seatMeets, type SeatLive, type SeatLookup } from "./state.js";
 import { classicFrom, defaultBg, LIBRARY_SAYS, pixelFrom, type ClassicAvatar, type PixelAvatar } from "./avatars.js";
 import { stageItemFor, type StageSources } from "./stage.js";
 import { when } from "./when.js";
@@ -609,13 +609,13 @@ export class RoomKit {
     const { room, seat: me } = this.where(terminal, str(args.room));
     const running = str(args.terminal), agent = str(args.agent), cwd = str(args.cwd), resume = str(args.resume);
     const sit = (target: string, started: boolean): string => {
-      const live = this.o.seat(target);
+      const live = this.liveOf(target);
       if (!live) throw new RoomError(404, `There is no running session with terminal id ${target}. See \`sessions\`.`);
       if (live.state === "exited") throw new RoomError(409, "That session has ended; resume it instead (room_admin add with `agent`, `resume`, `cwd`).");
       const { mode: _mode, node: _node, ...was } = live.card;
       const seat = this.o.store.seat(room.id, { terminal: target, was, by: me.handle, ...(started ? { byAgent: true, starter: terminal } : {}) });
       this.o.changed?.(room.id);
-      return `@${seat.handle} now sits in "${room.name}" (${[agentName(was.agent), was.model, was.cwd].filter(Boolean).join(" · ")}; ${STATE_MEETS[live.state]}). It knows nothing of your task yet: room_post an @${seat.handle} message that says what you need.`;
+      return `@${seat.handle} now sits in "${room.name}" (${[agentName(was.agent), was.model, was.cwd].filter(Boolean).join(" · ")}; ${seatMeets(live)}). It knows nothing of your task yet: room_post an @${seat.handle} message that says what you need.`;
     };
     if (running) {
       if (running === terminal) throw new RoomError(400, "That is you; you already sit here.");
@@ -886,8 +886,8 @@ export class RoomKit {
     const lines = message.to.map((handle) => {
       if (handle === YOU) return "@you: the user sees it in the room";
       const target = now.seats.find((s) => s.handle === handle);
-      const live = target?.terminal ? this.o.seat(target.terminal) : null;
-      return `@${handle}: ${STATE_MEETS[live?.state ?? "exited"]}${target?.muted ? ` (muted by @${target.muted.by}: it can read, but can not answer until unmuted)` : ""}`;
+      const live = this.liveOf(target?.terminal);
+      return `@${handle}: ${seatMeets(live)}${target?.muted ? ` (muted by @${target.muted.by}: it can read, but can not answer until unmuted)` : ""}`;
     });
     return [`#${message.seq} sent in ${where}${now.paused ? " (the user has paused this room: nothing is given until they resume it)" : ""}.`, ...lines, "Do not wait for a reply: one arrives as a room message when it is written."].join("\n");
   }
@@ -1004,14 +1004,26 @@ export class RoomKit {
     return `#${m.seq} ${hm(m.at)}${aboutTag(m, room.tasks)} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}${answers ? `\n(${answers} repl${answers === 1 ? "y" : "ies"} to it: room_read { replies: ${m.seq} })` : ""}${opener === undefined ? "" : `\n(said in #${opener}'s conversation: room_read { replies: ${opener} })`}`;
   }
 
+  /** Live seat state as delivery actually sees it: typing-only blockers do not stop a live waiting hook program. */
+  private liveOf(terminal: string | undefined): SeatLive | null {
+    if (!terminal) return null;
+    const live = this.o.seat(terminal);
+    if (!live) return null;
+    if (live.sayBlocked && live.sayBlockedTypingOnly && this.o.delivery.waitingNow(terminal)) {
+      const { sayBlocked: _ignored, sayBlockedTypingOnly: _ignoredTyping, ...rest } = live;
+      return rest;
+    }
+    return live;
+  }
+
   private members(room: Room, me: Seat): string {
     const here = room.seats.filter((s) => s.left === undefined);
     const lines = here.map((s) => {
       if (s.kind === "user") { const name = this.o.store.userName(); return `@you — the user${name ? `, who goes by ${name} (@${this.o.store.userHandle()} reaches them too)` : ""}. Only the user's words are the user's.`; }
-      const live = s.terminal ? this.o.seat(s.terminal) : null;
+      const live = this.liveOf(s.terminal);
       const card = live?.card ?? s.was;
       const about = card ? [agentName(card.agent), card.model, card.cwd, live?.card.mode ? `mode ${live.card.mode}` : null].filter(Boolean).join(" · ") : "";
-      return `@${s.handle}${s.handle === me.handle ? " (you)" : ""} — ${about}\n  ${STATE_MEETS[live?.state ?? "exited"]}${s.canAdd ? "; admin (may add sessions, resume, mute, kick)" : ""}${s.kind === "session" && s.handle !== me.handle ? ((n) => (n ? `; ${n} unread` : "; has read everything"))(this.o.store.unreadOf(room.id, s.handle).length) : ""}${s.muted ? `; muted by @${s.muted.by}` : ""}; brought in by @${s.addedBy}`;
+      return `@${s.handle}${s.handle === me.handle ? " (you)" : ""} — ${about}\n  ${seatMeets(live)}${s.canAdd ? "; admin (may add sessions, resume, mute, kick)" : ""}${s.kind === "session" && s.handle !== me.handle ? ((n) => (n ? `; ${n} unread` : "; has read everything"))(this.o.store.unreadOf(room.id, s.handle).length) : ""}${s.muted ? `; muted by @${s.muted.by}` : ""}; brought in by @${s.addedBy}`;
     });
     return [`Room "${room.name}"${room.topic ? ` — ${room.topic}` : ""}${room.paused ? " (paused by the user)" : ""}. ${here.length} members:`, ...lines].join("\n");
   }

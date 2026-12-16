@@ -117,17 +117,25 @@ export function agyStatus(p: Readonly<Record<string, unknown>>, started: Permiss
   return { state, mode, title: text(p.conversation_title).replace(/\s+/g, " ").trim(), model: text(p.model).trim(), at: typeof p.at === "number" ? p.at : 0 };
 }
 
-/** Its input line is on the screen and holds nothing typed: the last row that begins with its mark (`>`), with
- *  nothing after it but dim words (in `auto` it names the mode there). */
-export function agyInputEmpty(rows: readonly ScreenRow[]): boolean {
+/** Input-line state read off a terminal screen without capturing or returning any typed text. */
+export type InputState = "empty" | "draft" | "missing";
+
+/** Whether Antigravity's input line (`>`) is on screen and empty, has non-dim text typed in it, or is not visible. */
+export function agyInputState(rows: readonly ScreenRow[]): InputState {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     const m = /^\s*>(?:\s|$)/u.exec(row.text);
     if (!m) continue;
-    for (let x = m[0].length; x < row.text.length; x++) if (row.text[x]!.trim() && !row.dim[x]) return false;
-    return true;
+    for (let x = m[0].length; x < row.text.length; x++) if (row.text[x]!.trim() && !row.dim[x]) return "draft";
+    return "empty";
   }
-  return false;
+  return "missing";
+}
+
+/** Its input line is on the screen and holds nothing typed: the last row that begins with its mark (`>`), with
+ *  nothing after it but dim words (in `auto` it names the mode there). */
+export function agyInputEmpty(rows: readonly ScreenRow[]): boolean {
+  return agyInputState(rows) === "empty";
 }
 
 // ── The Chat Room's tools ────────────────────────────────────────────────────────────────────────────────────────────

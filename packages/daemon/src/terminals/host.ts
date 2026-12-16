@@ -16,7 +16,7 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import * as pty from "node-pty";
 import { grokCall, grokTitle } from "./grokHooks.js";
-import { AGY_STATUS_EVENT, agyInputEmpty, agyStatus } from "./agy.js";
+import { AGY_STATUS_EVENT, agyInputState, agyStatus, type InputState } from "./agy.js";
 import { attachHeld, endHeld, HoldError, startHeld, type HoldPlace, type Holding } from "./held.js";
 import { keySequence, replyBytes, type KeyContext } from "./keys.js";
 import { asksYesOrNo, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
@@ -141,6 +141,9 @@ export type TerminalInfo = {
   readonly choices: ScreenChoices | null;
   /** Replies a screen sent that the agent's record does not hold yet (`replied`): shown at once, as said. */
   readonly sent: readonly SentReply[];
+  /** When idle yet `host.say` would refuse right now: why (never contains terminal input text). Null when idle and
+   *  ready (or not idle); absent only on synthetic test fixtures. */
+  readonly sayBlocked?: string | null;
   readonly seq: number;
 };
 
@@ -270,6 +273,8 @@ export type Companion = {
   /** Another model, or another level, for the session the program is on, where the companion can set them (OpenCode's
    *  server). What it is on afterwards; throws with a sentence a screen can show. */
   setModel?(want: { model?: string | null; variant?: string | null; session?: string | null }): Promise<{ model: string; variant: string | null }>;
+  /** Whether `say` can deliver through the companion's server right now without falling back to typing into the TUI. */
+  canSay?(): boolean;
   /** A text for the session the program is on, as a message to it, where the companion's server takes one
    *  (OpenCode's `prompt`: it starts a turn, or is taken after the one at work). False: it has no session yet. */
   say?(text: string): Promise<boolean>;
@@ -739,17 +744,56 @@ export function commandRows(lines: readonly string[]): ListedCommand[] {
   return out;
 }
 
-/** The agent's input line is on the screen and holds nothing typed: its mark, then nothing or only its dim words (a
- *  placeholder, what it suggests). Rows from `screenRows`. */
-export function inputEmpty(rows: readonly ScreenRow[]): boolean {
+/** Harnesses whose terminal accepts typed room messages via `host.say`. */
+const SAY_HARNESSES: ReadonlySet<TerminalHarness> = new Set(["codex", "opencode", "grok", "agy", "claude-code"]);
+
+/** Reasons `TerminalHost.say` refuses delivery (no trailing Chinese full stop, never contains terminal input text). */
+export const SAY_BLOCK_REASONS = {
+  exited: "终端已结束",
+  notReady: "终端未就绪",
+  working: "正在工作",
+  waiting: "正在等权限或回答",
+  autoRetry: "正在自动重试",
+  confirming: "正在确认上一轮结果",
+  unsupported: "该终端不支持直接输入投递",
+  learning: "正在读取命令列表",
+  setup: "正在做首次设置",
+  choices: "屏幕上有选项列表",
+  draft: "输入框里有字",
+  noInput: "屏幕上没看到输入框",
+} as const;
+
+const TYPING_ONLY_SAY_BLOCKS: ReadonlySet<string> = new Set([
+  SAY_BLOCK_REASONS.unsupported,
+  SAY_BLOCK_REASONS.learning,
+  SAY_BLOCK_REASONS.setup,
+  SAY_BLOCK_REASONS.choices,
+  SAY_BLOCK_REASONS.draft,
+  SAY_BLOCK_REASONS.noInput,
+]);
+
+/** True when `reason` only prevents terminal-typing delivery (`host.say`) and a live waiting hook program
+ *  (`RoomDelivery.waitingNow`) still delivers directly without typing. */
+export function isTypingOnlySayBlock(reason: string): boolean {
+  return TYPING_ONLY_SAY_BLOCKS.has(reason);
+}
+
+/** Whether the agent's input line (`›` / `❯`) is on screen and empty, has non-dim text typed in it, or is not visible. */
+export function inputState(rows: readonly ScreenRow[]): InputState {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     const m = /^\s*(?:[│|]\s*)?[›❯](?:\s|$)/u.exec(row.text);
     if (!m) continue;
-    for (let x = m[0].length; x < row.text.length; x++) if (row.text[x]!.trim() && !row.dim[x] && !/[│|]/.test(row.text[x]!)) return false;
-    return true;
+    for (let x = m[0].length; x < row.text.length; x++) if (row.text[x]!.trim() && !row.dim[x] && !/[│|]/.test(row.text[x]!)) return "draft";
+    return "empty";
   }
-  return false;
+  return "missing";
+}
+
+/** The agent's input line is on the screen and holds nothing typed: its mark, then nothing or only its dim words (a
+ *  placeholder, what it suggests). Rows from `screenRows`. */
+export function inputEmpty(rows: readonly ScreenRow[]): boolean {
+  return inputState(rows) === "empty";
 }
 const COMMAND_STEP_MS = 90;
 const COMMAND_STEPS = 60;
@@ -2277,6 +2321,39 @@ export class TerminalHost {
     this.persist(s);
   }
 
+  /** Why `say` would refuse to deliver to terminal `id` right now; null when `say` can deliver. Never contains any text
+   *  typed into the terminal's input box (lead #2895). */
+  sayBlocked(id: string): string | null {
+    const s = this.sessions.get(id);
+    return s ? this.sayBlockReason(s) : SAY_BLOCK_REASONS.exited;
+  }
+
+  /** Shared synchronous precondition check for both `say()` and `sayBlocked()`, so reported reasons never drift from
+   *  what `say()` actually refuses. */
+  private sayBlockReason(s: Session, afterCompanion = false): string | null {
+    if (s.mainStatus === "exited" || s.status === "exited") return SAY_BLOCK_REASONS.exited;
+    if (!s.proc) return SAY_BLOCK_REASONS.notReady;
+    if (this.stillWaiting(s)) return SAY_BLOCK_REASONS.waiting;
+    if (s.mainStatus !== "idle") return SAY_BLOCK_REASONS.working;
+    if (this.retryBusy(s)) return SAY_BLOCK_REASONS.autoRetry;
+    if (s.agyHolding || s.codexLook !== null) return SAY_BLOCK_REASONS.confirming;
+    if (!afterCompanion && s.companion?.say && (s.companion.canSay ? s.companion.canSay() : true)) return null;
+    if (s.acp) return null;
+    if (!SAY_HARNESSES.has(s.harness)) return SAY_BLOCK_REASONS.unsupported;
+    if (this.choicesNow(s)) {
+      if (s.learning) return SAY_BLOCK_REASONS.learning;
+      if (setupOnScreen(this.screenAll(s), s.harness)) return SAY_BLOCK_REASONS.setup;
+      return SAY_BLOCK_REASONS.choices;
+    }
+    const input = this.inputStatus(s);
+    if (input !== "empty") {
+      if (s.learning) return SAY_BLOCK_REASONS.learning;
+      if (setupOnScreen(this.screenAll(s), s.harness)) return SAY_BLOCK_REASONS.setup;
+      return input === "draft" ? SAY_BLOCK_REASONS.draft : SAY_BLOCK_REASONS.noInput;
+    }
+    return null;
+  }
+
   /** A text put in front of a resting agent from outside its own screens (a Chat Room message, docs/chatroom-v0.md
    *  §12), for the agents that leave no program waiting: through its companion's server where that takes one
    *  (OpenCode), else typed into its terminal and entered (Codex, Antigravity; OpenCode before it has a session). Only at rest,
@@ -2284,17 +2361,15 @@ export class TerminalHost {
    *  the user's place and never mixes with what the user is typing. False: not given now. */
   async say(id: string, text: string): Promise<boolean> {
     const s = this.sessions.get(id);
-    if (!s || s.mainStatus !== "idle" || this.stillWaiting(s) || this.retryBusy(s) || s.agyHolding || s.codexLook !== null) return false;
+    if (!s || s.mainStatus !== "idle" || s.status === "exited" || !s.proc || this.stillWaiting(s) || this.retryBusy(s) || s.agyHolding || s.codexLook !== null) return false;
     // Given: a list its screen puts up next is its own, not one a command of the person's opened (`byPerson`).
     if (s.companion?.say && await s.companion.say(text).catch(() => false)) { this.ownEnds(s); return true; }
-    if (s.acp) { this.ownEnds(s); this.write(id, replyBytes(text, true, true)); return true; }
     // Claude Code is woken by the program its turn's end left waiting (hookClient `wait`); typed in only when that
     // program is gone — ended by Claude Code, or lost while the service restarted (user #847: a member at rest across
     // an update was never woken, its messages said `idle: it gets the message now` and stayed `sent`).
-    if (s.harness !== "codex" && s.harness !== "opencode" && s.harness !== "grok" && s.harness !== "agy" && s.harness !== "claude-code") return false;
-    if (this.sessions.get(id) !== s || (s.mainStatus as string) !== "idle" || this.stillWaiting(s) || this.retryBusy(s) || s.agyHolding || s.codexLook !== null || this.choicesNow(s) || !this.inputClear(s)) return false;
+    if (this.sessions.get(id) !== s || this.sayBlockReason(s, true) !== null) return false;
     this.ownEnds(s);
-    this.write(id, replyBytes(text, this.bracketedPaste(id), true));
+    this.write(id, replyBytes(text, s.acp ? true : this.bracketedPaste(id), true));
     return true;
   }
 
@@ -2325,10 +2400,14 @@ export class TerminalHost {
     s.proc?.write(`\x1b]7502;${JSON.stringify(control).replace(/[\x00-\x1f\x7f]/g, "")}\x07`);
   }
 
-  private inputClear(s: Session): boolean {
-    if (s.acp) return true;   // the driver takes a message whenever: one sent during a turn waits for its end
+  private inputStatus(s: Session): InputState {
+    if (s.acp) return "empty";   // the driver takes a message whenever: one sent during a turn waits for its end
     const rows = screenRows(s.term, s.rows);
-    return s.harness === "agy" ? agyInputEmpty(rows) : inputEmpty(rows);
+    return s.harness === "agy" ? agyInputState(rows) : inputState(rows);
+  }
+
+  private inputClear(s: Session): boolean {
+    return this.inputStatus(s) === "empty";
   }
 
   /** 戳一下 (user #236): a text put in front of the agent now, not when it next rests — what it is doing is interrupted
@@ -3701,7 +3780,7 @@ export class TerminalHost {
       status: s.status, pid: s.proc?.pid ?? null,
       cols: s.cols, rows: s.rows, createdAt: s.createdAt, lastOutputAt: s.lastOutputAt, exitCode: s.exitCode,
       agentSessionId: s.agentSessionId, resumedFrom: s.resumedFrom, forked: s.forked, hooks: s.hooks, ...(s.acp ? { acp: true } : {}), permissions: [...s.pending.values()].map((p) => p.ask),
-      activity: s.activity, progress: s.progress, retry: s.retry, subagents: [...s.subagents.values()].map((a) => ({ ...a })), statusSince: s.statusSince, device: s.device, sent: [...s.sent], choices: s.choices, notices: [...s.notices], profile: s.profile, seq: s.seq,
+      activity: s.activity, progress: s.progress, retry: s.retry, subagents: [...s.subagents.values()].map((a) => ({ ...a })), statusSince: s.statusSince, device: s.device, sent: [...s.sent], choices: s.choices, notices: [...s.notices], profile: s.profile, sayBlocked: s.status === "idle" ? this.sayBlockReason(s) : null, seq: s.seq,
     };
   }
 }

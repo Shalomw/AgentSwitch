@@ -612,7 +612,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
   if (terminalHost && cfg.leftovers) {
     leftovers = new Leftovers({ url: () => `http://127.0.0.1:${localPort}`, live: () => new Set(terminalHost.list().filter((t) => t.status !== "exited").map((t) => t.id)), log: (line) => console.error(line) });
   }
-  if (terminalHost) { roomSettle = (terminal) => terminalHost.restingOnScreen(terminal); roomSeat = (terminal) => seatLive(terminalHost.get(terminal)); roomSay = (terminal, text) => terminalHost.say(terminal, text); roomPoke = (terminal, text) => terminalHost.poke(terminal, text); roomAside = (terminal, question) => terminalHost.aside(terminal, question); }
+  if (terminalHost) { roomSettle = (terminal) => terminalHost.restingOnScreen(terminal); roomSeat = (terminal) => seatLive(terminalHost.get(terminal), roomDelivery.waitingNow(terminal)); roomSay = (terminal, text) => terminalHost.say(terminal, text); roomPoke = (terminal, text) => terminalHost.poke(terminal, text); roomAside = (terminal, question) => terminalHost.aside(terminal, question); }
   // A session's state changes without the rooms being told (it comes to rest, it ends): what has not arrived is
   // looked at again every little while.
   // Each time, seats first follow their sessions (rooms/follow.ts): a session that runs in another terminal now — the

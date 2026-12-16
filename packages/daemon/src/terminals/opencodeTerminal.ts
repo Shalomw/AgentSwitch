@@ -414,11 +414,19 @@ export class OpenCodeCompanion implements Companion {
     });
   }
 
+  /** Whether `say` can deliver through the companion's server right now without falling back to typing into the TUI. */
+  canSay(): boolean {
+    if (!this.server || this.stopped) return false;
+    const at = this.o.args.indexOf("--session");
+    return Boolean(this.lastActive || (at >= 0 && this.o.args[at + 1]));
+  }
+
   /** A message to the session the TUI is on (docs/chatroom-v0.md §12): the server starts a turn with it, or takes it
    *  after the one at work. False before the TUI has a session. */
   async say(text: string): Promise<boolean> {
     const id = await this.session();
     if (!id) return false;
+    this.lastActive ??= id;
     await this.call("POST", `/api/session/${encodeURIComponent(id)}/prompt?${this.loc}`, { text });
     return true;
   }

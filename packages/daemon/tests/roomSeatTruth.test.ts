@@ -1,0 +1,337 @@
+/** A resting seat tells the truth when `host.say` cannot deliver to it (lead #2895): draft in input box, list on
+ *  screen, first-run setup, auto-retry in flight, post-turn confirmation hold, missing prompt, or unsupported harness
+ *  without a live waiter. Never leaks terminal input text; delivers automatically on `look()` once the blocker clears. */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { seatLive, seatState, seatView } from "../src/api/rooms.js";
+import { RoomDelivery } from "../src/rooms/delivery.js";
+import { RoomKit } from "../src/rooms/kit.js";
+import { RoomStore } from "../src/rooms/store.js";
+import { SAY_BLOCK_REASONS, TerminalHost, type Companion, type Launcher, type TerminalEvent, type TerminalInfo } from "../src/terminals/host.js";
+import { AGY_STATUS_EVENT } from "../src/terminals/agy.js";
+
+const FAKE = join(import.meta.dirname, "fixtures", "fakeTerminalAgent.mjs");
+
+function fakeLauncher(extra: { companion?: () => Companion; acp?: boolean } = {}): Launcher {
+  return (req) => ({
+    file: process.execPath,
+    args: [FAKE],
+    env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id },
+    hooks: true,
+    ...(extra.acp ? { acp: true } : {}),
+    ...(extra.companion ? { companion: extra.companion() } : {}),
+  });
+}
+
+function hookTokenOf(host: TerminalHost, id: string): string {
+  return (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(id)!.hookToken;
+}
+
+const outText = (events: readonly TerminalEvent[]): string => events.filter((e) => e.type === "output").map((e) => e.data).join("");
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await sleep(15);
+  }
+};
+
+describe("idle seat truth when host.say refuses (#2895)", () => {
+  const closers: (() => void)[] = [];
+  afterEach(() => { for (const c of closers.splice(0)) c(); });
+
+  it("reports draft in agy input without leaking its text, keeps receipt sent, and delivers via look() once cleared", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "as-seat-truth-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const host = new TerminalHost({ launcher: fakeLauncher(), choiceLookMs: 20 });
+    closers.push(() => host.closeAll());
+
+    const lead = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const pixel = await host.spawn({ harness: "agy", cwd: tmpdir() });
+    const pixelEvents: TerminalEvent[] = [];
+    host.subscribe(pixel.id, null, (e) => pixelEvents.push(e));
+    await until(() => host.get(lead.id)!.title === "fake agent" && host.get(pixel.id)!.title === "fake agent");
+
+    const store = new RoomStore(dir);
+    let delivery!: RoomDelivery;
+    const seat = (id: string) => seatLive(host.get(id), delivery.waitingNow(id));
+    delivery = new RoomDelivery({ store, seat, push: (id, text) => host.say(id, text) });
+    const kit = new RoomKit({ store, seat, delivery });
+
+    const room = store.create({ name: "开发组" });
+    const leadSeat = store.seat(room.id, { terminal: lead.id, was: { agent: "claude-code", name: "lead", cwd: tmpdir(), model: null, profile: null } });
+    const pixelSeat = store.seat(room.id, { terminal: pixel.id, was: { agent: "agy", name: "pixel", cwd: tmpdir(), model: null, profile: null } });
+
+    // Leave a secret draft in agy's input box while agy is idle.
+    const secret = "top-secret-unsent-draft-9942";
+    host.write(pixel.id, `agy-typed ${secret}\r`);
+    await until(() => host.screen(pixel.id).rows.some((r) => r.includes(secret)));
+
+    const pixelInfo = host.get(pixel.id)!;
+    expect(pixelInfo.status).toBe("idle");
+    expect(seatState(pixelInfo)).toBe("idle");
+    expect(seatLive(pixelInfo)).toMatchObject({ state: "idle", sayBlocked: "输入框里有字" });
+    expect(seatView(pixelSeat, host).sayBlocked).toBe("输入框里有字");
+
+    // room_info reports the truth and NEVER leaks the draft contents.
+    const infoBlocked = (await kit.call(lead.id, "room_info", { show: "members" })).text;
+    expect(infoBlocked).toContain("idle，但现在打不进去：输入框里有字");
+    expect(infoBlocked).not.toContain(secret);
+    expect(JSON.stringify(pixelInfo)).not.toContain(secret);
+
+    // room_post also reports blocked status; receipt stays "sent" and nothing is typed into pixel's terminal.
+    const posted = (await kit.call(lead.id, "room_post", { text: `@${pixelSeat.handle} 看下这个需求` })).text;
+    expect(posted).toContain(`@${pixelSeat.handle}: idle，但现在打不进去：输入框里有字`);
+    expect(posted).not.toContain(secret);
+    await sleep(30);
+    expect(store.get(room.id).receipts[1]?.[pixelSeat.handle]).toBe("sent");
+    expect(outText(pixelEvents)).not.toContain("看下这个需求");
+
+    // Repeated look() while draft remains keeps receipt "sent" without typing.
+    delivery.look();
+    await sleep(30);
+    expect(store.get(room.id).receipts[1]?.[pixelSeat.handle]).toBe("sent");
+    expect(outText(pixelEvents)).not.toContain("看下这个需求");
+
+    // Clear the draft -> empty `> ` prompt returns -> room_info reports ready, look() delivers automatically.
+    host.write(pixel.id, "agy-answer\r");
+    await until(() => !host.screen(pixel.id).rows.some((r) => r.includes(secret)) && host.screen(pixel.id).rows.some((r) => r.includes("pong")));
+    expect(seatLive(host.get(pixel.id))).toMatchObject({ state: "idle" });
+    expect(seatLive(host.get(pixel.id))?.sayBlocked).toBeUndefined();
+    expect(seatView(pixelSeat, host).sayBlocked).toBeUndefined();
+
+    const infoClear = (await kit.call(lead.id, "room_info", { show: "members" })).text;
+    const pixelSection = infoClear.slice(infoClear.indexOf(`@${pixelSeat.handle}`));
+    expect(pixelSection).toContain("idle: it gets the message now");
+    expect(pixelSection).not.toContain("打不进去");
+
+    delivery.look();
+    await until(() => outText(pixelEvents).includes("看下这个需求"));
+    await until(() => store.get(room.id).receipts[1]?.[pixelSeat.handle] === "delivered");
+    expect(leadSeat.handle).toBe("lead");
+  }, 20_000);
+
+  it("explains missing input line, person-opened /model list, agent trust list, and first-run setup accurately", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "as-seat-screens-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const host = new TerminalHost({ launcher: fakeLauncher(), choiceLookMs: 60 });
+    closers.push(() => host.closeAll());
+
+    const cc = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const agy = await host.spawn({ harness: "agy", cwd: tmpdir() });
+    await until(() => host.get(cc.id)!.title === "fake agent" && host.get(agy.id)!.title === "fake agent");
+
+    // 1. Fresh fake terminal has no `❯` prompt line yet -> "屏幕上没看到输入框".
+    expect(seatLive(host.get(cc.id))).toMatchObject({ state: "idle", sayBlocked: "屏幕上没看到输入框" });
+    expect(await host.say(cc.id, "nope")).toBe(false);
+
+    // Draw empty `❯ ` prompt -> ready!
+    host.write(cc.id, "setup-done\r");
+    await until(() => host.screen(cc.id).rows.some((r) => r.includes("❯")));
+    expect(seatLive(host.get(cc.id))?.sayBlocked).toBeUndefined();
+
+    // 2. Person-opened `/model` list (`choices.own === true`): seatState stays "idle", sayBlocked explains list on screen.
+    host.byPerson(cc.id, { command: true });
+    host.write(cc.id, "/model\r");
+    await until(() => host.get(cc.id)?.choices?.own === true);
+    expect(seatState(host.get(cc.id))).toBe("idle");
+    expect(seatLive(host.get(cc.id))).toMatchObject({ state: "idle", sayBlocked: "屏幕上有选项列表" });
+    expect(await host.say(cc.id, "blocked-by-menu")).toBe(false);
+
+    // Confirm menu item & redraw empty prompt -> unblocked.
+    host.write(cc.id, "\r");
+    await until(() => host.screen(cc.id).rows.some((r) => r.includes("Model changed to")));
+    host.write(cc.id, "setup-done\r");
+    await until(() => host.screen(cc.id).rows.some((r) => r.includes("❯")) && !host.screen(cc.id).rows.some((r) => r.includes("Select Model")));
+    expect(seatLive(host.get(cc.id))?.sayBlocked).toBeUndefined();
+
+    // 3. Agent-initiated `trust` list: immediately blocked before choiceLookMs, then transitions to `waiting`.
+    host.write(cc.id, "trust\r");
+    await until(() => host.screen(cc.id).rows.some((r) => r.includes("Yes, I trust this folder")));
+    // Right away (or after choiceLookMs): never falsely says ready.
+    const liveTrustNow = seatLive(host.get(cc.id))!;
+    expect(liveTrustNow.state === "waiting" || liveTrustNow.sayBlocked === "屏幕上有选项列表").toBe(true);
+    await until(() => host.get(cc.id)?.choices !== null && !host.get(cc.id)?.choices?.own);
+    expect(seatState(host.get(cc.id))).toBe("waiting");
+    expect(seatLive(host.get(cc.id))?.sayBlocked).toBeUndefined();
+
+    // 4. First-run setup screen (`setup-agy`) -> "正在做首次设置" (not falsely "输入框里有字").
+    host.write(agy.id, "setup-agy\r");
+    await until(() => host.screen(agy.id).rows.some((r) => r.includes("Terms of Service")));
+    expect(seatLive(host.get(agy.id))).toMatchObject({ state: "idle", sayBlocked: "正在做首次设置" });
+    expect(await host.say(agy.id, "blocked-by-setup")).toBe(false);
+    host.write(agy.id, "agy-answer\r");
+    await until(() => host.screen(agy.id).rows.some((r) => r.includes("pong")));
+    expect(seatLive(host.get(agy.id))?.sayBlocked).toBeUndefined();
+  }, 20_000);
+
+  it("reports auto-retry in flight and post-turn confirmation holds (codexLook, agyHolding), then delivers when settled", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "as-seat-retry-hold-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 80,
+      autoRetryStartMs: 140,
+      agyError: () => null,
+    });
+    closers.push(() => host.closeAll());
+
+    const cc = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const codex = await host.spawn({ harness: "codex", cwd: tmpdir() });
+    const agy = await host.spawn({ harness: "agy", cwd: tmpdir() });
+    await until(() => host.get(cc.id)!.title === "fake agent" && host.get(codex.id)!.title === "fake agent" && host.get(agy.id)!.title === "fake agent");
+
+    // 1. Claude Code auto-retry pending & awaiting-start -> "正在自动重试".
+    host.write(cc.id, "setup-done\r");
+    await until(() => host.screen(cc.id).rows.some((r) => r.includes("❯")));
+    const ccTok = hookTokenOf(host, cc.id);
+    await host.hook(cc.id, ccTok, { event: "UserPromptSubmit", payload: { prompt: "work" } });
+    await host.hook(cc.id, ccTok, { event: "StopFailure", payload: { last_assistant_message: "API Error: 503 Service Unavailable" } });
+    expect(seatLive(host.get(cc.id))).toMatchObject({ state: "idle", sayBlocked: "正在自动重试" });
+    expect(await host.say(cc.id, "wait")).toBe(false);
+
+    // Wait for auto-retry to send and expire autoRetryStartMs -> ready again.
+    await until(() => seatLive(host.get(cc.id))?.sayBlocked === undefined, 3000);
+    expect(await host.say(cc.id, "ready-now")).toBe(true);
+
+    // 2. Codex error confirmation hold (`codexLook !== null`, OSC error arrives before error block) -> "正在确认上一轮结果".
+    const codexTok = hookTokenOf(host, codex.id);
+    await host.hook(codex.id, codexTok, { event: "UserPromptSubmit", payload: { prompt: "go" } });
+    host.write(codex.id, "codex-err-late 400 Bad Request\r");
+    await until(() => host.get(codex.id)?.sayBlocked === "正在确认上一轮结果", 2000);
+    expect(seatLive(host.get(codex.id))).toMatchObject({ state: "idle", sayBlocked: "正在确认上一轮结果" });
+    expect(await host.say(codex.id, "hold")).toBe(false);
+    await until(() => seatLive(host.get(codex.id))?.sayBlocked === undefined, 2000);
+
+    // 3. Agy post-turn confirmation hold (`agyHolding`) -> "正在确认上一轮结果".
+    host.write(agy.id, "agy-answer\r");
+    await until(() => host.screen(agy.id).rows.some((r) => r.includes("pong")));
+    const agyTok = hookTokenOf(host, agy.id);
+    await host.hook(agy.id, agyTok, { event: AGY_STATUS_EVENT, payload: { agent_state: "working", session_id: "c1", at: 100 } });
+    await host.hook(agy.id, agyTok, { event: AGY_STATUS_EVENT, payload: { agent_state: "error", session_id: "c1", at: 200 } });
+    expect(seatLive(host.get(agy.id))).toMatchObject({ state: "idle", sayBlocked: "正在确认上一轮结果" });
+    expect(await host.say(agy.id, "hold-agy")).toBe(false);
+    await until(() => seatLive(host.get(agy.id))?.sayBlocked === undefined, 2000);
+    expect(await host.say(agy.id, "after-agy-hold")).toBe(true);
+  }, 20_000);
+
+  it("handles pi, active waiting programs, OpenCode companion, ACP, and permission waits accurately", async () => {
+    let now = 1_000_000;
+    const dir = mkdtempSync(join(tmpdir(), "as-seat-ways-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    let ocReady = true;
+    const ocSent: string[] = [];
+    const ocCompanion = (): Companion => ({
+      start: async () => ({ args: [FAKE], env: { ...(process.env as Record<string, string>) } }),
+      attach: () => undefined,
+      stop: () => undefined,
+      canSay: () => ocReady,
+      say: async (text) => { if (!ocReady) return false; ocSent.push(text); return true; },
+    });
+
+    const host = new TerminalHost({ launcher: fakeLauncher(), choiceLookMs: 20, now: () => now });
+    const ocHost = new TerminalHost({ launcher: fakeLauncher({ companion: ocCompanion }), choiceLookMs: 20, now: () => now });
+    const acpHost = new TerminalHost({ launcher: fakeLauncher({ acp: true }), choiceLookMs: 20, autoRetryDelayMs: 80, autoRetryStartMs: 140, now: () => now });
+    closers.push(() => { host.closeAll(); ocHost.closeAll(); acpHost.closeAll(); });
+
+    const pi = await host.spawn({ harness: "pi", cwd: tmpdir() });
+    const cc = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const oc = await ocHost.spawn({ harness: "opencode", cwd: tmpdir() });
+    const acp = await acpHost.spawn({ harness: "codex", cwd: tmpdir() });
+    await until(() => host.get(pi.id)!.title === "fake agent" && host.get(cc.id)!.title === "fake agent" && ocHost.get(oc.id)!.title === "fake agent" && acpHost.get(acp.id)!.title === "fake agent");
+
+    const store = new RoomStore(dir, () => now);
+    // Deliberately pass 1-arg `seatLive(host.get(id))` (without `waitingNow`) to verify RoomKit + RoomDelivery still honor active waiters!
+    const delivery = new RoomDelivery({ store, seat: (id) => seatLive(host.get(id)), push: (id, text) => host.say(id, text), now: () => now });
+    const kit = new RoomKit({ store, seat: (id) => seatLive(host.get(id)), delivery });
+    const room = store.create({ name: "r" });
+    store.seat(room.id, { terminal: cc.id, was: { agent: "claude-code", name: "cc", cwd: tmpdir(), model: null, profile: null } });
+    store.seat(room.id, { terminal: pi.id, was: { agent: "pi", name: "pi", cwd: tmpdir(), model: null, profile: null } });
+
+    // 1. pi without waiter -> blocked ("该终端不支持直接输入投递").
+    expect(seatLive(host.get(pi.id))).toMatchObject({ state: "idle", sayBlocked: "该终端不支持直接输入投递" });
+    expect((await kit.call(cc.id, "room_info", { show: "members" })).text).toContain("idle，但现在打不进去：该终端不支持直接输入投递");
+    expect(await host.say(pi.id, "nope")).toBe(false);
+
+    // pi WITH active waiter -> room_info reports ready and delivery wakes via waiter!
+    const piWait = delivery.wait(pi.id);
+    expect((await kit.call(cc.id, "room_info", { show: "members" })).text).toContain("idle: it gets the message now");
+    const piPost = (await kit.call(cc.id, "room_post", { text: "@pi 收到吗" })).text;
+    expect(piPost).toContain("@pi: idle: it gets the message now");
+    expect(await piWait).toMatchObject({ text: expect.stringContaining("@pi 收到吗") });
+    expect(store.get(room.id).receipts[1]?.pi).toBe("delivered");
+
+    // 2. Claude Code with draft + active waiter -> wakes via waiter; after waiter aborts & GONE_MS passes -> blocked by draft!
+    host.write(cc.id, "typed draft-secret\r");
+    await until(() => host.screen(cc.id).rows.some((r) => r.includes("draft-secret")));
+    const ctl = new AbortController();
+    const ccWait = delivery.wait(cc.id, ctl.signal);
+    expect(seatLive(host.get(cc.id), delivery.waitingNow(cc.id))?.sayBlocked).toBeUndefined();
+    ctl.abort();
+    await ccWait;
+    now += 20_000;
+    expect(seatLive(host.get(cc.id), delivery.waitingNow(cc.id))).toMatchObject({ state: "idle", sayBlocked: "输入框里有字" });
+    expect((await kit.call(pi.id, "room_info", { show: "members" })).text).toContain("idle，但现在打不进去：输入框里有字");
+
+    // 3. OpenCode companion ready -> not blocked even with no prompt line; when companion has no session yet -> falls back to typing checks.
+    expect(seatLive(ocHost.get(oc.id))?.sayBlocked).toBeUndefined();
+    expect(await ocHost.say(oc.id, "hello-oc")).toBe(true);
+    expect(ocSent).toEqual(["hello-oc"]);
+    ocReady = false;
+    expect(seatLive(ocHost.get(oc.id))).toMatchObject({ state: "idle", sayBlocked: "屏幕上没看到输入框" });
+    ocHost.write(oc.id, "typed oc-draft\r");
+    await until(() => ocHost.screen(oc.id).rows.some((r) => r.includes("oc-draft")));
+    expect(seatLive(ocHost.get(oc.id))).toMatchObject({ state: "idle", sayBlocked: "输入框里有字" });
+    expect(await ocHost.say(oc.id, "blocked-oc")).toBe(false);
+
+    // 4. ACP terminal: ready even without prompt line; blocked during auto-retry.
+    expect(seatLive(acpHost.get(acp.id))?.sayBlocked).toBeUndefined();
+    expect(await acpHost.say(acp.id, "hello-acp")).toBe(true);
+
+    // 5. Waiting on permission -> `host.sayBlocked` explains waiting, `seatState` is `waiting`.
+    const ccTok = hookTokenOf(host, cc.id);
+    const perm = host.hook(cc.id, ccTok, { event: "PermissionRequest", payload: { tool_name: "Bash", tool_input: { command: "ls" } } });
+    await until(() => host.get(cc.id)?.permissions.length === 1);
+    expect(host.sayBlocked(cc.id)).toBe("正在等权限或回答");
+    expect(seatState(host.get(cc.id))).toBe("waiting");
+    host.decide(cc.id, host.get(cc.id)!.permissions[0]!.id, "deny");
+    await perm;
+
+    // 6. Synthetic TerminalInfo with `choices.own === true` or `permissions` still works in `seatLive`, and no reason uses `。`.
+    const synthOwn = { id: "s1", harness: "codex", cwd: "/w", workdir: "/w", model: null, modelNow: null, modeNow: null, mode: "default", name: "x", status: "idle", notices: [], permissions: [], choices: { title: "Models", options: [{ label: "a" }], selected: 0, own: true }, profile: null } as unknown as TerminalInfo;
+    expect(seatLive(synthOwn)).toMatchObject({ state: "idle", sayBlocked: "屏幕上有选项列表" });
+    for (const reason of Object.values(SAY_BLOCK_REASONS)) expect(reason).not.toContain("。");
+  }, 20_000);
+
+  it("reports learning commands while learnCommands holds `/` in the input box, then clears once done", async () => {
+    const slashLauncher: Launcher = (req) => ({
+      file: process.execPath,
+      args: [FAKE],
+      env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id, FAKE_SLASH: "1" },
+      hooks: true,
+    });
+    const host = new TerminalHost({ launcher: slashLauncher, choiceLookMs: 20 });
+    closers.push(() => host.closeAll());
+    const codex = await host.spawn({ harness: "codex", cwd: tmpdir() });
+    await until(() => host.get(codex.id)!.title === "fake agent");
+    host.write(codex.id, "raw\r");
+    await until(() => host.screen(codex.id).rows.some((r) => r.includes("raw on")));
+    host.write(codex.id, "suggest Ask anything\r");
+    await until(() => host.screen(codex.id).rows.some((r) => r.includes("❯")));
+    expect(seatLive(host.get(codex.id))?.sayBlocked).toBeUndefined();
+
+    const learning = host.learnCommands(codex.id);
+    await until(() => host.get(codex.id)?.sayBlocked === "正在读取命令列表", 2000);
+    expect(seatLive(host.get(codex.id))).toMatchObject({ state: "idle", sayBlocked: "正在读取命令列表" });
+    expect(await host.say(codex.id, "during-learn")).toBe(false);
+    await learning;
+    await until(() => seatLive(host.get(codex.id))?.sayBlocked === undefined, 3000);
+    expect(await host.say(codex.id, "after-learn")).toBe(true);
+  }, 20_000);
+});

@@ -14,7 +14,15 @@ export type SeatCard = SeatWas & {
   readonly node: string | null;
 };
 
-export type SeatLive = { readonly state: SeatState; readonly card: SeatCard };
+export type SeatLive = {
+  readonly state: SeatState;
+  readonly card: SeatCard;
+  /** When `state === "idle"` yet `host.say` cannot deliver right now: why (never contains terminal input text). */
+  readonly sayBlocked?: string;
+  /** True when `sayBlocked` only prevents typed terminal delivery (`host.say`) and a live waiting hook program
+   *  (`RoomDelivery.waitingNow`) still delivers directly without typing. */
+  readonly sayBlockedTypingOnly?: boolean;
+};
 
 /** The session behind a terminal now; null: there is no such terminal any more. */
 export type SeatLookup = (terminal: string) => SeatLive | null;
@@ -32,6 +40,13 @@ export const STATE_MEETS: Readonly<Record<SeatState, string>> = {
   error: "its last turn ended in an error: delivery is tried once more",
   offline: "its node is unreachable: it gets the message when the node is back",
 };
+
+/** What a message addressed to a seat in its current live state meets (including why an idle seat cannot take input). */
+export function seatMeets(live: SeatLive | null): string {
+  if (!live) return STATE_MEETS.exited;
+  if (live.state === "idle" && live.sayBlocked) return `idle，但现在打不进去：${live.sayBlocked}`;
+  return STATE_MEETS[live.state];
+}
 
 const AGENTS: Readonly<Record<string, string>> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "pi", grok: "Grok", agy: "Antigravity" };
 export const agentName = (agent: string): string => AGENTS[agent] ?? agent;
