@@ -35,6 +35,22 @@ public extension RoomDetail {
     }
 }
 
+/// The members under the room's name, in place of the Members bar that took a row off the timeline (user #2462,
+/// #3113; concept #2470): `RoomDetail.strip`'s faces, four at most, then what is left of them and what matters most —
+/// how many wait for the user (one that went wrong needs the user too), else how many are at work, else how many
+/// there are: `+2 · 2 个等你`.
+public enum RoomTitleMembers {
+    public static let faces = 4
+
+    public static func words(_ seats: [RoomSeat]) -> String {
+        let needs = seats.filter { $0.dot == .amber || $0.dot == .red }.count
+        let busy = seats.filter { $0.dot == .spinner }.count
+        let word = needs > 0 ? "\(needs) 个等你" : busy > 0 ? "\(busy) 个工作中" : "\(seats.count) 位成员"
+        let more = seats.count - faces
+        return more > 0 ? "+\(more) · \(word)" : word
+    }
+}
+
 public enum RoomTyping {
     /// `@a 正在输入…`, `@a、@b 都在输入…`, past three `@a、@b 等 4 人都在输入…`; nil: nobody (the Mac's words).
     public static func line(_ handles: [String]) -> String? {

@@ -41,6 +41,23 @@ final class RoomPresenceTests: XCTestCase {
         XCTAssertEqual(paused.typing, [])
     }
 
+    /// Under the room's name (user #3113, concept #2470): four faces, the rest as `+n`, then the one word that matters
+    /// most — waiting (a failed one too), else at work, else how many.
+    func testTheWordsUnderTheRoomsName() throws {
+        func seats(_ states: [String]) throws -> [RoomSeat] {
+            try states.enumerated().map { i, s in
+                try seat(s == "failed" ? #"{"handle":"m\#(i)","kind":"session","state":"idle","failed":{"at":1,"line":"x"}}"#
+                                       : #"{"handle":"m\#(i)","kind":"session","state":"\#(s)"}"#)
+            }
+        }
+        XCTAssertEqual(RoomTitleMembers.words(try seats(["waiting", "busy", "idle"])), "1 个等你")
+        XCTAssertEqual(RoomTitleMembers.words(try seats(["waiting", "failed", "busy", "busy", "idle", "idle"])), "+2 · 2 个等你")
+        XCTAssertEqual(RoomTitleMembers.words(try seats(["busy", "busy", "idle"])), "2 个工作中")
+        XCTAssertEqual(RoomTitleMembers.words(try seats(["idle", "idle", "idle", "idle"])), "4 位成员", "four: no +0")
+        XCTAssertEqual(RoomTitleMembers.words(try seats(["idle", "idle", "idle", "idle", "idle"])), "+1 · 5 位成员")
+        XCTAssertFalse(RoomTitleMembers.words(try seats(["waiting"])).contains("。"))
+    }
+
     func testTheLine() {
         XCTAssertNil(RoomTyping.line([]))
         XCTAssertEqual(RoomTyping.line(["a"]), "@a 正在输入…")

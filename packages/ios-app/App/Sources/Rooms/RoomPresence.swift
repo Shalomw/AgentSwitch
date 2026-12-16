@@ -2,93 +2,49 @@ import AgentSwitchKit
 import SwiftUI
 
 // Who is in the room and what each is at (#1045, as the Mac's room page, user #543): the members' faces under the
-// room's name, a dot on each for its state — at work, waiting for the user, ready, ended — a tap opening its card; and
-// at the timeline's end each one answering now, its face and three dots hopping in a bubble.
+// room's name, each ringed in its state's colour, a tap there opening the members; and at the timeline's end each one
+// answering now, its face and three dots hopping in a bubble.
 
-/// The members' faces under the room's name: those that need the user first, then those at work (`RoomDetail.strip`).
-/// It folds (user #1434: 成员列表应该可以关闭): closed, one short line — `Members`, how many, how many need the user and
-/// how many are at work — and open, the faces; the fold at the start of either opens or closes it. Each room keeps
-/// its own on the phone, closed until opened: the faces are a row off every room's timeline, and what needs the user
-/// still shows closed, as a count in its colour.
-struct RoomMemberStrip: View {
+/// The members under the room's name, in place of the Members bar (user #2462, #3113; concept #2470): their faces
+/// overlapping, four at most — those that need the user first (`RoomDetail.strip`) — each ringed in its state's colour
+/// (amber what waits for the user, red what went wrong, the working colour while it works, none otherwise), then
+/// `RoomTitleMembers.words`.
+struct RoomTitleFaces: View {
     let seats: [RoomSeat]
-    /// A face tapped: its card.
-    let open: (String) -> Void
-    @AppStorage private var shown: Bool
     @Environment(\.interfaceLook) private var look
 
-    init(room: String, seats: [RoomSeat], open: @escaping (String) -> Void) {
-        self.seats = seats
-        self.open = open
-        _shown = AppStorage(wrappedValue: false, Self.key(room))
-    }
-
-    /// Where a room's fold is kept.
-    static func key(_ room: String) -> String { "roomMembersShown.\(room)" }
-
     var body: some View {
-        HStack(spacing: 0) {
-            Button { withAnimation(.easeOut(duration: 0.2)) { shown.toggle() } } label: {
-                HStack(spacing: Theme.Space.s) {
-                    LookGlyph.fold(open: shown, size: 12).foregroundStyle(Theme.secondaryInk).frame(width: 12)
-                    if !shown { summary }
-                }
-                .padding(.leading, Theme.Space.l)
-                .padding(.trailing, shown ? Theme.Space.xs : Theme.Space.l)
-                .padding(.vertical, shown ? 6 : 7)
-                .frame(maxWidth: shown ? nil : .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(shown ? "Hide Members" : "Show Members")
-            .accessibilityValue(shown ? "" : summaryWords)
-            if shown { faces }
-        }
-    }
-
-    /// Closed: how many, and how many need the user and are at work, each by its mark.
-    private var summary: some View {
-        let needs = seats.filter { $0.dot == .amber || $0.dot == .red }, busy = seats.filter { $0.dot == .spinner }.count
-        return HStack(spacing: Theme.Space.m) {
-            Text("Members").mono(12.5, weight: .medium).foregroundStyle(Theme.secondaryInk)
-            Text("\(seats.count)").mono(12.5).foregroundStyle(Theme.inkDim).padding(.leading, -Theme.Space.xs)
-            if !needs.isEmpty { count(needs.contains { $0.dot == .red } ? .red : .amber, needs.count) }
-            if busy > 0 { count(.spinner, busy) }
-            Spacer(minLength: 0)
-        }
-    }
-
-    private func count(_ mark: SeatState.Mark, _ n: Int) -> some View {
+        let words = RoomTitleMembers.words(seats)
         HStack(spacing: 4) {
-            RoomSeatDot(mark: mark)
-            Text("\(n)").mono(12.5).foregroundStyle(Theme.secondaryInk)
-        }
-    }
-
-    private var summaryWords: String {
-        let needs = seats.filter { $0.dot == .amber || $0.dot == .red }.count, busy = seats.filter { $0.dot == .spinner }.count
-        return (["\(seats.count)"] + (needs > 0 ? ["\(needs) Waiting"] : []) + (busy > 0 ? ["\(busy) Busy"] : [])).joined(separator: ", ")
-    }
-
-    private var faces: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: Theme.Space.m) {
-                ForEach(seats) { seat in
-                    Button { open(seat.handle) } label: {
-                        RoomFaceView(seat: seat, handle: seat.handle, side: 28)
-                            .overlay(alignment: .bottomTrailing) { RoomSeatDot(mark: seat.dot).offset(x: 3, y: 3) }
-                            .padding(3)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("@\(seat.handle)，\(seat.state?.word(in: look) ?? "Ended")")
-                }
+            HStack(spacing: -4) {
+                ForEach(seats.prefix(RoomTitleMembers.faces)) { face($0) }
             }
-            .padding(.leading, Theme.Space.xs)
-            .padding(.trailing, Theme.Space.l)
-            .padding(.vertical, 6)
+            Text(words).lineLimit(1)
         }
-        .scrollIndicators(.hidden)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Members")
+        .accessibilityValue(words)
+    }
+
+    @ViewBuilder private func face(_ seat: RoomSeat) -> some View {
+        let ring: Color? = switch seat.dot {
+        case .amber: Theme.waiting
+        case .red: Theme.failed
+        case .spinner: Theme.busy
+        default: nil
+        }
+        // Round in the classic look, square in the pixel one; the page's ground around each keeps them apart.
+        if look.isClassic {
+            RoomFaceView(seat: seat, handle: seat.handle, side: 15).clipShape(Circle())
+                .padding(1.5)
+                .overlay { if let ring { Circle().strokeBorder(ring, lineWidth: 1.5) } }
+                .background(Theme.base, in: Circle())
+        } else {
+            RoomFaceView(seat: seat, handle: seat.handle, side: 15).clipShape(Rectangle())
+                .padding(1.5)
+                .overlay { if let ring { Rectangle().strokeBorder(ring, lineWidth: 1.5) } }
+                .background(Theme.base, in: Rectangle())
+        }
     }
 }
 

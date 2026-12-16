@@ -128,7 +128,7 @@ struct RoomPage: View {
                         .disabled(detail == nil)
                         .accessibilityHint("群的菜单")
                 } else {
-                    titleButton(detail)
+                    membersTitle(detail)
                 }
             }
             if RoomTopicEntry.load(topicEntry).bar, let detail {
@@ -271,11 +271,6 @@ struct RoomPage: View {
             // The connection, under the room's name as on the lists (lead #2490): once it has not been well for a second.
             if app.showsConnectionLine {
                 ConnectionBanner().padding(.horizontal, Theme.Space.l).padding(.vertical, Theme.Space.xs)
-            }
-            // Who is here and what each is at, under the room's name (#1045); a face opens its card.
-            if let detail, !detail.strip.isEmpty {
-                RoomMemberStrip(room: detail.room.id, seats: detail.strip) { members = MembersRequest(card: $0) }
-                HairRule()
             }
             // No word any more of sessions going back and forth without the user (§7, user #575): the Mac says none.
             if let detail, detail.room.paused { pausedBanner }
@@ -447,7 +442,8 @@ struct RoomPage: View {
     @ViewBuilder private func findItems(_ detail: RoomDetail?) -> some View {
         Section {
             Button("Search", systemImage: "magnifyingglass") { searching = true }
-            Button(detail.map { "Members · \($0.seats.count)" } ?? "Members", systemImage: "person.2") { members = MembersRequest() }
+            // As many as the members page lists, as the faces under the name count them: not the user (user #3113).
+            Button(detail.map { "Members · \($0.sessions.count)" } ?? "Members", systemImage: "person.2") { members = MembersRequest() }
         }
     }
 
@@ -481,8 +477,17 @@ struct RoomPage: View {
         }
     }
 
-    /// The room: its name, and under it how many sessions sit in it, whether it is paused, when it is dissolved.
-    /// `menu`: the name is the room's menu's button (Title Menu), a ⌄ beside it.
+    /// The name and the members' faces under it, the bar's own title (not Title Menu): a tap, the members (user #3113).
+    private func membersTitle(_ detail: RoomDetail?) -> some View {
+        Button { members = MembersRequest() } label: { titleButton(detail) }
+            .buttonStyle(.plain)
+            .disabled(detail == nil)
+            .accessibilityHint("成员")
+    }
+
+    /// The room: its name, and under it its members' faces and what matters most of them (user #3113; how many
+    /// sessions while none is seated), whether it is paused, when it is dissolved. `menu`: the name is the room's
+    /// menu's button (Title Menu), a ⌄ beside it.
     private func titleButton(_ detail: RoomDetail?, menu: Bool = false) -> some View {
         VStack(spacing: 1) {
             HStack(spacing: 3) {
@@ -495,20 +500,25 @@ struct RoomPage: View {
             }
             if let detail {
                 let n = detail.sessions.count
-                let line = "\(n) \(n == 1 ? "Session" : "Sessions")\(detail.room.paused ? " · Paused" : "")"
-                if let endsAt = detail.room.endsAt {
-                    // `23 分钟后解散`, said again every minute.
-                    TimelineView(.everyMinute) { tick in
-                        // The words of when keep their room; the count gives way first.
-                        HStack(spacing: 0) {
-                            Text("\(line) · ").lineLimit(1).truncationMode(.middle)
-                            Text(RoomLifetime.says(endsAt: endsAt, now: tick.date)).lineLimit(1).fixedSize().layoutPriority(1)
+                let faces = detail.strip
+                let paused = detail.room.paused ? " · Paused" : ""
+                let line = faces.isEmpty ? "\(n) \(n == 1 ? "Session" : "Sessions")\(paused)" : paused
+                HStack(spacing: 0) {
+                    if !faces.isEmpty { RoomTitleFaces(seats: faces) }
+                    if let endsAt = detail.room.endsAt {
+                        // `23 分钟后解散`, said again every minute.
+                        TimelineView(.everyMinute) { tick in
+                            // The words of when keep their room; the count gives way first.
+                            HStack(spacing: 0) {
+                                Text("\(line) · ").lineLimit(1).truncationMode(.middle)
+                                Text(RoomLifetime.says(endsAt: endsAt, now: tick.date)).lineLimit(1).fixedSize().layoutPriority(1)
+                            }
                         }
-                        .mono(11).foregroundStyle(.secondary)
+                    } else if !line.isEmpty {
+                        Text(line).lineLimit(1)
                     }
-                } else {
-                    Text(line).mono(11).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .mono(11).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)
