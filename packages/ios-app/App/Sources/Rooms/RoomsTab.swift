@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 
 /// The `Rooms` tab (docs/chatroom-v0.md §10; 2026-11-22, user: 空出来的放这个chatroom): the rooms on the Mac shown, the
@@ -362,7 +364,18 @@ private struct RoomListRow: View {
                     LookGlyph(glyph: "⧗", symbol: "hourglass", size: 11, weight: .regular).foregroundStyle(Theme.inkDim)
                         .accessibilityLabel(RoomLifetime.says(endsAt: endsAt))
                 }
-                if room.attention > 0 { Text("⚠ \(room.attention)").mono(11).foregroundStyle(Theme.waiting).accessibilityLabel("\(room.attention) 件事等你处理") }
+                if room.attention > 0 {
+                    if look.isClassic {
+                        Text("⚠ \(room.attention)").mono(11).foregroundStyle(Theme.waiting).accessibilityLabel("\(room.attention) 件事等你处理")
+                    } else {
+                        HStack(spacing: 3) {
+                            PixelIconView(icon: .warning, tier: .micro, color: Theme.waiting)
+                            Text("\(room.attention)").mono(11).foregroundStyle(Theme.waiting)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(room.attention) 件事等你处理")
+                    }
+                }
                 if room.unread > 0 { count }
             }
             Text(room.lastLine).font(.system(size: 13.5)).foregroundStyle(.secondary).lineLimit(1)
@@ -405,14 +418,7 @@ struct RoomDeskMark: View {
                 Image(systemName: "arrow.triangle.branch").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: 24, height: 24).background(Theme.signal, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             } else {
-                Canvas { context, _ in
-                    for (y, row) in Self.rows.enumerated() {
-                        for (x, c) in row.enumerated() where c == "#" {
-                            context.fill(Path(CGRect(x: CGFloat(x) * 1.5, y: CGFloat(y) * 1.5, width: 1.5, height: 1.5)), with: .color(Theme.signal))
-                        }
-                    }
-                }
-                .frame(width: 21, height: 16.5)
+                PixelIconView(icon: .desk, tier: .bar, color: Theme.signal)
             }
         }
         .accessibilityHidden(true)

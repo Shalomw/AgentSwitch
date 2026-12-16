@@ -52,7 +52,7 @@ struct RoomBoardSheet: View {
                             let items = detail.board(state)
                             if !items.isEmpty {
                                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Circle().fill(RoomStatusTag.colour(state)).frame(width: 7, height: 7)
+                                    PixelDot(color: RoomStatusTag.colour(state), size: 7)
                                     SectionLabel(RoomStatusMenus.word(state))
                                     Spacer(minLength: 6)
                                     Text("\(items.count)").mono(11.5).foregroundStyle(Theme.inkDim)
@@ -107,16 +107,16 @@ struct RoomBoardSheet: View {
                 Button("没人负责") { owner = nil }
                 ForEach(RoomStatusMenus.owners(detail), id: \.self) { h in Button(RoomStatusMenus.ownerWord(h)) { owner = h } }
             } label: {
-                HStack(spacing: 2) {
+                HStack(spacing: 4) {
                     Text(RoomStatusMenus.ownerWord(owner)).lineLimit(1)
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                    LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 9, weight: .bold, tier: .micro)
                 }
                 .font(.system(size: 13.5, design: look.isClassic ? .default : .monospaced))
                 .foregroundStyle(Theme.signal)
                 .fixedSize()
             }
             Button { Task { await add() } } label: {
-                if adding { ProgressView().controlSize(.small) } else { Text("Add").font(.system(size: 14.5, weight: .semibold, design: look.isClassic ? .default : .monospaced)) }
+                if adding { PixelSpinner(color: Theme.signal) } else { Text("Add").font(.system(size: 14.5, weight: .semibold, design: look.isClassic ? .default : .monospaced)) }
             }
             .buttonStyle(.plain)
             .foregroundStyle(empty ? Theme.inkDim : Theme.signal)
@@ -202,7 +202,7 @@ private struct RoomBoardRow<Actions: View>: View {
                         }
                         if let n = task.topic, let replies = detail.topics[n]?.replies, replies > 0 {
                             Text("· \(RoomTopicWords.replies(replies))").foregroundStyle(Theme.inkDim)
-                            if detail.topics[n]?.news == true { Circle().fill(Theme.signal).frame(width: 6, height: 6) }
+                            if detail.topics[n]?.news == true { PixelDot(color: Theme.signal, size: 6) }
                         }
                         Spacer(minLength: 0)
                         Text(Date(timeIntervalSince1970: TimeInterval(task.updatedAt) / 1000).relative).foregroundStyle(Theme.inkDim)

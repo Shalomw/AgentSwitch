@@ -1,4 +1,5 @@
 import AgentSwitchKit
+import AgentSwitchLive
 import AgentSwitchLiveUI
 import SwiftUI
 
@@ -31,18 +32,25 @@ struct PixelSprite: View {
         Group {
             if look.isClassic, let icon = ClassicIcon(rows: rows) {
                 icon.view(in: size, color: color).frame(width: size.width, height: size.height)
-            } else if !look.isClassic, let strength, let picture = picture ?? ShadedSprite.standing(for: rows) {
-                ShadedSpriteView(sprite: picture, strength: strength, shadow: shadow, cell: cell, onDark: onDark)
+            } else if !look.isClassic, rows == PixelArt.square {
+                // Pixel v2 flat 6×6 status square (zero 3D keyEdges bevel).
+                let side = max(6, min(8, pixel * 3))
+                Rectangle().fill(color).frame(width: side, height: side)
+            } else if !look.isClassic, rows == PixelArt.hollow {
+                // Pixel v2 flat 1 pt hollow status square (zero 3D keyEdges bevel).
+                let side = max(6, min(8, pixel * 3))
+                Rectangle().strokeBorder(color, lineWidth: 1).frame(width: side, height: side)
+            } else if !look.isClassic, let icon = picture.flatMap(PixelIcon.forShaded) ?? PixelIcon.standing(forPixelArt: rows) {
+                let tier: PixelIcon.Tier = cell >= 2.2 ? .hero : (cell >= 1.6 ? .bar : .inline)
+                let tint: Color = strength != nil ? (onDark == true ? Color(white: 0.93) : Theme.secondaryInk) : color
+                PixelIconView(icon: icon, tier: tier, color: tint)
+                    .opacity(strength ?? 1)
             } else {
                 let lit = PixelArt.sprite(rows)
-                // A status square is a small key: a light edge above and left, a dark one below and right (§9). A
-                // hollow one is the key's empty seat: dark above and left, light below and right.
-                let key = rows == PixelArt.square, seat = rows == PixelArt.hollow
                 Canvas { context, _ in
                     for cell in lit {
                         context.fill(Path(CGRect(x: CGFloat(cell.x) * pixel, y: CGFloat(cell.y) * pixel, width: pixel, height: pixel)), with: .color(color))
                     }
-                    if key || seat { ShadedPaint.keyEdges(in: &context, side: size.width, edge: max(1, pixel / 2), raised: key) }
                 }
                 .frame(width: size.width, height: size.height)
             }
@@ -63,13 +71,20 @@ struct ShadedSpriteView: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let dark = onDark ?? (scheme == .dark)
-        let cell = CGFloat(ShadedSprite.cell(scale: Double(displayScale), points: Double(cell)))
-        let pad: CGFloat = shadow ? 1 : 0
-        Canvas { context, _ in ShadedPaint.draw(sprite, in: &context, cell: cell, dark: dark, shadow: shadow) }
-            .frame(width: ((CGFloat(sprite.width) + pad) * cell).rounded(.up), height: ((CGFloat(sprite.height) + pad) * cell).rounded(.up), alignment: .topLeading)
-            .opacity(strength)
-            .accessibilityHidden(true)
+        if let icon = PixelIcon.forShaded(sprite) {
+            let tint: Color = onDark == true ? Color(white: 0.93) : Theme.secondaryInk
+            PixelIconView(icon: icon, cell: cell, color: tint)
+                .opacity(strength)
+                .accessibilityHidden(true)
+        } else {
+            let dark = onDark ?? (scheme == .dark)
+            let cell = CGFloat(ShadedSprite.cell(scale: Double(displayScale), points: Double(cell)))
+            let pad: CGFloat = shadow ? 1 : 0
+            Canvas { context, _ in ShadedPaint.draw(sprite, in: &context, cell: cell, dark: dark, shadow: shadow) }
+                .frame(width: ((CGFloat(sprite.width) + pad) * cell).rounded(.up), height: ((CGFloat(sprite.height) + pad) * cell).rounded(.up), alignment: .topLeading)
+                .opacity(strength)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -172,8 +187,8 @@ struct SectionLabel: View {
         } else {
             Text("// \(text)")
                 .font(.system(size: 11, design: .monospaced))
-                .tracking(1.4)
-                .foregroundStyle(.secondary)
+                .tracking(0.6)
+                .foregroundStyle(Theme.inkDim)
                 .textCase(nil)
         }
     }

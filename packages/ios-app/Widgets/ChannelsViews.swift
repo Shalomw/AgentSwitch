@@ -1,4 +1,5 @@
 import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 import WidgetKit
 
@@ -14,9 +15,9 @@ struct ChannelsPalette {
 
     var ground: Color { pick(0xF3F1EC, 0x121212, 0xFFFFFF, 0x1C1C1E) }
     var raised: Color { pick(0xEAE7E0, 0x1F1F1F, 0xF2F2F7, 0x2C2C2E) }
-    var ink: Color { pick(0x151413, 0xE9E6DF, 0x1D1D1F, 0xF2F2F7) }
-    var secondary: Color { pick(0x5F5B54, 0x8D8A84, 0x6E6E73, 0xA2A2A8) }
-    var dim: Color { pick(0xA29D93, 0x4D4B48, 0xA6A6AB, 0x6C6C72) }
+    var ink: Color { pick(0x151413, 0xECEAE4, 0x1D1D1F, 0xF2F2F7) }
+    var secondary: Color { pick(0x524E48, 0xACA9A2, 0x6E6E73, 0xA2A2A8) }
+    var dim: Color { pick(0x6E6960, 0x7E7B75, 0xA6A6AB, 0x6C6C72) }
     var line: Color { pick(0xDCD8CF, 0x262524, 0xDCDCE0, 0x38383A) }
     var signal: Color { pick(0xE0106E, 0xFF2E88, 0x007AFF, 0x0A84FF) }
     var waiting: Color { pick(0xC27400, 0xFFB000, 0xFF9500, 0xFF9F0A) }
@@ -127,10 +128,18 @@ struct ChannelsView: View {
     private var circular: some View {
         ZStack {
             AccessoryWidgetBackground()
-            VStack(spacing: 0) {
-                Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 13, weight: .semibold))
-                Text("\(entry.snapshot?.waiting ?? 0)").font(.system(size: 19, weight: .bold, design: .rounded))
-                    .minimumScaleFactor(0.6)
+            if classic {
+                VStack(spacing: 0) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 13, weight: .semibold))
+                    Text("\(entry.snapshot?.waiting ?? 0)").font(.system(size: 19, weight: .bold, design: .rounded))
+                        .minimumScaleFactor(0.6)
+                }
+            } else {
+                VStack(spacing: 1) {
+                    PixelIconView(icon: .rooms, tier: .micro)
+                    Text("\(entry.snapshot?.waiting ?? 0)").font(.system(size: 18, weight: .bold, design: .monospaced))
+                        .minimumScaleFactor(0.6)
+                }
             }
         }
         .containerBackground(for: .widget) { Color.clear }
@@ -139,14 +148,25 @@ struct ChannelsView: View {
     private var rectangular: some View {
         let first = entry.snapshot?.pick(.mentions, limit: 1).first ?? entry.rows(1).first
         return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 4) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                Text("\(entry.snapshot?.waiting ?? 0) for you").font(.system(size: 14, weight: .semibold))
-            }
-            .font(.system(size: 12, weight: .semibold))
-            if let first {
-                Text(first.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(first.text).font(.system(size: 12)).lineLimit(1).opacity(0.8)
+            if classic {
+                HStack(spacing: 4) {
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                    Text("\(entry.snapshot?.waiting ?? 0) for you").font(.system(size: 14, weight: .semibold))
+                }
+                .font(.system(size: 12, weight: .semibold))
+                if let first {
+                    Text(first.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(first.text).font(.system(size: 12)).lineLimit(1).opacity(0.8)
+                }
+            } else {
+                HStack(spacing: 5) {
+                    PixelIconView(icon: .rooms, tier: .micro)
+                    Text("\(entry.snapshot?.waiting ?? 0) for you").font(.system(size: 13, weight: .bold, design: .monospaced))
+                }
+                if let first {
+                    Text(first.name).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).lineLimit(1)
+                    Text(first.text).font(.system(size: 11.5)).lineLimit(1).opacity(0.85)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -155,10 +175,26 @@ struct ChannelsView: View {
 
     private var inline: some View {
         let first = entry.snapshot?.pick(.mentions, limit: 1).first
-        return Label {
-            Text(first.map { "\(entry.snapshot?.waiting ?? 0) · \($0.name)" } ?? "\(entry.snapshot?.waiting ?? 0) for you")
-        } icon: {
-            Image(systemName: "bubble.left.and.bubble.right.fill")
+        let waiting = entry.snapshot?.waiting ?? 0
+        return Group {
+            if classic {
+                Label {
+                    Text(first.map { "\(waiting) · \($0.name)" } ?? "\(waiting) for you")
+                } icon: {
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                }
+            } else {
+                Label {
+                    Text(first.map { "[\(waiting)] \($0.name)" } ?? "[\(waiting)] for you")
+                        .font(.system(.body, design: .monospaced))
+                } icon: {
+                    #if canImport(UIKit)
+                    Image(uiImage: PixelIcon.rooms.uiImage(tier: .micro, color: .white, scale: 3).withRenderingMode(.alwaysTemplate))
+                    #else
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                    #endif
+                }
+            }
         }
         .containerBackground(for: .widget) { Color.clear }
     }
@@ -235,14 +271,22 @@ struct ChannelsName: View {
     var body: some View {
         HStack(spacing: 5) {
             if channel.desk {
-                Image(systemName: "point.3.filled.connected.trianglepath.dotted")
-                    .font(.system(size: size - 3, weight: .semibold)).foregroundStyle(palette.signal)
+                if classic {
+                    Image(systemName: "point.3.filled.connected.trianglepath.dotted")
+                        .font(.system(size: size - 3, weight: .semibold)).foregroundStyle(palette.signal)
+                } else {
+                    PixelIconView(icon: .desk, tier: .micro, color: palette.signal)
+                }
             } else if !classic {
-                Text("#").font(.system(size: size - 1, weight: .bold, design: .monospaced)).foregroundStyle(palette.dim)
+                PixelIconView(icon: .hash, tier: .micro, color: palette.dim)
             }
             Text(channel.name).font(.system(size: size, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
             if channel.paused {
-                Image(systemName: "pause.fill").font(.system(size: size - 5)).foregroundStyle(palette.secondary)
+                if classic {
+                    Image(systemName: "pause.fill").font(.system(size: size - 5)).foregroundStyle(palette.secondary)
+                } else {
+                    PixelIconView(icon: .pause, tier: .micro, color: palette.secondary)
+                }
             }
         }
     }
@@ -282,8 +326,15 @@ struct ChannelsCount: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 5.5).frame(minWidth: 18, minHeight: 18)
             .background(colour, in: Capsule())
+        } else if mark {
+            HStack(spacing: 3) {
+                PixelIconView(icon: .warning, tier: .micro, color: colour)
+                Text("\(n)")
+            }
+            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+            .foregroundStyle(colour)
         } else {
-            Text(mark ? "⚠ \(n)" : "[\(n)]").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(colour)
+            Text("[\(n)]").font(.system(size: 11.5, weight: .bold, design: .monospaced)).foregroundStyle(colour)
         }
     }
 }

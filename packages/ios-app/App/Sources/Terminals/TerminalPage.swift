@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import PhotosUI
 import SwiftUI
 
@@ -155,8 +157,7 @@ struct TerminalPage: View {
             Button { show(simple ? .terminal : .simple) } label: {
                 // The terminal as the tab bar draws it (a framed prompt), not the characters `>_`, whose underscore runs long.
                 if look.isClassic { Image(systemName: simple ? "terminal" : "text.alignleft") }
-                else if simple { PixelSprite(rows: PixelArt.terminalWindow, pixel: 2, color: Theme.ink, strength: 1, shadow: false) }
-                else { Text("≡").mono(16, weight: .medium) }
+                else { PixelIconView(icon: simple ? .terminalInline : .record, tier: .bar, color: Theme.ink) }
             }
             .tint(look.isClassic ? Theme.signal : Theme.ink)
             .accessibilityLabel(simple ? "terminal view" : "simple view")
@@ -177,7 +178,7 @@ struct TerminalPage: View {
                 Divider()
                 Button("Rename", systemImage: "pencil") { newName = page.name; renaming = true }
                 Button("Close", systemImage: "xmark", role: .destructive) { if page.status == .exited && !canDeleteRecord { Task { await close() } } else { confirmClose = true } }
-            } label: { if look.isClassic { Image(systemName: "ellipsis.circle") } else { Text("⋯").mono(17) } }
+            } label: { LookGlyph.more }
             .tint(look.isClassic ? Theme.signal : Theme.ink)
         }
     }
@@ -516,7 +517,7 @@ struct TerminalPage: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if replying {
-                        Button { replying = false } label: { Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 14)) }
+                        Button { replying = false } label: { LookGlyph(icon: .keyboardHide, symbol: "keyboard.chevron.compact.down", size: 14, tier: .inline) }
                             .buttonStyle(KeyCapStyle())
                             .accessibilityLabel("hide keyboard")
                     }
@@ -902,7 +903,8 @@ struct TerminalPage: View {
                                 if let thumbnail = d.thumbnail {
                                     Image(uiImage: thumbnail).resizable().scaledToFill()
                                 } else {
-                                    Image(systemName: d.isFolder ? "folder" : d.macPath != nil ? FileIcon.symbol(for: d.name) : "doc").font(.system(size: 18)).foregroundStyle(Theme.ink.opacity(0.7))
+                                    LookGlyph(icon: d.isFolder ? .folder : .doc, symbol: d.isFolder ? "folder" : d.macPath != nil ? FileIcon.symbol(for: d.name) : "doc", size: 18, weight: .regular, tier: .bar)
+                                        .foregroundStyle(Theme.ink.opacity(0.75))
                                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 }
                             }
@@ -916,7 +918,7 @@ struct TerminalPage: View {
                                     LookGlyph(glyph: "!", symbol: "exclamationmark.triangle.fill", size: 10, weight: .bold, scale: 0.95).foregroundStyle(Theme.waiting)
                                         .accessibilityLabel("可能含有密码或密钥")
                                 }
-                                Text(d.isImage ? "#\(d.number)" : "#\(d.number) \(d.name)").mono(10).foregroundStyle(.secondary).lineLimit(1)
+                                Text(verbatim: d.isImage ? "#\(d.number)" : "#\(d.number) \(d.name)").mono(10).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .frame(maxWidth: 96, alignment: .leading)
                             if d.macPath != nil { Text("on Mac").mono(9).foregroundStyle(.tertiary) }
@@ -950,11 +952,11 @@ struct TerminalPage: View {
         if page.sending {
             BrailleSpinner(color: Theme.base)
         } else if stops {
-            if look.isClassic { Image(systemName: "stop.fill").font(.system(size: 13, weight: .bold)) } else { Text("■").font(.system(size: 15, weight: .bold, design: .monospaced)) }
+            if look.isClassic { Image(systemName: "stop.fill").font(.system(size: 13, weight: .bold)) } else { PixelIconView(icon: .stop, tier: .bar) }
         } else if look.isClassic {
             Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
         } else {
-            Text("↑").font(.system(size: 18, weight: .bold, design: .monospaced))
+            PixelIconView(icon: .send, tier: .bar)
         }
     }
 

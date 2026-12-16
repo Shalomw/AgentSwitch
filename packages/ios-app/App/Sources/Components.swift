@@ -30,7 +30,8 @@ struct ConnectionBanner: View {
             // Nothing is being tried: a still mark that says no network, not a spinner (lead #2527; Android's is the same
             // mark, Material's WifiOff). The system's in both looks: a slashed fan drawn in pixels this small reads as noise.
             HStack(spacing: 6) {
-                Image(systemName: "wifi.slash").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                LookGlyph(icon: .wifiSlash, symbol: "wifi.slash", size: 11, tier: .inline)
+                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text(said(phase)).mono(12).foregroundStyle(.secondary)
             }

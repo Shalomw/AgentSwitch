@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import CryptoKit
 import QuickLook
 import SwiftUI
@@ -107,14 +109,22 @@ struct FilePreviewPage: View {
                     .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 10 : 0))
                     .frame(maxHeight: 360)
             } else {
-                Image(systemName: FileIcon.symbol(for: d.name)).font(.system(size: 54, weight: .ultraLight)).foregroundStyle(Theme.secondaryInk)
+                if look.isClassic {
+                    Image(systemName: FileIcon.symbol(for: d.name)).font(.system(size: 54, weight: .ultraLight)).foregroundStyle(Theme.secondaryInk)
+                } else {
+                    PixelIconView(icon: .doc, tier: .hero, color: Theme.secondaryInk)
+                }
             }
             Text(Self.facts(d)).mono(12).foregroundStyle(.secondary)
             if tooLarge {
                 Text(FileRefusal.tooLarge.sentence(mac: mac)).font(.footnote).foregroundStyle(.secondary)
             } else if let downloading {
                 VStack(spacing: 6) {
-                    ProgressView(value: downloading).tint(Theme.signal).frame(maxWidth: 220)
+                    if look.isClassic {
+                        ProgressView(value: downloading).tint(Theme.signal).frame(maxWidth: 220)
+                    } else {
+                        CharMeter(fraction: downloading, cells: 16)
+                    }
                     Text("Downloading \(Int(downloading * 100))%").mono(11).foregroundStyle(.secondary)
                 }
             } else {

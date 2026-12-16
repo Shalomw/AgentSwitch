@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 
 // Topics found again (user #833, as the Mac's 335fbcbc): the Topics page of the topics the user follows in every room,
@@ -62,7 +64,7 @@ struct RoomStatusTag: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Circle().fill(Self.colour(status.state)).frame(width: 6, height: 6)
+            PixelDot(color: Self.colour(status.state), size: 6)
             Text(status.says).font(.system(size: 11.5, weight: .medium, design: look.isClassic ? .default : .monospaced)).foregroundStyle(Theme.ink)
         }
         .padding(.horizontal, 7).padding(.vertical, 2)
@@ -91,7 +93,7 @@ struct RoomTopicsEntryRow: View {
                 if look.isClassic {
                     Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 17, weight: .regular)).foregroundStyle(Theme.signal)
                 } else {
-                    Text("≡").mono(17, weight: .bold).foregroundStyle(Theme.ink)
+                    PixelIconView(icon: .topics, tier: .bar, color: Theme.ink)
                 }
             }
             .frame(width: 26)
@@ -135,15 +137,26 @@ struct RoomTopicsPage: View {
         let shown = topics.filter(filter.passes)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                Picker("", selection: $filter) {
-                    ForEach(RoomFollowedFilter.allCases, id: \.self) { f in
-                        let n = f.count(topics)
-                        Text(n > 0 ? "\(f.title) \(n)" : f.title).tag(f)
+                if look.isClassic {
+                    Picker("", selection: $filter) {
+                        ForEach(RoomFollowedFilter.allCases, id: \.self) { f in
+                            let n = f.count(topics)
+                            Text(n > 0 ? "\(f.title) \(n)" : f.title).tag(f)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .padding(.bottom, 2)
+                } else {
+                    PixelSegmentedSwitch(
+                        options: RoomFollowedFilter.allCases.map { f in
+                            let n = f.count(topics)
+                            return (n > 0 ? "\(f.title) \(n)" : f.title, f)
+                        },
+                        selection: $filter
+                    )
+                    .padding(.bottom, 2)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(.bottom, 2)
                 if shown.isEmpty {
                     VStack(spacing: 8) {
                         Text(filter == .news ? "没有新回复" : filter == .closed ? "没有已结束的话题" : "还没有关注的话题")
@@ -198,7 +211,7 @@ private struct RoomTopicCard: View {
                 }
                 if topic.closed {
                     HStack(spacing: 3) {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Theme.done)
+                        LookGlyph(icon: .check, symbol: "checkmark.circle.fill", size: 11, tier: .micro).foregroundStyle(Theme.done)
                         Text("已结").font(.system(size: 12)).foregroundStyle(Theme.secondaryInk)
                     }
                     .fixedSize()
@@ -245,16 +258,25 @@ private struct RoomTopicCard: View {
                     .background(Theme.raised.opacity(classic ? 0.8 : 1), in: RoundedRectangle(cornerRadius: classic ? 9 : 0, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: classic ? 9 : 0, style: .continuous).strokeBorder(Theme.line, lineWidth: classic ? 0 : 1))
                     .disabled(sending)
-                Button(action: send) {
-                    Group {
-                        if sending { ProgressView().controlSize(.small) } else if classic { Image(systemName: "arrow.up.circle.fill").font(.system(size: 27)) } else { Text("Send").mono(13, weight: .semibold) }
+                if classic {
+                    Button(action: send) {
+                        Group {
+                            if sending { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 27)) }
+                        }
+                        .frame(minWidth: 32, minHeight: 32)
                     }
-                    .frame(minWidth: 32, minHeight: 32)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(empty ? Theme.inkDim : Theme.signal)
+                    .disabled(sending || empty)
+                    .accessibilityLabel("Send")
+                } else {
+                    Button(action: send) {
+                        if sending { BrailleSpinner(color: Theme.base) } else { PixelIconView(icon: .send, tier: .inline) }
+                    }
+                    .buttonStyle(SquareIconButtonStyle(active: !empty && !sending, side: 32))
+                    .disabled(sending || empty)
+                    .accessibilityLabel("Send")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(empty ? Theme.inkDim : Theme.signal)
-                .disabled(sending || empty)
-                .accessibilityLabel("Send")
                 Button(action: open) {
                     Text("Open").font(.system(size: 14, weight: .medium, design: classic ? .default : .monospaced))
                         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -395,7 +417,7 @@ private struct RoomTopicListRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Circle().fill(item.news ? Theme.signal : Color.clear).frame(width: 8, height: 8).padding(.top, 6)
+            PixelDot(color: item.news ? Theme.signal : Color.clear, size: look.isClassic ? 8 : 6).padding(.top, 6)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(RoomWords.inline(item.title, size: 15))
@@ -414,7 +436,7 @@ private struct RoomTopicListRow: View {
                             .overlay(RoundedRectangle(cornerRadius: look.isClassic ? 4 : 0, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
                             .fixedSize()
                     } else if item.following {
-                        Image(systemName: "bell.fill").font(.system(size: 10)).foregroundStyle(Theme.inkDim)
+                        LookGlyph(icon: .bellFilled, symbol: "bell.fill", size: 10, tier: .micro).foregroundStyle(Theme.inkDim)
                     }
                     Text(line).font(.system(size: 12.5)).foregroundStyle(Theme.inkDim).lineLimit(1).truncationMode(.tail)
                 }

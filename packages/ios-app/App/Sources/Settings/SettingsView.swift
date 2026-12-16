@@ -190,18 +190,43 @@ private struct AppearanceSection: View {
     @AppStorage(InterfaceLook.key) private var raw = InterfaceLook.classic.rawValue
     @AppStorage(RecordTextSize.key) private var textStep = 0
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
+
+    private var textSizeLabel: String {
+        textStep == 0 ? "Default" : (textStep > 0 ? "+\(textStep)" : "\(textStep)")
+    }
 
     var body: some View {
         Section {
-            Picker("Appearance", selection: $raw) {
-                ForEach(InterfaceLook.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
-            }
-            .pickerStyle(.segmented)
-            // The Live Activity showing now is drawn again in the look chosen.
-            .onChange(of: raw) { model.syncLive() }
-            // The conversation's text (2026-10-08, user: 手机上没有调整字体大小的地方).
-            Stepper(value: $textStep, in: RecordTextSize.steps) {
-                LabeledContent("Text Size", value: textStep == 0 ? "Default" : (textStep > 0 ? "+\(textStep)" : "\(textStep)"))
+            if look.isClassic {
+                Picker("Appearance", selection: $raw) {
+                    ForEach(InterfaceLook.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+                // The Live Activity showing now is drawn again in the look chosen.
+                .onChange(of: raw) { model.syncLive() }
+                // The conversation's text (2026-10-08, user: 手机上没有调整字体大小的地方).
+                Stepper(value: $textStep, in: RecordTextSize.steps) {
+                    LabeledContent("Text Size", value: textSizeLabel)
+                }
+            } else {
+                PixelSegmentedSwitch(
+                    options: InterfaceLook.allCases.map { ($0.label, $0.rawValue) },
+                    selection: $raw
+                )
+                .onChange(of: raw) { model.syncLive() }
+                HStack(spacing: 12) {
+                    Text("Text Size").mono(14).foregroundStyle(Theme.ink)
+                    Spacer(minLength: 8)
+                    PixelStepperControl(
+                        label: "Text Size",
+                        valueText: textSizeLabel,
+                        canDecrement: textStep > RecordTextSize.steps.lowerBound,
+                        canIncrement: textStep < RecordTextSize.steps.upperBound,
+                        onDecrement: { textStep = max(RecordTextSize.steps.lowerBound, textStep - 1) },
+                        onIncrement: { textStep = min(RecordTextSize.steps.upperBound, textStep + 1) }
+                    )
+                }
             }
         } header: {
             SectionLabel("Appearance")

@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 
 /// One tab on the phone (docs/browser-v0.md §1, demo page `docs/design/implemented/browser.html`): the address on top (the
@@ -10,6 +12,7 @@ struct BrowserPage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.interfaceLook) private var look
     @State private var page: BrowserPageModel
     @State private var editing = false
     @State private var address = ""
@@ -397,14 +400,14 @@ struct BrowserPage: View {
         // on a 375 pt phone (52 while there were four); without it they share the bar.
         let key: CGFloat? = showsHold ? 46 : nil
         return HStack(spacing: 0) {
-            barButton("‹", label: "back", width: key) { Task { await page.history(.back) } }
-            barButton("›", label: "forward", width: key) { Task { await page.history(.forward) } }
-            barButton("↻", label: "reload", width: key) { Task { await page.history(.reload) } }
+            barButton("‹", icon: .back, label: "back", width: key) { Task { await page.history(.back) } }
+            barButton("›", icon: .forward, label: "forward", width: key) { Task { await page.history(.forward) } }
+            barButton("↻", icon: .refresh, label: "reload", width: key) { Task { await page.history(.reload) } }
             Button {
                 editing = false
                 page.typing.toggle()
             } label: {
-                Image(systemName: page.typing ? "keyboard.chevron.compact.down" : "keyboard").font(.system(size: 16))
+                LookGlyph(icon: page.typing ? .keyboardHide : .keyboard, symbol: page.typing ? "keyboard.chevron.compact.down" : "keyboard", size: 16, weight: .regular, tier: .bar)
                     .frame(minWidth: key, maxWidth: key ?? .infinity, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -449,9 +452,16 @@ struct BrowserPage: View {
         .accessibilityLabel("缩放 \(percent)%")
     }
 
-    private func barButton(_ glyph: String, label: String, width: CGFloat?, action: @escaping () -> Void) -> some View {
+    private func barButton(_ glyph: String, icon: PixelIcon, label: String, width: CGFloat?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(glyph).mono(19).frame(minWidth: width, maxWidth: width ?? .infinity, minHeight: 44).contentShape(Rectangle())
+            Group {
+                if look.isClassic {
+                    Text(glyph).mono(19)
+                } else {
+                    PixelIconView(icon: icon, tier: .bar)
+                }
+            }
+            .frame(minWidth: width, maxWidth: width ?? .infinity, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(page.canDrive ? Theme.ink : Theme.inkDim)

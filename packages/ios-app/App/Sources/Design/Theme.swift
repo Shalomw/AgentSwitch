@@ -36,10 +36,12 @@ enum Theme {
     static let failed = Color(light: 0xD7261B, dark: 0xFF4A3D, classicLight: 0xFF3B30, classicDark: 0xFF453A)
     /// The page under the conversation and a task: black, or paper in light mode.
     static let base = Color(light: 0xFAF9F6, dark: 0x000000, classicLight: 0xF2F2F7, classicDark: 0x000000)
-    static let ink = Color(light: 0x151413, dark: 0xE9E6DF, classicLight: 0x1D1D1F, classicDark: 0xF2F2F7)
-    static let inkDim = Color(light: 0xA29D93, dark: 0x4D4B48, classicLight: 0xA6A6AB, classicDark: 0x6C6C72)
-    /// §7.3's 次 (second ink): the lower edge of a solid key cap, and the cap while it is pressed.
-    static let secondaryInk = Color(light: 0x5F5B54, dark: 0x8D8A84, classicLight: 0x6E6E73, classicDark: 0xA2A2A8)
+    static let ink = Color(light: 0x151413, dark: 0xECEAE4, classicLight: 0x1D1D1F, classicDark: 0xF2F2F7)
+    static let inkDim = Color(light: 0x6E6960, dark: 0x7E7B75, classicLight: 0xA6A6AB, classicDark: 0x6C6C72)
+    /// §7.3's 次 (second ink): muted UI text and idle icons, lifted in Pixel v2 for crisp legibility.
+    static let secondaryInk = Color(light: 0x524E48, dark: 0xACA9A2, classicLight: 0x6E6E73, classicDark: 0xA2A2A8)
+    /// Quiet bubble/surface step between `panel` and `raised`.
+    static let said = Color(light: 0xEDEAE3, dark: 0x151515, classicLight: 0xF2F2F7, classicDark: 0x1C1C1E)
     /// 1 px lines: card frames, rules.
     static let line = Color(light: 0xDCD8CF, dark: 0x262524, classicLight: 0xDCDCE0, classicDark: 0x38383A)
     /// What you said: a raised box, not a coloured bubble (the signal colour is not for text backgrounds) — in the
@@ -62,7 +64,7 @@ enum Theme {
     static let topDeep = Color(light: 0x3B3FD8, dark: 0x4B4FE0, classicLight: 0x2F3DC8, classicDark: 0x3D4BE0)
     /// The primary button's fill: ink, with the page's colour on it; the signal colour only while pressed (§7.2.3, as
     /// the web page's hover). In the classic look the accent, with white on it.
-    static let fill = Color(light: 0x151413, dark: 0xE9E6DF, classicLight: 0x007AFF, classicDark: 0x0A84FF)
+    static let fill = Color(light: 0x151413, dark: 0xECEAE4, classicLight: 0x007AFF, classicDark: 0x0A84FF)
     /// What is written on the primary button's fill.
     static let onFill = Color(light: 0xFAF9F6, dark: 0x000000, classicLight: 0xFFFFFF, classicDark: 0xFFFFFF)
     static let card = Color.clear

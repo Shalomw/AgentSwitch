@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 
 /// Where the Browser tab leads by value: one tab's page.
@@ -65,7 +67,11 @@ struct BrowserTab: View {
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     MacTabTitle(title: "Browser") {
-                        PixelSprite(rows: PixelArt.globe, pixel: 1, color: Theme.ink, strength: 1, shadow: false, cell: 0.7)
+                        if look.isClassic {
+                            PixelSprite(rows: PixelArt.globe, pixel: 1, color: Theme.ink, strength: 1, shadow: false, cell: 0.7)
+                        } else {
+                            PixelIconView(icon: .globe, tier: .inline, color: Theme.ink)
+                        }
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {

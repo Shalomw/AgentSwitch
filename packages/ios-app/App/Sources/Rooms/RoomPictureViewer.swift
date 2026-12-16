@@ -110,10 +110,18 @@ struct RoomPictureViewer: View {
             }
             HStack {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(.white.opacity(0.16)))
-                        .contentShape(Circle())
+                    if mono {
+                        LookGlyph(icon: .close, symbol: "xmark", size: 15, tier: .bar)
+                            .frame(width: 36, height: 36)
+                            .background(Rectangle().fill(.white.opacity(0.16)))
+                            .overlay(Rectangle().strokeBorder(.white.opacity(0.32), lineWidth: 1))
+                            .contentShape(Rectangle())
+                    } else {
+                        Image(systemName: "xmark").font(.system(size: 15, weight: .semibold))
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(.white.opacity(0.16)))
+                            .contentShape(Circle())
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")

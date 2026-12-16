@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 
 /// Where the terminals tab leads by value: one terminal, one of the Mac's other sessions (read only, with resume).
@@ -115,7 +117,7 @@ struct TerminalsTab: View {
                 if !selecting {
                     ToolbarItem(placement: .primaryAction) {
                         Button { model.filesShown = true } label: {
-                            if look.isClassic { Image(systemName: "folder") } else { PixelSprite(rows: RoomArt.files, pixel: 2, color: Theme.ink) }
+                            if look.isClassic { Image(systemName: "folder") } else { PixelIconView(icon: .folder, tier: .bar, color: Theme.ink) }
                         }
                         .accessibilityLabel("Files")
                     }
@@ -881,9 +883,14 @@ struct ProfileDot: View {
 
     var body: some View {
         let fill = Theme.profile(color)
-        Group { if look.isClassic { Circle().fill(fill) } else { Rectangle().fill(fill) } }
-            .frame(width: side, height: side)
-            .shadow(color: fill.opacity(0.8), radius: side * 0.45)
+        if look.isClassic {
+            Circle().fill(fill)
+                .frame(width: side, height: side)
+                .shadow(color: fill.opacity(0.8), radius: side * 0.45)
+        } else {
+            let sq = min(side, 6)
+            Rectangle().fill(fill).frame(width: sq, height: sq)
+        }
     }
 }
 

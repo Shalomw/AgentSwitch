@@ -53,13 +53,15 @@ struct MacDetailsView: View {
                 }
             }
             TroubleshootingSection(profile: profile)
-            Section("Mac") {
+            Section {
                 LabeledContent("Name", value: profile.name)
                 LabeledContent("Port") { Text(String(profile.port)).mono(13) }
                 if !profile.lan.isEmpty { LabeledContent("LAN") { Text(profile.lan.joined(separator: ", ")).mono(13) } }
                 if !profile.tailnet.isEmpty { LabeledContent("Tailscale", value: profile.tailnet.joined(separator: ", ")) }
                 LabeledContent("This Device", value: model.me?.name ?? profile.deviceId)
                 LabeledContent("Paired", value: profile.pairedAt.formatted(date: .abbreviated, time: .shortened))
+            } header: {
+                SectionLabel("Mac")
             }
             if let workdir { WorkdirSection(workdir: workdir) }
             Section {

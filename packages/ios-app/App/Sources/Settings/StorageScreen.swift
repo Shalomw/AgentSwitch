@@ -259,6 +259,7 @@ struct RoomStorageView: View {
     let ticket: Int
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.interfaceLook) private var look
     @State private var files: RoomFiles?
     @State private var picked = Set<String>()
     /// The list could not be read.
@@ -323,9 +324,15 @@ struct RoomStorageView: View {
             if on { picked.remove(file.path) } else { picked.insert(file.path) }
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(on ? Theme.signal : Theme.inkDim)
-                    .font(.system(size: 20))
+                if look.isClassic {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(on ? Theme.signal : Theme.inkDim)
+                        .font(.system(size: 20))
+                } else {
+                    Text(on ? "[x]" : "[ ]")
+                        .mono(14, weight: on ? .semibold : .regular)
+                        .foregroundStyle(on ? Theme.signal : Theme.inkDim)
+                }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(file.path).lineLimit(1).truncationMode(.middle)
                     Text("\(FileSize.short(file.size)) · \(file.modified.formatted(.dateTime.year().month().day()))").mono(12).foregroundStyle(.secondary)

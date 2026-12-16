@@ -62,7 +62,8 @@ struct MacLine: View {
             } label: {
                 HStack(spacing: 3) {
                     words
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+                    LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 8, tier: .micro)
+                        .foregroundStyle(look.isClassic ? Color.secondary : Theme.secondaryInk)
                 }
                 // Room for a finger around a line this small.
                 .padding(.horizontal, 10).padding(.vertical, 3).contentShape(Rectangle())

@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 
 // The pieces a room is drawn with (docs/chatroom-v0.md §1 头像, §6.1, §10): a seat's face, its state's mark and word,
@@ -40,11 +42,19 @@ struct RoomFaceView: View {
     var body: some View {
         drawn.overlay(alignment: .topTrailing) {
             if rewound {
-                Text("↺").font(.system(size: max(side * 0.32, 8), weight: .bold)).foregroundStyle(.white)
-                    .frame(width: max(side * 0.44, 11), height: max(side * 0.44, 11))
-                    .background(Circle().fill(Theme.waiting))
-                    .offset(x: side * 0.16, y: -side * 0.16)
-                    .accessibilityLabel("已退回")
+                if look.isClassic {
+                    Text("↺").font(.system(size: max(side * 0.32, 8), weight: .bold)).foregroundStyle(.white)
+                        .frame(width: max(side * 0.44, 11), height: max(side * 0.44, 11))
+                        .background(Circle().fill(Theme.waiting))
+                        .offset(x: side * 0.16, y: -side * 0.16)
+                        .accessibilityLabel("已退回")
+                } else {
+                    PixelIconView(icon: .rewind, cell: 1, color: .black)
+                        .frame(width: max(side * 0.48, 13), height: max(side * 0.48, 13))
+                        .background(Rectangle().fill(Theme.waiting))
+                        .offset(x: side * 0.16, y: -side * 0.16)
+                        .accessibilityLabel("已退回")
+                }
             }
         }
     }

@@ -54,7 +54,7 @@ struct SafeguardRewindPage: View {
                 }
                 Spacer(minLength: 0)
                 if holder.setting == one {
-                    ProgressView()
+                    PixelSpinner()
                 } else if on, look.isClassic {
                     Image(systemName: "checkmark").foregroundStyle(.tint)
                 }

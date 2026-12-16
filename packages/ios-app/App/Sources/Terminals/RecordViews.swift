@@ -567,7 +567,7 @@ private struct RecordFileChips: View {
             ForEach(files) { file in
                 Button { open(file) } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "doc").font(.system(size: 12))
+                        LookGlyph(icon: .doc, symbol: "doc", size: 12, weight: .regular, tier: .inline)
                         Text(file.name).lineLimit(1).truncationMode(.middle)
                         if let kind = file.kindWord { Text(kind).foregroundStyle(.secondary) }
                     }

@@ -45,11 +45,18 @@ struct RoomAvatarPicker: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.l) {
-                    Picker("Look", selection: $tab) {
-                        Text("Pixel").tag(Tab.pixel)
-                        Text("Classic").tag(Tab.classic)
+                    if look.isClassic {
+                        Picker("Look", selection: $tab) {
+                            Text("Pixel").tag(Tab.pixel)
+                            Text("Classic").tag(Tab.classic)
+                        }
+                        .pickerStyle(.segmented)
+                    } else {
+                        PixelSegmentedSwitch(
+                            options: [("Pixel", Tab.pixel), ("Classic", Tab.classic)],
+                            selection: $tab
+                        )
                     }
-                    .pickerStyle(.segmented)
                     preview
                     if isYou { nameField }
                     if let error { Text(error).font(.footnote).foregroundStyle(Theme.failed) }

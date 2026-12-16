@@ -239,6 +239,7 @@ extension FilesSession {
 struct FileChangeQuestions: ViewModifier {
     let session: FilesSession
     @Environment(AppModel.self) private var model
+    @Environment(\.interfaceLook) private var look
 
     private var mac: String { model.profile?.name ?? "Mac" }
 
@@ -454,11 +455,17 @@ struct FileChangeQuestions: ViewModifier {
                     Spacer()
                     Button { session.sharing = nil } label: { Text("Cancel").font(.footnote) }
                 }
-                ProgressView(value: s.progress).tint(Theme.signal)
+                if look.isClassic {
+                    ProgressView(value: s.progress).tint(Theme.signal)
+                } else {
+                    CharMeter(fraction: s.progress, cells: 18)
+                }
             }
         }
         .padding(Theme.Space.m)
-        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
+        .grounded(look.isClassic ? Theme.raised : Theme.panel, radius: 12)
+        .framed(look.isClassic ? .clear : Theme.line, radius: 12)
+        .lifted()
         .padding(Theme.Space.l)
         .padding(.bottom, 60)
     }

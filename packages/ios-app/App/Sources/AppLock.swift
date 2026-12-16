@@ -179,7 +179,7 @@ final class LockCover {
             let look = InterfaceLook.current
             let host = UIHostingController(rootView: LockView().environment(lock).environment(\.interfaceLook, look)
                 .tint(look.isClassic ? Theme.signal : nil))
-            host.view.backgroundColor = .systemBackground
+            host.view.backgroundColor = look.isClassic ? .systemBackground : UIColor(Theme.base)
             host.view.accessibilityViewIsModal = true
             cover.rootViewController = host
             keyBefore = scene.keyWindow

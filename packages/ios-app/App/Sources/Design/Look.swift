@@ -1,4 +1,6 @@
 import AgentSwitchKit
+import AgentSwitchLive
+import AgentSwitchLiveUI
 import SwiftUI
 
 // The interface's look on the phone (docs/ui-v0.md §8, 2026-10-04): `pixel`, the visual language of §7, or `classic`, a
@@ -23,6 +25,7 @@ private struct FollowsLook: ViewModifier {
         content
             .environment(\.interfaceLook, look)
             .tint(look.isClassic ? Theme.signal : nil)
+            .modifier(LookToggleModifier())
             .id(look)
             .onChange(of: scenePhase, initial: true) { _, phase in
                 if phase == .active { HomeIcon.follow(look) }
@@ -57,7 +60,7 @@ struct ButtonWord: View {
     var body: some View { Text(ClassicWords.button(word, in: look)) }
 }
 
-/// A pixel glyph (`×`, `›`, `▾`) or the system symbol that stands for it in the classic look.
+/// A flat Pixel Design System v2 icon in Pixel mode, or the system SF Symbol in Classic mode.
 struct LookGlyph: View {
     let glyph: String
     let symbol: String
@@ -65,23 +68,54 @@ struct LookGlyph: View {
     /// The symbol's weight and its size beside the glyph's: a chevron or a cross is small and firm, a bar's button plain.
     var weight: Font.Weight = .semibold
     var scale: CGFloat = 0.85
+    var icon: PixelIcon? = nil
+    var tier: PixelIcon.Tier? = nil
     @Environment(\.interfaceLook) private var look
+
+    init(glyph: String, symbol: String, size: CGFloat = 13, weight: Font.Weight = .semibold, scale: CGFloat = 0.85, icon: PixelIcon? = nil, tier: PixelIcon.Tier? = nil) {
+        self.glyph = glyph
+        self.symbol = symbol
+        self.size = size
+        self.weight = weight
+        self.scale = scale
+        self.icon = icon
+        self.tier = tier
+    }
+
+    init(icon: PixelIcon, symbol: String, size: CGFloat = 14, weight: Font.Weight = .semibold, tier: PixelIcon.Tier = .inline) {
+        self.glyph = ""
+        self.symbol = symbol
+        self.size = size
+        self.weight = weight
+        self.scale = 1.0
+        self.icon = icon
+        self.tier = tier
+    }
+
+    private var resolvedTier: PixelIcon.Tier {
+        if let tier { return tier }
+        if size >= 17 { return .bar }
+        if size <= 11 { return .micro }
+        return .inline
+    }
 
     var body: some View {
         if look.isClassic {
             Image(systemName: symbol).font(.system(size: size * scale, weight: weight))
+        } else if let resolved = icon ?? PixelIcon.forGlyph(glyph, symbol: symbol) {
+            PixelIconView(icon: resolved, tier: resolvedTier)
         } else {
             Text(glyph).font(.system(size: size, design: .monospaced))
         }
     }
 
     /// `⋯` in a navigation bar: the system's more button in the classic look.
-    static var more: LookGlyph { LookGlyph(glyph: "⋯", symbol: "ellipsis.circle", size: 17, weight: .regular, scale: 1.05) }
+    static var more: LookGlyph { LookGlyph(glyph: "⋯", symbol: "ellipsis.circle", size: 17, weight: .regular, scale: 1.05, icon: .more, tier: .bar) }
     /// A row that leads on.
-    static func onward(_ size: CGFloat = 13) -> LookGlyph { LookGlyph(glyph: "›", symbol: "chevron.right", size: size) }
+    static func onward(_ size: CGFloat = 13) -> LookGlyph { LookGlyph(glyph: "›", symbol: "chevron.right", size: size, icon: .chevronRight, tier: .micro) }
     /// A part that folds: open or closed.
     static func fold(open: Bool, size: CGFloat = 12) -> LookGlyph {
-        LookGlyph(glyph: open ? "▾" : "▸", symbol: open ? "chevron.down" : "chevron.right", size: size)
+        LookGlyph(glyph: open ? "▾" : "▸", symbol: open ? "chevron.down" : "chevron.right", size: size, icon: open ? .chevronDown : .chevronRight, tier: .micro)
     }
 }
 
@@ -190,12 +224,17 @@ struct LookForm<Content: View>: View {
         if look.isClassic {
             Form { content }
         } else {
-            List { Group { content }.listRowBackground(Theme.deck) }
-                .listStyle(.grouped)
-                // Off the screen's edges, as the classic card is: square, on a deck.
-                .contentMargins(.horizontal, Theme.Space.l, for: .scrollContent)
-                .scrollContentBackground(.hidden)
-                .background { Theme.base.ignoresSafeArea() }
+            List {
+                Group { content }
+                    .listRowBackground(Theme.panel)
+                    .listRowSeparatorTint(Theme.line)
+            }
+            .listStyle(.grouped)
+            .toggleStyle(PixelToggleStyle())
+            // Off the screen's edges, as the classic card is: square, on a crisp panel.
+            .contentMargins(.horizontal, Theme.Space.l, for: .scrollContent)
+            .scrollContentBackground(.hidden)
+            .background { Theme.base.ignoresSafeArea() }
         }
     }
 }

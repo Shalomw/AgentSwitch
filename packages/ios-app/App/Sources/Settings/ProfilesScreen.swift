@@ -175,7 +175,7 @@ struct ProfileDetailView: View {
         }
         .navigationTitle(profile?.name ?? "Profile")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if busy { ToolbarItem(placement: .topBarTrailing) { ProgressView() } } }
+        .toolbar { if busy { ToolbarItem(placement: .topBarTrailing) { PixelSpinner() } } }
         .task { await load() }
         .refreshable { await load() }
         .confirmationDialog("删除「\(profile?.name ?? "")」？", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -250,6 +250,7 @@ struct NewProfileSheet: View {
     let done: ([String: ProfileChoices]) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.interfaceLook) private var look
     @State private var name = ""
     @State private var kind = "subscription"
     @State private var key = ""
@@ -269,11 +270,18 @@ struct NewProfileSheet: View {
                 Section {
                     TextField("Name", text: $name)
                     if kinds.count > 1 {
-                        Picker("Sign In With", selection: $kind) {
-                            Text("Account").tag("subscription")
-                            Text("API Key").tag("api")
+                        if look.isClassic {
+                            Picker("Sign In With", selection: $kind) {
+                                Text("Account").tag("subscription")
+                                Text("API Key").tag("api")
+                            }
+                            .pickerStyle(.segmented)
+                        } else {
+                            PixelSegmentedSwitch(
+                                options: [("Account", "subscription"), ("API Key", "api")],
+                                selection: $kind
+                            )
                         }
-                        .pickerStyle(.segmented)
                     }
                 }
                 if byKey {
@@ -296,7 +304,7 @@ struct NewProfileSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("Create", action: create).disabled(!ready) }
+                    if busy { PixelSpinner() } else { Button("Create", action: create).disabled(!ready) }
                 }
             }
             .task {
@@ -337,6 +345,7 @@ struct CodexIsolateSheet: View {
     let done: ([String: ProfileChoices]) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.interfaceLook) private var look
     @State private var options: [String]?
     @State private var carry: Set<String> = []
     @State private var busy = false
@@ -353,7 +362,7 @@ struct CodexIsolateSheet: View {
                             Toggle(item, isOn: Binding(get: { carry.contains(item) }, set: { if $0 { carry.insert(item) } else { carry.remove(item) } }))
                         }
                     } else {
-                        ProgressView()
+                        PixelSpinner()
                     }
                 } header: { SectionLabel("Copy from Default") }
                 if inUse { Section { Button("End Terminals and Make Independent") { go(endTerminals: true) }.disabled(busy) } }
@@ -363,7 +372,7 @@ struct CodexIsolateSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("Make Independent") { go(endTerminals: false) }.disabled(options == nil) }
+                    if busy { PixelSpinner() } else { Button("Make Independent") { go(endTerminals: false) }.disabled(options == nil) }
                 }
             }
             .task {
@@ -418,12 +427,12 @@ struct ProfileAddonsView: View {
                     }
                 }
             } else {
-                Section { ProgressView() }
+                Section { PixelSpinner() }
             }
         }
         .navigationTitle("Add-Ons")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if busy { ToolbarItem(placement: .topBarTrailing) { ProgressView() } } }
+        .toolbar { if busy { ToolbarItem(placement: .topBarTrailing) { PixelSpinner() } } }
         .task { await load() }
         .refreshable { await load() }
         .confirmationDialog("移除「\(removing?.name ?? "")」？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
