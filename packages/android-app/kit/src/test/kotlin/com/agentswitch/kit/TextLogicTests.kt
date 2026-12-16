@@ -75,6 +75,16 @@ class TextLogicTests {
         assertEquals("看这张 哪里不对", TerminalDraft.remove("[Image #1]", "看这张 [Image #1] 哪里不对"))
     }
 
+    /** A reply gone (review #3175): what it took leaves the box, what was added while it was on its way stays. */
+    @Test
+    fun testWhatWentLeavesTheBoxWhatCameSinceStays() {
+        assertEquals("", TerminalDraft.afterSent("看这张 [File #1]", "看这张 [File #1]"))
+        assertEquals("[Image #2] ", TerminalDraft.afterSent("看这张 [File #1]", "看这张 [File #1] [Image #2] "))
+        assertEquals("还有", TerminalDraft.afterSent("看这张", "看这张还有"))
+        // Changed within what went: left for the user.
+        assertEquals("看 [Image #2] 这张", TerminalDraft.afterSent("看这张", "看 [Image #2] 这张"))
+    }
+
     @Test
     fun testSealedMessageReadsWithoutTheLegendOrLongTokens() {
         val token = "enc:v1:" + "A".repeat(80) + "xyz789"

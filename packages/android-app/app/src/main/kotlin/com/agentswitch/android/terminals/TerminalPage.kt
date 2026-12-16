@@ -428,12 +428,18 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
 
     // MARK: sending
 
-    val canSend = reading == 0 && !page.sending && page.status != TerminalStatus.Exited && reply.text.isNotBlank()
-    val stops = simple && page.status == TerminalStatus.Working && page.permissions.isEmpty() && reply.text.isBlank() && !page.sending
+    // Looked at again when Send is tapped, not as the page last drew: a picture given since is being read (review #3179).
+    fun canSendNow() = reading == 0 && !page.sending && page.status != TerminalStatus.Exited && reply.text.isNotBlank()
+    fun stopsNow() = simple && page.status == TerminalStatus.Working && page.permissions.isEmpty() && reply.text.isBlank() && !page.sending
+    val canSend = canSendNow()
+    val stops = stopsNow()
 
     suspend fun send(text: String, sealed: Boolean) {
         if (page.send(text, sealed)) {
-            if (reply.text.toString() == text) reply.become("")
+            // What went leaves the box; what was added while it was on its way stays (review #3175).
+            val now = reply.text.toString()
+            val left = TerminalDraft.afterSent(text, now)
+            if (left != now) reply.become(left, (reply.selection.end - (now.length - left.length)).coerceIn(0, left.length))
             if (sealed) sealing = false
         }
     }
@@ -735,8 +741,8 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
             sealing = sealing, onCloseSealing = { sealing = false }, replying = replying, onFocus = { replying = it }, focus = focus, canSend = canSend, stops = stops,
             showKeys = showKeys || prompting, prompting = prompting,
             onHideKeyboard = { hideKeyboard() }, onKey = { key -> scope.launch { page.press(key) } },
-            onSend = { scope.launch { if (stops) page.press(TerminalKey.Esc) else if (canSend) send(reply.text.toString(), sealed = false) } },
-            onSendSealed = { scope.launch { if (canSend) send(reply.text.toString(), sealed = true) } },
+            onSend = { scope.launch { if (stopsNow()) page.press(TerminalKey.Esc) else if (canSendNow()) send(reply.text.toString(), sealed = false) } },
+            onSendSealed = { scope.launch { if (canSendNow()) send(reply.text.toString(), sealed = true) } },
             onPlus = { openPlusMenu(it) }, onImages = if (sealing) null else ({ uris -> takeOffered(uris) }),
             onSuggest = { text -> reply.become(text, text.length); focusReply() },
             modelLabel = listOfNotNull(currentModel?.let(ModelName::display) ?: "Model", if (slidesEffort) null else currentEffort?.let(EffortDisplay::name)).joinToString(" · "),

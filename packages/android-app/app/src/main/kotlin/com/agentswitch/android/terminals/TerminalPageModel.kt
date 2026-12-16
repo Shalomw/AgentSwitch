@@ -604,10 +604,12 @@ class TerminalPageModel(
     /**
      * A reply, pasted in and entered: as typed, or sealed on the Mac first (credentials become ciphertext). Its files go
      * where their placeholders stand: sent to the Mac first, then the reply says where each goes. True when it went.
+     * One at a time: asked again while one is on its way, nothing goes. Once it went only its files leave the reply: one
+     * pasted while it was on its way stays for the next (review #3175).
      */
     suspend fun send(text: String, sealed: Boolean): Boolean {
         val api = api ?: return false
-        if (text.isBlank()) return false
+        if (text.isBlank() || sending) return false
         sending = true
         try {
             userActed()
@@ -620,7 +622,8 @@ class TerminalPageModel(
                 refs += withFile.zip(staged).map { (f, s) -> TerminalAttachmentRef(token = f.token, upload = s.id) }
             }
             val result = api.sendTerminalInput(id, text = text, sealed = sealed, attachments = refs)
-            draftFiles = emptyList()
+            val went = files.map { it.id }.toSet()
+            draftFiles = draftFiles.filter { it.id !in went }
             val notes = mutableListOf<String>()
             if (result.sealed > 0) notes.add(if (result.sealed == 1) "1 secret sealed" else "${result.sealed} secrets sealed")
             val attached = result.attached
