@@ -709,15 +709,16 @@ struct RoomPage: View {
                         // Not drawn under the user's finger (iOS 18): put back then, the drag's own place came back a
                         // moment later; asked again once it is lifted. Nor while a message jumped to is brought to
                         // the middle: put back, the jump was undone.
+                        // Measured off the main actor (review #3438): only what is seen, and what the page had when
+                        // drawn, taken by value; whether to draw is asked in `action`, on the main actor.
                         Color.clear.frame(height: 1)
-                            .onGeometryChange(for: Int.self) { g in
+                            .onGeometryChange(for: TopNear.self) { [batches, settled, nearTop = Self.nearTop] g in
                                 let y = g.frame(in: .named("roomTimeline")).maxY
-                                marks.topY = y
-                                return settled && marks.drawsNow && y > -Self.nearTop ? batches : -1
+                                return TopNear(y: y > -nearTop ? y : nil, batches: batches, settled: settled)
                             } action: { near in
-                                guard near >= 0, settled, marks.drawsNow, let first = rows.first?.id else { return }
+                                guard let y = near.y, settled, marks.drawsNow, let first = rows.first?.id else { return }
                                 guard !marks.held else { marks.waits = true; return }
-                                marks.keep = (first, marks.topY)
+                                marks.keep = (first, y)
                                 marks.tries = 0
                                 marks.round += 1
                                 drawnRows += Self.moreRows
@@ -1411,11 +1412,19 @@ private struct RoomWriter: View {
     }
 }
 
-/// The top of what is drawn on screen (in the scroll view's space); the row that was first, and where its top is to be
-/// put back once a batch drawn above it is laid out, how many times that was tried, and the batch it is for; whether
-/// the user's finger is on the timeline, and a batch waits for it to be lifted.
+/// The top of what is drawn, as the sentinel above it sees it: where it is on screen (the scroll view's space) while
+/// it is near, nothing while it is not; and the batches put back and whether the page had settled, when it was drawn,
+/// so that either changing is a change.
+private struct TopNear: Equatable {
+    var y: CGFloat?
+    var batches: Int
+    var settled: Bool
+}
+
+/// The row that was first, and where its top is to be put back once a batch drawn above it is laid out, how many
+/// times that was tried, and the batch it is for; whether the user's finger is on the timeline, and a batch waits for
+/// it to be lifted.
 private final class TimelineMarks {
-    var topY: CGFloat = 0
     var keep: (row: Int, y: CGFloat)?
     var tries = 0
     var round = 0
@@ -1518,7 +1527,7 @@ private struct SeenAfter: ViewModifier {
         // Seen: in front and unlocked (review #2969: under the lock the @ stays amber).
         let going = on && inSight && Seen.of(phase) == .seen
         content
-            .onGeometryChange(for: Bool.self) { g in
+            .onGeometryChange(for: Bool.self) { [screen] g in
                 guard on, screen > 0 else { return false }
                 let f = g.frame(in: .named("roomTimeline"))
                 let shown = min(f.maxY, screen) - max(f.minY, 0)
