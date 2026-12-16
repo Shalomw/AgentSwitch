@@ -302,6 +302,9 @@ private struct RoomsColumns: View {
             state.roomsMembersCrowded = !fit
             if fit { state.roomsMembersOver = false }
         }
+        // A member's card opened from the list laid over the room: the list goes, the card stands at the room's top
+        // right where the list was (review #2960: it lay under it).
+        .onChange(of: model.card) { _, card in if card != nil { state.roomsMembersOver = false } }
         .overlay { if model.sheet != nil { sheet } }
         .confirmationDialog("删除 #\(model.deletingMessage?.seq ?? 0)？", isPresented: Binding(get: { model.deletingMessage != nil }, set: { if !$0 { model.deletingMessage = nil } }), presenting: model.deletingMessage) { message in
             Button("Delete", role: .destructive) { model.delete(message: message.seq, tell: false) }
@@ -699,6 +702,8 @@ private struct RoomView: View {
 
     /// The stage is out: something is on it, and it is not put away.
     private var stageOut: Bool { !room.stage.isEmpty && model.stageShown }
+    /// The stage lies over the talk, the room too narrow for it beside it.
+    private var stageOver: Bool { stageOut && width > 0 && width < least }
 
     var body: some View {
         RoomTalkAndStage {
@@ -711,14 +716,14 @@ private struct RoomView: View {
             // The stage beside the talk (user #368), when something is on it and it is out; over it when the room is
             // too narrow for both (lead #2926), the rest of the talk dimmed under what puts it away.
             if stageOut {
-                let over = width > 0 && width < least
                 RoomScrim(help: "收起舞台") { model.stageShown = false }.transition(.opacity)
                 Rectangle().fill(Look.line).frame(width: 1)
-                RoomStagePanel(model: model, room: room, over: over)
-                    .background { if over { RoomScrim.lift } }
+                RoomStagePanel(model: model, room: room, over: stageOver)
+                    .background { if stageOver { RoomScrim.lift } }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .topTrailing) { if stageOver { memberCard } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .animation(.easeOut(duration: 0.2), value: model.stageShown)
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
@@ -834,25 +839,30 @@ private struct RoomView: View {
         #endif
         // A picture, large, paged with ‹ › (user #554).
         .overlay { if let set = model.viewing { RoomPictureViewer(model: model, set: set) } }
-        .overlay(alignment: .topTrailing) {
-            if let handle = model.card, let seat = room.seat(handle), !seat.isUser {
-                let running = seat.terminal.flatMap { id in model.terminals.first { $0.id == id } }
-                ZStack(alignment: .topTrailing) {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { model.card = nil }
-                    RoomMemberCard(seat: seat, home: home, claim: room.claim(of: handle), setCanAdd: { model.setCanAdd($0, seat: handle) },
-                                   setMuted: { model.setMuted($0, seat: handle) }, resume: { model.resume(seat: handle) },
-                                   sessions: model.terminals.filter { t in !room.seats.contains { $0.here && $0.terminal == t.id } },
-                                   takeSeat: seat.waitsForSession ? { model.takeSeat(handle, terminal: $0) } : nil, loadSessions: { model.loadTerminals() },
-                                   thinking: seat.terminal == nil ? nil : { model.card = nil; model.showThinking(handle) }, retry: { model.retry(seat: handle) },
-                                   stage: seat.terminal == nil ? nil : { model.stagePut($0, handle: handle) },
-                                   mention: { model.mention(handle) }, kick: { model.kick(seat: handle) }, end: { model.end(seat: handle, delete: $0) }, rename: { model.rename(seat: handle, to: $0) },
-                                   openTerminal: seat.terminal.map { id in { model.card = nil; showTerminal(id) } }, avatar: { model.chooseAvatar(handle) },
-                                   rewindSeen: { model.rewindSeen(handle) }, filesBack: { model.card = nil; model.lookAtFilesBack(handle) },
-                                   continueChoices: running.map { model.continueChoices($0) } ?? [],
-                                   continueAs: { profile in if let running { model.continueAs(seat: handle, terminal: running, profile: profile) } })
-                        .padding(.top, 48).padding(.trailing, 18)
-                        .onAppear { model.loadTerminals(); model.loadProfiles() }
-                }
+        // A member's card at the talk's top right; over the stage while that lies over the talk (review #2960: under it,
+        // the card could not be seen), and then over the whole room.
+        .overlay(alignment: .topTrailing) { if !stageOver { memberCard } }
+    }
+
+    /// A member's card, opened from its name or the members' list; a click beside it puts it away.
+    @ViewBuilder private var memberCard: some View {
+        if let handle = model.card, let seat = room.seat(handle), !seat.isUser {
+            let running = seat.terminal.flatMap { id in model.terminals.first { $0.id == id } }
+            ZStack(alignment: .topTrailing) {
+                Color.clear.contentShape(Rectangle()).onTapGesture { model.card = nil }
+                RoomMemberCard(seat: seat, home: home, claim: room.claim(of: handle), setCanAdd: { model.setCanAdd($0, seat: handle) },
+                               setMuted: { model.setMuted($0, seat: handle) }, resume: { model.resume(seat: handle) },
+                               sessions: model.terminals.filter { t in !room.seats.contains { $0.here && $0.terminal == t.id } },
+                               takeSeat: seat.waitsForSession ? { model.takeSeat(handle, terminal: $0) } : nil, loadSessions: { model.loadTerminals() },
+                               thinking: seat.terminal == nil ? nil : { model.card = nil; model.showThinking(handle) }, retry: { model.retry(seat: handle) },
+                               stage: seat.terminal == nil ? nil : { model.stagePut($0, handle: handle) },
+                               mention: { model.mention(handle) }, kick: { model.kick(seat: handle) }, end: { model.end(seat: handle, delete: $0) }, rename: { model.rename(seat: handle, to: $0) },
+                               openTerminal: seat.terminal.map { id in { model.card = nil; showTerminal(id) } }, avatar: { model.chooseAvatar(handle) },
+                               rewindSeen: { model.rewindSeen(handle) }, filesBack: { model.card = nil; model.lookAtFilesBack(handle) },
+                               continueChoices: running.map { model.continueChoices($0) } ?? [],
+                               continueAs: { profile in if let running { model.continueAs(seat: handle, terminal: running, profile: profile) } })
+                    .padding(.top, 48).padding(.trailing, 18)
+                    .onAppear { model.loadTerminals(); model.loadProfiles() }
             }
         }
     }
