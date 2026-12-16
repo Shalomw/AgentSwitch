@@ -76,7 +76,7 @@ import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.NavBar
 import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PixelBoxEffect
-import com.agentswitch.android.design.PixelSprite
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.Scanlines
 import com.agentswitch.android.design.SquareButton
 import com.agentswitch.android.design.SquareIconButton
@@ -113,6 +113,7 @@ import com.agentswitch.kit.api.RoomSeat
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.agentswitch.kit.api.RoomText
 import com.agentswitch.kit.api.RoomTopicWords
+import com.agentswitch.kit.design.PixelIcon
 import com.agentswitch.kit.api.RoomTopicList
 import com.agentswitch.kit.api.RoomTopicTask
 import com.agentswitch.android.LocalSettings
@@ -325,21 +326,26 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
             leading = { if (!desk) BarBack({ nav.pop(); scope.launch { app.rooms.refresh(app.api) } }, "Rooms") },
             trailing = {
                 Box(
-                    Modifier.heightIn(min = 44.dp).width(34.dp).clickable(detail != null, role = Role.Button, onClickLabel = "搜索") { search() },
+                    Modifier.heightIn(min = 44.dp).width(34.dp)
+                        .semantics { contentDescription = "搜索" }
+                        .clickable(detail != null, role = Role.Button, onClickLabel = "搜索") { search() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (classic) LookSymbolIcon(LookSymbol.Magnifier, side = 18.dp, color = Theme.signal)
-                    else Text("⌕", color = Theme.ink, style = plain(20))
+                    else PixelIconView(PixelIcon.search, tier = PixelIcon.Tier.Nav, color = Theme.ink)
                 }
                 Box(
-                    Modifier.heightIn(min = 44.dp).width(34.dp).clickable(detail != null, role = Role.Button, onClickLabel = "Members") { members() },
+                    Modifier.heightIn(min = 44.dp).width(34.dp)
+                        .semantics { contentDescription = "Members" }
+                        .clickable(detail != null, role = Role.Button, onClickLabel = "Members") { members() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (classic) ClassicIcon(ClassicIconKind.Symbol("person.2"), 22.dp, 20.dp, Theme.signal)
-                    else PixelSprite(RoomArt.people, pixel = 2.dp, color = Theme.ink)
+                    else PixelIconView(PixelIcon.people, tier = PixelIcon.Tier.Nav, color = Theme.ink)
                 }
                 Box(
                     Modifier.onGloballyPositioned { moreBounds = it.boundsInRoot() }.heightIn(min = 44.dp).width(34.dp)
+                        .semantics { contentDescription = "More" }
                         .clickable(detail != null, role = Role.Button, onClickLabel = "More") { moreMenu() },
                     contentAlignment = Alignment.Center,
                 ) { MoreGlyph(if (classic) Theme.signal else Theme.ink) }
@@ -444,7 +450,16 @@ private fun CarryBanner(c: Carrying, dismiss: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.l, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (c.busy) BrailleSpinner(color = Theme.secondaryInk)
             Text(c.text, Modifier.weight(1f), color = if (c.failed) Theme.failed else Theme.ink, style = plain(13), maxLines = 6, overflow = TextOverflow.Ellipsis)
-            if (!c.busy) Text("✕", Modifier.clickable(role = Role.Button, onClickLabel = "关闭", onClick = dismiss).padding(6.dp), color = Theme.secondaryInk, style = plain(14))
+            if (!c.busy) {
+                if (LocalLook.current.isClassic) {
+                    Text("✕", Modifier.clickable(role = Role.Button, onClickLabel = "关闭", onClick = dismiss).padding(6.dp), color = Theme.secondaryInk, style = plain(14))
+                } else {
+                    Box(
+                        Modifier.semantics { contentDescription = "关闭" }.clickable(role = Role.Button, onClickLabel = "关闭", onClick = dismiss).padding(6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { PixelIconView(PixelIcon.close, tier = PixelIcon.Tier.Micro, color = Theme.secondaryInk) }
+                }
+            }
         }
         HairRule()
     }
@@ -896,9 +911,16 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
             model.replyTo?.let { n ->
                 Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (classic) ClassicIcon(ClassicIconKind.Symbol("arrowshape.turn.up.left"), 14.dp, 13.dp, Theme.secondaryInk)
-                    else PixelSprite(RoomArt.reply, pixel = 2.dp, color = Theme.secondaryInk)
+                    else PixelIconView(PixelIcon.reply, tier = PixelIcon.Tier.Micro, color = Theme.secondaryInk)
                     Text("回复 ${RoomWords.who(model.message(n)?.from ?: "#$n")}", Modifier.weight(1f), color = Theme.secondaryInk, style = mono(12), maxLines = 1)
-                    Text("×", Modifier.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(15))
+                    if (classic) {
+                        Text("×", Modifier.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(15))
+                    } else {
+                        Box(
+                            Modifier.semantics { contentDescription = "Close" }.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.padding(6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { PixelIconView(PixelIcon.close, tier = PixelIcon.Tier.Micro, color = Theme.secondaryInk) }
+                    }
                 }
             }
             RoomAttachmentStrip(model)
@@ -916,7 +938,8 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
                     )
                 }
                 SquareIconButton(send, "Send", active = model.canSend) { tint ->
-                    Text("→", color = tint, style = if (classic) plain(17, FontWeight.Bold) else mono(18, FontWeight.Bold))
+                    if (classic) Text("→", color = tint, style = plain(17, FontWeight.Bold))
+                    else PixelIconView(PixelIcon.send, tier = PixelIcon.Tier.Inline, color = tint)
                 }
             }
         }
