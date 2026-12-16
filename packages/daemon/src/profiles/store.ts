@@ -16,7 +16,7 @@ import { moveCodexSession } from "./context.js";
 import { DEFAULT_DIRECT, directRule } from "../util/directRules.js";
 import { changeClaudeCopies, claudeCopyOptions, claudeCopyState, prepareClaudeCopies, type ClaudeCopies, type ClaudeCopyList } from "./claudeCopies.js";
 import { randomBytes } from "node:crypto";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -705,14 +705,22 @@ export class ProfileStore {
       if (!existsSync(target) || present(join(home, name))) continue;
       symlinkSync(target, join(home, name));
     }
-    // The locks: the Mac's folder, made if Codex has not yet. A profile's own folder from before holds only Codex's empty
-    // lock files; it goes and the link takes its place (anything else in it: left as it is, unlinked).
+    // The locks: the Mac's folder, made if Codex has not yet. A profile's own folder from before goes, and the link takes
+    // its place, only when all it holds is Codex's empty lock files: each one looked at, removed one by one, then the
+    // folder, which is removed only if empty — anything else in it (a lock file with something in it, a folder, a link,
+    // one come meanwhile) and it is left as it is, unlinked (review #3498).
     const locks = join(home, CODEX_LOCKS);
     mkdirSync(join(own, CODEX_LOCKS), { recursive: true, mode: 0o700 });
     try {
-      const st = lstatSync(locks);
-      if (st.isDirectory() && readdirSync(locks).every((name) => name.endsWith(".lock"))) rmSync(locks, { recursive: true, force: true });
-    } catch { /* not there */ }
+      if (lstatSync(locks).isDirectory()) {
+        const names = readdirSync(locks);
+        const empty = (name: string) => { try { const st = lstatSync(join(locks, name)); return name.endsWith(".lock") && st.isFile() && st.size === 0; } catch { return false; } };
+        if (names.every(empty)) {
+          for (const name of names) unlinkSync(join(locks, name));
+          rmdirSync(locks);
+        }
+      }
+    } catch { /* not there, or something came meanwhile: left as it is */ }
     if (!present(locks)) symlinkSync(join(own, CODEX_LOCKS), locks);
   }
 
