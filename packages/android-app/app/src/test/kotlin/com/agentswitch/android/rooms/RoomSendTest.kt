@@ -14,13 +14,17 @@ import com.agentswitch.kit.api.RoomSeat
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -155,6 +159,91 @@ class RoomSendTest {
             assertTrue("\"files\":[\"p0.png\"]" in said && "\"topic\":5" in said && "\"alsoRoom\":true" in said, said)
             assertTrue(store.outbox.items.value.isEmpty())
             assertTrue(store.holding().isEmpty())
+        }
+    }
+
+    /**
+     * Pictures still being read when Send is tapped (review #3135): nothing goes, not the words alone, and the box, the
+     * checkbox and what is read stay for when it is all in the box. Two batches at once (#3136): one done does not let
+     * it go while the other is still read; the room's own box, reading nothing, sends meanwhile.
+     */
+    @Test
+    fun nothingGoesWhilePicturesAreStillRead() {
+        val mac = Mac()
+        sending(mac) { store ->
+            val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "tok")
+            val page = RoomPageModel("r", outbox = store.outbox)
+            val topic = RoomTopicModel(page, 5)
+            coroutineScope {
+                val a = CompletableDeferred<Unit>()
+                val b = CompletableDeferred<Unit>()
+                fun batch(name: String, gate: CompletableDeferred<Unit>) = launch(start = CoroutineStart.UNDISPATCHED) {
+                    topic.writing.whileReading {
+                        gate.await()
+                        topic.writing.attach(listOf(name to byteArrayOf(1))) { null }
+                    }
+                }
+                topic.draft = "look"
+                topic.alsoRoom = true
+                val first = batch("a.png", a)
+                assertTrue(topic.writing.preparing)
+                assertFalse(topic.writing.canSend)
+                topic.send(store, api)
+                assertTrue(mac.asked.isEmpty(), "nothing goes while a is read: ${mac.asked}")
+                assertEquals("look", topic.draft)
+                assertTrue(topic.alsoRoom, "the checkbox stays")
+
+                val second = batch("b.png", b)
+                a.complete(Unit)
+                first.join()
+                assertEquals(listOf("a.png"), topic.writing.attachments.map { it.name })
+                assertTrue(topic.writing.preparing, "b is still read")
+                assertFalse(topic.writing.canSend)
+                topic.send(store, api)
+                assertTrue(mac.asked.isEmpty(), "a done, b not: still nothing goes: ${mac.asked}")
+
+                // The room's box reads nothing of the topic's: it goes.
+                page.draft = "hi"
+                assertTrue(page.canSend)
+                page.send(store, api)
+                assertEquals(listOf("POST /rooms/r/messages"), mac.asked.toList())
+                assertTrue("\"topic\"" !in mac.bodies[0], mac.bodies[0])
+
+                b.complete(Unit)
+                second.join()
+                assertFalse(topic.writing.preparing)
+                assertEquals(listOf("a.png", "b.png"), topic.writing.attachments.map { it.name })
+                assertTrue(topic.writing.canSend)
+                topic.send(store, api)
+                assertEquals(
+                    listOf("POST /rooms/r/messages", "PUT /rooms/r/files/content", "PUT /rooms/r/files/content", "POST /rooms/r/messages"),
+                    mac.asked.toList(),
+                )
+                val said = mac.bodies[3]
+                assertTrue("\"files\":[\"p1.png\",\"p2.png\"]" in said && "\"topic\":5" in said && "\"alsoRoom\":true" in said, said)
+                assertTrue("look" in said, said)
+                assertEquals("", topic.draft)
+                assertFalse(topic.alsoRoom)
+            }
+            assertTrue(store.outbox.items.value.isEmpty())
+            assertTrue(store.holding().isEmpty())
+        }
+    }
+
+    /** A batch that fails or is given up is not counted as being read any more: the box can send again. */
+    @Test
+    fun aBatchThatFailsStopsCounting() {
+        val mac = Mac()
+        sending(mac) { store ->
+            val api = AgentSwitchAPI(endpoints = FixedEndpoint(lan), transport = mac, token = "tok")
+            val page = RoomPageModel("r", outbox = store.outbox)
+            page.draft = "hi"
+            val failed = runCatching { page.writing.whileReading { error("unreadable") } }
+            assertTrue(failed.isFailure)
+            assertFalse(page.writing.preparing)
+            assertTrue(page.canSend)
+            page.send(store, api)
+            assertEquals(listOf("POST /rooms/r/messages"), mac.asked.toList())
         }
     }
 }

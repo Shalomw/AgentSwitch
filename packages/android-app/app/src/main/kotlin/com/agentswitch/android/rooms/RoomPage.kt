@@ -887,7 +887,6 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
     val seats = detail.seats
     val classic = LocalLook.current.isClassic
     val offers = RoomMention.query(model.draft)?.let { RoomMention.offers(it, seats) } ?: emptyList()
-    var preparing by remember { mutableStateOf(false) }
     val where = detail.room.name
     Column(Modifier.fillMaxWidth().background(Theme.base)) {
         Column(
@@ -903,15 +902,15 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
                     Text("×", Modifier.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(15))
                 }
             }
-            RoomAttachmentStrip(model, preparing)
+            RoomAttachmentStrip(model)
             Row(
                 Modifier.fillMaxWidth().grounded(if (classic) Theme.panel else Color.Transparent, 22.dp).framed(Theme.line, 22.dp).padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                RoomPlusButton(model, roomFilesStart(seats)) { preparing = it }
+                RoomPlusButton(model, roomFilesStart(seats))
                 Box(Modifier.weight(1f).padding(vertical = 9.dp)) {
                     PlainField(
-                        model.draft, { model.draft = it }, Modifier.fillMaxWidth().heightIn(max = 140.dp).then(rememberRoomPaste(model) { preparing = it }).focusRequester(focus),
+                        model.draft, { model.draft = it }, Modifier.fillMaxWidth().heightIn(max = 140.dp).then(rememberRoomPaste(model)).focusRequester(focus),
                         // The dispatch desk: what the user says is for the dispatch, no `@` needed.
                         placeholder = if (detail.room.desk) "跟调度说要做什么…" else "发消息到 $where…", singleLine = false,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),

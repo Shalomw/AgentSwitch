@@ -271,7 +271,6 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     val info = topic.info
     val closed = info?.closed
     var menu by remember { mutableStateOf<PixelBox?>(null) }
-    var preparing by remember { mutableStateOf(false) }
     val demo = app.rooms.demoTopics[model.id]?.get(n)
 
     WhileStarted(app.connection.endpoint) {
@@ -357,13 +356,13 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
         }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // Pictures and files, as the room's box takes them (user #3113): `+`, a picture pasted, the strip above.
-            RoomAttachmentStrip(topic, preparing)
+            RoomAttachmentStrip(topic)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoomPlusButton(topic, roomFilesStart(detail?.seats.orEmpty())) { preparing = it }
+                RoomPlusButton(topic, roomFilesStart(detail?.seats.orEmpty()))
                 PlainField(
                     topic.draft, { topic.draft = it },
                     Modifier.weight(1f).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp)
-                        .then(rememberRoomPaste(topic) { preparing = it }),
+                        .then(rememberRoomPaste(topic)),
                     placeholder = "回复话题…", singleLine = false,
                 )
                 BarWord("Send", { topic.send(app.rooms, app.api) }, enabled = topic.writing.canSend && app.api != null, color = Theme.signal)

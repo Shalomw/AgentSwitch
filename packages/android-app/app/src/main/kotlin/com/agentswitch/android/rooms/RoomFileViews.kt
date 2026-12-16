@@ -109,6 +109,7 @@ import com.agentswitch.kit.api.maxFileDownload
 import com.agentswitch.kit.api.roomFileContent
 import com.agentswitch.kit.design.PixelArt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -483,10 +484,11 @@ private fun TextBody(text: String, truncated: Boolean) {
  * `+` beside a room's box, as the terminal's simple view has it (user #924): Camera, Photos, Files of this phone, Files
  * on Mac, Paste Image — the same launchers and readers as the terminal's (TerminalPage). This phone's go into the room's
  * shared folder when the message goes; the Mac's go by their own paths. `start`: where Files on Mac opens (the folder
- * the first member seated works in; null: where the Mac starts this phone). `preparing`: told while picks are read.
+ * the first member seated works in; null: where the Mac starts this phone). Each pick is counted on the box's draft as
+ * being read from the moment it is given until it is in the box: nothing goes meanwhile (RoomDraft.reading, #3135).
  */
 @Composable
-fun RoomPlusButton(model: RoomWriting, start: String?, preparing: (Boolean) -> Unit) {
+fun RoomPlusButton(model: RoomWriting, start: String?) {
     val context = LocalContext.current
     val classic = LocalLook.current.isClassic
     val nav = LocalNav.current
@@ -495,50 +497,50 @@ fun RoomPlusButton(model: RoomWriting, start: String?, preparing: (Boolean) -> U
     var bounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
 
     /** Files of this phone: a picture made ready (ImagePrep) under a name of its own, any other file as it is. */
-    fun take(files: List<UploadFile>, stem: String, said: String? = null) {
-        scope.launch {
-            preparing(true)
-            try {
-                val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-                var pictures = 0
-                val read = withContext(Dispatchers.IO) {
-                    files.mapNotNull { f ->
-                        // The room's shared folder takes up to 25 MB a file (the service's MAX_PUT).
-                        if (!ImagePrep.isImage(f)) return@mapNotNull (f.name to f.data).takeIf { f.data.size <= 25 * 1024 * 1024 }
-                        val ready = ImagePrep.prepare(f) ?: return@mapNotNull null
-                        val ext = ready.name.substringAfterLast('.', "jpg")
-                        pictures += 1
-                        "$stem-$stamp${if (pictures == 1) "" else "-$pictures"}.$ext" to ready.data
-                    }
-                }
-                model.error = null
-                model.writing.attach(read) { data -> ImagePrep.decode(data, 168) }
-                if (read.size < files.size) model.error = "有 ${files.size - read.size} 个文件无法读取或超过 25 MB，没有添加。"
-                if (said != null) model.error = said
-            } finally {
-                preparing(false)
+    suspend fun take(files: List<UploadFile>, stem: String, said: String? = null) {
+        val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+        var pictures = 0
+        val read = withContext(Dispatchers.IO) {
+            files.mapNotNull { f ->
+                // The room's shared folder takes up to 25 MB a file (the service's MAX_PUT).
+                if (!ImagePrep.isImage(f)) return@mapNotNull (f.name to f.data).takeIf { f.data.size <= 25 * 1024 * 1024 }
+                val ready = ImagePrep.prepare(f) ?: return@mapNotNull null
+                val ext = ready.name.substringAfterLast('.', "jpg")
+                pictures += 1
+                "$stem-$stamp${if (pictures == 1) "" else "-$pictures"}.$ext" to ready.data
             }
         }
+        model.error = null
+        model.writing.attach(read) { data -> ImagePrep.decode(data, 168) }
+        if (read.size < files.size) model.error = "有 ${files.size - read.size} 个文件无法读取或超过 25 MB，没有添加。"
+        if (said != null) model.error = said
+    }
+
+    /** One pick, counted as being read from now (started at once, before any reading) until it is in the box. */
+    fun batch(work: suspend () -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { model.writing.whileReading { work() } }
     }
 
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap: Bitmap? ->
         if (bitmap == null) return@rememberLauncherForActivityResult
-        val out = java.io.ByteArrayOutputStream()
-        if (bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) take(listOf(UploadFile("photo.jpg", "image/jpeg", out.toByteArray())), "photo")
+        batch {
+            val out = java.io.ByteArrayOutputStream()
+            if (bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) take(listOf(UploadFile("photo.jpg", "image/jpeg", out.toByteArray())), "photo")
+        }
     }
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) takePicture.launch(null) else model.error = "没有相机权限，无法拍照。"
     }
     val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(RoomFilePath.maxPerMessage)) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
+        batch {
             val read = withContext(Dispatchers.IO) { uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, "photo-${i + 1}") } }
             take(read, "photo", if (read.size < uris.size) "有 ${uris.size - read.size} 张图片无法读取，没有添加。" else null)
         }
     }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
+        batch {
             val (files, skipped) = withContext(Dispatchers.IO) { readFiles(context, uris) }
             take(files, "photo", if (skipped.isNotEmpty()) "未添加：${skipped.joinToString("、")}（超过 50 MB 或无法读取）" else null)
         }
@@ -550,10 +552,9 @@ fun RoomPlusButton(model: RoomWriting, start: String?, preparing: (Boolean) -> U
     fun macFiles() = nav.present("roomfilesmac:${model.roomId}") {
         MacFilesSheet(terminal = model.roomId, start = start, onPick = { picks -> nav.dismiss("roomfilesmac:${model.roomId}"); model.writing.attachMac(picks) }, onClose = { nav.dismiss("roomfilesmac:${model.roomId}") })
     }
-    fun paste() {
+    fun paste() = batch {
         val images = pastedImages(context)
-        if (images.isEmpty()) { model.error = "剪贴板中无图片"; return }
-        take(images, "pasted")
+        if (images.isEmpty()) model.error = "剪贴板中无图片" else take(images, "pasted")
     }
 
     PixelBoxEffect(anchor, { anchor = null }) { at ->
@@ -585,10 +586,9 @@ fun RoomPlusButton(model: RoomWriting, start: String?, preparing: (Boolean) -> U
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun rememberRoomPaste(model: RoomWriting, preparing: (Boolean) -> Unit): Modifier {
+fun rememberRoomPaste(model: RoomWriting): Modifier {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val busy by androidx.compose.runtime.rememberUpdatedState(preparing)
     return Modifier.contentReceiver(object : androidx.compose.foundation.content.ReceiveContentListener {
         override fun onReceive(transferableContent: androidx.compose.foundation.content.TransferableContent): androidx.compose.foundation.content.TransferableContent? {
             if (!transferableContent.hasMediaType(androidx.compose.foundation.content.MediaType.Image)) return transferableContent
@@ -597,9 +597,9 @@ fun rememberRoomPaste(model: RoomWriting, preparing: (Boolean) -> Unit): Modifie
             if (uris.isEmpty()) return rest
             val room = model.writing.room
             if (room <= 0) { model.error = "一条消息最多带 ${RoomFilePath.maxPerMessage} 个文件。"; return rest }
-            scope.launch {
-                busy(true)
-                try {
+            // Counted as being read from here, before any reading, until it is in the box (#3135).
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                model.writing.whileReading {
                     val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
                     val read = withContext(Dispatchers.IO) {
                         uris.take(room).mapIndexedNotNull { i, uri ->
@@ -609,8 +609,6 @@ fun rememberRoomPaste(model: RoomWriting, preparing: (Boolean) -> Unit): Modifie
                     model.error = null
                     model.writing.attach(read) { data -> ImagePrep.decode(data, 168) }
                     if (read.size < uris.size) model.error = "有 ${uris.size - read.size} 张图片无法读取或超出数量，没有添加。"
-                } finally {
-                    busy(false)
                 }
             }
             return rest
@@ -620,8 +618,9 @@ fun rememberRoomPaste(model: RoomWriting, preparing: (Boolean) -> Unit): Modifie
 
 /** The pictures and files waiting to go with the next message, above the box: each small, with its `×`; and how far they have gone. */
 @Composable
-fun RoomAttachmentStrip(model: RoomWriting, preparing: Boolean) {
+fun RoomAttachmentStrip(model: RoomWriting) {
     val items = model.writing.attachments
+    val preparing = model.writing.preparing
     if (items.isEmpty() && !preparing) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (items.isNotEmpty()) {

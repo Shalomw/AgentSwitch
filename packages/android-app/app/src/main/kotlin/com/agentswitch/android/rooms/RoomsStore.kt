@@ -367,7 +367,27 @@ class RoomDraft(private val said: (String) -> Unit) {
     private val tokens = RoomAttachTokens()
     private var next = 0L
 
-    val canSend: Boolean get() = typed.isNotBlank() || attachments.isNotEmpty()
+    /**
+     * Batches of pictures and files being read now: from when the picker, the camera, the clipboard or the keyboard gave
+     * them until they are among [attachments]. While any is, nothing goes: the words would go without them, and they
+     * would be left for the next message (review #3135). One batch done while another is still read does not let it
+     * (#3136); the room's box and a topic's count their own.
+     */
+    var reading: Int by mutableIntStateOf(0)
+        private set
+    val preparing: Boolean get() = reading > 0
+
+    /** `read` as one batch being read: counted from now until it ends, however it ends. */
+    suspend fun <T> whileReading(read: suspend () -> T): T {
+        reading += 1
+        try {
+            return read()
+        } finally {
+            reading -= 1
+        }
+    }
+
+    val canSend: Boolean get() = reading == 0 && (typed.isNotBlank() || attachments.isNotEmpty())
 
     /** How many more the next message can take. */
     val room: Int get() = RoomFilePath.maxPerMessage - attachments.size
