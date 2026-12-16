@@ -423,13 +423,15 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
 
   it("handles real OpenCodeCompanion 503 failure, recovery, first-try 204, and 404->new-session failover (#2903, #2904)", async () => {
     let sessions: { id: string; parentID?: string; time: { created: number } }[] = [];
-    let promptHandler: (id: string) => { status: number; body?: string } = () => ({ status: 204 });
+    let activeSessions: Record<string, unknown> = {};
+    let sessionDetails: Record<string, { id: string; parentID?: string; title?: string; agent?: string }> = {};
+    let promptHandler: (id: string) => { status: number; body?: string } | Promise<{ status: number; body?: string }> = () => ({ status: 204 });
     const postedSessions: string[] = [];
 
     const server = createServer((req, res) => {
       req.resume();
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (url.pathname === "/api/session/active") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: {} })); return; }
+      if (url.pathname === "/api/session/active") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: activeSessions })); return; }
       if (url.pathname === "/api/permission/request" || url.pathname === "/api/form") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: [] })); return; }
       if (url.pathname === "/api/event") { res.writeHead(200, { "content-type": "text/event-stream" }); return; }
       if (req.method === "GET" && url.pathname === "/api/session") {
@@ -437,13 +439,21 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
         res.end(JSON.stringify({ data: sessions }));
         return;
       }
+      const sm = /^\/api\/session\/([^/]+)$/.exec(url.pathname);
+      if (req.method === "GET" && sm) {
+        const sid = decodeURIComponent(sm[1]!);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: sessionDetails[sid] ?? { id: sid, title: sid, agent: "build" } }));
+        return;
+      }
       const pm = /^\/api\/session\/([^/]+)\/prompt$/.exec(url.pathname);
       if (req.method === "POST" && pm) {
         const sid = decodeURIComponent(pm[1]!);
         postedSessions.push(sid);
-        const reply = promptHandler(sid);
-        res.writeHead(reply.status, { "content-type": "application/json" });
-        res.end(reply.body ?? "");
+        void Promise.resolve(promptHandler(sid)).then((reply) => {
+          res.writeHead(reply.status, { "content-type": "application/json" });
+          res.end(reply.body ?? "");
+        });
         return;
       }
       res.writeHead(404).end();
@@ -458,8 +468,8 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
       child: { once: () => undefined, kill: () => true } as unknown as StdioServe["child"],
     });
 
-    const spawnOc = async () => {
-      const comp = new OpenCodeCompanion({ binary: "opencode", cwd: tmpdir(), env: {}, args: [], asks: false, pollMs: 60_000, serve: fakeServe });
+    const spawnOc = async (o: { args?: readonly string[]; pollMs?: number } = {}) => {
+      const comp = new OpenCodeCompanion({ binary: "opencode", cwd: tmpdir(), env: {}, args: o.args ?? [], asks: false, pollMs: o.pollMs ?? 60_000, serve: fakeServe });
       const launcher: Launcher = (req) => ({
         file: process.execPath,
         args: [FAKE],
@@ -589,6 +599,107 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
       await until(() => host.get(oc.id)?.sayBlocked === "输入框里有字");
       expect(postedSessions).toEqual(["ses_1", "ses_1"]);
       expect(store.get(room.id).receipts[3]?.oc).toBe("sent");
+    }
+
+    // E (#2909, #2912): lastActive learned from /api/session/active returns 404 -> invalidated so next look() re-queries
+    // /api/session and delivers to ses_2; on 503 or explicit --session it must NOT switch targets!
+    {
+      // E1: active poll learns ses_1 -> goes idle -> 404 invalidates lastActive -> next look() switches to ses_2 and delivers.
+      postedSessions.length = 0;
+      activeSessions = { ses_1: { status: "running" } };
+      sessionDetails = { ses_1: { id: "ses_1", title: "s1", agent: "build" } };
+      sessions = [{ id: "ses_1", time: { created: Date.now() } }];
+      const { host, sender, oc, store, delivery, kit, room } = await spawnOc({ pollMs: 25 });
+      await until(() => host.get(oc.id)?.status === "working" && host.get(oc.id)?.agentSessionId === "ses_1");
+      activeSessions = {};
+      await until(() => host.get(oc.id)?.status === "idle");
+      host.write(oc.id, "typed oc-active-404-draft\r");
+      await until(() => host.screen(oc.id).rows.some((r) => r.includes("oc-active-404-draft")));
+
+      promptHandler = (sid) => (sid === "ses_2" ? { status: 204 } : { status: 404 });
+      await kit.call(sender.id, "room_post", { text: "@oc 活跃旧会话失效" });
+      await until(() => host.get(oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
+      expect(postedSessions).toEqual(["ses_1"]);
+      expect(store.get(room.id).receipts[1]?.oc).toBe("sent");
+
+      sessions = [{ id: "ses_2", time: { created: Date.now() } }];
+      delivery.look();
+      await until(() => store.get(room.id).receipts[1]?.oc === "delivered");
+      expect(postedSessions).toEqual(["ses_1", "ses_2"]);
+
+      // E2: 503 on lastActive ses_a MUST NOT switch target to ses_b.
+      postedSessions.length = 0;
+      activeSessions = { ses_a: { status: "running" } };
+      sessionDetails = { ses_a: { id: "ses_a", title: "sa", agent: "build" } };
+      const e2 = await spawnOc({ pollMs: 25 });
+      await until(() => e2.host.get(e2.oc.id)?.status === "working" && e2.host.get(e2.oc.id)?.agentSessionId === "ses_a");
+      activeSessions = {};
+      await until(() => e2.host.get(e2.oc.id)?.status === "idle");
+      e2.host.write(e2.oc.id, "typed oc-503-draft\r");
+      await until(() => e2.host.screen(e2.oc.id).rows.some((r) => r.includes("oc-503-draft")));
+
+      sessions = [{ id: "ses_b", time: { created: Date.now() } }];
+      promptHandler = () => ({ status: 503 });
+      await e2.kit.call(e2.sender.id, "room_post", { text: "@oc 503 不换目标" });
+      await until(() => e2.host.get(e2.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
+      promptHandler = (sid) => (sid === "ses_a" ? { status: 204 } : { status: 404 });
+      e2.delivery.look();
+      await until(() => e2.store.get(e2.room.id).receipts[1]?.oc === "delivered");
+      expect(postedSessions).toEqual(["ses_a", "ses_a"]);
+
+      // E3: explicit `--session ses_pin` MUST NOT switch target to ses_other even on 404.
+      postedSessions.length = 0;
+      activeSessions = {};
+      const e3 = await spawnOc({ args: ["--session", "ses_pin"] });
+      e3.host.write(e3.oc.id, "typed oc-pin-draft\r");
+      await until(() => e3.host.screen(e3.oc.id).rows.some((r) => r.includes("oc-pin-draft")));
+      sessions = [{ id: "ses_other", time: { created: Date.now() } }];
+      promptHandler = (sid) => (sid === "ses_other" ? { status: 204 } : { status: 404 });
+      await e3.kit.call(e3.sender.id, "room_post", { text: "@oc 指定会话不换目标" });
+      await until(() => e3.host.get(e3.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
+      e3.delivery.look();
+      await until(() => postedSessions.length === 2);
+      expect(postedSessions).toEqual(["ses_pin", "ses_pin"]);
+      expect(e3.store.get(e3.room.id).receipts[1]?.oc).toBe("sent");
+
+      // E4 (#2914): late 404 for A arriving AFTER poll already moved lastActive to B must NOT clear lastActive
+      // even when /api/session lists a newer C -> next look() must POST to B, not C!
+      postedSessions.length = 0;
+      activeSessions = { ses_A: { status: "running" } };
+      sessionDetails = {
+        ses_A: { id: "ses_A", title: "sA", agent: "build" },
+        ses_B: { id: "ses_B", title: "sB", agent: "build" },
+      };
+      const e4 = await spawnOc({ pollMs: 25 });
+      await until(() => e4.host.get(e4.oc.id)?.status === "working" && e4.host.get(e4.oc.id)?.agentSessionId === "ses_A");
+      activeSessions = {};
+      await until(() => e4.host.get(e4.oc.id)?.status === "idle");
+      e4.host.write(e4.oc.id, "typed oc-late-404-draft\r");
+      await until(() => e4.host.screen(e4.oc.id).rows.some((r) => r.includes("oc-late-404-draft")));
+
+      let finishA!: (r: { status: number }) => void;
+      promptHandler = (sid) => (sid === "ses_A"
+        ? new Promise<{ status: number }>((resolve) => { finishA = resolve; })
+        : sid === "ses_B" ? { status: 204 } : { status: 404 });
+
+      await e4.kit.call(e4.sender.id, "room_post", { text: "@oc 迟到 404 保住 B" });
+      await until(() => postedSessions.length === 1 && postedSessions[0] === "ses_A");
+
+      // While POST ses_A is still in flight, poll discovers ses_B is active, then ses_B becomes idle, and ses_C appears.
+      activeSessions = { ses_B: { status: "running" } };
+      await until(() => e4.host.get(e4.oc.id)?.status === "working" && e4.host.get(e4.oc.id)?.agentSessionId === "ses_B");
+      activeSessions = {};
+      await until(() => e4.host.get(e4.oc.id)?.status === "idle");
+      sessions = [{ id: "ses_C", time: { created: Date.now() + 1000 } }];
+
+      // Now the stale POST ses_A returns late 404 -> must NOT clear lastActive (which is already ses_B)!
+      finishA({ status: 404 });
+      await until(() => e4.host.get(e4.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
+      expect(e4.store.get(e4.room.id).receipts[1]?.oc).toBe("sent");
+
+      e4.delivery.look();
+      await until(() => e4.store.get(e4.room.id).receipts[1]?.oc === "delivered");
+      expect(postedSessions).toEqual(["ses_A", "ses_B"]);
     }
   }, 20_000);
 });

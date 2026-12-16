@@ -344,12 +344,18 @@ export class OpenCodeCompanion implements Companion {
     if (ids !== this.toldAgents) { this.toldAgents = ids; this.link?.subagents?.(agents); }
   }
 
+  /** Session id explicitly pinned via `--session`, if any. */
+  private pinnedSession(): string | null {
+    const at = this.o.args.indexOf("--session");
+    return at >= 0 && this.o.args[at + 1] ? this.o.args[at + 1]! : null;
+  }
+
   /** The session the TUI is on, as far as its server shows: the one it was started on (`--session`), else the one
    *  last seen running, else the newest one of this folder made since the terminal started. Null before its first
    *  message (the TUI makes its session then). */
   private async session(): Promise<string | null> {
-    const at = this.o.args.indexOf("--session");
-    if (at >= 0 && this.o.args[at + 1]) return this.o.args[at + 1]!;
+    const pinned = this.pinnedSession();
+    if (pinned) return pinned;
     if (this.lastActive) return this.lastActive;
     const all = (await this.call("GET", `/api/session?${this.loc}`))?.data;
     const mine = (Array.isArray(all) ? all as Json[] : [])
@@ -426,8 +432,7 @@ export class OpenCodeCompanion implements Companion {
     if (this.saying > 0) return "sending";
     if (this.sayOutcome === "failed") return "failed";
     if (this.sayOutcome === "ok") return "ready";
-    const at = this.o.args.indexOf("--session");
-    return this.lastActive || (at >= 0 && this.o.args[at + 1]) ? "ready" : "none";
+    return this.lastActive || this.pinnedSession() ? "ready" : "none";
   }
 
   /** A message to the session the TUI is on (docs/chatroom-v0.md §12): the server starts a turn with it, or takes it
@@ -435,8 +440,9 @@ export class OpenCodeCompanion implements Companion {
   async say(text: string): Promise<boolean> {
     if (!this.server || this.stopped) return false;
     this.saying += 1;
+    let id: string | null = null;
     try {
-      const id = await this.session();
+      id = await this.session();
       if (!id) {
         this.sayOutcome = "none";
         return false;
@@ -444,7 +450,13 @@ export class OpenCodeCompanion implements Companion {
       await this.call("POST", `/api/session/${encodeURIComponent(id)}/prompt?${this.loc}`, { text });
       this.sayOutcome = "ok";
       return true;
-    } catch {
+    } catch (err) {
+      // Only when the server confirms the cached session does not exist (404), and it was NOT explicitly pinned via
+      // `--session`, drop `lastActive` so the next look() can re-query `/api/session` for this terminal's current
+      // main session (#2909, #2912). Never switch targets on 503/other errors or explicit `--session`.
+      if ((err as { status?: unknown })?.status === 404 && id && !this.pinnedSession() && this.lastActive === id) {
+        this.lastActive = null;
+      }
       this.sayOutcome = "failed";
       return false;
     } finally {
@@ -494,7 +506,7 @@ export class OpenCodeCompanion implements Companion {
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`${method} ${path.split("?")[0]}: HTTP ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(`${method} ${path.split("?")[0]}: HTTP ${res.status}`), { status: res.status });
     const text = await res.text();
     return text ? (JSON.parse(text) as Json) : null;
   }
