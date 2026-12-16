@@ -171,6 +171,15 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
     private var readAt = -1
     private var seenSent = 0
 
+    /**
+     * The user's own replies the Mac took here (its answer, or the room's read that held one), each with its turn: a read
+     * of the topic that went out before one does not hold it, and it is put into what that read brings, by seq — before
+     * the first read too. A read that went out after it says what it is (changed, deleted), and it is let go (review
+     * #3037, #3039).
+     */
+    private val tookHere = ArrayList<Pair<Long, RoomMessage>>()
+    private var tookTurns = 0L
+
     val info: RoomTopicInfo? get() = room.detail?.topic(n)
 
     suspend fun load(api: AgentSwitchAPI?, demo: List<RoomMessage>? = null, force: Boolean = false) {
@@ -179,8 +188,12 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
         val last = maxOf(info?.last?.seq ?: 0, room.allMessages.lastOrNull { it.replyTo == n }?.seq ?: 0)
         if (force || messages == null || last != readAt) {
             try {
+                val asked = tookTurns
                 val read = api.topicMessages(room.id, n)
-                messages = read
+                // Taken before this read went out: it says what they are. Taken meanwhile: not in it yet, so put in.
+                tookHere.removeAll { it.first <= asked }
+                val meanwhile = tookHere.map { it.second }.filter { m -> read.none { it.seq == m.seq } }
+                messages = if (meanwhile.isEmpty()) read else (read + meanwhile).sortedBy { it.seq }
                 readAt = last
                 error = null
                 // One still Sending… that the Mac had all along (its answer lost): it is the message now.
@@ -215,9 +228,14 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
         error = null
     }
 
-    /** One the user sent, as the Mac took it: in its place at once (the next read brings the rest). */
+    /**
+     * One the user sent, as the Mac took it: in its place at once (the next read brings the rest); before the first
+     * read, kept for it (review #3039).
+     */
     fun took(message: RoomMessage) {
         if (message.topic != n) return
+        tookTurns += 1
+        tookHere += tookTurns to message
         val now = messages ?: return
         if (now.none { it.seq == message.seq }) messages = (now + message).sortedBy { it.seq }
     }
