@@ -82,4 +82,13 @@ final class RoomRefsTests: XCTestCase {
         XCTAssertEqual(seqs("[Pasted text #2 +lines] [Pasted text #7 +3 line] [pasted text #8 +1 lines]"), [2, 7, 8])
         XCTAssertEqual(seqs("[Image #4] 见 #12"), [12])
     }
+
+    /// A file's place is not a message (user #3222, lead #3223): the terminal's `[File #1]`, a room's second file of a
+    /// name `[File 周报 v2.pdf #2]`; only when it opens on that line and closes right after the number.
+    func testFilePlaceholdersAreNotMessages() {
+        func seqs(_ text: String) -> [Int] { RoomRefs.refs(in: text).map(\.seq) }
+        XCTAssertEqual(seqs("[File #1] 和 [File 周报 v2.pdf #2]，[Image #3] [File #4]"), [])
+        XCTAssertEqual(seqs("[File #1] 见 #12"), [12])
+        XCTAssertEqual(seqs("File #4] [File #5 x [file #6] [Files #7] [File a] #8] [File a\n#9]"), [4, 5, 6, 7, 8, 9])
+    }
 }
