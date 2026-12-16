@@ -1421,4 +1421,144 @@ describe("TerminalHost automatic one-shot retry", () => {
     expect(now().status).toBe("idle");
     expect(failedCalls).toEqual([info.id, info.id]);
   });
+
+  it("suppresses duplicate 503/empty/unknown StopFailure while main is idle and a background sub-agent PermissionRequest is waiting, while explicit 400 still cancels (review #2877)", async () => {
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 90,
+      autoRetryStartMs: 250,
+      failed: (id) => failedCalls.push(id),
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. pending + unanswered sub-agent PermissionRequest -> duplicate 503, empty, bare unknown must keep card=1,
+    //    lastTurn identical (including `at`), and failed=0; answering sub-agent then lets retry fire cleanly.
+    await hook("UserPromptSubmit", { prompt: "p1" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    const pendingTurn = host.lastTurn(info.id);
+    expect(pendingTurn?.retrying).toBe(true);
+    await hook("PreToolUse", { agent_id: "bg1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "b1" });
+    const ask1 = hook("PermissionRequest", { agent_id: "bg1", tool_name: "Bash", tool_input: { command: "ls" } });
+    await until(() => now().permissions.length === 1);
+    await sleep(20);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await hook("StopFailure", {});
+    await hook("StopFailure", { error: "unknown" });
+    expect(now().permissions).toHaveLength(1);
+    expect(now().status).toBe("waiting");
+    expect(host.lastTurn(info.id)).toEqual(pendingTurn);
+    expect(failedCalls).toEqual([]);
+    host.decide(info.id, now().permissions[0]!.id, "allow");
+    await ask1;
+    await hook("SubagentStop", { agent_id: "bg1", agent_type: "Explore" });
+    await until(() => retries() === 1);
+
+    // 2. awaiting-start + unanswered sub-agent PermissionRequest -> duplicate 503, empty, bare unknown must keep
+    //    card=1, lastTurn identical, and failed=0; explicit 400 still cancels retry once while keeping sub card open.
+    const awaitingTurn = host.lastTurn(info.id);
+    expect(awaitingTurn?.retrying).toBe(true);
+    await hook("PreToolUse", { agent_id: "bg2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "b2" });
+    const ask2 = hook("PermissionRequest", { agent_id: "bg2", tool_name: "Bash", tool_input: { command: "pwd" } });
+    await until(() => now().permissions.length === 1);
+    await sleep(20);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await hook("StopFailure", {});
+    await hook("StopFailure", { error: "unknown" });
+    expect(now().permissions).toHaveLength(1);
+    expect(now().status).toBe("waiting");
+    expect(host.lastTurn(info.id)).toEqual(awaitingTurn);
+    expect(failedCalls).toEqual([]);
+
+    // Explicit 400 cancels the awaiting-start retry once, updates lastTurn, and preserves bg2's unanswered card.
+    await hook("StopFailure", { error: "unknown", last_assistant_message: "API Error: 400 Bad Request" });
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(host.lastTurn(info.id)?.line).toContain("400 Bad Request");
+    expect(failedCalls).toEqual([info.id]);
+    expect(now().permissions).toHaveLength(1);
+    expect(now().status).toBe("waiting");
+    host.decide(info.id, now().permissions[0]!.id, "allow");
+    await ask2;
+    await hook("SubagentStop", { agent_id: "bg2", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+    expect(failedCalls).toEqual([info.id]);
+  });
+
+  it("keeps sub-agent waits and awaiting-start retry intact when main sends Notification(idle_prompt) (review #2879)", async () => {
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 80,
+      autoRetryStartMs: 200,
+      failed: (id) => failedCalls.push(id),
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. Main 503 (pending) -> Sub PreToolUse + Notification(permission_prompt) -> Main Notification(idle_prompt):
+    //    must stay waiting and cancel the pending auto-retry at timer fire (0 retries, failed=1).
+    await hook("UserPromptSubmit", { prompt: "m1" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await hook("PreToolUse", { agent_id: "bg1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "b1" });
+    await hook("Notification", { agent_id: "bg1", notification_type: "permission_prompt" });
+    await hook("Notification", { notification_type: "idle_prompt" });
+    expect(now().status).toBe("waiting");
+    await sleep(160);
+    expect(retries()).toBe(0);
+    expect(failedCalls).toEqual([info.id]);
+    await hook("SubagentStop", { agent_id: "bg1", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+
+    // 2. Main 503 -> auto-retry sent (awaiting-start) -> Sub PreToolUse + PermissionRequest -> Main Notification(idle_prompt)
+    //    -> answer sub request & SubagentStop: must NOT claim awaiting-start; host.say stays false until start timeout,
+    //    then timeout settles failed once and clears retrying.
+    host.write(info.id, "\x15setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: "reset" });
+    await hook("Stop", { last_assistant_message: "ok" });
+    await hook("UserPromptSubmit", { prompt: "m2" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 1);
+    await hook("PreToolUse", { agent_id: "bg2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "b2" });
+    const ask2 = hook("PermissionRequest", { agent_id: "bg2", tool_name: "Bash", tool_input: { command: "pwd" } });
+    await until(() => now().permissions.length === 1);
+    await hook("Notification", { notification_type: "idle_prompt" });
+    expect(now().status).toBe("waiting");
+    host.decide(info.id, now().permissions[0]!.id, "allow");
+    await ask2;
+    await hook("PostToolUse", { agent_id: "bg2", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "b2" });
+    await hook("SubagentStop", { agent_id: "bg2", agent_type: "Explore" });
+    // Still awaiting-start before 200ms: host.say MUST be false!
+    expect(now().status).toBe("idle");
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+    expect(await host.say(info.id, "too-early")).toBe(false);
+    // Past 200ms start timeout: failed fires once, retrying clears!
+    await until(() => failedCalls.length === 2, 1000);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(failedCalls).toEqual([info.id, info.id]);
+    host.write(info.id, "\x15setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    expect(await host.say(info.id, "after-timeout")).toBe(true);
+  });
 });

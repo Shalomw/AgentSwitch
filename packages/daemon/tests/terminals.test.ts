@@ -462,6 +462,55 @@ describe("terminal host", () => {
     expect(await subPlain).toBeNull();
   });
 
+  it("preserves sub-agent waiting across main Notification(idle_prompt) and main PreToolUse, updating only waitResume (review #2876)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+
+    // 1. Main Stop -> Sub PreToolUse -> Sub Notification(permission_prompt) -> Main Notification(idle_prompt):
+    //    must stay waiting and block host.say until the sub-agent prompt finishes.
+    await hook("UserPromptSubmit", { prompt: "m1" });
+    await hook("Stop", { last_assistant_message: "done" });
+    await hook("PreToolUse", { agent_id: "a1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c1" });
+    await hook("Notification", { agent_id: "a1", notification_type: "permission_prompt" });
+    await hook("Notification", { notification_type: "idle_prompt" });
+    expect(now().status).toBe("waiting");
+    expect(await host.say(info.id, "blocked-by-sub")).toBe(false);
+    await hook("PostToolUse", { agent_id: "a1", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c1" });
+    await hook("SubagentStop", { agent_id: "a1", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+    expect(await host.say(info.id, "unblocked")).toBe(true);
+
+    // 2. Main working -> Sub Notification(permission_prompt) -> Main PreToolUse:
+    //    must keep status waiting (not flip to working), update main activity, and restore working once sub finishes.
+    await hook("UserPromptSubmit", { prompt: "m2" });
+    await hook("PreToolUse", { agent_id: "a2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "c2" });
+    await hook("Notification", { agent_id: "a2", notification_type: "permission_prompt" });
+    await hook("PreToolUse", { tool_name: "Read", tool_input: { file_path: "/w/main.ts" }, tool_use_id: "m2-r" });
+    expect(now().status).toBe("waiting");
+    expect(now().activity).toEqual({ tool: "Read", target: "/w/main.ts" });
+    await hook("PostToolUse", { agent_id: "a2", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "c2" });
+    expect(now().status).toBe("working");
+
+    // 3. Main working -> Sub Notification(permission_prompt) -> Main Notification(idle_prompt) -> SubagentStop:
+    //    stays waiting while sub waits, then restores to the updated idle waitResume and unblocks host.say.
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("Notification", { agent_id: "a3", notification_type: "permission_prompt" });
+    await hook("Notification", { notification_type: "idle_prompt" });
+    expect(now().status).toBe("waiting");
+    expect(await host.say(info.id, "still-waiting")).toBe(false);
+    await hook("SubagentStop", { agent_id: "a3", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+    expect(await host.say(info.id, "now-idle")).toBe(true);
+  });
+
   it("a screen that (re)connects gets every request waiting, whole: one answered while it was away is gone", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
     closers.push(() => host.closeAll());

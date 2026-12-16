@@ -1039,6 +1039,9 @@ class Session {
   /** Its holder's place (held.ts) when a holder holds it; null: node-pty in this process. */
   hold: HoldPlace | null = null;
   given: KeptTerminal["given"] = {};
+  /** Main session's own turn state — changed ONLY by main session events, never by sub-agent hooks (lead #2878). */
+  mainStatus: "idle" | "working" | "exited" = "idle";
+  /** Displayed terminal status (`exited`, `waiting` whenever any main or sub-agent prompt waits, else `mainStatus`). */
   status: TerminalStatus = "idle";
   statusSince: number;
   /** Since when its screen has looked at rest while its state says it works (`restingOnScreen`); null: not so. */
@@ -1098,10 +1101,9 @@ class Session {
   /** Sub-agent ids currently waiting on a terminal permission prompt (from `Notification(permission_prompt)` or a
    *  timed-out sub-agent `PermissionRequest`); cleared individually on that sub-agent's next tool end or stop (#2869). */
   readonly subagentWaits = new Set<string>();
-  /** Main session is waiting on a terminal permission prompt (from main `Notification` or timed-out `PermissionRequest`). */
+  /** Main session is waiting on a terminal permission prompt (main `Notification(permission_prompt)`, timed-out main
+   *  `PermissionRequest`, `PiWaiting`, or companion `waiting`). */
   mainPromptWait = false;
-  /** Main session's underlying non-waiting status (`idle` or `working`) restored once all pending/prompt waits clear. */
-  waitResume: "idle" | "working" = "idle";
   launches: { type: string; name: string; at: number }[] = [];
   /** How the last turn ended (assistant-v0 §4 "结果要提示"): the agent said it ended, or it failed (an API error the
    *  agent reported, the program exiting with an error). `line`: what to read — kept in memory only. */
@@ -1305,7 +1307,7 @@ export class TerminalHost {
     s.givenName = req.name?.replace(/\s+/g, " ").trim().slice(0, MAX_NAME) || null;
     // Codex's notifications (OSC 9) are only those for what waits for you (launch.ts CODEX_ATTENTION).
     if (req.harness === "codex" && !s.acp) {
-      s.term.parser.registerOscHandler(9, () => { s.attention = true; this.setStatus(s, "waiting"); return true; });
+      s.term.parser.registerOscHandler(9, () => { s.attention = true; this.mainWaitingStarted(s); return true; });
       s.term.parser.registerOscHandler(CODEX_STATE_OSC, (data) => this.codexState(s, data));
     }
     s.term.onTitleChange((t) => this.titleSet(s, t));
@@ -1380,12 +1382,16 @@ export class TerminalHost {
     proc.onExit(({ exitCode }) => this.exited(s, exitCode));
     proc.onLost?.((replaced) => this.lost(s, replaced));
     s.companion?.attach({
-      status: (status) => { if (status === "idle") this.turnEnded(s, true, null); this.setStatus(s, status); },
+      status: (status) => {
+        if (status === "waiting") { s.mainPromptWait = true; this.mainWaitingStarted(s); return; }
+        if (status === "idle") this.turnEnded(s, true, null);
+        this.setMainStatus(s, status);
+      },
       ask: async (tool, input, signal) => (await this.ask(s, tool, input, signal))?.decision ?? null,
       session: (id) => { if (id && id !== s.agentSessionId) this.reported(s, id); },
       subagents: (list) => this.subagentsAre(s, list),
       writing: (w) => this.writes(s, w),
-      failed: (said) => { this.settleAll(s, "idle"); this.noSubagents(s); this.turnEnded(s, false, said, true); this.setStatus(s, "idle"); this.handleFailure(s, said, false); },
+      failed: (said) => { this.settleAll(s); this.noSubagents(s); this.turnEnded(s, false, said, true); this.setMainStatus(s, "idle"); this.handleFailure(s, said, false); },
     });
   }
 
@@ -1454,7 +1460,7 @@ export class TerminalHost {
     s.profile = kept.profile; s.apiBaseUrl = kept.given.apiBaseUrl?.trim() || null; s.browserKey = kept.browserKey; s.given = kept.given; s.hold = kept.hold;
     s.device = this.device(s);
     if (kept.harness === "codex") {
-      s.term.parser.registerOscHandler(9, () => { s.attention = true; this.setStatus(s, "waiting"); return true; });
+      s.term.parser.registerOscHandler(9, () => { s.attention = true; this.mainWaitingStarted(s); return true; });
       s.term.parser.registerOscHandler(CODEX_STATE_OSC, (data) => this.codexState(s, data));
     }
     s.term.onTitleChange((t) => this.titleSet(s, t));
@@ -1507,11 +1513,11 @@ export class TerminalHost {
       if (after !== before) s.emit({ type: "name", name: after });
       this.titled(s);
     }
-    if (!grok || s.status === "exited" || grok.attention === s.attention) return;
+    if (!grok || s.mainStatus === "exited" || grok.attention === s.attention) return;
     s.attention = grok.attention;
-    if (grok.attention) this.setStatus(s, "waiting");
+    if (grok.attention) this.mainWaitingStarted(s);
     // Answered on its own screen: it goes on with the turn, or (refused, cancelled) the turn is over.
-    else if (s.status === "waiting" && !s.pending.size) { if (grok.working) this.busy(s); else this.setStatus(s, "idle"); }
+    else if (s.status === "waiting" && !this.stillWaiting(s)) { if (grok.working) this.busy(s); else this.setMainStatus(s, "idle"); }
   }
 
   /** Bytes typed into the terminal, as they are. */
@@ -1930,7 +1936,11 @@ export class TerminalHost {
     // The agent goes on: what waited for you on its screen was answered. (Not Grok's: its title says for how long
     // its screen waits, `titled` — a sub-agent of its goes on working beside a question that still stands.)
     // (Nor Antigravity's: each reading of its status line says whether it still waits.)
-    if (!agentId && call.event !== "SessionStart" && s.attention && s.harness !== "grok" && s.harness !== "agy") { s.attention = false; if (s.status === "waiting" && !this.stillWaiting(s)) this.setStatus(s, "working"); }
+    if (!agentId && call.event !== "SessionStart" && s.attention && s.harness !== "grok" && s.harness !== "agy") {
+      s.attention = false;
+      if (s.status === "waiting" && !this.stillWaiting(s) && call.event !== "Stop" && call.event !== "StopFailure" && call.event !== "StopCancelled") this.setMainStatus(s, "working");
+      else this.syncStatus(s);
+    }
     switch (call.event) {
       // A request answered in the terminal itself leaves its hook waiting here (Claude Code does not end it): what the
       // agent does next tells us — the tool ran (PostToolUse), the turn ended (Stop), or the user typed on (UserPromptSubmit).
@@ -1938,10 +1948,10 @@ export class TerminalHost {
         // The one after a compaction is the same session going on: in the middle of a turn it is still at work, and
         // its sub-agents with it. A sub-agent's own start is not the terminal's.
         if (agentId || p.source === "compact") return null;
-        this.noSubagents(s); this.setStatus(s, "idle"); return null;
+        this.noSubagents(s); this.setMainStatus(s, "idle"); return null;
       case "UserPromptSubmit": {
         if (agentId) return null;
-        this.settleAll(s, "working"); s.calls.clear(); this.progressed(s, null); this.setStatus(s, "working");
+        this.settleAll(s); s.calls.clear(); this.progressed(s, null); this.setMainStatus(s, "working");
         const prompt = typeof p.prompt === "string" ? p.prompt : "";
         // Claim our own one-shot auto-retry submission so `opts.prompted` keeps the room turn attribution and
         // `lastGiven` intact, without globally ignoring a hand-typed `继续` from the user (review #2802, user #2070).
@@ -1952,14 +1962,14 @@ export class TerminalHost {
       }
       case "Stop": {
         if (agentId) { this.clearSubagent(s, agentId); return null; }
-        this.settleAll(s, "idle"); s.calls.clear(); this.noSubagents(s); this.turnEnded(s, true, p.last_assistant_message); this.setStatus(s, "idle"); this.daybreakLooks(s);
+        this.settleAll(s); s.calls.clear(); this.noSubagents(s); this.turnEnded(s, true, p.last_assistant_message); this.setMainStatus(s, "idle"); this.daybreakLooks(s);
         this.opts.turnSaid?.(s.id, p.last_assistant_message);
         // A room's messages that waited for this turn to end (docs/chatroom-v0.md §5, §12): it goes on with them
         // instead of stopping. Claude Code takes them as added context (no "stop hook" notice on its screen); Codex as
         // the reason it may not stop yet.
         const mail = this.opts.mail?.(s.id, true) ?? null;
         if (!mail) return null;
-        this.setStatus(s, "working");
+        this.setMainStatus(s, "working");
         // Grok's Stop takes the same answer as Codex's (its docs: `{"decision":"block","reason"}`).
         return s.harness === "codex" || s.harness === "grok" ? { decision: "block", reason: mail } : { hookSpecificOutput: { hookEventName: "Stop", additionalContext: mail } };
       }
@@ -1977,21 +1987,18 @@ export class TerminalHost {
         const line = error || "这一轮出错结束";
         // Classify on the raw text before `errorNote` strips JSON fields or truncates.
         const classify = [shown, extra].filter(Boolean).join(" ");
-        // Unified rule for duplicate StopFailure at rest (lead #2839, review #2837, #2838, #2848):
-        // - Once this turn has settled with no new working turn since, drop any further `StopFailure` wholesale.
-        // - While this turn's auto-retry is waiting (`pending`, `sending`, `awaiting-start`), drop duplicate/empty/
-        //   unknown `StopFailure`s wholesale; only an explicit non-transient error (4xx, auth, quota, refusal, user
-        //   interrupt) falls through to cancel waiting and report the failure once.
-        if (s.status === "idle") {
+        // Unified rule for duplicate StopFailure at rest (lead #2839, #2878, review #2837, #2838, #2848, #2877):
+        // Check `s.mainStatus === "idle"` (main's own state, independent of display `waiting` from a sub-agent).
+        const wasMainIdle = s.mainStatus === "idle";
+        if (wasMainIdle) {
           if (s.turnSeq === s.retrySettledTurnSeq) return null;
           if (s.retryTicket !== null && s.retryTicket.turnSeq === s.turnSeq && s.retryTicket.phase !== "running" && !isExplicitNonTransientTurnError(classify)) {
             return null;
           }
         }
-        this.settleAll(s, "idle");
-        this.noSubagents(s);
+        if (!wasMainIdle) { this.settleAll(s); this.noSubagents(s); }
         this.turnEnded(s, false, line, true);
-        this.setStatus(s, "idle");
+        if (!wasMainIdle) this.setMainStatus(s, "idle");
         this.handleFailure(s, classify, true);
         return null;
       }
@@ -2002,14 +2009,13 @@ export class TerminalHost {
           s.calls.set(p.tool_use_id, { tool: String(p.tool_name ?? ""), input: JSON.stringify(p.tool_input ?? null), agentId });
         }
         if (agentId) {
-          // A sub-agent's tool call belongs to that sub-agent alone: record it on the sub-agent without
-          // overwriting the main session's activity or flipping a resting/waiting main session to `working`
+          // A sub-agent's tool call belongs to that sub-agent alone: never overwrite main activity or `mainStatus`
           // (review #2842, lead #2843, review #2844).
           this.subagentUsing(s, agentId, String(p.agent_type ?? ""), String(p.tool_name ?? ""), input);
         } else {
           this.using(s, String(p.tool_name ?? ""), input);
           this.subagentUsing(s, null, "", String(p.tool_name ?? ""), input);
-          this.setStatus(s, "working");
+          this.setMainStatus(s, "working");
         }
         const refused = this.opts.floor?.(String(p.tool_name ?? ""), input, s.cwd) ?? null;
         return refused ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: refused } } : null;
@@ -2029,12 +2035,12 @@ export class TerminalHost {
         const exact = call
           ? same.find((x) => x.call === call) ?? same.find((x) => !x.call && JSON.stringify(x.ask.input) === input)
           : same.find((x) => JSON.stringify(x.ask.input) === input) ?? (same.length === 1 ? same[0] : undefined);
-        if (exact) this.settle(s, exact.ask.id, null, s.waitResume);
+        if (exact) this.settle(s, exact.ask.id, null, true);
         if (agentId) {
-          this.clearSubagentWait(s, agentId);
+          if (s.subagentWaits.delete(agentId)) this.syncStatus(s);
         } else if (s.mainPromptWait) {
           s.mainPromptWait = false;
-          this.releaseWait(s);
+          this.syncStatus(s);
         }
         // Between two tool calls of Claude Code's own turn (not a sub-agent's), what must not wait for the turn's end
         // is put in front of it (docs/chatroom-v0.md §5): the user's words in a room.
@@ -2044,7 +2050,7 @@ export class TerminalHost {
         }
         // Grok asks on its own screen only: the tool it asked about has run, so that was answered (where its title
         // does not say so, grokHooks.ts) and the turn goes on.
-        if (s.harness === "grok" && !agentId && s.status === "waiting" && !this.stillWaiting(s)) this.setStatus(s, "working");
+        if (s.harness === "grok" && !agentId && !this.stillWaiting(s) && s.status === "waiting") this.setMainStatus(s, "working");
         return null;
       }
       // Grok: a tool call was refused — by its rules, or by you on its screen. Nothing of it waits any more; whether
@@ -2052,10 +2058,10 @@ export class TerminalHost {
       case "PermissionDenied": {
         if (typeof p.tool_use_id === "string") s.calls.delete(p.tool_use_id);
         if (agentId) {
-          this.clearSubagentWait(s, agentId);
+          if (s.subagentWaits.delete(agentId)) this.syncStatus(s);
         } else {
           s.mainPromptWait = false;
-          if (s.status === "waiting" && !this.stillWaiting(s)) this.setStatus(s, "working");
+          this.syncStatus(s);
         }
         return null;
       }
@@ -2063,9 +2069,9 @@ export class TerminalHost {
       // It rests; that is no result to tell of.
       case "StopCancelled": {
         if (agentId) { this.clearSubagent(s, agentId); return null; }
-        this.settleAll(s, "idle"); s.calls.clear(); this.noSubagents(s);
+        this.settleAll(s); s.calls.clear(); this.noSubagents(s);
         this.abortAutoRetry(s);
-        this.workDone(s); this.setStatus(s, "idle");
+        this.workDone(s); this.setMainStatus(s, "idle");
         return null;
       }
       // Grok says when it compacts its context and when that is over (Claude Code's is read off its screen).
@@ -2076,16 +2082,17 @@ export class TerminalHost {
         if (kind === "permission_prompt") {
           if (agentId) {
             s.subagentWaits.add(agentId);
-            this.setStatus(s, "waiting", true);
+            this.syncStatus(s);
           } else {
             s.mainPromptWait = true;
-            s.waitResume = "working";
-            this.setStatus(s, "waiting");
+            this.mainWaitingStarted(s);
+            if (s.mainStatus === "idle") { s.turnSeq += 1; s.mainStatus = "working"; }
           }
-        } else if (s.pending.size) {
-          this.setStatus(s, "waiting", !!agentId);
         } else if (!agentId && kind === "idle_prompt") {
-          this.setStatus(s, "idle");
+          // Only updates main's own state: preserves any sub-agent wait and never claims main's retry ticket (#2876, #2879).
+          this.setMainStatus(s, "idle");
+        } else {
+          this.syncStatus(s);
         }
         return null;
       }
@@ -2093,20 +2100,20 @@ export class TerminalHost {
       case "PiToolCall": {
         const call = piTool(String(p.tool ?? ""), p.input);
         this.using(s, call.tool, call.input);
-        this.setStatus(s, "working");
+        this.setMainStatus(s, "working");
         const refused = this.opts.floor?.(call.tool, call.input, s.cwd) ?? null;
         return refused ? { block: true, reason: refused } : null;
       }
       // pi says which session it writes (read above from `session_id`, as from any call): nothing else changes.
       case "PiSession": return null;
-      case "PiAgentStart": this.setStatus(s, "working"); return null;
+      case "PiAgentStart": this.setMainStatus(s, "working"); return null;
       // A run that ended on the API's error says what pi wrote of it (piExtension.ts `runError`): a failed turn.
       case "PiAgentEnd": {
         const raw = typeof p.error === "string" ? p.error.trim() : "";
         const error = raw ? errorNote(raw) : null;
-        const wasBusy = s.status === "working" || s.status === "waiting";
+        const wasBusy = s.mainStatus === "working" || this.hasMainWait(s);
         this.turnEnded(s, !error, error);
-        this.setStatus(s, "idle");
+        this.setMainStatus(s, "idle");
         // For ACP terminals, require explicit `inputClear: true` from `acpDriver` so a typed draft or queued user
         // message is never concatenated or bypassed by auto-retry (review #2805).
         if (error && wasBusy && p.start !== true && p.cancelled !== true && (!s.acp || p.inputClear === true)) {
@@ -2116,7 +2123,7 @@ export class TerminalHost {
         } else if (!error && wasBusy && p.cancelled === true) {
           this.abortAutoRetry(s);
         }
-        if (s.retryTicket?.phase !== "pending") this.opts.mail?.(s.id, false);
+        if (s.retryTicket?.phase !== "pending" && s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
         return null;
       }
       // ACP driver declined our `autoRetry` control because a draft or queued user message appeared in the meantime (#2805).
@@ -2131,7 +2138,7 @@ export class TerminalHost {
         this.writes(s, p.done === true || typeof p.text !== "string" ? null : { text: p.text.slice(0, MAX_WRITING), ...(p.thinking === true ? { thinking: true } : {}) });
         return null;
       // pi blocks on a question of its own (a confirm or a choice in its screen): the terminal waits for you.
-      case "PiWaiting": this.setStatus(s, "waiting"); return null;
+      case "PiWaiting": s.mainPromptWait = true; this.mainWaitingStarted(s); return null;
       // Antigravity's status line (agy.ts): what it is doing, whether it waits for an answer on its screen, how it
       // asks, the conversation's title and the model it is on. (Which conversation it writes: read above.)
       // Claude Code's status line (meter.ts): how full the context and the allowances are. Several runs may leave the
@@ -2164,11 +2171,11 @@ export class TerminalHost {
           if (named) s.effort = named.effort;
           if (model !== s.modelNow) { s.modelNow = model; s.emit({ type: "model", model }); }
         }
-        if (now.state === "waiting") { s.attention = true; this.setStatus(s, "waiting"); }
-        else if (now.state === "working") { s.attention = false; this.setStatus(s, "working"); }
+        if (now.state === "waiting") { s.attention = true; this.mainWaitingStarted(s); }
+        else if (now.state === "working") { s.attention = false; this.setMainStatus(s, "working"); }
         else if (now.state === "idle" || now.state === "error") {
           s.attention = false;
-          const wasBusy = s.status === "working" || s.status === "waiting";
+          const wasBusy = s.mainStatus === "working" || this.hasMainWait(s);
           const isErr = now.state === "error";
           const hasAgyErr = Boolean(s.agentSessionId && this.opts.agyError);
           // On `idle` when `agyError` will look again for a late error step, wait until that look confirms no error
@@ -2179,8 +2186,8 @@ export class TerminalHost {
             s.agyTurnEndInputSeq = s.userInputSeq;
             s.agyTurnActive = true;
             this.turnEnded(s, !isErr, isErr ? "这一轮出错结束" : null, false, deferReset);
-            this.setStatus(s, "idle");
-          } else this.setStatus(s, "idle");
+            this.setMainStatus(s, "idle");
+          } else this.setMainStatus(s, "idle");
           // Hold `lastTurn.retrying` and `mail` across the second-look window when auto-retry might act on a late
           // error step, then reveal the normal completion or original failure once confirmed (#2803).
           const wantHold = wasBusy && hasAgyErr && this.o.autoRetry && (s.retryBudget === "ready" || s.retryTicket !== null);
@@ -2188,7 +2195,7 @@ export class TerminalHost {
           if (isErr && wasBusy && !handled) this.settleRetryTicket(s, "failed", true);
           // It leaves no program waiting: what a room has for it is typed in now that it rests (`say`), unless waiting
           // to auto-retry or holding for a late agy error step.
-          if (wasBusy && !this.retryBusy(s) && !s.agyHolding) this.opts.mail?.(s.id, false);
+          if (wasBusy && !this.retryBusy(s) && !s.agyHolding && s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
         }
         return null;
       }
@@ -2201,14 +2208,14 @@ export class TerminalHost {
         // there is, and it is followed as before.
         if (s.hooks && s.sessionByHook && thread && thread !== s.agentSessionId) return null;
         if (thread) this.reported(s, thread);
-        if (p.type === "agent-turn-complete") { this.turnEnded(s, true, p["last-assistant-message"]); this.opts.turnSaid?.(s.id, p["last-assistant-message"]); this.setStatus(s, "idle"); if (!s.hooks) this.opts.mail?.(s.id, false); }
+        if (p.type === "agent-turn-complete") { this.turnEnded(s, true, p["last-assistant-message"]); this.opts.turnSaid?.(s.id, p["last-assistant-message"]); this.setMainStatus(s, "idle"); if (!s.hooks && !this.stillWaiting(s)) this.opts.mail?.(s.id, false); }
         return null;
       }
       // The ACP driver (acpDriver.ts). A tool the agent begins: what the terminal is doing. One it asks leave for
       // (`session/request_permission`): refused at once where it touches a protected path, else a card, and the
       // driver picks the agent's own option by the answer; nobody answering is a refusal — the driver has no screen
       // of the agent's to ask on.
-      case "AcpTool": this.using(s, String(p.tool_name ?? ""), p.tool_input ?? null); this.setStatus(s, "working"); return null;
+      case "AcpTool": this.using(s, String(p.tool_name ?? ""), p.tool_input ?? null); this.setMainStatus(s, "working"); return null;
       case "AcpToolEnd": return null;
       case "AcpEffort": if (typeof p.effort === "string" && p.effort) { s.effort = p.effort.slice(0, 40); this.persist(s); } return null;
       case "AcpPermission": {
@@ -2216,9 +2223,8 @@ export class TerminalHost {
         const input = p.tool_input ?? null;
         const refused = this.opts.floor?.(tool, (input ?? {}) as Record<string, unknown>, s.cwd) ?? null;
         if (refused) return { decision: "deny", reason: refused };
-        s.waitResume = "working";
         const reply = await this.ask(s, tool, input, signal);
-        if (reply && this.sessions.get(s.id) === s && s.status === "waiting" && !this.stillWaiting(s)) this.setStatus(s, "working");
+        if (reply && this.sessions.get(s.id) === s) this.syncStatus(s);
         return { decision: reply?.decision === "allow" ? "allow" : "deny" };
       }
       case "PermissionRequest": {
@@ -2228,9 +2234,6 @@ export class TerminalHost {
         const tied = new Set([...s.pending.values()].map((x) => x.call));
         const wanted = JSON.stringify(input);
         const call = [...s.calls].reverse().find(([id, c]) => c.agentId === agentId && c.tool === tool && c.input === wanted && !tied.has(id))?.[0];
-        // Main permission requests always resume `working`; sub-agent requests preserve `s.waitResume` (`idle` when
-        // main is at rest, `working` when main is active) and must not claim main's retry ticket (#2842, #2870).
-        if (!agentId) s.waitResume = "working";
         const reply = await this.ask(s, tool, input, signal, call, agentId ?? undefined);
         if (!reply) return null;   // nobody answered: the agent asks in the terminal
         if (reply.decision === "deny") return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "deny", message: "在 AgentSwitch 上被拒绝。" } } };
@@ -2272,7 +2275,7 @@ export class TerminalHost {
    *  the user's place and never mixes with what the user is typing. False: not given now. */
   async say(id: string, text: string): Promise<boolean> {
     const s = this.sessions.get(id);
-    if (!s || s.status !== "idle" || this.retryBusy(s) || s.agyHolding || s.codexLook !== null || s.pending.size || s.attention) return false;
+    if (!s || s.mainStatus !== "idle" || this.stillWaiting(s) || this.retryBusy(s) || s.agyHolding || s.codexLook !== null) return false;
     // Given: a list its screen puts up next is its own, not one a command of the person's opened (`byPerson`).
     if (s.companion?.say && await s.companion.say(text).catch(() => false)) { this.ownEnds(s); return true; }
     if (s.acp) { this.ownEnds(s); this.write(id, replyBytes(text, true, true)); return true; }
@@ -2280,7 +2283,7 @@ export class TerminalHost {
     // program is gone — ended by Claude Code, or lost while the service restarted (user #847: a member at rest across
     // an update was never woken, its messages said `idle: it gets the message now` and stayed `sent`).
     if (s.harness !== "codex" && s.harness !== "opencode" && s.harness !== "grok" && s.harness !== "agy" && s.harness !== "claude-code") return false;
-    if (this.sessions.get(id) !== s || (s.status as TerminalStatus) !== "idle" || this.retryBusy(s) || s.agyHolding || s.codexLook !== null || this.choicesNow(s) || !this.inputClear(s)) return false;
+    if (this.sessions.get(id) !== s || (s.mainStatus as string) !== "idle" || this.stillWaiting(s) || this.retryBusy(s) || s.agyHolding || s.codexLook !== null || this.choicesNow(s) || !this.inputClear(s)) return false;
     this.ownEnds(s);
     this.write(id, replyBytes(text, this.bracketedPaste(id), true));
     return true;
@@ -2295,13 +2298,13 @@ export class TerminalHost {
     const s = this.sessions.get(id);
     if (!s || s.harness !== "claude-code" || s.acp || s.status !== "working") { if (s) s.quietSince = null; return false; }
     const now = this.o.now();
-    const quiet = now - s.statusSince >= RESTING_MS && !s.pending.size && !s.attention && !this.choicesNow(s) && this.inputClear(s)
+    const quiet = now - s.statusSince >= RESTING_MS && !this.stillWaiting(s) && !this.choicesNow(s) && this.inputClear(s)
       && !workingOnScreen(this.screenTail(s.id, s.rows));
     if (!quiet) { s.quietSince = null; return false; }
     s.quietSince ??= now;
     if (now - s.quietSince < RESTING_MS) return false;
     s.quietSince = null;
-    this.setStatus(s, "idle");
+    this.setMainStatus(s, "idle");
     return true;
   }
 
@@ -2335,7 +2338,7 @@ export class TerminalHost {
       do await new Promise((r) => setTimeout(r, o.stepMs ?? 100));
       while (this.sessions.get(id) === s && (s.status as string) !== "exited" && !this.inputClear(s) && this.o.now() < until);
     }
-    const asking = (): boolean => s.status === "waiting" || s.pending.size > 0 || s.attention || !!this.choicesNow(s);
+    const asking = (): boolean => s.status === "waiting" || this.stillWaiting(s) || !!this.choicesNow(s);
     if (asking()) return { given: false, why: "它在等你回答或批准，先处理那个" };
     if (!this.inputClear(s)) return { given: false, why: "它的输入框里有没发出的字" };
     if (s.status !== "idle") {
@@ -2362,7 +2365,7 @@ export class TerminalHost {
     if (!s || s.status === "exited") return { ok: false, why: "它的终端已经结束" };
     if (s.harness !== "claude-code" || s.acp) return { ok: false, why: "这个 agent 的旁路提问还没有接" };
     if (s.status !== "working") return { ok: false, why: "它此刻没在工作" };
-    if (s.pending.size || s.attention || this.choicesNow(s)) return { ok: false, why: "它在等你回答或批准" };
+    if (this.stillWaiting(s) || this.choicesNow(s)) return { ok: false, why: "它在等你回答或批准" };
     if (!this.inputClear(s)) return { ok: false, why: "它的输入框里有没发出的字" };
     this.write(id, replyBytes(`/btw ${question}`, this.bracketedPaste(id), true));
     const step = o.stepMs ?? 250, still = o.stillMs ?? 4000, until = this.o.now() + (o.waitMs ?? 60_000);
@@ -2540,10 +2543,10 @@ export class TerminalHost {
 
   /** Working; without hooks, until the output stops for a while. */
   private busy(s: Session): void {
-    this.setStatus(s, "working");
+    this.setMainStatus(s, "working");
     if (s.hooks) return;
     if (s.idleTimer) clearTimeout(s.idleTimer);
-    s.idleTimer = setTimeout(() => { if (s.status === "working") this.setStatus(s, "idle"); }, this.o.idleAfterMs);
+    s.idleTimer = setTimeout(() => { if (s.mainStatus === "working") this.setMainStatus(s, "idle"); }, this.o.idleAfterMs);
     s.idleTimer.unref();
   }
 
@@ -2561,7 +2564,7 @@ export class TerminalHost {
     s.companion?.detach?.();
     for (const pid of [...s.pending.keys()]) this.settle(s, pid, null);
     this.noSubagents(s);
-    this.setStatus(s, "exited");
+    this.setMainStatus(s, "exited");
     this.started(s);   // a message waiting for it is not written now: the route sees it ended
     s.emit({ type: "exit", code: 129 });
     this.ended(s.id, false, false);
@@ -2578,7 +2581,7 @@ export class TerminalHost {
     s.companion?.stop();
     for (const pid of [...s.pending.keys()]) this.settle(s, pid, null);
     this.noSubagents(s);
-    this.setStatus(s, "exited");
+    this.setMainStatus(s, "exited");
     this.started(s);   // a message waiting for it is not written now: the route sees it ended
     s.emit({ type: "exit", code });
     this.unpersist(s);
@@ -2596,8 +2599,8 @@ export class TerminalHost {
     // A terminal at work; or one that waits on a permission of its hook's: the user answered it in Codex's own screen
     // with Esc, Codex kills the hook, and the hook's closed request would set `working` again with nothing left to end
     // it (review #83). A wait with no request of ours (OSC 9 alone) stays.
-    if ((state !== "error" && state !== "idle") || !(s.status === "working" || (s.status === "waiting" && s.pending.size > 0))) return true;
-    this.settleAll(s, "idle");
+    if ((state !== "error" && state !== "idle") || !(s.mainStatus === "working" || (s.status === "waiting" && s.pending.size > 0))) return true;
+    this.settleAll(s);
     s.calls.clear();
     this.noSubagents(s);
     // An error is a turn that ended badly (as Claude Code's StopFailure; its words are in the record, record.ts); an
@@ -2609,11 +2612,11 @@ export class TerminalHost {
       const screenErr = rawErr && rawErr !== s.codexTurnStartError ? rawErr : null;
       const line = screenErr ? errorNote(screenErr) : "这一轮出错结束";
       this.turnEnded(s, false, line, true);
-      this.setStatus(s, "idle");
+      this.setMainStatus(s, "idle");
       if (screenErr) this.handleFailure(s, screenErr, false);
       else if (s.retryTicket?.phase === "pending") this.cancelAutoRetry(s, true);
       else if (s.retryTicket) this.settleRetryTicket(s, "failed", false);
-      else if (this.o.autoRetry && s.retryBudget === "ready" && !s.pending.size && !s.attention && !this.choicesNow(s)) {
+      else if (this.o.autoRetry && s.retryBudget === "ready" && !this.stillWaiting(s) && !this.choicesNow(s)) {
         // Hold `lastTurn.retrying` across the brief delayed look so `liveSnapshot.ended` does not prematurely alert
         // before the screen error draws (#2803); stripped if no fresh transient error appears.
         if (s.lastTurn) s.lastTurn = { ...s.lastTurn, retrying: true };
@@ -2623,7 +2626,7 @@ export class TerminalHost {
     }
     this.abortAutoRetry(s);
     this.workDone(s);
-    this.setStatus(s, "idle");
+    this.setMainStatus(s, "idle");
     return true;
   }
 
@@ -2636,21 +2639,21 @@ export class TerminalHost {
     s.codexLook = setTimeout(() => {
       s.codexLook = null;
       if (this.sessions.get(s.id) !== s) return;
-      if (s.status !== "idle" || s.userInputSeq !== inputSeq) {
-        if (s.status === "idle") this.stripRetrying(s);
+      if (s.mainStatus !== "idle" || s.userInputSeq !== inputSeq) {
+        if (s.mainStatus === "idle") this.stripRetrying(s);
         return;
       }
       const raw = codexErrorOnScreen(this.screenAll(s));
       const screenErr = raw && raw !== s.codexTurnStartError ? raw : null;
       if (!screenErr) {
         this.stripRetrying(s);
-        this.opts.mail?.(s.id, false);
+        if (!this.stillWaiting(s)) this.opts.mail?.(s.id, false);
         return;
       }
       if (s.lastTurn && !s.lastTurn.ok) s.lastTurn = { ...s.lastTurn, line: errorNote(screenErr).slice(0, 400) };
       this.stripRetrying(s);
       this.handleFailure(s, screenErr, false);
-      if (s.retryTicket?.phase !== "pending") this.opts.mail?.(s.id, false);
+      if (s.retryTicket?.phase !== "pending" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
     }, this.o.codexErrorLookMs);
     s.codexLook.unref();
   }
@@ -2682,13 +2685,13 @@ export class TerminalHost {
         s.agyPendingMail = false;
         s.agyHolding = false;
         if (s.agyLook) { clearTimeout(s.agyLook); s.agyLook = null; }
-        if (s.status === "working" || s.status === "waiting") return true;   // a newer turn already runs: that one is not over
+        if (s.mainStatus === "working" || this.hasMainWait(s)) return true;   // a newer turn already runs: that one is not over
         // Check against the frozen input sequence from this turn's FIRST finish on BOTH immediate and delayed paths (#2803, #2808).
         const userIntervened = s.agyTurnEndInputSeq !== null && s.userInputSeq !== s.agyTurnEndInputSeq;
         this.turnEnded(s, false, e.text, true);
         if (userIntervened || !canRetryTurn) this.settleRetryTicket(s, "failed", pendingFailed);
         else this.handleFailure(s, e.text, pendingFailed);
-        if (pendingMail && s.retryTicket?.phase !== "pending" && s.status === "idle") this.opts.mail?.(s.id, false);
+        if (pendingMail && s.retryTicket?.phase !== "pending" && s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
         return true;
       }
     }
@@ -2704,8 +2707,8 @@ export class TerminalHost {
       s.agyHolding = false;
       if (wasHolding && s.retryTicket?.phase !== "pending") this.stripRetrying(s);
       if (pendingOk && s.retryTicket?.phase !== "pending") this.settleRetryTicket(s, "succeeded");
-      if (pendingFailed) this.settleRetryTicket(s, "failed", s.status === "idle");
-      if (pendingMail && s.retryTicket?.phase !== "pending" && s.status === "idle") this.opts.mail?.(s.id, false);
+      if (pendingFailed) this.settleRetryTicket(s, "failed", s.mainStatus === "idle");
+      if (pendingMail && s.retryTicket?.phase !== "pending" && s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
       return true;
     }
     if (callFailed) s.agyPendingFailed = true;
@@ -2725,7 +2728,7 @@ export class TerminalHost {
   /** A turn ended: from work (a repeated Stop, a start-up idle is none), or `always` (the program exited on an error). */
   private turnEnded(s: Session, ok: boolean, said: unknown, always = false, deferReset = false): void {
     this.workDone(s);
-    if (!always && s.status !== "working" && s.status !== "waiting") return;
+    if (!always && s.mainStatus !== "working" && !this.hasMainWait(s)) return;
     if (s.retryTicket) {
       if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
       s.retryTicket.claimPrompt = false;
@@ -2758,9 +2761,9 @@ export class TerminalHost {
       && s.retryBudget === "ready"
       && s.retryTicket === null
       && s.turnSeq > 0 && s.turnSeq !== s.retrySettledTurnSeq
-      && s.status === "idle"
+      && s.mainStatus === "idle"
       && (s.acp || AUTO_RETRY_HARNESSES.has(s.harness))
-      && !s.pending.size && !s.attention
+      && !this.stillWaiting(s)
       && transient
       && (s.acp || (!this.choicesNow(s) && !retryOnScreen(this.screenAll(s), this.o.now())));
     if (!canRetry) {
@@ -2793,17 +2796,17 @@ export class TerminalHost {
   private async executeAutoRetry(s: Session, ticket: RetryTicket): Promise<void> {
     if (this.sessions.get(s.id) !== s || s.retryTicket !== ticket || ticket.phase !== "pending") return;
     if (ticket.turnSeq !== s.turnSeq || ticket.inputSeq !== s.userInputSeq) { this.settleRetryTicket(s, "cancel"); return; }
-    if (!this.o.autoRetry || s.status !== "idle" || s.pending.size || s.attention) { this.settleRetryTicket(s, "cancel"); return; }
+    if (!this.o.autoRetry || s.mainStatus !== "idle" || this.stillWaiting(s)) { this.settleRetryTicket(s, "cancel"); return; }
     if (!s.acp && retryOnScreen(this.screenAll(s), this.o.now())) { this.settleRetryTicket(s, "cancel"); return; }
     if (s.companion?.say) {
       if (this.choicesNow(s)) { this.settleRetryTicket(s, "cancel"); return; }
       s.retryBudget = "spent";
       ticket.phase = "sending";
       const ok = await s.companion.say(AUTO_RETRY_TEXT).catch(() => false);
-      if (s.retryTicket !== ticket || this.sessions.get(s.id) !== s || (s.status as TerminalStatus) === "exited") return;
+      if (s.retryTicket !== ticket || this.sessions.get(s.id) !== s || (s.mainStatus as string) === "exited") return;
       if (!ok) { this.settleRetryTicket(s, "send-failed"); return; }
       this.ownEnds(s);
-      if ((s.status as TerminalStatus) === "idle") this.armTicketStart(s, ticket);
+      if ((s.mainStatus as string) === "idle") this.armTicketStart(s, ticket);
       else ticket.phase = "running";
       this.setAutoRetryNotice(s, AUTO_RETRY_NOTICE_TEXT);
       return;
@@ -2839,7 +2842,7 @@ export class TerminalHost {
       ticket.startTimer = null;
       if (this.sessions.get(s.id) !== s || s.retryTicket !== ticket) return;
       this.settleRetryTicket(s, "start-timeout");
-      if (s.status === "idle") this.opts.mail?.(s.id, false);
+      if (s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
     }, this.o.autoRetryStartMs);
     ticket.startTimer.unref();
   }
@@ -2875,7 +2878,7 @@ export class TerminalHost {
     if (outcome === "send-failed") {
       s.retryBudget = "ready";
       this.stripRetrying(s);
-      if (s.status === "idle") emitFailedOnce();
+      if (s.mainStatus === "idle") emitFailedOnce();
       return;
     }
     if (outcome === "cancel") {
@@ -2885,7 +2888,7 @@ export class TerminalHost {
     }
     if (outcome === "start-timeout" || (outcome === "failed" && ticket)) s.retryBudget = "spent";
     this.stripRetrying(s);
-    if (outcome !== "start-timeout" || s.status === "idle" || (s.status === "waiting" && s.waitResume === "idle")) emitFailedOnce();
+    if (outcome !== "start-timeout" || s.mainStatus === "idle") emitFailedOnce();
   }
 
   private setAutoRetryNotice(s: Session, text: string | null): void {
@@ -2909,7 +2912,7 @@ export class TerminalHost {
     if (hadCodexLook && s.retryTicket?.phase !== "pending") {
       if (notifyFailed) s.retrySettledTurnSeq = s.turnSeq;
       this.stripRetrying(s);
-      if (notifyFailed && s.status === "idle") this.opts.mail?.(s.id, false);
+      if (notifyFailed && s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
     }
     this.releaseAgyHold(s, notifyFailed);
     if (s.retryTicket?.phase !== "pending") return;
@@ -2936,8 +2939,8 @@ export class TerminalHost {
     s.agyPendingFailed = false;
     s.agyPendingMail = false;
     if (s.retryTicket?.phase !== "pending") this.stripRetrying(s);
-    if (notify && pendingFailed && s.status === "idle") this.settleRetryTicket(s, "failed", true);
-    if (notify && pendingMail && s.status === "idle") this.opts.mail?.(s.id, false);
+    if (notify && pendingFailed && s.mainStatus === "idle") this.settleRetryTicket(s, "failed", true);
+    if (notify && pendingMail && s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
   }
 
   /** Hard cleanup on exit/remove/detach/session switch: cancels timers and in-flight companion retry without calling
@@ -2986,17 +2989,12 @@ export class TerminalHost {
     return this.sessions.get(id)?.lastTurn ?? null;
   }
 
+  private hasMainWait(s: Session): boolean {
+    return s.attention || s.mainPromptWait || [...s.pending.values()].some((x) => !x.agentId);
+  }
+
   private stillWaiting(s: Session): boolean {
     return s.pending.size > 0 || s.attention || s.mainPromptWait || s.subagentWaits.size > 0;
-  }
-
-  private releaseWait(s: Session, after?: TerminalStatus): void {
-    if (s.status !== "waiting" || this.stillWaiting(s)) return;
-    this.setStatus(s, after ?? s.waitResume);
-  }
-
-  private clearSubagentWait(s: Session, agentId: string): void {
-    if (s.subagentWaits.delete(agentId)) this.releaseWait(s);
   }
 
   private clearSubagent(s: Session, agentId: string): void {
@@ -3005,30 +3003,35 @@ export class TerminalHost {
       if (c.agentId === agentId) s.calls.delete(cid);
     }
     for (const [pid, p] of [...s.pending.entries()]) {
-      if (p.agentId === agentId) this.settle(s, pid, null, s.waitResume);
+      if (p.agentId === agentId) this.settle(s, pid, null, true);
     }
-    this.clearSubagentWait(s, agentId);
+    if (s.subagentWaits.delete(agentId)) this.syncStatus(s);
   }
 
   private ask(s: Session, tool: string, input: unknown, signal?: AbortSignal, call?: string, agentId?: string): Promise<PermissionReply | null> {
-    if (s.status === "exited" || signal?.aborted) return Promise.resolve(null);
+    if (s.mainStatus === "exited" || signal?.aborted) return Promise.resolve(null);
     const id = randomUUID().slice(0, 8);
     const questions = askQuestions(tool, input);
     const ask: PermissionAsk = { id, tool, summary: permissionSummary(tool, input), input, at: this.o.now(), ...(questions ? { questions } : {}) };
     return new Promise((resolve) => {
       const timer = setTimeout(() => this.settle(s, id, null), this.o.permissionTimeoutMs);
       timer.unref();
-      const gone = () => { if (s.pending.has(id)) this.settle(s, id, null, s.waitResume); };
+      const gone = () => { if (s.pending.has(id)) this.settle(s, id, null, true); };
       signal?.addEventListener("abort", gone, { once: true });
       s.pending.set(id, { ask, resolve: (d) => { signal?.removeEventListener("abort", gone); resolve(d); }, timer, ...(call ? { call } : {}), ...(agentId ? { agentId } : {}) });
-      this.setStatus(s, "waiting", Boolean(agentId));
+      if (agentId) {
+        this.syncStatus(s);
+      } else {
+        this.mainWaitingStarted(s);
+        if (s.mainStatus === "idle") { s.turnSeq += 1; s.mainStatus = "working"; }
+      }
       s.emit({ type: "permission", request: ask });
     });
   }
 
-  /** `after`: the status once no request is left (default: `s.waitResume` after an answer, waiting when none came, since
-   *  the agent then asks in the terminal). */
-  private settle(s: Session, id: string, reply: PermissionReply | null, after?: TerminalStatus): void {
+  /** `cleared`: true when settled by `PostToolUse`, hook abort, or turn/sub-agent end (not timeout); `sync`: false when
+   *  called inside `settleAll` right before `setMainStatus`. */
+  private settle(s: Session, id: string, reply: PermissionReply | null, cleared = false, sync = true): void {
     const p = s.pending.get(id);
     if (!p) return;
     s.pending.delete(id);
@@ -3036,7 +3039,7 @@ export class TerminalHost {
     p.resolve(reply);
     const decision = reply?.decision ?? null;
     s.emit({ type: "permission_resolved", id, decision });
-    if (decision || after !== undefined) {
+    if (decision || cleared) {
       if (p.agentId) {
         if (![...s.pending.values()].some((x) => x.agentId === p.agentId)) s.subagentWaits.delete(p.agentId);
       } else {
@@ -3049,26 +3052,23 @@ export class TerminalHost {
       if (p.agentId) s.subagentWaits.add(p.agentId);
       else s.mainPromptWait = true;
     }
-    if (s.status === "waiting" && !this.stillWaiting(s)) {
-      this.setStatus(s, after ?? (decision ? s.waitResume : "waiting"));
-    }
+    if (sync) this.syncStatus(s);
   }
 
-  private settleAll(s: Session, after: TerminalStatus): void {
+  private settleAll(s: Session): void {
     s.mainPromptWait = false;
     s.subagentWaits.clear();
-    if (after === "idle" || after === "working") s.waitResume = after;
-    for (const id of [...s.pending.keys()]) this.settle(s, id, null, after);
+    for (const id of [...s.pending.keys()]) this.settle(s, id, null, true, false);
   }
 
   /** It begins compacting its context, or that is over. While it lasts the terminal is at work on `Compact`; after,
    *  it is what it was before. Not a turn: no result is kept. */
   private compacts(s: Session, on: boolean): void {
     if (on) {
-      if (s.status === "exited" || s.status === "waiting") return;
-      s.compactFrom ??= s.status === "working" ? "working" : "idle";
+      if (s.mainStatus === "exited" || this.stillWaiting(s)) return;
+      s.compactFrom ??= s.mainStatus === "working" ? "working" : "idle";
       s.activity = { tool: COMPACT_TOOL, target: "" };
-      if (s.status === "working") this.doing(s); else this.setStatus(s, "working");
+      if (s.mainStatus === "working") this.doing(s); else this.setMainStatus(s, "working");
       return;
     }
     const from = s.compactFrom;
@@ -3076,7 +3076,7 @@ export class TerminalHost {
     if (!from) return;
     const doing = s.activity?.tool === COMPACT_TOOL;
     if (doing) s.activity = null;
-    if (from === "idle" && s.status === "working") this.setStatus(s, "idle");
+    if (from === "idle" && s.mainStatus === "working") this.setMainStatus(s, "idle");
     else if (doing) this.doing(s);
   }
 
@@ -3188,7 +3188,7 @@ export class TerminalHost {
   async learnCommands(id: string): Promise<void> {
     const s = this.sessions.get(id);
     if (!s || s.acp || s.learning || !s.program || this.learned.has(`${s.harness}\n${s.program}`)) return;
-    const ready = () => s.status === "idle" && !this.retryBusy(s) && !s.agyHolding && s.codexLook === null && !s.pending.size && !s.attention && !this.choicesNow(s) && inputEmpty(screenRows(s.term, s.rows));
+    const ready = () => s.status === "idle" && !this.retryBusy(s) && !s.agyHolding && s.codexLook === null && !this.stillWaiting(s) && !this.choicesNow(s) && inputEmpty(screenRows(s.term, s.rows));
     if (!ready()) return;
     s.learning = true;
     s.learnCut = false;
@@ -3444,79 +3444,98 @@ export class TerminalHost {
     s.emit({ type: "progress", progress: now });
   }
 
-  private setStatus(s: Session, status: TerminalStatus, bySubagent = false): void {
-    if (s.status === "exited") return;
-    // Only the main session entering `waiting` claims an `awaiting-start` retry ticket or cancels a pending retry;
-    // a background sub-agent's permission prompt must preserve main's start timer and delivery guard (review #2870).
-    if (status === "waiting" && !bySubagent) {
-      if (s.retryTicket?.phase === "awaiting-start") {
-        if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
-        s.retryTicket.claimPrompt = false;
-        s.retryTicket.phase = "running";
+  /** Updates the main session's own turn state (`idle` / `working` / `exited`) and recomputes displayed `s.status`.
+   *  NEVER called by sub-agent events (lead #2878). */
+  private setMainStatus(s: Session, next: "idle" | "working" | "exited"): void {
+    if (s.mainStatus === "exited") return;
+    const prev = s.mainStatus;
+    s.mainStatus = next;
+    if (next === "exited") {
+      s.mainPromptWait = false;
+      s.subagentWaits.clear();
+      s.activity = null; s.compactFrom = null; this.progressed(s, null); this.writes(s, null);
+      this.retries(s, null);
+      if (s.trouble) { s.trouble = ""; s.notices = s.notices.filter((n) => n.id !== TROUBLE_NOTICE); s.emit({ type: "notices", notices: [...s.notices] }); }
+      this.stopAutoRetry(s, true);
+    } else if (next === "idle") {
+      s.mainPromptWait = false;
+      if (prev !== "idle") {
+        s.activity = null; s.compactFrom = null; this.progressed(s, null); this.writes(s, null);
+        this.retries(s, null);
+        if (s.trouble) { s.trouble = ""; s.notices = s.notices.filter((n) => n.id !== TROUBLE_NOTICE); s.emit({ type: "notices", notices: [...s.notices] }); }
       }
-      this.cancelAutoRetry(s, true);
+    } else if (next === "working") {
+      s.mainPromptWait = false;
+      if (prev !== "working") {
+        // If a previous agy turn ended cleanly and was waiting on its second error look, settle that look BEFORE
+        // incrementing `s.turnSeq` (and before `cancelAutoRetry` releases `agyHolding`), so settling records the
+        // previous turn's seq (not the new turn's), starts with a fresh retry budget, and clears stale `agyLook`.
+        if (s.agyLook) { clearTimeout(s.agyLook); s.agyLook = null; }
+        if ((s.agyPendingOk || s.agyPendingFailed || s.agyHolding) && s.agentSessionId && this.opts.agyError) {
+          const e = this.opts.agyError(s.agentSessionId);
+          const hadOk = s.agyPendingOk;
+          s.agyPendingOk = false;
+          s.agyPendingFailed = false;
+          s.agyPendingMail = false;
+          s.agyHolding = false;
+          if (e && e.at > Math.max(s.createdAt, s.agyErrorAt)) {
+            s.agyErrorAt = e.at;
+            if (s.agyTurnStartAt !== null && e.at < s.agyTurnStartAt && hadOk && s.retryTicket?.phase !== "pending") this.settleRetryTicket(s, "succeeded");
+            else if (s.retryTicket?.phase === "running") this.settleRetryTicket(s, "drop");
+          } else if (hadOk && s.retryTicket?.phase !== "pending") {
+            this.settleRetryTicket(s, "succeeded");
+          }
+        } else {
+          s.agyPendingOk = false;
+          s.agyPendingFailed = false;
+          s.agyPendingMail = false;
+          s.agyHolding = false;
+        }
+        s.turnSeq += 1;
+        if (s.retryTicket?.phase === "awaiting-start") {
+          if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
+          s.retryTicket.phase = "running";
+        }
+        this.cancelAutoRetry(s, false);
+        s.codexTurnStartError = s.harness === "codex" && !s.acp ? codexErrorOnScreen(this.screenAll(s)) : null;
+        s.agyTurnEndInputSeq = null;
+        s.agyTurnActive = false;
+        if (s.harness === "agy") s.agyTurnStartAt = this.o.now();
+      }
     }
-    if (s.status === status) return;
-    s.status = status;
+    this.syncStatus(s);
+  }
+
+  /** Main session itself began waiting on a prompt/card: claims an `awaiting-start` retry ticket, cancels a pending
+   *  retry, and recomputes displayed `s.status`. NEVER called for sub-agent waits (review #2870, lead #2878). */
+  private mainWaitingStarted(s: Session): void {
+    if (s.mainStatus === "exited") return;
+    if (s.retryTicket?.phase === "awaiting-start") {
+      if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
+      s.retryTicket.claimPrompt = false;
+      s.retryTicket.phase = "running";
+    }
+    this.cancelAutoRetry(s, true);
+    this.syncStatus(s);
+  }
+
+  /** Recomputes displayed `s.status` from `s.mainStatus` + `stillWaiting(s)` and emits status/side-effects on change. */
+  private syncStatus(s: Session): void {
+    const next: TerminalStatus = s.mainStatus === "exited" ? "exited" : this.stillWaiting(s) ? "waiting" : s.mainStatus;
+    if (s.status === next) return;
+    s.status = next;
     s.statusSince = this.o.now();
-    if (status === "idle" || status === "working") { s.waitResume = status; s.mainPromptWait = false; }
-    else if (status === "exited") { s.waitResume = "idle"; s.mainPromptWait = false; s.subagentWaits.clear(); }
-    if (status === "idle" || status === "exited") { s.activity = null; s.compactFrom = null; this.progressed(s, null); this.writes(s, null); }
     // A program that ended asks nothing: the list its screen still shows (the folder question, answered "No") is gone.
-    if (status === "exited" && s.choices) { s.choices = null; s.emit({ type: "choices", choices: null }); }
-    if (status === "exited" && s.notices.some((n) => n.id === SETUP_NOTICE)) {
+    if (next === "exited" && s.choices) { s.choices = null; s.emit({ type: "choices", choices: null }); }
+    if (next === "exited" && s.notices.some((n) => n.id === SETUP_NOTICE)) {
       s.notices = s.notices.filter((n) => n.id !== SETUP_NOTICE);
       s.emit({ type: "notices", notices: [...s.notices] });
     }
-    // At rest or ended it tries nothing again: the line may still stand on its screen, the notice does not.
-    if (status === "idle" || status === "exited") this.retries(s, null);
-    if ((status === "idle" || status === "exited") && s.trouble) {
-      s.trouble = "";
-      s.notices = s.notices.filter((n) => n.id !== TROUBLE_NOTICE);
-      s.emit({ type: "notices", notices: [...s.notices] });
-    }
-    if (status === "idle" || status === "exited") this.clearRelay(s, true);
-    else if (status === "waiting") this.clearRelay(s, false);
-    else if (status === "working") this.relayLooks(s);
-    if (status === "exited") this.stopAutoRetry(s, true);
-    else if (status === "working") {
-      // If a previous agy turn ended cleanly and was waiting on its second error look, settle that look BEFORE
-      // incrementing `s.turnSeq` (and before `cancelAutoRetry` releases `agyHolding`), so settling records the
-      // previous turn's seq (not the new turn's), starts with a fresh retry budget, and clears stale `agyLook`.
-      if (s.agyLook) { clearTimeout(s.agyLook); s.agyLook = null; }
-      if ((s.agyPendingOk || s.agyPendingFailed || s.agyHolding) && s.agentSessionId && this.opts.agyError) {
-        const e = this.opts.agyError(s.agentSessionId);
-        const hadOk = s.agyPendingOk;
-        s.agyPendingOk = false;
-        s.agyPendingFailed = false;
-        s.agyPendingMail = false;
-        s.agyHolding = false;
-        if (e && e.at > Math.max(s.createdAt, s.agyErrorAt)) {
-          s.agyErrorAt = e.at;
-          if (s.agyTurnStartAt !== null && e.at < s.agyTurnStartAt && hadOk && s.retryTicket?.phase !== "pending") this.settleRetryTicket(s, "succeeded");
-          else if (s.retryTicket?.phase === "running") this.settleRetryTicket(s, "drop");
-        } else if (hadOk && s.retryTicket?.phase !== "pending") {
-          this.settleRetryTicket(s, "succeeded");
-        }
-      } else {
-        s.agyPendingOk = false;
-        s.agyPendingFailed = false;
-        s.agyPendingMail = false;
-        s.agyHolding = false;
-      }
-      s.turnSeq += 1;
-      if (s.retryTicket?.phase === "awaiting-start") {
-        if (s.retryTicket.startTimer) { clearTimeout(s.retryTicket.startTimer); s.retryTicket.startTimer = null; }
-        s.retryTicket.phase = "running";
-      }
-      this.cancelAutoRetry(s, false);
-      s.codexTurnStartError = s.harness === "codex" && !s.acp ? codexErrorOnScreen(this.screenAll(s)) : null;
-      s.agyTurnEndInputSeq = null;
-      s.agyTurnActive = false;
-      if (s.harness === "agy") s.agyTurnStartAt = this.o.now();
-    }
-    s.emit({ type: "status", status });
-    if (status === "idle" || status === "working") this.said(s);
+    if (next === "idle" || next === "exited") this.clearRelay(s, true);
+    else if (next === "waiting") this.clearRelay(s, false);
+    else if (next === "working") this.relayLooks(s);
+    s.emit({ type: "status", status: next });
+    if (next === "idle" || next === "working") this.said(s);
     this.sentRests(s);
     this.suggests(s);
     this.doing(s);
