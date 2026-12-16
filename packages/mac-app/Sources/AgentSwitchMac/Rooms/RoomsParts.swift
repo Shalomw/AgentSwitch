@@ -133,11 +133,15 @@ struct RoomClassicAvatar: View {
 /// colour: a grey spinner while it tries again, a dithered key (a faded dot) while it only waits.
 struct SeatStateMark: View {
     let state: SeatState
+    /// Drawn otherwise than its state: as what waits on the user, held at rest (`RoomSeat.tone`, lead #2988).
+    var tone: SeatState.Tone? = nil
+    /// What its mark says to VoiceOver besides the state's word.
+    var why: String? = nil
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
         Group {
-            switch state.tone {
+            switch tone ?? state.tone {
             case .working: BrailleSpinner()
             case .retrying: BrailleSpinner().saturation(0)
             case .needsYou: BlinkingSquare()
@@ -158,14 +162,18 @@ struct SeatStateMark: View {
             }
         }
         .frame(width: 10, height: 10)
-        .accessibilityLabel(state.word)
+        .accessibilityLabel([state.word, why].compactMap { $0 }.joined(separator: " · "))
     }
 }
 
 extension SeatState {
     /// The word's colour where a state is written out alone (the card): amber and red as the mark, the rest quiet.
+    var wordColor: Color { tone.wordColor }
+}
+
+extension SeatState.Tone {
     var wordColor: Color {
-        switch tone {
+        switch self {
         case .needsYou: .waiting
         case .failed: .failed
         case .working, .retrying, .ready, .off, .held: Look.ink
@@ -848,7 +856,7 @@ struct RoomMemberRow: View {
                 RoomFaceView(seat: seat, side: 22, cell: 3)
                     .overlay(alignment: .bottomTrailing) {
                         if let state = seat.state {
-                            SeatStateMark(state: state).scaleEffect(0.9)
+                            SeatStateMark(state: state, tone: seat.tone, why: seat.sayBlockedSays).scaleEffect(0.9)
                                 .frame(width: 12, height: 12)
                                 .background(Look.ground)
                                 .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 6 : 0))
@@ -857,12 +865,7 @@ struct RoomMemberRow: View {
                     }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(seat.isUser ? youWord : "@\(seat.handle)").mono(12.5).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
-                    HStack(spacing: 0) {
-                        Text(ClassicWords.phrase(sub, in: look)).foregroundStyle(Look.faint)
-                        // Without the Kit it must be resumed once (§6): it needs the user, so amber, with its words.
-                        if seat.needsResume { Text(sub.isEmpty ? "No Kit" : " · No Kit").foregroundStyle(Color.waiting) }
-                    }
-                    .mono(11).lineLimit(1)
+                    Text(line).mono(11).lineLimit(1).help(seat.sayBlockedSays ?? "")
                 }
                 Spacer(minLength: 4)
                 if let agent = seat.card?.agent { AgentSprite(harness: agent) }
@@ -884,7 +887,26 @@ struct RoomMemberRow: View {
         .onHover { hovering = $0 }
     }
 
-    private var sub: String { [seat.stateSays, seat.canAdd ? "Admin" : nil, seat.muted ? "Muted" : nil, seat.unread > 0 ? "\(seat.unread) Unread" : nil].compactMap { $0 }.joined(separator: " · ") }
+    /// `Idle · 输入框里有字 · Admin · 2 Unread · No Kit`: quiet, what needs the user in amber — held at rest (lead
+    /// #2988; its reason alone, the row being narrow: `打不进去：…` on the card and in the row's help), without the Kit,
+    /// which must be resumed once (§6).
+    private var line: AttributedString {
+        let parts: [(String, Bool)] = [
+            (seat.stateSays.map { ClassicWords.word($0, in: look) }, false),
+            (seat.sayBlockedSays == nil ? nil : seat.sayBlocked, seat.sayHeld),
+            (seat.canAdd ? "Admin" : nil, false),
+            (seat.muted ? "Muted" : nil, false),
+            (seat.unread > 0 ? "\(seat.unread) Unread" : nil, false),
+            (seat.needsResume ? "No Kit" : nil, true),
+        ].compactMap { word, amber in word.map { ($0, amber) } }
+        var line = AttributedString()
+        for (i, (word, amber)) in parts.enumerated() {
+            var run = AttributedString((i == 0 ? "" : " · ") + word)
+            run.foregroundColor = amber ? Color.waiting : Look.faint
+            line += run
+        }
+        return line
+    }
 }
 
 /// A member's card (§1 名片): who it is, where, in what state, who seated it; the Kit's one switch (§6); and what the
@@ -936,7 +958,7 @@ struct RoomMemberCard: View {
                 RoomFaceView(seat: seat)
                 Text("@\(seat.handle)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
                 Spacer(minLength: 4)
-                if let state = seat.state { SeatStateMark(state: state) }
+                if let state = seat.state { SeatStateMark(state: state, tone: seat.tone, why: seat.sayBlockedSays) }
                 ZStack(alignment: .trailing) {
                     Color.clear
                     if let color = seat.card?.profileColor { ProfileDot(color: color) }
@@ -952,7 +974,12 @@ struct RoomMemberCard: View {
                     line("Folder", DisplayPath.short(card.cwd, home: home), mono: true)
                     if let mode = card.mode { line("Mode", ClassicWords.word(mode, in: look)) }
                 }
-                if let state = seat.state { line("State", ClassicWords.word(seat.stateSays ?? state.word, in: look), color: state.wordColor) }
+                if let state = seat.state {
+                    // At rest yet a message cannot be typed in (lead #2988): why, after the word, in amber while it is
+                    // the user's to see to.
+                    line("State", [ClassicWords.word(seat.stateSays ?? state.word, in: look), seat.sayBlockedSays].compactMap { $0 }.joined(separator: " · "),
+                         color: (seat.tone ?? state.tone).wordColor)
+                }
                 if seat.needsResume { line("Kit", "No Kit", color: .waiting) }
                 if seat.canAdd { line("Role", "Admin") }
                 if seat.muted { line("Muted", "by @" + (seat.mutedBy ?? "?"), color: .waiting) }

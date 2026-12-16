@@ -1711,7 +1711,7 @@ struct RoomNamesList: View {
                 let seat = room.seat(handle)
                 Button { take(handle) } label: {
                     HStack(spacing: 9) {
-                        if let state = seat?.state { SeatStateMark(state: state) } else { Color.clear.frame(width: 10, height: 10) }
+                        if let seat, let state = seat.state { SeatStateMark(state: state, tone: seat.tone, why: seat.sayBlockedSays) } else { Color.clear.frame(width: 10, height: 10) }
                         Text("@\(handle)").mono(12.5)
                         Text(note(seat)).font(.system(size: 12)).opacity(0.7).lineLimit(1)
                         Spacer(minLength: 4)
@@ -1735,7 +1735,7 @@ struct RoomNamesList: View {
 
     private func note(_ seat: RoomSeat?) -> String {
         guard let seat else { return "全体，只有你能用" }
-        return [seat.card.map { HarnessName.display($0.agent) }, seat.stateSays.map { ClassicWords.word($0, in: look) }].compactMap { $0 }.joined(separator: " · ")
+        return [seat.card.map { HarnessName.display($0.agent) }, seat.stateSays.map { ClassicWords.word($0, in: look) }, seat.sayBlockedSays].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

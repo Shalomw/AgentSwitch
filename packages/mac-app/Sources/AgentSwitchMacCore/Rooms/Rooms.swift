@@ -250,6 +250,22 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
     public let failed: Failed?
     /// It waits to try its service again, as its own screen counts it.
     public let retrying: TerminalRetry?
+    /// At rest (`idle`), yet a room message cannot be typed into it now (lead #2988; the service's `sayBlocked`,
+    /// 08101ef9): why — `输入框里有字`, `屏幕上有选项列表` … — never what is typed in its box. Nil: nothing in the way.
+    public let sayBlocked: String?
+    /// The service giving it a message through its companion right now: in the way a moment, nothing for the user.
+    public static let sayTrying = "正在尝试投递"
+    /// At rest and a message cannot be typed in: the user's to see to (amber, as what waits on the user), though
+    /// nothing is sent out for it; gone when its reason is.
+    public var sayHeld: Bool { state == .idle && !(sayBlocked ?? "").isEmpty && sayBlocked != Self.sayTrying }
+    /// What follows its state word while it rests and a message cannot be typed in: `打不进去：输入框里有字`, or
+    /// `正在尝试投递` while one is on its way.
+    public var sayBlockedSays: String? {
+        guard state == .idle, let why = sayBlocked, !why.isEmpty else { return nil }
+        return why == Self.sayTrying ? why : "打不进去：\(why)"
+    }
+    /// How its mark is drawn: as what waits on the user while it is held at rest, else as its state.
+    public var tone: SeatState.Tone? { sayHeld ? .needsYou : state?.tone }
     /// Its state in a word for the list, `Compacting` while it compacts.
     public var stateSays: String? {
         if retrying != nil && state == .busy { return "Retrying" }
@@ -267,7 +283,7 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
     public var here: Bool { left == nil }
     public var state: SeatState? { stateWord.map { SeatState(rawValue: $0) ?? .error } }
 
-    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, card, kit, muted, mutedBy, rewound, stats, asks, unread, avatar, name, elsewhere, from, compacting, failed, retrying, stateWord = "state" }
+    private enum CodingKeys: String, CodingKey { case handle, kind, terminal, face, joinedAt, addedBy, canAdd, byAgent, left, card, kit, muted, mutedBy, rewound, stats, asks, unread, avatar, name, elsewhere, from, compacting, failed, retrying, sayBlocked, stateWord = "state" }
 
     public init(handle: String, kind: String = "session", terminal: String? = nil, face: RoomFace? = nil, joinedAt: Int64 = 0, addedBy: String = Room.you,
                 canAdd: Bool = false, byAgent: Bool = false, left: Int64? = nil, muted: Bool = false, mutedBy: String? = nil,
@@ -279,6 +295,7 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
         self.compacting = false
         self.failed = nil
         self.retrying = nil
+        self.sayBlocked = nil
         self.rewound = rewound
         self.handle = handle
         self.kind = kind
@@ -326,6 +343,7 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
         compacting = (try? c.decodeIfPresent(Bool.self, forKey: .compacting)) ?? false
         failed = try? c.decodeIfPresent(Failed.self, forKey: .failed)
         retrying = try? c.decodeIfPresent(TerminalRetry.self, forKey: .retrying)
+        sayBlocked = (try? c.decodeIfPresent(String.self, forKey: .sayBlocked)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

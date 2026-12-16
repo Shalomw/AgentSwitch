@@ -101,4 +101,33 @@ final class SeatCompactingTests: XCTestCase {
         let retrying = #"{"handle":"alpha","kind":"session","joinedAt":1,"state":"busy","retrying":{"text":"Waiting for API","retryAt":null,"attempt":"2/10"}}"#
         XCTAssertEqual(try JSONDecoder().decode(RoomSeat.self, from: Data(retrying.utf8)).stateSays, "Retrying")
     }
+
+    /// Lead #2988: at rest yet a message cannot be typed in — said after its state, drawn as what waits on the user;
+    /// a message on its way through its companion is said, not held; nothing said once the reason is gone.
+    func testSayBlockedAtRest() throws {
+        func seat(_ json: String) throws -> RoomSeat { try JSONDecoder().decode(RoomSeat.self, from: Data(json.utf8)) }
+        let held = try seat(#"{"handle":"alpha","kind":"session","joinedAt":1,"state":"idle","sayBlocked":"输入框里有字"}"#)
+        XCTAssertEqual(held.sayBlocked, "输入框里有字")
+        XCTAssertEqual(held.stateSays, "Idle")
+        XCTAssertEqual(held.sayBlockedSays, "打不进去：输入框里有字")
+        XCTAssertTrue(held.sayHeld)
+        XCTAssertEqual(held.tone, .needsYou)
+
+        let trying = try seat(#"{"handle":"alpha","kind":"session","joinedAt":1,"state":"idle","sayBlocked":"正在尝试投递"}"#)
+        XCTAssertEqual(trying.sayBlockedSays, "正在尝试投递")
+        XCTAssertFalse(trying.sayHeld)
+        XCTAssertEqual(trying.tone, .ready)
+
+        let clear = try seat(#"{"handle":"alpha","kind":"session","joinedAt":1,"state":"idle"}"#)
+        XCTAssertNil(clear.sayBlocked)
+        XCTAssertNil(clear.sayBlockedSays)
+        XCTAssertFalse(clear.sayHeld)
+        XCTAssertEqual(clear.tone, .ready)
+
+        // Only at rest: a reason with another state says nothing (the service sends none then; a stale one is not read).
+        let busy = try seat(#"{"handle":"alpha","kind":"session","joinedAt":1,"state":"busy","sayBlocked":"输入框里有字"}"#)
+        XCTAssertNil(busy.sayBlockedSays)
+        XCTAssertFalse(busy.sayHeld)
+        XCTAssertEqual(busy.tone, .working)
+    }
 }
