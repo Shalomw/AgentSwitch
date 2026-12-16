@@ -274,6 +274,28 @@ final class RoomOutboxTests: XCTestCase {
         XCTAssertEqual(paces.value, [.seconds(1), .seconds(1)], "1, 1, 2, 4, then 8 s (×0.8–1.2)")
     }
 
+    /// Lead #3042, #3073: the wait of its own (no `sleep` handed in), gone through and ended while it sleeps. Built by
+    /// Xcode 26.6 and run on macOS 26, awaiting a default closure written in the init's signature aborted the process.
+    func testItsOwnWaitGoesAndIsEndedWhileItSleeps() async {
+        let mac = Mac()
+        mac.script = [.fail(APIError.unsent("refused")), .fail(APIError.unsent("refused"))]
+        let quick = RoomOutbox(send: { try await mac.send($0) }, retry: RetrySchedule(steps: [.zero, .milliseconds(10)], jitter: 0), random: { 0.5 })
+        quick.submit(RoomOutgoing(room: "r1", text: "a"))
+        await until("sent after its own waits") { quick.items.isEmpty }
+        XCTAssertEqual(mac.sent.count, 3)
+
+        let slow = Mac()
+        slow.script = [.fail(APIError.unsent("refused"))]
+        let waiting = RoomOutbox(send: { try await slow.send($0) }, retry: RetrySchedule(steps: [.zero, .seconds(60)], jitter: 0), random: { 0.5 })
+        waiting.submit(RoomOutgoing(room: "r1", text: "b"))
+        await until("tried") { slow.sent.count == 1 }
+        await settle()
+        // The connection back while it sleeps: the sleep is stopped, and it goes.
+        waiting.connected()
+        await until("sent when the connection came back") { waiting.items.isEmpty }
+        XCTAssertEqual(slow.sent.count, 2)
+    }
+
     func testBehindNothingGoesAgainOnATimer() async {
         let mac = Mac()
         mac.script = [.fail(APIError.unsent("refused"))]

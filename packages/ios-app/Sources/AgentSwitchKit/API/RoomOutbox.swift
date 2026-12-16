@@ -126,13 +126,20 @@ public final class RoomOutbox {
                 gone: @escaping @MainActor (RoomOutgoing) -> Void = { _ in },
                 retry: RetrySchedule = .standard,
                 random: @escaping @Sendable () -> Double = { Double.random(in: 0...1) },
-                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                sleep: (@Sendable (Duration) async throws -> Void)? = nil) {
         self.send = send
         self.said = said
         self.gone = gone
         self.retry = retry
         self.random = random
-        self.sleep = sleep
+        self.sleep = sleep ?? Self.pause
+    }
+
+    /// The wait before sending again, a function and not a closure written as `sleep`'s default: built by Xcode 26.6
+    /// (Swift 6.3.3) and run on iOS and macOS 26, awaiting such a default closure that sleeps aborted with "freed
+    /// pointer was not the last allocation" (ConnectionManager's `pause`, fdddb2b7, lead #3042, #3073).
+    nonisolated private static func pause(_ delay: Duration) async throws {
+        try await Task.sleep(for: delay)
     }
 
     /// Sent now, after those of its room before it.
