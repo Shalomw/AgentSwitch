@@ -1162,16 +1162,23 @@ public enum RoomText {
             guard chars[i] == "#", i == 0 || !joins(chars[i - 1]) else { i += 1; continue }
             var j = i + 1
             while j < chars.count, chars[j].isASCII, chars[j].isNumber { j += 1 }
-            // `[Image #1]`: a picture's place in what was typed (lead #1707), no message; `[File #1]` a file's (lead
-            // #3223); `[Pasted text #1 +12 lines]` a pasted text's (lead #1720).
+            // `[Image #1]`: a picture's place in what was typed (lead #1707), no message; `[File #1]` or `[File 周报.pdf #2]`
+            // a file's (lead #3223, #3228: `]` right after, and the nearest `[` back on its line starts `[File ` with no
+            // `]` between, as the iPhone's); `[Pasted text #1 +12 lines]` a pasted text's (lead #1720).
             func before(_ s: String) -> Bool { i >= s.count && String(chars[(i - s.count)..<i]) == s }
+            func file() -> Bool {
+                guard j < chars.count, chars[j] == "]" else { return false }
+                var k = i - 1
+                while k >= 0, chars[k] != "[", chars[k] != "]", !chars[k].isNewline { k -= 1 }
+                return k >= 0 && chars[k] == "[" && k + 6 <= i && String(chars[k..<(k + 6)]) == "[File "
+            }
             func pasted() -> Bool {
                 let rest = String(chars[j...])
                 guard rest.hasPrefix(" +") else { return false }
                 let digits = rest.dropFirst(2).prefix { $0.isASCII && $0.isNumber }
                 return !digits.isEmpty && rest.dropFirst(2 + digits.count).hasPrefix(" lines]")
             }
-            let picture = (before("[Image ") || before("[File ")) && j < chars.count && chars[j] == "]"
+            let picture = before("[Image ") && j < chars.count && chars[j] == "]" || file()
             let paste = before("[Pasted text ") && pasted()
             if !picture, !paste, j > i + 1, j - i <= 10, chars[i + 1] != "0", j == chars.count || !word(chars[j]), let n = Int(String(chars[(i + 1)..<j])), n > 0 {
                 out.append((i..<j, n))

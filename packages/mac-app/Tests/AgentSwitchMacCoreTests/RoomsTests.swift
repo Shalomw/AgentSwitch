@@ -167,8 +167,11 @@ final class RoomsTests: XCTestCase {
         XCTAssertEqual(ns("#123456789 #1234567890 #012 #0"), [123456789], "9 digits at most, none leading 0 (lead #1586)")
         XCTAssertEqual(ns("[Image #1] 见 #2，[Image #3 不算括号，Image #4]，[image #5]"), [2, 3, 4, 5], "only `[Image #n]` is a picture's place (lead #1707)")
         XCTAssertEqual(ns("[Image #1][Image #22]"), [])
-        XCTAssertEqual(ns("[File #1] 见 #2，[File #3 不算括号，File #4]，[file #5]"), [2, 3, 4, 5], "`[File #n]` is a file's place too (lead #3223)")
+        XCTAssertEqual(ns("[File #1] 见 #2，[File #3 不闭合，[file #5]"), [2, 3, 5], "`[File #n]` is a file's place too (lead #3223)")
         XCTAssertEqual(ns("[Image #1][File #2] [File #33]"), [])
+        XCTAssertEqual(ns("[File notes.md #2] [File 周报 v2.pdf #3]"), [], "the second file of one name (RoomAttachTokens, ios #3225)")
+        XCTAssertEqual(ns("[file #6] [Files #7] [File a #8 没闭合 [File a\n#9] [File a] #10] [File [b #11]"), [6, 7, 8, 9, 10, 11],
+                       "the nearest `[` on its line starts `[File `, no `]` between (lead #3228)")
         XCTAssertEqual(ns("[Pasted text #1 +12 lines] [Pasted text #2 +1 lines]"), [], "a pasted text's place (lead #1720)")
         XCTAssertEqual(ns("[Pasted text #3] [Pasted text #4 +x lines] Pasted text #5 +2 lines]"), [3, 4, 5])
         let found = RoomText.numbers("回 #3")
