@@ -147,14 +147,15 @@ fun FilesBrowser(session: FilesSession, onPick: (List<MacPick>) -> Unit, modifie
     Box(modifier.fillMaxSize().background(Theme.base)) {
         when (val top = stack.lastOrNull()) {
             null -> androidx.compose.runtime.key(session.root ?: "") {
-                FolderPage(model("root", session.root), session, prefs, true, onPick, onClose, shareMode)
+                // By its folder: Home, a level of the path above it, another Mac's last place make another first page.
+                FolderPage(model("root:${session.root ?: ""}", session.root), session, prefs, true, onPick, onClose, shareMode)
             }
             is FilesRoute.Folder -> androidx.compose.runtime.key(stack.size, top.path) {
                 FolderPage(model("${stack.size}:${top.path}", top.path), session, prefs, false, onPick, onClose, shareMode)
             }
             is FilesRoute.File -> androidx.compose.runtime.key(top.path) { FilePreviewPage(top.path, session, onPick, shareMode) }
         }
-        // The first page's model is kept under one key, the others by their depth: the rest are let go.
+        // The first page's model is kept by its folder, the others by their depth: the rest are let go.
         SideEffect { models.keys.retainAll(keys) }
         FileQuestions(session, shareMode, Modifier.align(Alignment.BottomCenter))
         if (session.asksTerminal && session.choosing != null) {
