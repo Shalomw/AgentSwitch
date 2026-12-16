@@ -464,10 +464,8 @@ final class RoomPageModel {
     /// The timeline's messages with those the Mac said back to the outbox that this page's read has not yet: in the
     /// room's own talk, after what it has.
     func shown(with said: [RoomMessage]) -> [RoomMessage] {
-        let messages = shown
-        let last = detail?.messages.last?.seq ?? 0
-        let more = said.filter { $0.seq > last && ($0.topic == nil || $0.alsoRoom) }
-        return more.isEmpty ? messages : messages + more.sorted { $0.seq < $1.seq }
+        let more = timeline.notYetRead(said)
+        return more.isEmpty ? shown : shown + more
     }
 
     /// The messages the timeline shows: the room's, with what was read above them.

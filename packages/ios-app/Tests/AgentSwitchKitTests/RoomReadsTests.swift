@@ -192,6 +192,31 @@ final class RoomReadsTests: XCTestCase {
         XCTAssertEqual(own.message(202)?.deleted, false)
     }
 
+    /// Review #3080: the user's own, said back to the outbox and no read has it yet, deleted here: shown deleted though
+    /// the next read fails; and one taken back that the page let go of (exactly the most an after brings), the whole
+    /// read after failing, the same.
+    func testWhatTheMacSaidBackIsShownDeletedToo() {
+        let own = RoomMessage(seq: 201, from: "you", text: "line 201", files: ["demo.png"], cid: "c201")
+        var timeline = RoomTimeline()
+        timeline.show(Self.room(1...200))
+        XCTAssertEqual(timeline.notYetRead([own]).map(\.text), ["line 201"])
+        timeline.deleted(201)
+        let shown = timeline.notYetRead([own])
+        XCTAssertEqual(shown.map(\.seq), [201])
+        XCTAssertEqual(shown.first?.deleted, true)
+        XCTAssertEqual(shown.first?.text, "")
+        XCTAssertEqual(shown.first?.files, [])
+
+        let first = RoomMessage(seq: 1, from: "you", text: "line 1", cid: "c1")
+        var over = RoomTimeline()
+        over.show(Self.room(1...3))
+        over.deleted(1)
+        over.startOver()
+        XCTAssertEqual(over.notYetRead([first]).first?.deleted, true, "the page let go: no last, and still deleted")
+        XCTAssertEqual(over.notYetRead([RoomMessage(seq: 2, from: "you", text: "line 2")]).first?.deleted, false)
+        XCTAssertEqual(over.notYetRead([RoomMessage(seq: 5, from: "you", text: "in a topic", topic: 4)]), [], "a topic's own")
+    }
+
     // MARK: - versions
 
     /// Review #2756: each kind's version is its own, an after's only for the same after; a 304 brings back the room as

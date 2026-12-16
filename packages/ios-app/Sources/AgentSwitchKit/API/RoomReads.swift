@@ -224,6 +224,13 @@ public struct RoomTimeline: Sendable, Equatable {
         detail?.message(seq) ?? older.first { $0.seq == seq }
     }
 
+    /// What the Mac said back to the outbox (`RoomsStore.said`) that the room's read has not brought yet: the room's own
+    /// talk after its last, oldest first — one deleted here shown so, as any (review #3080).
+    public func notYetRead(_ said: [RoomMessage]) -> [RoomMessage] {
+        let last = detail?.messages.last?.seq ?? 0
+        return marked(said.filter { $0.seq > last && ($0.topic == nil || $0.alsoRoom) }.sorted { $0.seq < $1.seq })
+    }
+
     private func marked(_ messages: [RoomMessage]) -> [RoomMessage] {
         guard !deletedHere.isEmpty else { return messages }
         return messages.map { deletedHere.contains($0.seq) && !$0.deleted ? $0.asDeleted() : $0 }
