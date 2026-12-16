@@ -2,12 +2,14 @@ package com.agentswitch.android.platform
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.webkit.MimeTypeMap
 import com.agentswitch.kit.files.UploadFile
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -74,8 +76,33 @@ object ImagePrep {
         return upright
     }
 
-    /** What picture `data` is (`image/png`, `image/jpeg`, …); null when Android cannot read it as one. */
-    fun pictureType(data: ByteArray): String? = bounds(data)?.let { it.outMimeType ?: "image/jpeg" }
+    /**
+     * What picture `data` is (`image/png`, `image/jpeg`, …); null when Android cannot read it whole. Its size is not
+     * enough: a header over broken pixels has one (review #3286). Nor is [BitmapFactory]'s decode, which gives broken or
+     * cut-off pixels back as a picture partly blank; [ImageDecoder] refuses those (no partial image taken). Decoded
+     * small ([checkSide]) and let go.
+     */
+    fun pictureType(data: ByteArray): String? {
+        val bounds = bounds(data) ?: return null
+        return try {
+            val image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
+                val long = max(info.size.width, info.size.height)
+                if (long > checkSide) {
+                    val scale = checkSide.toFloat() / long
+                    decoder.setTargetSize(max(1, (info.size.width * scale).roundToInt()), max(1, (info.size.height * scale).roundToInt()))
+                }
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setOnPartialImageListener { false }
+            }
+            image.recycle()
+            bounds.outMimeType ?: "image/jpeg"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** How small [pictureType] decodes a picture to see that it reads. */
+    private const val checkSide = 64
 
     private fun bounds(data: ByteArray): BitmapFactory.Options? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
