@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,11 +52,14 @@ fun RoomTitleFaces(seats: List<RoomSeat>, sessions: Int, paused: Boolean, endsAt
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     BoxWithConstraints(modifier.clearAndSetSemantics { contentDescription = "Members"; stateDescription = ways.first().text }) {
+        // In pixels as the rows lay them out: each face its own rounded side, each step over and the gap rounded
+        // (review #3335: 18dp rounded once came a pixel short of three faces' sides).
         val room = constraints.maxWidth
+        val (face, over, apart) = with(density) { Triple(faceSide.roundToPx(), (-faceOverlap).roundToPx(), gap.roundToPx()) }
         val way = ways.firstOrNull { way ->
-            val faces = if (way.faces == 0) 0.dp else faceSide * way.faces - faceOverlap * (way.faces - 1) + gap
+            val faces = if (way.faces == 0) 0 else face * way.faces + over * (way.faces - 1) + (if (way.text.isEmpty()) 0 else apart)
             val text = if (way.text.isEmpty()) 0 else measurer.measure(way.text, style, maxLines = 1, softWrap = false).size.width
-            with(density) { faces.roundToPx() } + text <= room
+            faces + text <= room
         } ?: ways.last()
         Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             if (way.faces > 0) Row(horizontalArrangement = Arrangement.spacedBy(-faceOverlap)) {
@@ -66,7 +70,7 @@ fun RoomTitleFaces(seats: List<RoomSeat>, sessions: Int, paused: Boolean, endsAt
     }
 }
 
-/** A face's side under the name with the ground around it ([TitleFace]), how far the next one lies over it, the gap to the words. */
+/** A face's side under the name with the ground around it, fixed ([TitleFace]); how far the next one lies over it; the gap to the words. */
 private val faceSide = 18.dp
 private val faceOverlap = 4.dp
 private val gap = 4.dp
@@ -82,9 +86,10 @@ private fun TitleFace(seat: RoomSeat, classic: Boolean) {
     }
     val shape = if (classic) CircleShape else RectangleShape
     Box(
-        Modifier.background(Theme.base, shape)
+        Modifier.size(faceSide).background(Theme.base, shape)
             .then(if (ring != null) Modifier.border(1.5.dp, ring, shape) else Modifier)
             .padding(1.5.dp),
+        contentAlignment = Alignment.Center,
     ) {
         RoomAvatarView(seat, Modifier.clip(shape), side = faceSide - 3.dp)
     }
