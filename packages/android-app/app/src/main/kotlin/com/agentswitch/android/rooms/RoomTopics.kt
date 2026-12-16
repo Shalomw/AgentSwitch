@@ -195,8 +195,10 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) {
         // Opened, it is read to its last message (phones.md §2).
         val newest = messages?.lastOrNull()?.seq ?: return
         if (newest > (info?.seen ?: 0) && newest > seenSent) {
+            val before = seenSent
             seenSent = newest
-            try { api.markTopic(room.id, n, seen = newest); room.refresh(api) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            // Stopped on the way (the app behind or locked): said again when the topic is seen again.
+            try { api.markTopic(room.id, n, seen = newest); room.refresh(api) } catch (e: CancellationException) { seenSent = before; throw e } catch (_: Exception) { }
         }
     }
 

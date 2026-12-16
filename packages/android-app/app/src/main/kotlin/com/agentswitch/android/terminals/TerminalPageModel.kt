@@ -341,6 +341,12 @@ class TerminalPageModel(
         follow?.cancel()
         follow = null
         resizing?.cancel()
+        // A claim on its way does not take the size, nor open the stream again, once the app is behind or locked
+        // (review #3008 on the iPhone's): back in front, the stream's first word decides afresh.
+        claimTask?.cancel()
+        claimTask = null
+        claiming = false
+        held = mutableListOf()
     }
 
     /** Back in front: the stream again, and the size (the user is looking here). */
@@ -523,7 +529,8 @@ class TerminalPageModel(
 
     /** The text size or the space changed: the service hears it while the size is this phone's. */
     private fun sizeChanged(cols: Int, rows: Int) {
-        if (!drawn || !mine) return
+        // Behind or locked (the keyboard going down as the lock comes up), the size is not this phone's to say.
+        if (!active || !drawn || !mine) return
         tellSize(cols, rows, redraw = false)
     }
 
@@ -570,6 +577,7 @@ class TerminalPageModel(
         claimTask?.cancel()
         claimTask = scope.launch {
             quietly { api.resizeTerminal(id, cols = cols, rows = rows, screen = me) }
+            if (!isActive || !active) return@launch
             claiming = false
             if (wasAway) restartStream()
             // The same size makes no redraw on its own: ask for one.

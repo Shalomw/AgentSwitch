@@ -111,11 +111,20 @@ class AppModel(
     var addingMac: Boolean by mutableStateOf(false)
     var banner: String? by mutableStateOf(null)
 
-    /** The app is in front (its activity is resumed). */
     /** Follows the Mac from behind while something is in progress (FollowService); null in sample screens and tests. */
     var follower: com.agentswitch.android.platform.Follower? = null
 
+    /** The app is in front (its activity is resumed). */
     var inFront: Boolean by mutableStateOf(true)
+
+    /** The app lock is up (RootView): in front, but nothing of it is seen. */
+    var locked: Boolean by mutableStateOf(false)
+
+    /**
+     * The user sees the app: in front and not locked (review #3007 on the iPhone's). Under the lock what comes is told
+     * as from behind — the room or terminal on screen too.
+     */
+    val looking: Boolean get() = inFront && !locked
 
     /** The terminals tab (its list, the Mac's other sessions, the colours). */
     val terminals = TerminalsStore()
@@ -125,7 +134,10 @@ class AppModel(
     /** The phone's own notifications; none in a preview or a test. */
     var notifier: Notifier? = null
 
-    /** The terminal whose page is on screen: nothing is notified of it while the app is in front. */
+    /**
+     * The terminal whose page is on screen and started (TerminalPage: in front and unlocked): nothing is notified of it
+     * while the user sees it, and what was notified of it goes.
+     */
     var viewedTerminal: String? = null
         set(value) {
             field = value
@@ -169,7 +181,7 @@ class AppModel(
         if (!rooms.attentionDue()) return
         val asked = session
         val fresh = rooms.refreshAttention(api)
-        if (asked != session || inFront) return
+        if (asked != session || looking) return
         for (item in fresh) notifier?.postRoom(item.room, item.identity, item.roomName.ifEmpty { "Rooms" }, item.notice, item.topic, item.seq, item.card)
     }
 
@@ -185,7 +197,7 @@ class AppModel(
         val feed = try { api.liveRooms() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { return }
         if (asked != session) return
         if (feed == null) { rooms.liveUnsupported = true; return }
-        val told = synchronized(rooms.said) { rooms.said.receive(feed, watching = if (inFront) rooms.watching else null) }
+        val told = synchronized(rooms.said) { rooms.said.receive(feed, watching = if (looking) rooms.watching else null) }
         for (room in told) {
             val last = room.last ?: continue
             notifier?.postRoom(room.id, "said:${room.id}", room.name.ifEmpty { "Rooms" }, last.notice(), topic = null, seq = last.seq, card = null)
@@ -526,7 +538,7 @@ class AppModel(
                 speaker.say(fresh.joinToString("。") { it.spokenWait }, key = "terminals:" + fresh.joinToString(",") { it.id })
             }
         }
-        val seen = if (inFront) viewedTerminal else null
+        val seen = if (looking) viewedTerminal else null
         for (terminal in fresh) if (terminal.id != seen) notifier?.post(terminal.id, "${terminal.noticeName} · Needs You", terminal.noticeWait)
         for (terminal in terminalDone.newlyDone(terminals.terminals)) if (terminal.id != seen) notifier?.post(terminal.id, "${terminal.noticeName} · Done", "这一轮结束了。")
         // Each asking lets a wait that is over run out (FollowRule).

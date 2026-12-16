@@ -78,8 +78,8 @@ fun MainTabs() {
             model.refreshAddresses()
         }
     }
-    // The terminals are followed from every tab while the app is on screen (the badge, the notifications).
-    WhileStarted(model.connection.endpoint) {
+    // The terminals are followed from every tab while the app is on screen (the badge, the notifications), locked too.
+    WhileAppStarted(model.connection.endpoint) {
         while (true) {
             model.refreshTerminals()
             delay(TerminalsStore.pollIntervalMs)
@@ -87,7 +87,7 @@ fun MainTabs() {
     }
     // The Mac's browser tabs, from every tab: the badge counts the agents waiting for you; more often on the Browser tab,
     // rarely when the Mac has no browser (RootView.swift).
-    WhileStarted(Pair(model.connection.endpoint, model.tab)) {
+    WhileAppStarted(Pair(model.connection.endpoint, model.tab)) {
         while (true) {
             model.browser.refreshList(model.browserAPI)
             delay(
@@ -98,8 +98,9 @@ fun MainTabs() {
     }
     // The Mac's rooms, from every tab: the badge counts what is not seen yet; more often on the Rooms tab and on
     // Dispatch (its desk is one of them), rarely when
-    // the Mac has no Chat Room. Sent with the version the list has, so an unchanged one costs nothing.
-    WhileStarted(Pair(model.connection.endpoint, model.tab)) {
+    // the Mac has no Chat Room. Sent with the version the list has, so an unchanged one costs nothing. Locked too: what
+    // comes meanwhile is told as from behind (AppModel.looking).
+    WhileAppStarted(Pair(model.connection.endpoint, model.tab)) {
         while (true) {
             model.rooms.refresh(model.api)
             // 等你处理 kept current, so that what comes once the app is behind is told and what was seen here is not.
@@ -207,6 +208,18 @@ private fun TabBar(current: MainTab, badges: Map<MainTab, Int>, onSelect: (MainT
 @Composable
 fun WhileStarted(key: Any?, block: suspend () -> Unit) {
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(key, lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { block() }
+    }
+}
+
+/**
+ * [WhileStarted] by the app itself, locked or not (platform/AppLock.kt `UnderTheLock`): what the app follows from every
+ * page while it is on screen — the notifications go on under the lock, as from behind.
+ */
+@Composable
+fun WhileAppStarted(key: Any?, block: suspend () -> Unit) {
+    val lifecycle = (com.agentswitch.android.platform.LocalAppLifecycle.current ?: androidx.lifecycle.compose.LocalLifecycleOwner.current).lifecycle
     LaunchedEffect(key, lifecycle) {
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { block() }
     }

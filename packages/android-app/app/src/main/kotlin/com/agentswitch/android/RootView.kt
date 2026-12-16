@@ -32,7 +32,13 @@ import com.agentswitch.android.onboarding.AddMacSheet
 import com.agentswitch.android.onboarding.OnboardingView
 import com.agentswitch.android.onboarding.PairConfirmView
 import com.agentswitch.android.platform.AppLock
-import com.agentswitch.android.platform.LockView
+import com.agentswitch.android.platform.AppSwitcherCover
+import com.agentswitch.android.platform.LockWindow
+import com.agentswitch.android.platform.UnderTheLock
+import androidx.compose.runtime.SideEffect
+import com.agentswitch.android.platform.rememberActivity
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.semantics.clearAndSetSemantics
 
 /**
  * Onboarding until a Mac is paired, then the tabs; the pages and sheets over them; the floating boxes over everything.
@@ -42,21 +48,30 @@ import com.agentswitch.android.platform.LockView
 fun RootView(model: AppModel, settings: AppSettings) {
     val nav = remember { Nav() }
     AgentSwitchTheme(settings.look) {
-        // The lock (Settings › Security): locked, the app's views are not in the composition at all, so no sheet, box or
-        // pushed page can stay on top of it. It locks when the app goes behind.
+        // The lock (Settings › Security): it locks when the app goes behind, and asks for the owner when it is in front.
+        // Locked, the app stays as it was under a window of its own (LockWindow; user #2945, the iPhone's #2859): not
+        // drawn, nothing of it read out, every page, sheet, draft and place kept for when it opens.
         val lock = remember { AppLock.of(settings) }
+        val activity = rememberActivity()
         LifecycleEventEffect(Lifecycle.Event.ON_STOP) { lock.lockIfEnabled() }
-        if (lock.locked) { LockView(lock); return@AgentSwitchTheme }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { lock.ask(activity) }
+        AppSwitcherCover(lock.enabled)
+        SideEffect { model.locked = lock.locked }
+        val hidden = if (lock.locked) Modifier.clearAndSetSemantics { } else Modifier
         // Only web links open from model output (Markdown's inline parser also drops other schemes): an agentswitch://
         // link in a result must not start pairing with a Mac someone else chose. They open in the Mac's shared browser,
         // the page over where the link was (browser-v0 §1 入口; LinkOpener); without it, in the phone's browser.
+        UnderTheLock(lock.locked) {
         CompositionLocalProvider(LocalAppModel provides model, LocalSettings provides settings, LocalNav provides nav, LocalOpenLink provides rememberOpenLink(model)) {
-            PixelBoxHost {
-                Box(Modifier.fillMaxSize().background(Theme.base)) {
-                    if (model.isPaired) MainTabs() else OnboardingView()
-                    Pages(nav)
-                    // A tapped link's page, over where the link was (LinkOpener).
-                    model.linkedPage?.let { tab -> key(tab.id) { LinkedPage(tab) } }
+            // Not drawn while locked, too: the frame the app is back in, before the lock's window is, shows none of it.
+            Box(Modifier.fillMaxSize().background(Theme.base).drawWithContent { if (!lock.locked) drawContent() }.then(hidden)) {
+                PixelBoxHost {
+                    Box(Modifier.fillMaxSize().background(Theme.base)) {
+                        if (model.isPaired) MainTabs() else OnboardingView()
+                        Pages(nav)
+                        // A tapped link's page, over where the link was (LinkOpener).
+                        model.linkedPage?.let { tab -> key(tab.id) { LinkedPage(tab) } }
+                    }
                 }
             }
             // A pairing link from a tap or a scan: who it says it is, before anything is sent.
@@ -69,6 +84,8 @@ fun RootView(model: AppModel, settings: AppSettings) {
             }
             BackHandler(enabled = !nav.isEmpty) { nav.pop() }
         }
+        }
+        if (lock.locked) LockWindow(lock)
     }
 }
 

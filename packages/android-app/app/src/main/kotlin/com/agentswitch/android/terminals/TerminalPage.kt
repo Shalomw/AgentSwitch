@@ -93,8 +93,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.agentswitch.android.LocalAppModel
 import com.agentswitch.android.LocalNav
 import com.agentswitch.android.files.MacFilesSheet
@@ -269,19 +268,23 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     // MARK: what the page watches
 
     DisposableEffect(page) {
-        page.start(model.api, model.terminals.style)
-        model.viewedTerminal = page.id
         model.notifier?.prepare()
-        onDispose {
-            page.stop()
+        onDispose { page.stop() }
+    }
+    // Seen (in front, not locked: the page's lifecycle, platform/AppLock.kt `UnderTheLock`): the stream and the size are
+    // this phone's, and nothing is notified of it. Behind or locked the stream ends and the size goes back to the Mac;
+    // opened under the lock (a notification), it does not start until it is seen (review #3008 on the iPhone's).
+    var started by remember(page) { mutableStateOf(false) }
+    LifecycleStartEffect(page) {
+        if (started) page.resume() else { started = true; page.start(model.api, model.terminals.style) }
+        model.viewedTerminal = page.id
+        onStopOrDispose {
+            page.suspend()
             if (model.viewedTerminal == page.id) model.viewedTerminal = null
         }
     }
     // The Mac's colours, when they arrive after the page.
     LaunchedEffect(model.terminals.style) { model.terminals.style?.let { page.screen.apply(it) } }
-    // In the background the stream ends and the size goes back to the Mac; in front again, it is this phone's.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { page.suspend() }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { page.resume() }
     // The title's git: the list (read from every tab) follows a `cd`; the folders' git is otherwise read only on the terminals tab.
     LaunchedEffect(Unit) {
         while (true) {

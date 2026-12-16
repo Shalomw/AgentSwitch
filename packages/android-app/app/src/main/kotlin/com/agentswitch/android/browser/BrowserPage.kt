@@ -69,8 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.agentswitch.android.LocalAppModel
 import com.agentswitch.android.LocalNav
 import com.agentswitch.android.LocalSettings
@@ -189,19 +188,28 @@ fun BrowserPage(tab: BrowserTabInfo, linked: Boolean = false) {
         page.store = store
         page.screenScale = density.toDouble()
         page.demoScreen = demoScreen
-        val known = store.knownSpeed(model.connection.endpoint)?.mbps
-        mbps = known
-        page.start(model.browserAPI, streamOptions(known))
-        measure()
         onDispose {
             visible = false
             zooming = false
             page.stop()
         }
     }
-    // In the background the stream ends and the tab goes back; in front again, the stream comes back.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { page.suspend() }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (visible) { page.resume(); measure() } }
+    // Seen (in front, not locked: platform/AppLock.kt `UnderTheLock`): the stream, and your own tab taken. Behind or
+    // locked the stream ends and the tab goes back; opened under the lock it does not start until it is seen (review
+    // #2978 on the iPhone's).
+    var started by remember(page) { mutableStateOf(false) }
+    LifecycleStartEffect(page) {
+        if (started) {
+            if (visible) page.resume()
+        } else {
+            started = true
+            val known = store.knownSpeed(model.connection.endpoint)?.mbps
+            mbps = known
+            page.start(model.browserAPI, streamOptions(known))
+        }
+        measure()
+        onStopOrDispose { page.suspend() }
+    }
     LaunchedEffect(page.closed) {
         if (page.closed != null) {
             zooming = false

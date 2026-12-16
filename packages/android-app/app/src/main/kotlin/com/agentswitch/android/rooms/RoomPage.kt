@@ -122,6 +122,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -524,7 +525,9 @@ private fun Timeline(
     LaunchedEffect(model.picturesShown) {
         if (model.picturesShown > 0 && rows.isNotEmpty() && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= rows.size) state.scrollToItem(endAt)
     }
-    // A message asked for (a quote, a search hit): brought into sight and lit a moment.
+    // A message asked for (a quote, a search hit): brought into sight and lit a moment — the moment it is seen, not
+    // under the lock (a notification opened it there; review #2969 on the iPhone's).
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model.jumpTo, rows) {
         val seq = model.jumpTo ?: return@LaunchedEffect
         val at = rows.indexOfFirst { it.message.seq == seq }
@@ -532,6 +535,7 @@ private fun Timeline(
         model.jumpTo = null
         atEnd = false
         state.scrollToItem(at + 1, -120)
+        lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
         model.lit = seq
         delay(1800)
         if (model.lit == seq) model.lit = null

@@ -2,7 +2,6 @@ package com.agentswitch.android.settings
 
 import android.app.Activity
 import android.net.Uri
-import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -276,9 +275,10 @@ private fun PasswordRowContent(e: PasswordEntry, modifier: Modifier) {
 private fun KeepOffScreenshots(on: Boolean) {
     val activity = rememberActivity()
     DisposableEffect(on, activity) {
+        // Held with the lock's own (before Android 13 it keeps the window off pictures too): leaving lifts only this one.
         val window = activity?.window
-        if (on) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { if (on) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        if (on && window != null) com.agentswitch.android.platform.SecureWindow.hold(window)
+        onDispose { if (on && window != null) com.agentswitch.android.platform.SecureWindow.release(window) }
     }
 }
 
