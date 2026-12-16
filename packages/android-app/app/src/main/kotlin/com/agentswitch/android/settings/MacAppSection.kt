@@ -39,7 +39,7 @@ fun MacAppSection() {
     }
     PixelBoxEffect(confirming, { confirming = false }) {
         PixelBox(
-            head = "安装新版本？", tone = PixelBox.Tone.Amber, message = "正在进行的任务将中断。",
+            head = "安装新版本？", tone = PixelBox.Tone.Amber, message = "正在进行的任务将中断",
             actions = listOf(PixelBox.Action("Install and Restart", PixelBox.Action.Role.Primary) {
                 scope.launch {
                     val api = model.api ?: return@launch
@@ -58,7 +58,7 @@ fun MacAppSection() {
                 Text(staged, color = Theme.secondaryInk, style = mono(13))
             }
         } else if (requested) {
-            NoteRow("正在安装。Mac 上的 AgentSwitch 将重启，结果将显示在对话中。", first = true)
+            NoteRow("正在安装，Mac 上的 AgentSwitch 将重启，结果将显示在对话中", first = true)
         } else {
             FormRow(first = true) {
                 Text("Version", Modifier.weight(1f), color = Theme.ink, style = plain(16))

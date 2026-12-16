@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -81,6 +83,7 @@ fun PixelIconView(
 /**
  * Look-aware toggle switch: native Material 3 [Switch] in Classic mode; sharp 36x20dp square toggle
  * matching Mac & iOS Pixel Design System v2 in Pixel mode.
+ * Set [decorative] when the enclosing row owns the single `toggleable(role = Role.Switch)` semantics node.
  */
 @Composable
 fun LookSwitch(
@@ -88,9 +91,23 @@ fun LookSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    decorative: Boolean = false,
+    colors: SwitchColors = SwitchDefaults.colors(),
 ) {
     if (LocalLook.current.isClassic) {
-        Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled)
+        if (decorative) {
+            Box(modifier.defaultMinSize(minHeight = 48.dp), contentAlignment = Alignment.Center) {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    modifier = Modifier.clearAndSetSemantics { },
+                    enabled = enabled,
+                    colors = colors,
+                )
+            }
+        } else {
+            Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled, colors = colors)
+        }
         return
     }
     val trackBg = if (checked) Theme.signal.copy(alpha = 0.22f) else Theme.panel
@@ -103,8 +120,9 @@ fun LookSwitch(
             .background(trackBg, RectangleShape)
             .border(1.dp, trackBorder, RectangleShape)
             .then(
-                if (onCheckedChange != null) {
-                    Modifier.toggleable(
+                when {
+                    decorative -> Modifier.clearAndSetSemantics { }
+                    onCheckedChange != null -> Modifier.toggleable(
                         value = checked,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -112,8 +130,7 @@ fun LookSwitch(
                         role = Role.Switch,
                         onValueChange = onCheckedChange,
                     )
-                } else {
-                    Modifier.semantics { toggleableState = ToggleableState(checked) }
+                    else -> Modifier.semantics { toggleableState = ToggleableState(checked) }
                 },
             )
             .padding(3.dp),

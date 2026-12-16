@@ -85,8 +85,8 @@ data class ProxyDraft(
     val problem: String?
         get() {
             if (server.trim { it.isUnicodeWhitespace() }.isEmpty()) return null
-            if (site == null) return "代理地址须写作 scheme://host:port（http、https、socks4、socks5）。"
-            if (password.isNotEmpty() && user.isEmpty()) return "带密码的代理需要用户名。"
+            if (site == null) return "代理地址须写作 scheme://host:port（http、https、socks4、socks5）"
+            if (password.isNotEmpty() && user.isEmpty()) return "带密码的代理需要用户名"
             return null
         }
 
@@ -196,12 +196,12 @@ object ProxyText {
     }
 
     // "这台 iPhone" → "这台手机" (this device).
-    const val passwordHint = "密码由这台 Mac 加密后才保存。"
-    const val browserHint = "更换代理立即生效，无需重新启动浏览器。"
-    const val profileHint = "这个配置名下的终端和它自己的浏览器都从这个代理出去；已经开着的终端要重新开才换。"
+    const val passwordHint = "密码由这台 Mac 加密后才保存"
+    const val browserHint = "更换代理立即生效，无需重新启动浏览器"
+    const val profileHint = "这个配置名下的终端和它自己的浏览器都从这个代理出去；已经开着的终端要重新开才换"
 
     /** The exit's time zone differs from the one the running browser was started in. */
-    const val restartHint = "时区随代理出口变化，将在浏览器下次启动时生效。"
+    const val restartHint = "时区随代理出口变化，将在浏览器下次启动时生效"
 }
 
 /**

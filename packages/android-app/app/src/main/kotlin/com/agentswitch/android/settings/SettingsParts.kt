@@ -21,9 +21,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
@@ -119,13 +119,18 @@ internal fun NavRow(label: String, first: Boolean = false, value: String? = null
     }
 }
 
-/** A row with a switch: native Material 3 Switch in Classic, sharp Pixel square switch in Pixel mode. */
+/** A row with a switch: one single toggleable accessibility node carrying label and state; right switch is visual only. */
 @Composable
 internal fun ToggleRow(label: String, checked: Boolean, first: Boolean = false, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val classic = LocalLook.current.isClassic
-    FormRow(Modifier.alpha(if (enabled) 1f else 0.4f), first = first, onClick = if (enabled) ({ onChange(!checked) }) else null) {
+    FormRow(
+        Modifier
+            .alpha(if (enabled) 1f else 0.4f)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        first = first,
+    ) {
         Text(label, Modifier.weight(1f), color = Theme.ink, style = if (classic) plain(16) else mono(14))
-        LookSwitch(checked = checked, onCheckedChange = if (enabled) onChange else null, enabled = enabled)
+        LookSwitch(checked = checked, onCheckedChange = null, enabled = enabled, decorative = true)
     }
 }
 

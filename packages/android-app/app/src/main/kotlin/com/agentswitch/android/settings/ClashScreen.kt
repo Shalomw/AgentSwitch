@@ -111,7 +111,7 @@ fun ClashScreen() {
     PixelBoxEffect(confirmRemove, { confirmRemove = false }) {
         PixelBox(
             head = "移除这个订阅？", tone = PixelBox.Tone.Red,
-            message = "Clash Verge 会继续用它上次取到的那一份，直到你在那里切走或删掉 AgentSwitch 订阅。",
+            message = "Clash Verge 会继续用它上次取到的那一份，直到你在那里切走或删掉 AgentSwitch 订阅",
             actions = listOf(PixelBox.Action("Remove", PixelBox.Action.Role.Destructive) { clash.run { it.removeClashSource() } }),
         )
     }
@@ -134,7 +134,7 @@ fun ClashScreen() {
                 view.phone?.takeIf { it.on }?.let { PhoneSection(clash, it) }
             }
         } else if (clash.loaded) {
-            FormSection { FormNote("这台 Mac 上的 AgentSwitch 还不能从手机管理 Clash：在 Mac 上更新 AgentSwitch。", first = true) }
+            FormSection { FormNote("这台 Mac 上的 AgentSwitch 还不能从手机管理 Clash：在 Mac 上更新 AgentSwitch", first = true) }
         }
     }
 }
@@ -161,7 +161,7 @@ private fun SubscriptionSection(clash: ClashModel, view: ClashView, adding: () -
     val source = view.source
     FormSection(
         "Subscription",
-        footer = if (source == null) null else "换一个订阅会忘掉为 Claude 和 OpenAI 选过的节点。",
+        footer = if (source == null) null else "换一个订阅会忘掉为 Claude 和 OpenAI 选过的节点",
     ) {
         if (source != null) {
             ValueRow("From", ClashText.origin(source), first = true)
@@ -224,7 +224,7 @@ private fun RulesSection(clash: ClashModel, view: ClashView) {
             Text("Edit", color = Theme.ink, style = plain(16), maxLines = 1)
             Text(if (view.dns.custom) "Edited" else "Template", Modifier.weight(1f), color = Theme.secondaryInk, style = mono(13), textAlign = TextAlign.End, maxLines = 1)
         }
-        if (view.dns.on && view.dns.overridden) FormNote("Clash Verge 自己的“DNS 覆写”开着：内核用的是它那一份，这里的 DNS 不起作用。", Theme.waiting)
+        if (view.dns.on && view.dns.overridden) FormNote("Clash Verge 自己的“DNS 覆写”开着：内核用的是它那一份，这里的 DNS 不起作用", Theme.waiting)
         val group = view.defaultGroup
         if (group != null && !settings.ownRules) {
             SwitchRow("Rename $group to Manual", settings.renameDefault, { on -> clash.change { it.copy(renameDefault = on) } })
@@ -288,7 +288,7 @@ private fun PhoneSection(clash: ClashModel, phone: com.agentswitch.kit.api.Clash
                 } catch (_: Exception) {
                     val board = context.getSystemService(android.content.ClipboardManager::class.java)
                     board?.setPrimaryClip(android.content.ClipData.newPlainText("AgentSwitch", link.url))
-                    clash.error = "没有找到能打开 clash:// 链接的 app，订阅地址已复制，可在 Clash 里粘贴导入。"
+                    clash.error = "没有找到能打开 clash:// 链接的 app，订阅地址已复制，可在 Clash 里粘贴导入"
                 }
             }, first = i == 0 && phone.problem == null)
         }

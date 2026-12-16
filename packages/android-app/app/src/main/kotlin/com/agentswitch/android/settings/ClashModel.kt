@@ -193,7 +193,7 @@ class ClashModel(
     suspend fun keep(template: ClashTemplate?, text: String?): String? {
         val api = api
         val settings = view?.settings
-        if (api == null || settings == null) return "还没有读到设置。"
+        if (api == null || settings == null) return "还没有读到设置"
         val next = if (template != null) {
             settings.copy(templates = settings.templates.with(template, settings.templates[template].copy(rules = text?.let(ClashText::lines))))
         } else {

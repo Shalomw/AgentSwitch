@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -109,7 +111,7 @@ private fun rememberRun(busy: Boolean, setBusy: (Boolean) -> Unit, setError: (St
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (e is APIError.Http && e.status == 404) setError("这台 Mac 上的 AgentSwitch 还不能从手机管理配置：在 Mac 上更新 AgentSwitch。")
+                    if (e is APIError.Http && e.status == 404) setError("这台 Mac 上的 AgentSwitch 还不能从手机管理配置：在 Mac 上更新 AgentSwitch")
                     else { model.handle(e); setError(e.message ?: e.javaClass.simpleName) }
                 } finally {
                     setBusy(false)
@@ -444,7 +446,7 @@ fun ProfileAddonsView(agent: String, id: String) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is APIError.Http && e.status == 404) error = "这台 Mac 上的 AgentSwitch 还不能从手机看 Add-Ons：在 Mac 上更新 AgentSwitch。"
+            if (e is APIError.Http && e.status == 404) error = "这台 Mac 上的 AgentSwitch 还不能从手机看 Add-Ons：在 Mac 上更新 AgentSwitch"
             else { model.handle(e); error = e.message ?: e.javaClass.simpleName }
         }
     }
@@ -457,7 +459,7 @@ fun ProfileAddonsView(agent: String, id: String) {
         model.scope.launch {
             try {
                 val results = work(api)
-                error = results.firstOrNull { !it.ok }?.let { it.said.ifEmpty { "没有改成。" } }
+                error = results.firstOrNull { !it.ok }?.let { it.said.ifEmpty { "没有改成" } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -486,17 +488,21 @@ fun ProfileAddonsView(agent: String, id: String) {
                 if (rows.isEmpty()) FormRow(first = true) { Text("None", color = Theme.secondaryInk, style = plain(15)) }
                 for ((i, item) in rows.withIndex()) {
                     val changeable = !item.shared && item.kind != "plugins"
+                    val mcpToggle = item.kind == "mcp" && !item.shared
                     val content: @Composable () -> Unit = {
-                        FormRow(first = i == 0) {
+                        FormRow(
+                            modifier = if (mcpToggle) Modifier.toggleable(value = item.isOn, enabled = !busy, role = Role.Switch) { on ->
+                                change { api -> api.switchAddonServer(agent, item.name, on, listOf(id)) }
+                            } else Modifier,
+                            first = i == 0,
+                        ) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(item.name, color = Theme.ink, style = code(14), maxLines = 1,
                                     textDecoration = if (item.isOn) null else TextDecoration.LineThrough)
                                 (item.about ?: item.command)?.takeIf { it.isNotEmpty() }?.let { Text(it, color = Theme.secondaryInk, style = plain(13), maxLines = 2) }
                             }
                             if (item.shared) Text("Shared", color = Theme.waiting, style = mono(12))
-                            if (item.kind == "mcp" && !item.shared) com.agentswitch.android.design.LookSwitch(item.isOn, { on ->
-                                change { api -> api.switchAddonServer(agent, item.name, on, listOf(id)) }
-                            }, enabled = !busy)
+                            if (mcpToggle) com.agentswitch.android.design.LookSwitch(item.isOn, null, enabled = !busy, decorative = true)
                         }
                     }
                     if (changeable) SwipeRow({ removing = item }) { content() } else content()

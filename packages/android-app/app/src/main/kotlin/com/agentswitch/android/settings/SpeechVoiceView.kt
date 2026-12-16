@@ -58,8 +58,8 @@ fun SpeechVoiceView() {
         }
         FormSection("More Voices") {
             var first = true
-            if (speaker.onlyCompact) { NoteRow("当前仅安装了基础声音，朗读效果较为生硬。", first = true, color = Theme.waiting); first = false }
-            NoteRow("前往 系统设置 › 无障碍 › 文字转语音，或在所用语音引擎的语音数据中，下载标有「增强」或「高音质」的中文（中国大陆）声音。", first = first, color = Theme.ink)
+            if (speaker.onlyCompact) { NoteRow("当前仅安装了基础声音，朗读效果较为生硬", first = true, color = Theme.waiting); first = false }
+            NoteRow("前往 系统设置 › 无障碍 › 文字转语音，或在所用语音引擎的语音数据中，下载标有「增强」或「高音质」的中文（中国大陆）声音", first = first, color = Theme.ink)
             ActionRow("Open Text-to-Speech Settings") {
                 try { context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
             }

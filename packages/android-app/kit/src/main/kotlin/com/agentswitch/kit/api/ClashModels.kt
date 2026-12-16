@@ -357,7 +357,7 @@ data class ClashCheckRow(
             val expect = expect
             if (ok != false || expect == null) return null
             val should = if (expect.kind == "group") "应该走 ${expect.group ?: ""} 这一组" else if (expect.kind == "direct") "应该直连" else "应该被拦截"
-            return if (observed.outcome == "unknown") "$should，但内核没有列出这条连接（节点没有回应，或没有连上）。" else "$should，实际不是。"
+            return if (observed.outcome == "unknown") "$should，但内核没有列出这条连接（节点没有回应，或没有连上）" else "$should，实际不是"
         }
 }
 
@@ -417,13 +417,13 @@ data class ClashView(
      */
     val todo: List<String>
         get() {
-            if (!found) return listOf("Mac 上没有找到 Clash Verge。")
-            if (!running) return listOf("Mac 上的 Clash Verge 没有在运行：在 Mac 上打开它。")
+            if (!found) return listOf("Mac 上没有找到 Clash Verge")
+            if (!running) return listOf("Mac 上的 Clash Verge 没有在运行：在 Mac 上打开它")
             val steps = mutableListOf<String>()
-            if (source == null) steps.add("先在下面给一个订阅：一条链接、一个文件，或者从 Clash Verge 导入。")
-            else if (!active) steps.add("在 Mac 的 Clash Verge 里添加并切换到 AgentSwitch 订阅（Mac 上 AgentSwitch 的 Clash 页有一键添加）。")
-            else if (!upToDate) steps.add("订阅的正文变了（分组、规则集或 DNS）：在 Mac 的 Clash Verge 里更新一次 AgentSwitch 订阅，或者等它自己来取（每小时一次）。")
-            if (tun == false) steps.add("打开 Mac 上 Clash Verge 的 TUN 模式。")
+            if (source == null) steps.add("先在下面给一个订阅：一条链接、一个文件，或者从 Clash Verge 导入")
+            else if (!active) steps.add("在 Mac 的 Clash Verge 里添加并切换到 AgentSwitch 订阅（Mac 上 AgentSwitch 的 Clash 页有一键添加）")
+            else if (!upToDate) steps.add("订阅的正文变了（分组、规则集或 DNS）：在 Mac 的 Clash Verge 里更新一次 AgentSwitch 订阅，或者等它自己来取（每小时一次）")
+            if (tun == false) steps.add("打开 Mac 上 Clash Verge 的 TUN 模式")
             return steps
         }
 

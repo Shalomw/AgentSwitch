@@ -120,11 +120,11 @@ internal val demoPasswords = listOf(
     PasswordEntry("d3", "Example Mail", listOf("mail.example.com"), "demo@example.com", hasTotp = true, length = 18),
     PasswordEntry("d4", "Example Shop", listOf("shop.example.com"), "", listOf("personal"), length = 24),
 )
-private val demoSecret = PasswordSecret("x7#Kq2-Vn9!pLm4@Ws8e", "备用码在抽屉里。", PasswordSecret.Code("482193", 21))
+private val demoSecret = PasswordSecret("x7#Kq2-Vn9!pLm4@Ws8e", "备用码在抽屉里", PasswordSecret.Code("482193", 21))
 
 /** What went wrong, as the Mac says it (its `{error}`); an older Mac's missing route said as such. */
 private fun said(e: Exception, listing: Boolean = false): String =
-    if (listing && e is APIError.Http && e.status == 404) "这台 Mac 上的 AgentSwitch 还没有密码本：在 Mac 上更新 AgentSwitch。"
+    if (listing && e is APIError.Http && e.status == 404) "这台 Mac 上的 AgentSwitch 还没有密码本：在 Mac 上更新 AgentSwitch"
     else e.message ?: e.javaClass.simpleName
 
 /** The Mac this page is of, under the title. */
@@ -187,13 +187,13 @@ fun PasswordsView() {
         val chosen = picked
         PixelBox(
             head = "导入 CSV？", tone = PixelBox.Tone.Amber,
-            message = "会把文件里的密码发到这台 Mac 的密码本；同名同账号的会被替换。",
+            message = "会把文件里的密码发到这台 Mac 的密码本；同名同账号的会被替换",
             actions = listOf(PixelBox.Action("Import", PixelBox.Action.Role.Primary) {
                 val uri = chosen ?: return@Action
                 picked = null
                 model.api.call(model, { busy = it }, { error = it }) { api ->
                     val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                        ?: throw IllegalStateException("读不了这个文件。")
+                        ?: throw IllegalStateException("读不了这个文件")
                     val done: PasswordImport = api.importPasswords(text)
                     note = done.said
                     PasswordBook.keep(mac, api.passwords())
@@ -219,8 +219,8 @@ fun PasswordsView() {
         note?.let { FormSection { FormRow(first = true) { Text(it, Modifier.weight(1f), color = Theme.ink, style = plain(14)) ; BarWord("OK", { note = null }) } } }
         when {
             all == null -> if (error == null) FormSection { FormRow(first = true) { BrailleSpinner() } }
-            all.isEmpty() -> FormSection { FormRow(first = true) { Text("密码本还是空的。点 + 新建一条，或导入浏览器导出的 CSV。", color = Theme.secondaryInk, style = plain(15)) } }
-            shown.isNullOrEmpty() -> FormSection { FormRow(first = true) { Text("没有找到「${query.trim()}」。", color = Theme.secondaryInk, style = plain(15)) } }
+            all.isEmpty() -> FormSection { FormRow(first = true) { Text("密码本还是空的，点 + 新建一条，或导入浏览器导出的 CSV", color = Theme.secondaryInk, style = plain(15)) } }
+            shown.isNullOrEmpty() -> FormSection { FormRow(first = true) { Text("没有找到「${query.trim()}」", color = Theme.secondaryInk, style = plain(15)) } }
             else -> FormSection(if (shown.size == 1) "1 Item" else "${shown.size} Items") {
                 for ((i, e) in shown.withIndex()) NavRow({ nav.openPassword(e.id) }, first = i == 0) { PasswordRowContent(e, Modifier.weight(1f)) }
             }
@@ -342,7 +342,7 @@ fun PasswordDetailView(id: String) {
             val text = if (what == "code") s.totp?.code else s.password
             if (!text.isNullOrEmpty()) {
                 SecretClipboard.copy(context, text)
-                copied = if (what == "code") "两步验证码已复制，60 秒后从剪贴板清掉。" else "密码已复制，60 秒后从剪贴板清掉。"
+                copied = if (what == "code") "两步验证码已复制，60 秒后从剪贴板清掉" else "密码已复制，60 秒后从剪贴板清掉"
             }
         }
     }
@@ -364,7 +364,7 @@ fun PasswordDetailView(id: String) {
     KeepOffScreenshots(showing.isNotEmpty())
 
     PixelBoxEffect(confirmDelete, { confirmDelete = false }) {
-        PixelBox(head = "删除「${entry?.name ?: ""}」？", tone = PixelBox.Tone.Red, message = "删除后无法恢复。",
+        PixelBox(head = "删除「${entry?.name ?: ""}」？", tone = PixelBox.Tone.Red, message = "删除后无法恢复",
             actions = listOf(PixelBox.Action("Delete", PixelBox.Action.Role.Destructive) {
                 if (demo && model.api == null) { PasswordBook.drop(mac, id); nav.pop(); return@Action }
                 model.api.call(model, { busy = it }, { error = it }) { api -> api.deletePassword(id); PasswordBook.drop(mac, id); nav.pop() }
@@ -376,7 +376,7 @@ fun PasswordDetailView(id: String) {
         if (entry != null) BarWord("Edit", { nav.openPasswordForm(id) })
     }) {
         error?.let { FormSection { FormRow(first = true) { ErrorText(it, { error = null }) } } }
-        if (entry == null) { FormSection { FormRow(first = true) { Text("这一条已不在密码本里。", color = Theme.secondaryInk, style = plain(15)) } }; return@ProxyPage }
+        if (entry == null) { FormSection { FormRow(first = true) { Text("这一条已不在密码本里", color = Theme.secondaryInk, style = plain(15)) } }; return@ProxyPage }
         Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             PasswordTile(entry.name, 44.dp)
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -527,7 +527,7 @@ fun PasswordFormView(id: String?) {
             }
             FieldRow("Tags") { RightField(draft.tags, { draft = draft.copy(tags = it) }, "work, personal", Modifier.weight(1f), keyboardOptions = words) }
         }
-        Text("标签可以填多个，用逗号或空格隔开。" + if (entry != null) " 密码、两步验证密钥和备注留空就不改。" else "",
+        Text("标签可以填多个，用逗号或空格隔开" + if (entry != null) "，密码、两步验证密钥和备注留空就不改" else "",
             Modifier.padding(horizontal = 4.dp, vertical = 6.dp), color = Theme.secondaryInk, style = plain(13))
     }
 }

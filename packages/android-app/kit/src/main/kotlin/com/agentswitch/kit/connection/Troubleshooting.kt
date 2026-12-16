@@ -20,16 +20,16 @@ object Troubleshooting {
     fun checks(state: ConnectionState, reports: List<ProbeReport>?, book: ServerAddressBook): List<Check> =
         listOf(macCheck(state)) + listOf(
             lineCheck("LAN", kinds = setOf(EndpointKind.Bonjour, EndpointKind.Lan), hasAddresses = book.lan.isNotEmpty(), reports = reports,
-                missing = "无局域网地址（Mac 可能在配对后更换了网络）。"),
+                missing = "无局域网地址（Mac 可能在配对后更换了网络）"),
             lineCheck("Tailscale", kinds = setOf(EndpointKind.Tailnet), hasAddresses = book.tailnet.isNotEmpty(), reports = reports,
-                missing = "Mac 无 Tailscale 地址。在 Mac 上登录 Tailscale 后，离开当前 Wi-Fi 时也可连接。"),
+                missing = "Mac 无 Tailscale 地址，在 Mac 上登录 Tailscale 后，离开当前 Wi-Fi 时也可连接"),
         )
 
     internal fun macCheck(state: ConnectionState): Check = when (state) {
         is ConnectionState.Connected -> Check(title = "Mac", ok = true, detail = "已通过 ${state.value.kind.title} 连接")
         ConnectionState.Selecting, ConnectionState.Idle -> Check(title = "Mac", ok = null, detail = "正在选择线路")
         ConnectionState.Unreachable -> Check(title = "Mac", ok = false, detail = "所有线路均无响应")
-        ConnectionState.Unauthorized -> Check(title = "Mac", ok = false, detail = "配对已失效，请重新配对。")
+        ConnectionState.Unauthorized -> Check(title = "Mac", ok = false, detail = "配对已失效，请重新配对")
         is ConnectionState.PinMismatch -> Check(title = "Mac", ok = false, detail = "服务器证书与配对时不一致")
     }
 
@@ -54,10 +54,10 @@ object Troubleshooting {
 
     /** The usual reasons, most common first. */
     val causes: List<String> = listOf(
-        "Mac 处于睡眠状态，或 AgentSwitch 未运行。",
-        "手机与 Mac 不在同一 Wi-Fi，且手机上的 Tailscale 未开启。",
-        "Mac 更换了网络，而当前 Wi-Fi 不允许设备相互发现。开启 Tailscale 连接一次，或用手机重新扫描 Mac 上的配对二维码，手机即记下新地址。",
-        "其他 VPN 应用正在使用 VPN 通道，Tailscale 未连接（Android 同一时间只允许一个 VPN）。",
-        "Mac 上的 AgentSwitch 重装或重置后证书已更换。请重新配对。",
+        "Mac 处于睡眠状态，或 AgentSwitch 未运行",
+        "手机与 Mac 不在同一 Wi-Fi，且手机上的 Tailscale 未开启",
+        "Mac 更换了网络，而当前 Wi-Fi 不允许设备相互发现，开启 Tailscale 连接一次，或用手机重新扫描 Mac 上的配对二维码，手机即记下新地址",
+        "其他 VPN 应用正在使用 VPN 通道，Tailscale 未连接（Android 同一时间只允许一个 VPN）",
+        "Mac 上的 AgentSwitch 重装或重置后证书已更换，请重新配对",
     )
 }

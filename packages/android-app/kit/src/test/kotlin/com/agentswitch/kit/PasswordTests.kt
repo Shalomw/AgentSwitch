@@ -94,7 +94,7 @@ class PasswordTests {
 
     @Test
     fun anImportIsSaidAsTheIPhoneSaysIt() {
-        assertEquals("新增 3、替换 1、跳过 0。", PasswordImport(3, 1, 0).said)
-        assertEquals("新增 0、替换 0、跳过 2。", PasswordImport(0, 0, 2).said)
+        assertEquals("新增 3、替换 1、跳过 0", PasswordImport(3, 1, 0).said)
+        assertEquals("新增 0、替换 0、跳过 2", PasswordImport(0, 0, 2).said)
     }
 }

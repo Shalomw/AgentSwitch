@@ -130,9 +130,9 @@ private fun ServiceRow(title: String, detail: String, chosen: Boolean?, gone: Bo
 private fun serviceFooter(view: ClashView, service: ClashService): String {
     val state = view.state(service) ?: return ""
     val nodes = view.settings[service].nodes
-    if (nodes.isEmpty()) return "没有选节点：${service.title} 的流量照订阅里原有的规则走。在 Nodes 里选几个。"
+    if (nodes.isEmpty()) return "没有选节点：${service.title} 的流量照订阅里原有的规则走，在 Nodes 里选几个"
     if (nodes.all { it in state.missing }) {
-        return "选的节点在现在这个订阅里一个都没有（标着 Gone）：${service.title} 的流量照订阅里原有的规则走。在 Nodes 里重新选几个；用不着的向左滑拿掉。"
+        return "选的节点在现在这个订阅里一个都没有（标着 Gone）：${service.title} 的流量照订阅里原有的规则走，在 Nodes 里重新选几个；用不着的向左滑拿掉"
     }
     return ""
 }
@@ -209,7 +209,7 @@ private fun ChosenGroup(showEdit: Boolean, editing: Boolean, toggle: () -> Unit,
             else Modifier.fillMaxWidth().deck(),
             content = content,
         )
-        Text("从上到下，用第一个连得上的。", Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp), color = Theme.secondaryInk, style = plain(13))
+        Text("从上到下，用第一个连得上的", Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp), color = Theme.secondaryInk, style = plain(13))
     }
 }
 
@@ -253,9 +253,9 @@ internal fun ClashTextScreen(clash: ClashModel, template: ClashTemplate?) {
     var problem by remember { mutableStateOf<String?>(null) }
 
     val help = when (template) {
-        ClashTemplate.Domestic -> "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,cn 或 PROCESS-NAME,WeChat；不写去向（这里的都直连）。空行和 # 开头的行不算。"
-        ClashTemplate.Block -> "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,doubleclick.net；不写去向（这里的都拦截）。空行和 # 开头的行不算。"
-        null -> "这是订阅里 dns: 下面的整段内容（YAML，不含 dns: 这一行），打开开关后它会替换掉订阅自带的那一段。改完要等 Clash Verge 重新取一次订阅才生效。"
+        ClashTemplate.Domestic -> "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,cn 或 PROCESS-NAME,WeChat；不写去向（这里的都直连），空行和 # 开头的行不算"
+        ClashTemplate.Block -> "一行一条规则，写成“类型,内容”，例如 DOMAIN-SUFFIX,doubleclick.net；不写去向（这里的都拦截），空行和 # 开头的行不算"
+        null -> "这是订阅里 dns: 下面的整段内容（YAML，不含 dns: 这一行），打开开关后它会替换掉订阅自带的那一段，改完要等 Clash Verge 重新取一次订阅才生效"
     }
 
     LaunchedEffect(Unit) {
@@ -337,7 +337,7 @@ internal fun ClashSourceSheet(clash: ClashModel) {
         if (uri != null) {
             model.scope.launch {
                 val read = withContext(Dispatchers.IO) { readYaml(context, uri) }
-                if (read == null) problem = "读不了这个文件，或者它超过 8 MB、不是文本。" else use { it.setClashSource(yaml = read.first, name = read.second) }
+                if (read == null) problem = "读不了这个文件，或者它超过 8 MB、不是文本" else use { it.setClashSource(yaml = read.first, name = read.second) }
             }
         }
     }

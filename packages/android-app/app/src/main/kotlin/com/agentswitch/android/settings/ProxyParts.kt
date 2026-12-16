@@ -19,12 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -110,20 +112,22 @@ internal fun NavRow(onClick: () -> Unit, first: Boolean = false, content: @Compo
     }
 }
 
-/** A row with a switch at the right (Material's, which is what the system draws). */
+/** A row with a switch at the right: one single toggleable accessibility node carrying label and state. */
 @Composable
 internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, first: Boolean = false, enabled: Boolean = true) {
-    val classic = com.agentswitch.android.design.LocalLook.current.isClassic
-    FormRow(first = first) {
+    val classic = LocalLook.current.isClassic
+    FormRow(
+        Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
+        first = first,
+    ) {
         Text(title, Modifier.weight(1f), color = if (enabled) Theme.ink else Theme.secondaryInk, style = if (classic) plain(16) else mono(14), maxLines = 2)
-        if (classic) {
-            Switch(
-                checked, onChange, enabled = enabled,
-                colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Theme.signal, checkedBorderColor = Theme.signal),
-            )
-        } else {
-            com.agentswitch.android.design.LookSwitch(checked, onChange, enabled = enabled)
-        }
+        com.agentswitch.android.design.LookSwitch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled,
+            decorative = true,
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Theme.signal, checkedBorderColor = Theme.signal),
+        )
     }
 }
 

@@ -91,7 +91,7 @@ fun MacDetailsView(profile: ServerProfile) {
                     BrailleSpinner(color = Theme.secondaryInk)
                 }
                 ConnectionState.Unreachable -> NoteRow(model.connectionPhase.text, first = true, color = Theme.waiting)
-                ConnectionState.Unauthorized -> NoteRow("配对已失效，请重新配对。", first = true, color = Theme.failed)
+                ConnectionState.Unauthorized -> NoteRow("配对已失效，请重新配对", first = true, color = Theme.failed)
                 is ConnectionState.PinMismatch -> FormRow(first = true) {
                     Column(verticalArrangement = Arrangement.spacedBy(Theme.Space.xs)) {
                         Text("服务器证书与配对时不一致，已拒绝连接", color = Theme.failed, style = plain(16))

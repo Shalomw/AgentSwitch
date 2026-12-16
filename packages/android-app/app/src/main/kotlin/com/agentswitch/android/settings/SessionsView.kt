@@ -89,8 +89,8 @@ fun SessionsView() {
     SettingsPage("Coding Sessions", onRefresh = { load() }, leading = { BarBack(rememberBack(), "Settings") }) {
         error?.let { FormSection { FormRow(first = true) { ErrorText(it, { error = null }) } } }
         if (!loaded) Box(Modifier.fillMaxWidth().padding(top = 60.dp), contentAlignment = Alignment.Center) { BrailleSpinner(color = Theme.secondaryInk) }
-        if (unsupported) Empty("此 Mac 不支持查看编码会话", "在 Mac 上更新 AgentSwitch 后重试。")
-        else if (loaded && sessions.isEmpty()) Empty("无编码会话", "在 Mac 上使用 Claude Code、Codex 或 OpenCode 时，会话将显示在此处。")
+        if (unsupported) Empty("此 Mac 不支持查看编码会话", "在 Mac 上更新 AgentSwitch 后重试")
+        else if (loaded && sessions.isEmpty()) Empty("无编码会话", "在 Mac 上使用 Claude Code、Codex 或 OpenCode 时，会话将显示在此处")
         for (group in SessionGroups.grouped(sessions)) {
             FormSection(if (group.folder.isEmpty()) "Unknown Folder" else middle(PathDisplay.short(group.folder))) {
                 for ((i, session) in group.sessions.withIndex()) {

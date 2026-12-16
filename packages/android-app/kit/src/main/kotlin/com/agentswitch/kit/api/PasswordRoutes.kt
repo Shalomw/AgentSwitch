@@ -51,7 +51,7 @@ data class PasswordSecret(val password: String = "", val note: String? = null, v
 @Serializable
 data class PasswordImport(val added: Int = 0, val replaced: Int = 0, val skipped: Int = 0) {
     /** As the iPhone says it (phone-passwords/brief.md §7). */
-    val said: String get() = "新增 $added、替换 $replaced、跳过 $skipped。"
+    val said: String get() = "新增 $added、替换 $replaced、跳过 $skipped"
 }
 
 /**

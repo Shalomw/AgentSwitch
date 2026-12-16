@@ -102,7 +102,7 @@ fun SettingsTab() {
     PixelBoxEffect(confirmForget, { confirmForget = false }) {
         PixelBox(
             head = "移除「${model.profile?.name ?: "Mac"}」？", tone = PixelBox.Tone.Red,
-            message = if (model.macs.servers.size > 1) "将切换到其他已配对的 Mac。" else "之后需要重新扫码配对。",
+            message = if (model.macs.servers.size > 1) "将切换到其他已配对的 Mac" else "之后需要重新扫码配对",
             actions = listOf(PixelBox.Action("Remove", PixelBox.Action.Role.Destructive) { model.forget() }),
         )
     }
@@ -192,7 +192,7 @@ private fun AppearanceSection() {
 private fun RoomsSection() {
     val settings = LocalSettings.current
     val classic = LocalLook.current.isClassic
-    FormSection("Rooms", footer = "话题入口：群列表最上面的 Topics，和群顶部的「话题」按钮。") {
+    FormSection("Rooms", footer = "话题入口：群列表最上面的 Topics，和群顶部的「话题」按钮") {
         com.agentswitch.kit.api.RoomTopicEntry.entries.forEachIndexed { i, entry ->
             val on = settings.topicEntry == entry
             FormRow(first = i == 0, onClick = { settings.chooseTopicEntry(entry) }) {

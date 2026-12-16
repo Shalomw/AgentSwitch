@@ -265,7 +265,7 @@ fun ProxyFormView(target: ProxyTarget) {
             } catch (e: Exception) {
                 if (e is APIError.Http && e.status == 404 && e.detail == "not found") {
                     // The Mac's listener for phones does not know the route: an AgentSwitch from before proxies were a phone's.
-                    error = "这台 Mac 上的 AgentSwitch 还不能从手机设代理：在 Mac 上更新 AgentSwitch。"
+                    error = "这台 Mac 上的 AgentSwitch 还不能从手机设代理：在 Mac 上更新 AgentSwitch"
                 } else {
                     model.handle(e)
                     error = e.message ?: e.javaClass.simpleName
@@ -313,7 +313,7 @@ fun ProxyFormView(target: ProxyTarget) {
             }
         }
         FormSection(
-            footer = ((if (current == null) (if (isBrowser) "浏览器现在直接从这台 Mac 出去。" else "这个配置现在从这台 Mac 自己的出口出去。") else "") +
+            footer = ((if (current == null) (if (isBrowser) "浏览器现在直接从这台 Mac 出去" else "这个配置现在从这台 Mac 自己的出口出去") else "") +
                 "").ifEmpty { null },
         ) {
             FormRow(first = true) {

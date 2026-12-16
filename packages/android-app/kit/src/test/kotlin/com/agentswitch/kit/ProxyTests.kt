@@ -174,7 +174,11 @@ class ProxyTests {
         assertNull(ProxyDraft().problem)
         assertFalse(ProxyDraft().canApply)
         assertEquals(true, ProxyDraft(server = "proxy.example").problem?.contains("scheme://host:port"))
-        assertEquals("带密码的代理需要用户名。", ProxyDraft(server = "http://proxy.example:8080", password = "x").problem)
+        assertEquals("带密码的代理需要用户名", ProxyDraft(server = "http://proxy.example:8080", password = "x").problem)
+        for (text in listOf(ProxyText.passwordHint, ProxyText.browserHint, ProxyText.profileHint, ProxyText.restartHint) +
+            com.agentswitch.kit.connection.Troubleshooting.causes) {
+            assertFalse("。" in text, "settings copy must not contain Chinese full stop: $text")
+        }
         assertTrue(ProxyDraft(server = " http://proxy.example:8080 ", username = "me", password = "x").canApply)
         assertNull(ProxyText.site("http://proxy.example:99999"))
         assertEquals("[fd7a::1]:1080", ProxyText.site("socks5://[fd7a::1]:1080"))

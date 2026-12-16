@@ -61,8 +61,8 @@ internal fun OpenSourceLicensesView() {
 
 private const val TERMUX_FOOTER =
     "终端的画面由 Termux 的 terminal-view 和 terminal-emulator（termux-app v0.118.3）绘制，二者以 Apache License 2.0 发布，" +
-        "源自 Android Terminal Emulator。termux-app 没有 NOTICE 文件，Android Terminal Emulator 有，一并附上。" +
-        "app 里画格子的 CellRenderer 改自 terminal-view 的 TerminalRenderer。"
+        "源自 Android Terminal Emulator，termux-app 没有 NOTICE 文件，Android Terminal Emulator 有，一并附上，" +
+        "app 里画格子的 CellRenderer 改自 terminal-view 的 TerminalRenderer"
 
 /** One license or notice, whole, as the library ships it; its text can be selected. */
 @Composable
