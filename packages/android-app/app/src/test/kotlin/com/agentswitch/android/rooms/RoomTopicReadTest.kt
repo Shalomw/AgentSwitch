@@ -1,6 +1,7 @@
 package com.agentswitch.android.rooms
 
 import com.agentswitch.kit.api.APIEndpoint
+import com.agentswitch.kit.api.APIError
 import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.EndpointKind
 import com.agentswitch.kit.api.FixedEndpoint
@@ -36,6 +37,8 @@ class RoomTopicReadTest {
         /** The next read of the topic waits for this; [topicOut] once it has reached the Mac. */
         @Volatile var topicGate: CompletableDeferred<Unit>? = null
         val topicOut = CompletableDeferred<Unit>()
+        /** How many of the next reads of the topic are lost on the way (asked, never answered). */
+        @Volatile var topicLost = 0
         /** The reply deleted on the Mac. */
         @Volatile var deleted = false
         private val never = CompletableDeferred<Unit>()
@@ -51,6 +54,7 @@ class RoomTopicReadTest {
             if (request.method == "POST") return """{"readSeq":0}""".toByteArray() to HTTPResponse(200, json)
             val root = """{"seq":5,"from":"web","text":"root","at":1}"""
             if (path == "/rooms/r/messages") {
+                if (topicLost > 0) { topicLost -= 1; throw APIError.Transport("lost") }
                 val gate = topicGate
                 topicGate = null
                 // The topic as it was when the read was asked; its answer may come much later.
@@ -161,6 +165,38 @@ class RoomTopicReadTest {
         bReading.join()
         assertEquals(listOf(5, 18), seqs(b), "review #3051")
         assertEquals(asked + 1, mac.asked.count { it == "GET /rooms/r/messages" }, "B's read went to the Mac itself")
+        assertEquals(listOf(5, 18), seqs(a))
+    }
+
+    /**
+     * Review #3059: as above, each page's read lost on the way and asked once more. The asking again is alone too: B's,
+     * after the reply was found, is not a share of A's asking again from before.
+     */
+    @Test
+    fun aReadAskedAgainIsAloneToo() = scene { mac, api, store, room, a ->
+        val b = RoomTopicModel(room, 5)
+        store.listen("r") { b.took(it) }
+        a.load(api)
+        b.load(api)
+        // A's read is lost; its asking again is out before the reply goes.
+        mac.topicLost = 1
+        val gate = CompletableDeferred<Unit>().also { mac.topicGate = it }
+        val aReading = launch { a.load(api, force = true) }
+        mac.topicOut.await()
+        b.alsoRoom = true
+        b.draft = "hi"
+        b.send(store, api)
+        room.refresh(api)
+        assertTrue(store.outbox.items.value.isEmpty())
+        // B's read is lost too, and asked again while A's is still out.
+        mac.topicLost = 1
+        val asked = mac.asked.count { it == "GET /rooms/r/messages" }
+        val bReading = launch(start = CoroutineStart.UNDISPATCHED) { b.load(api, force = true) }
+        gate.complete(Unit)
+        aReading.join()
+        bReading.join()
+        assertEquals(listOf(5, 18), seqs(b), "review #3059")
+        assertEquals(asked + 2, mac.asked.count { it == "GET /rooms/r/messages" }, "both of B's askings went to the Mac")
         assertEquals(listOf(5, 18), seqs(a))
     }
 }
