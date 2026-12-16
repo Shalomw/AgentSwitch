@@ -1,7 +1,8 @@
 import AgentSwitchKit
 import SwiftUI
 
-/// Onboarding until a Mac is paired, then the tabs; the Face ID cover sits on top of both when enabled.
+/// Onboarding until a Mac is paired, then the tabs; the Face ID cover sits on top of both when enabled, in a window of
+/// its own (LockCover).
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppLock.self) private var lock
@@ -16,6 +17,7 @@ struct RootView: View {
             Task { if let said = await model.open(.web(url.absoluteString)) { model.banner = said } }
             return .handled
         })
+        .background(SceneHook { [lock] scene in LockCover.shared.attach(scene, lock: lock) })
     }
 
     /// `-uiDemoScreen widgets` or `widgetslock`: the Channels widget's views alone (ChannelsWidgetDemo); `island`: the
@@ -32,11 +34,8 @@ struct RootView: View {
     @ViewBuilder
     private var content: some View {
         @Bindable var model = model
-        // Locked: the app's views are not in the hierarchy at all, so no sheet, dialog or pushed page they presented
-        // can stay on top of the lock (a ZStack cover sits below sheets).
-        if lock.locked {
-            LockView().followsLook()
-        } else if Self.widgetsDemo != nil {
+        // Locked: the app stays as it is under the lock's window (LockCover, lead #2859), sheets and boxes too.
+        if Self.widgetsDemo != nil {
             #if DEBUG
             if Self.widgetsDemo == "island" { LiveIslandDemoView() } else { ChannelsWidgetDemo(lock: Self.widgetsDemo == "widgetslock") }
             #endif
@@ -230,10 +229,35 @@ private struct PendingLink: Identifiable {
     var id: String { text }
 }
 
-/// Full-screen cover while the app is locked.
+/// Hands over the window scene the root is in, once it is on the screen.
+private struct SceneHook: UIViewRepresentable {
+    let found: (UIWindowScene) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(found: found) }
+    func updateUIView(_ view: Probe, context: Context) {}
+
+    final class Probe: UIView {
+        let found: (UIWindowScene) -> Void
+
+        init(found: @escaping (UIWindowScene) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let scene = window?.windowScene { found(scene) }
+        }
+    }
+}
+
+/// What the lock's window shows (LockCover). It asks for Face ID by itself when the app is in front (LockCover).
 struct LockView: View {
     @Environment(AppLock.self) private var lock
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 20) {
@@ -248,9 +272,6 @@ struct LockView: View {
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background)
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .active { Task { await lock.unlockOnArrival() } }
-        }
     }
 }
 

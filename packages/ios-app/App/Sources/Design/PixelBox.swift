@@ -54,11 +54,13 @@ final class PixelBoxWindow {
         host.view.backgroundColor = .clear
         host.view.accessibilityViewIsModal = true
         w.rootViewController = host
+        // Shown while the app is locked: under the lock's window, and out of VoiceOver's way too (review #2860).
+        w.accessibilityElementsHidden = LockCover.shared.up
         w.isHidden = false
         window = w
         self.owner = owner
         closeShown = close
-        UIAccessibility.post(notification: .screenChanged, argument: host.view)
+        if !LockCover.shared.up { UIAccessibility.post(notification: .screenChanged, argument: host.view) }
     }
 
     func hide(owner: UUID) {

@@ -1,8 +1,10 @@
+import AgentSwitchKit
 import LocalAuthentication
 import SwiftUI
 
 /// The Face ID gate in front of the whole app (app-v0 §6: a lost phone must not send tasks). Off by default; when on,
-/// the app locks at launch and whenever it goes to the background.
+/// the app locks at launch and whenever it goes to the background. Locked, it shows in a window over the app
+/// (LockCover).
 @MainActor
 @Observable
 final class AppLock {
@@ -35,21 +37,27 @@ final class AppLock {
     }
 
     func lockIfEnabled() {
-        if enabled { locked = true; askedOnArrival = false }
+        if enabled { set(true); askedOnArrival = false }
     }
 
     func unlock() async {
-        if await authenticate(reason: "解锁 AgentSwitch") { locked = false }
+        if await authenticate(reason: "解锁 AgentSwitch") { set(false) }
+    }
+
+    private func set(_ on: Bool) {
+        locked = on
+        LockCover.shared.follow(on)
     }
 
     /// Face ID as soon as the locked app is in front, as Telegram does (user #208/#210, 2026-12-04). Asked from the
     /// lock view's `.task` before, it could start while the app was still coming to the front: the system refused it
     /// (com.apple.LocalAuthentication 错误 6 on the screen) and only the button worked. Now asked when the scene is
-    /// active, once per lock, and a failure here says nothing: the button is there.
+    /// active, once per lock, and a failure here says nothing: the button is there. The scene says it is active
+    /// (LockCover), as the lock's window has no SwiftUI phase of its own.
     func unlockOnArrival() async {
         guard locked, !askedOnArrival, !checking else { return }
         askedOnArrival = true
-        if await authenticate(reason: "解锁 AgentSwitch", quiet: true) { locked = false }
+        if await authenticate(reason: "解锁 AgentSwitch", quiet: true) { set(false) }
     }
 
     /// Turning the lock on or off both need the owner, so a borrowed unlocked phone cannot switch it off.
@@ -91,6 +99,84 @@ final class AppLock {
         case .biometryNotAvailable?: return "AgentSwitch 现在用不了面容 ID：到 设置 › AgentSwitch 里打开“面容 ID”。"
         case .passcodeNotSet?: return "这台设备没设密码，开不了解锁保护。"
         default: return "没能解锁，再点一次试试。"
+        }
+    }
+}
+
+/// The lock over the whole app, in a window of its own above everything (lead #2859, user #2858; as Telegram does).
+/// What is under it stays as it was — a session pushed in a terminal, a room, a topic, an open sheet or box, a draft —
+/// unseen and out of reach, and is there again on unlock. Before, the app's views were taken out while locked and built
+/// anew on unlock: a terminal's session went back to the list.
+/// Above PixelBox's `.alert` window (review #2860). The windows under it let go of the keyboard (no key types or sends
+/// into a draft while locked) and are hidden from VoiceOver.
+@MainActor
+final class LockCover {
+    static let shared = LockCover()
+
+    private weak var scene: UIWindowScene?
+    private weak var lock: AppLock?
+    private var window: UIWindow?
+    private weak var keyBefore: UIWindow?
+    private var watching: [NSObjectProtocol] = []
+    /// The cover is up: a box shown now stays out of VoiceOver's way (PixelBoxWindow).
+    private(set) var up = false
+
+    /// The scene the app's window is in, handed over by the root once it is on the screen.
+    func attach(_ scene: UIWindowScene, lock: AppLock) {
+        guard self.scene !== scene else { return }
+        for watch in watching { NotificationCenter.default.removeObserver(watch) }
+        (self.scene, self.lock) = (scene, lock)
+        let center = NotificationCenter.default
+        watching = [
+            // Locked as the app goes behind, before the system takes its picture for the app switcher: the SwiftUI
+            // phase may come a turn later.
+            center.addObserver(forName: UIScene.didEnterBackgroundNotification, object: scene, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.lock?.lockIfEnabled() }
+            },
+            center.addObserver(forName: UIScene.didActivateNotification, object: scene, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.arrived() }
+            },
+        ]
+        follow(lock.locked)
+        if scene.activationState == .foregroundActive { arrived() }
+    }
+
+    private func arrived() {
+        guard let lock, lock.locked else { return }
+        Task { await lock.unlockOnArrival() }
+    }
+
+    /// Up when locked, away when unlocked.
+    func follow(_ locked: Bool) {
+        guard let scene, let lock, locked != up else { return }
+        up = locked
+        if locked {
+            let cover = window ?? UIWindow(windowScene: scene)
+            cover.windowLevel = .alert + 1
+            // Built each time: in the look the settings keep now.
+            let look = InterfaceLook.current
+            let host = UIHostingController(rootView: LockView().environment(lock).environment(\.interfaceLook, look)
+                .tint(look.isClassic ? Theme.signal : nil))
+            host.view.backgroundColor = .systemBackground
+            host.view.accessibilityViewIsModal = true
+            cover.rootViewController = host
+            keyBefore = scene.keyWindow
+            for under in scene.windows where under !== cover {
+                under.endEditing(true)
+                under.accessibilityElementsHidden = true
+            }
+            cover.makeKeyAndVisible()
+            cover.layoutIfNeeded()
+            window = cover
+            UIAccessibility.post(notification: .screenChanged, argument: host.view)
+        } else {
+            let cover = window
+            cover?.isHidden = true
+            cover?.rootViewController = nil
+            window = nil
+            for under in scene.windows where under !== cover { under.accessibilityElementsHidden = false }
+            (keyBefore ?? scene.windows.first { $0.windowLevel == .normal })?.makeKey()
+            UIAccessibility.post(notification: .screenChanged, argument: nil)
         }
     }
 }
