@@ -301,17 +301,14 @@ final class RoomPageModel {
     /// The room was deleted (here or elsewhere): the page closes.
     private(set) var gone = false
     var error: String?
-    var draft = "" { didSet { if draft != oldValue { tokensChanged() } } }
-    /// The `[Image #1]` tokens standing in the box for the pictures (RoomAttachTokens), by each one's id.
-    @ObservationIgnored private var attachTokens = RoomAttachTokens()
+    /// What is written; a picture's `[Image #1]` deleted from it takes the picture off (`RoomDraftFiles`).
+    var draft = "" { didSet { if draft != oldValue { files.follow(draft) } } }
     /// The message being answered.
     var replyTo: Int?
     /// A message to bring into view and mark for a moment (a search's hit, a quote tapped, 等你处理).
     var focus: Int?
-    /// The pictures and files picked here to go with the next message (`RoomMessage.maxFiles` at most).
-    private(set) var attachments: [RoomAttachment] = []
-    /// Picked pictures are being read and shrunk.
-    private(set) var preparing = false
+    /// The pictures and files picked here to go with the next message, and those still being read (`RoomAttaching`).
+    var files = RoomDraftFiles<RoomAttachment>()
     /// A read of the room: the outbox takes off what it holds (`RoomOutbox.seen`).
     @ObservationIgnored var read: (@MainActor (String, [RoomMessage]) -> Void)?
     /// Why the last message, or a picture for it, did not go: said above the box until the next try (the page's own
@@ -344,48 +341,6 @@ final class RoomPageModel {
 
     /// Words, or pictures alone.
     var canSend: Bool { !preparing && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) }
-    /// How many more pictures the next message may take.
-    var attachmentRoom: Int { max(0, RoomMessage.maxFiles - attachments.count) }
-
-    /// Files and folders of the Mac's (`+` › Files on Mac) join what waits above the box, by their paths.
-    func attach(mac picks: [MacPick]) {
-        let new = picks.filter { pick in !attachments.contains { $0.onMac && $0.path == pick.path } }
-        let taken = Array(new.prefix(attachmentRoom)).map(RoomAttachment.mac)
-        attachments += taken
-        draft = RoomAttachTokens.appended(taken.map { attachTokens.add($0.id.uuidString, name: $0.name) }, to: draft)
-        sendError = taken.count < new.count ? "一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。" : nil
-    }
-
-    /// Pictures and files picked here join what waits above the box, as far as a message takes them.
-    func attach(_ files: [UploadFile]) async {
-        guard !files.isEmpty else { return }
-        preparing = true
-        defer { preparing = false }
-        let made = await Task.detached(priority: .userInitiated) { RoomAttachment.prepared(files) }.value
-        let taken = Array(made.ready.prefix(attachmentRoom))
-        attachments += taken
-        // Each stands in the box as its token, at the end of what is written.
-        draft = RoomAttachTokens.appended(taken.map { attachTokens.add($0.id.uuidString, name: $0.name) }, to: draft)
-        if made.unread > 0 {
-            sendError = "有 \(made.unread) 个文件读不出来或超过 25 MB，没有加上。"
-        } else if taken.count < made.ready.count {
-            sendError = "一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。"
-        } else {
-            sendError = nil
-        }
-    }
-
-    func removeAttachment(_ id: UUID) {
-        attachments.removeAll { $0.id == id }
-        if let token = attachTokens.forget(id.uuidString) { draft = RoomAttachTokens.removing(token, from: draft) }
-    }
-
-    /// A token deleted from the box takes its picture off (not while they are going).
-    private func tokensChanged() {
-        if draft.isEmpty && attachments.isEmpty { attachTokens.clear(); return }
-        let gone = Set(attachTokens.gone(in: draft))
-        if !gone.isEmpty { attachments.removeAll { gone.contains($0.id.uuidString) } }
-    }
 
     /// The words a message of pictures alone is written with: the service takes no message without words.
     static func wordsForPictures(_ n: Int) -> String { n == 1 ? "[图片]" : "[图片 × \(n)]" }
@@ -616,9 +571,8 @@ final class RoomPageModel {
         rooms.submit(outgoing, files: attachments)
         sent = outgoing.shownSeq
         sendError = nil
+        files.clear()
         draft = ""
-        attachments = []
-        attachTokens.clear()
         replyTo = nil
     }
 

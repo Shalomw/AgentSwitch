@@ -66,6 +66,67 @@ public struct RoomAttachTokens: Equatable, Sendable {
     }
 }
 
+/// A file waiting in a box to go with the next message: known by its token's key, named as its token says.
+public protocol RoomDraftItem {
+    var key: String { get }
+    var name: String { get }
+}
+
+/// What waits to go with the next message, in a room's box or a topic's (user #3113): the files picked, as many as a
+/// message takes (`RoomMessage.maxFiles`), each standing in the box as its token (`RoomAttachTokens`); and how many lots
+/// of them are still being read. A count, not a flag: a lot pasted while another is read keeps the box from sending
+/// till both are in (review #3135, #3136, found on Android; the room's box had it too).
+public struct RoomDraftFiles<Item: RoomDraftItem> {
+    public private(set) var items: [Item] = []
+    private var tokens = RoomAttachTokens()
+    /// Lots being read, not yet in.
+    public private(set) var reading = 0
+
+    public init() {}
+
+    /// Some are still being read: nothing goes.
+    public var busy: Bool { reading > 0 }
+    /// How many more the message takes.
+    public var room: Int { max(0, RoomMessage.maxFiles - items.count) }
+
+    /// A lot is being read.
+    public mutating func startReading() { reading += 1 }
+
+    /// What came of a lot (`unread`: how many of it could not be read or were too big), or files taken as they are
+    /// (the Mac's, `reading: false`): as many as the message still takes join; each one's token, to go at the end of
+    /// the box; and why not all of them, if not.
+    public mutating func add(_ new: [Item], unread: Int = 0, reading wasRead: Bool = true) -> (tokens: [String], why: String?) {
+        if wasRead { reading = max(0, reading - 1) }
+        let taken = Array(new.prefix(room))
+        items += taken
+        let added = taken.map { tokens.add($0.key, name: $0.name) }
+        let why: String? = unread > 0 ? "有 \(unread) 个文件读不出来或超过 25 MB，没有加上。"
+            : taken.count < new.count ? "一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。" : nil
+        return (added, why)
+    }
+
+    /// One taken off: its token, to be cut from the box.
+    public mutating func remove(_ key: String) -> String? {
+        items.removeAll { $0.key == key }
+        return tokens.forget(key)
+    }
+
+    /// The box now says `draft`: those whose token was deleted from it are taken off.
+    public mutating func follow(_ draft: String) {
+        if draft.isEmpty && items.isEmpty { tokens.clear(); return }
+        let gone = Set(tokens.gone(in: draft))
+        if !gone.isEmpty { items.removeAll { gone.contains($0.key) } }
+    }
+
+    /// Sent: none left.
+    public mutating func clear() {
+        items = []
+        tokens.clear()
+    }
+}
+
+extension RoomDraftFiles: Sendable where Item: Sendable {}
+
 /// The sessions to seat, searched (the Mac's add-sessions search, 2026-11-23): by name, agent, model, profile and
 /// folder at once, case aside.
 public enum RoomSessionSearch {

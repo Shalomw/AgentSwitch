@@ -237,7 +237,12 @@ final class RoomTopicModel {
     /// The message it hangs from first, then its replies.
     private(set) var thread: [RoomMessage] = []
     private(set) var loaded = false
-    var draft = ""
+    /// What is written; a picture's `[Image #1]` deleted from it takes the picture off, as in the room's box.
+    var draft = "" { didSet { if draft != oldValue { files.follow(draft) } } }
+    /// The pictures and files picked to go with the reply (user #3113), as the room's box has them (`RoomAttaching`).
+    var files = RoomDraftFiles<RoomAttachment>()
+    /// Why a file was not taken: said above the box.
+    var sendError: String?
     /// The reply goes to the room's own talk as well (「同时发送到群」; user #573: 默认不勾).
     var alsoRoom = false
     var error: String?
@@ -263,7 +268,8 @@ final class RoomTopicModel {
     /// says a root for it too (review #1836).
     var writable: Bool { loaded && !thread.isEmpty }
 
-    var canSend: Bool { writable && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// Words, or files alone; none while some are still being read.
+    var canSend: Bool { writable && !preparing && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) }
 
     /// The talk with those of its messages the Mac said back to the outbox that this page's read has not yet — after
     /// what it has, when it is the talk's latest page (not one read around an older message).
@@ -332,20 +338,25 @@ final class RoomTopicModel {
     }
 
     /// The reply goes (batch2-send.md): the box emptied at once and the reply at the talk's end as the user's own,
-    /// Sending until the Mac has it, in its room's line of the outbox.
+    /// Sending until the Mac has it, in its room's line of the outbox — its pictures put into the room's shared folder
+    /// first, as the room's messages' are.
     func send(into rooms: RoomsStore, api: AgentSwitchAPI?) {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
+        let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = words.isEmpty ? RoomPageModel.wordsForFiles(attachments) : words
         guard api != nil else {
             #if DEBUG
             thread.append(RoomMessage(seq: (thread.last?.seq ?? n) + 1, from: RoomSeat.you, text: text, at: Int64(Date().timeIntervalSince1970 * 1000), topic: topic, alsoRoom: alsoRoom))
+            files.clear()
             draft = ""
             #endif
             return
         }
-        rooms.submit(RoomOutgoing(room: room, text: text, topic: topic, alsoRoom: alsoRoom), files: [])
+        rooms.submit(RoomOutgoing(room: room, text: text, topic: topic, alsoRoom: alsoRoom, files: attachments.count), files: attachments)
+        files.clear()
         draft = ""
         error = nil
+        sendError = nil
         // Said at the talk's end: its latest read — what was asked before let go of.
         around = nil
         asked += 1
@@ -379,7 +390,10 @@ struct RoomTopicPage: View {
     @State private var viewing: RoomPictureSet?
     /// The pictures drawn small, for the viewer to open out of (user #978).
     @Namespace private var pictureZoom
-    @FocusState private var writing: Bool
+    /// The box has the keyboard: a plain state, the box being UIKit's text view (it takes pasted pictures).
+    @State private var writing = false
+    /// Placeholders for the box to put in where its caret is (`ReplyTextView`).
+    @State private var pending: [String] = []
     /// The message to be shown once the topic is read (a `#n` followed into it, lead #1582); then the one standing out.
     @State private var focus: Int?
     @State private var flash: Int?
@@ -602,11 +616,14 @@ struct RoomTopicPage: View {
                     Button("重新打开") { reopen() }.font(.system(size: 13)).tint(Theme.signal).disabled(!model.writable)
                 }
             }
+            if model.sendError != nil { ErrorText(message: $model.sendError) }
+            RoomAttachmentStrip(model: model)
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("回复话题…", text: $model.draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .font(.system(size: 15))
-                    .focused($writing)
+                // `+` and a pasted picture, as in the room's box (user #3113).
+                RoomAttachMenu(model: model, room: room.id, seats: detail?.seats ?? [], writing: $writing)
+                    .disabled(!model.writable)
+                ReplyTextView(prompt: "回复话题…", text: $model.draft, pending: $pending, focused: $writing, lines: 1...5,
+                              onImages: model.attachmentRoom == 0 ? nil : { images in Task { await model.attach(PickedFiles.files(from: images)) } })
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background {
                         if look.isClassic { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel) }

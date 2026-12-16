@@ -1257,23 +1257,15 @@ struct RoomMessageRow: View {
 }
 
 /// The box the user writes in: the `@name` being typed offers the members, a reply says what it answers. Beside it
-/// `+`, as the terminal's simple view has it (user #924): Camera, Photos, Files of this phone, Files on Mac, Paste Image.
-/// What is picked waits above the box and goes with the message: this phone's put into the room's shared folder, the
-/// Mac's by their own paths (as the Mac's room attaches them).
+/// `+` (`RoomAttachMenu`, as the terminal's simple view has it, user #924); what is picked waits above the box.
 private struct RoomWriter: View {
     let model: RoomPageModel
     let seats: [RoomSeat]
     @Binding var writing: Bool
     @State private var pending: [String] = []
     let send: () -> Void
-    @Environment(AppModel.self) private var app
     @Environment(\.interfaceLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pickingPhotos = false
-    @State private var photoItems: [PhotosPickerItem] = []
-    @State private var pickingFiles = false
-    @State private var takingPhoto = false
-    @State private var browsingMac = false
 
     var body: some View {
         @Bindable var model = model
@@ -1284,22 +1276,7 @@ private struct RoomWriter: View {
             if model.sendError != nil { ErrorText(message: $model.sendError) }
             RoomAttachmentStrip(model: model)
             HStack(alignment: .bottom, spacing: 6) {
-                // The same words, in the same order, as the terminal's `+` (TerminalPage).
-                Menu {
-                    Button("Camera", systemImage: "camera") { writing = false; takingPhoto = true }
-                        .disabled(!CameraPicker.isAvailable)
-                    Button("Photos", systemImage: "photo.on.rectangle") { writing = false; pickingPhotos = true }
-                    Button("Files", systemImage: "folder") { writing = false; pickingFiles = true }
-                    Button("Files on Mac", systemImage: "laptopcomputer") { writing = false; browsingMac = true }
-                    Button("Paste Image", systemImage: "doc.on.clipboard") { pasteImages() }
-                } label: {
-                    LookGlyph(glyph: "+", symbol: "plus", size: 19, weight: .medium, scale: 0.95)
-                        .foregroundStyle(Theme.secondaryInk).frame(width: 34, height: 34).contentShape(Rectangle())
-                }
-                .tint(Theme.ink)
-                .disabled(model.preparing || model.attachmentRoom == 0)
-                .opacity(model.attachmentRoom == 0 ? 0.4 : 1)
-                .accessibilityLabel("attach")
+                RoomAttachMenu(model: model, room: model.id, seats: seats, writing: $writing)
                 // UIKit's text view, as the terminal's reply box has: its Paste takes a picture off the clipboard, which
                 // becomes one of the message's files (user #458: 群聊消息框手机上不能直接粘贴图).
                 ReplyTextView(prompt: placeholder, text: $model.draft, pending: $pending, focused: $writing, lines: 1...6,
@@ -1329,50 +1306,6 @@ private struct RoomWriter: View {
         .background(alignment: .top) {
             VStack(spacing: 0) { Theme.line.frame(height: 1); Theme.base }.ignoresSafeArea(.container, edges: .bottom)
         }
-        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, maxSelectionCount: max(1, model.attachmentRoom), matching: .images)
-        .onChange(of: photoItems) { _, items in
-            guard !items.isEmpty else { return }
-            photoItems = []
-            Task { await model.attach(await PickedFiles.photos(items)) }
-        }
-        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            switch result {
-            case .success(let urls):
-                Task {
-                    let (files, skipped) = await Task.detached(priority: .userInitiated) { PickedFiles.read(urls) }.value
-                    if !files.isEmpty { await model.attach(files) }
-                    if !skipped.isEmpty { model.sendError = "未加上：\(skipped.joined(separator: "、"))（超过 50 MB 或无法读取）" }
-                }
-            case .failure(let failure): model.sendError = failure.localizedDescription
-            }
-        }
-        .fullScreenCover(isPresented: $takingPhoto) {
-            CameraPicker { data in
-                takingPhoto = false
-                if let data { Task { await model.attach([UploadFile(name: "photo.jpg", type: "image/jpeg", data: data)]) } }
-            }
-            .ignoresSafeArea()
-        }
-        .sheet(isPresented: $browsingMac) {
-            MacFilesSheet(terminal: model.id, start: macStart) { picks in
-                browsingMac = false
-                model.attach(mac: picks)
-            }
-            .followsLook()
-        }
-    }
-
-    /// Where `+` › Files on Mac opens: the folder the first member seated works in, else where the Mac starts this
-    /// phone.
-    private var macStart: String? {
-        let ids = seats.filter { !$0.isUser && $0.left == nil }.compactMap(\.terminal)
-        return ids.lazy.compactMap { id in app.terminals.terminals.first { $0.id == id }?.workdir }.first
-    }
-
-    private func pasteImages() {
-        let images = PickedFiles.pastedImages()
-        guard !images.isEmpty else { model.sendError = "剪贴板中无图片"; return }
-        Task { await model.attach(images) }
     }
 
     /// Where what is written goes: `发消息到 T3 登录接口…`, or to the room.
