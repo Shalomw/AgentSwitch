@@ -724,6 +724,7 @@ struct RoomPage: View {
                                 let y = g.frame(in: .named("roomTimeline")).maxY
                                 return TopNear(y: y > -nearTop ? y : nil, batches: batches, settled: settled)
                             } action: { near in
+                                marks.near = near.y != nil
                                 guard let y = near.y else { if aboveFailed { aboveFailed = false }; return }
                                 guard settled, marks.drawsNow, let first = rows.first?.id else { return }
                                 guard hidden > 0 else { return readAbove(drawn: rows.count, first: first) }
@@ -855,7 +856,8 @@ struct RoomPage: View {
     /// not put back, and the screen jumped by as many rows (#3112). Come, the first row's foot is put back where it was
     /// first: its day or its name gone, the one before it there, what is under it had moved up by as much. One read at a
     /// time: asked again as the top moves, it is let be. Failed: said, and not read again until the top has gone and
-    /// come near again (asked as the top moves, it was read again and again).
+    /// come near again (asked as the top moves, it was read again and again). Failed with the top gone already (review
+    /// #3540): not said, so that the top come near again reads at once (said, it was read only the second time).
     private func readAbove(drawn: Int, first: Int) {
         guard !model.readingAbove, !aboveFailed else { return }
         if drawnRows != drawn { drawnRows = drawn }
@@ -863,7 +865,7 @@ struct RoomPage: View {
             switch await model.readAbove(api: app.api) {
             case .read:
                 if let foot = marks.foot, foot.row == first { keepPlace(first, foot.y, foot: true) } else { batches += 1 }
-            case .failed: aboveFailed = true
+            case .failed: if marks.near { aboveFailed = true }
             case .noMore, .skipped: break
             }
         }
@@ -1486,6 +1488,8 @@ private final class TimelineMarks {
     var foot: (row: Int, y: CGFloat)?
     var held = false
     var waits = false
+    /// The top is near (the sentinel's last word on it).
+    var near = false
     /// A message jumped to is being brought to the middle until then.
     var quietUntil = Date.distantPast
 

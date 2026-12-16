@@ -514,10 +514,12 @@ final class RoomPageModel {
         readingAbove = true
         defer { readingAbove = false }
         let era = startedOver
-        guard let page = try? await api.roomMessages(id, before: top, limit: 200, main: true) else { return .failed }
+        let page = try? await api.roomMessages(id, before: top, limit: 200, main: true)
         // The page started over meanwhile (review #2759): what was above its old first is not above its first now. Or
-        // a jump read above it first (review #3534): this page is that one, put once.
+        // a jump read above it first (review #3534): this page is that one, put once. Failed all the same (review
+        // #3535): an old read's failure is not said over the page that started over.
         guard era == startedOver, shown.first?.seq == top else { return .skipped }
+        guard let page else { return .failed }
         guard !page.messages.isEmpty else { noneAboveSince = era; return .noMore }
         return timeline.putAbove(page.messages) > 0 ? .read : .skipped
     }
