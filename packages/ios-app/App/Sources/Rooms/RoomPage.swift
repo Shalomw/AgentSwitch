@@ -72,6 +72,9 @@ struct RoomPage: View {
     /// still near then, the next batch is drawn (lead #3112: a fling stopped at the top drew one batch more and no
     /// more, the top's being near unchanged; it stood at 100 of 200).
     @State private var batches = 0
+    /// Where the top of what is drawn is on screen, and the row to be put back once a batch is drawn above (#3406).
+    /// Not observed: the page is not drawn again as it scrolls.
+    @State private var marks = TimelineMarks()
     /// The page is on screen and at its end: from now on the top coming near is the user scrolling up.
     @State private var settled = false
     /// How far above the top of what is drawn the rows before it are drawn.
@@ -693,14 +696,34 @@ struct RoomPage: View {
                 // `firstRows` at first, more as the top comes near.
                 VStack(alignment: .leading, spacing: 0) {
                     if hidden > 0 {
-                        // Scrolled near the top of what is drawn: the rows above it, the same row staying in place.
-                        // Near: the batches drawn so far, so that one more, the top still near, is another change.
+                        // Scrolled near the top of what is drawn: the rows above it, the row that was first put back
+                        // where it was on screen once they are laid out (`keepReading`; its top is this one's bottom).
+                        // Not the row that was first scrolled to the top (#3406, review #3404, #3408): that moved the
+                        // screen by up to `nearTop`, and, done before the rows were laid out, let the next batch come
+                        // at once and land a hundred rows on. Not the end (review #3418, #3419): a message come at it
+                        // meanwhile moved what was read by its height, and the screen, at the end on the way, followed
+                        // it there.
+                        // Near: the batches put back so far, so that one more, the top still near, is another change;
+                        // not near before the page has settled at its end (review #3402: at the top within its first
+                        // moments, the page stayed at 40, nothing changing once it settled), nor while one is put back.
+                        // Not drawn under the user's finger (iOS 18): put back then, the drag's own place came back a
+                        // moment later; asked again once it is lifted. Nor while a message jumped to is brought to
+                        // the middle: put back, the jump was undone.
                         Color.clear.frame(height: 1)
-                            .onGeometryChange(for: Int.self) { $0.frame(in: .named("roomTimeline")).maxY > -Self.nearTop ? batches : -1 } action: { near in
-                                // Not while the page first lays out, at the top before it is put at the end.
-                                guard near >= 0, settled, let top = rows.first?.id else { return }
+                            .onGeometryChange(for: Int.self) { g in
+                                let y = g.frame(in: .named("roomTimeline")).maxY
+                                marks.topY = y
+                                return settled && marks.drawsNow && y > -Self.nearTop ? batches : -1
+                            } action: { near in
+                                guard near >= 0, settled, marks.drawsNow, let first = rows.first?.id else { return }
+                                guard !marks.held else { marks.waits = true; return }
+                                marks.keep = (first, marks.topY)
+                                marks.tries = 0
+                                marks.round += 1
                                 drawnRows += Self.moreRows
-                                DispatchQueue.main.async { proxy.scrollTo(top, anchor: .top); batches += 1 }
+                                // Not put back, the row not moving: counted all the same.
+                                let round = marks.round
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { if marks.round == round, marks.keep != nil { marks.keep = nil; batches += 1 } }
                             }
                     } else if atStart {
                         RoomOpening(detail: detail)
@@ -714,6 +737,7 @@ struct RoomPage: View {
                                 if row.newDay { RoomDayLine(date: m.date) }
                                 RoomTopicClosedLine(root: m, info: info, conclusion: closed.text, detail: detail) { openTopic = m.seq }
                             }
+                            .background { keptMark(row.id, proxy: proxy) }
                             .id(row.id)
                         } else {
                         let waitingOne = outgoing[row.id]
@@ -740,6 +764,7 @@ struct RoomPage: View {
                                 if flight?.row.id == row.id {
                                     Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("roomPage")) } action: { flight?.lands = $0 }
                                 }
+                                keptMark(row.id, proxy: proxy)
                             }
                             .id(row.id)
                         }
@@ -755,9 +780,17 @@ struct RoomPage: View {
                 }
             }
             .coordinateSpace(name: "roomTimeline")
+            .modifier(FingerOnScroll { held in
+                marks.held = held
+                // Put back under the finger, the drag undid it: asked again once it is lifted.
+                if held, marks.keep != nil { marks.keep = nil; marks.waits = true }
+                if !held, marks.waits { marks.waits = false; batches += 1 }
+            })
             .environment(\.roomTimelineHeight, visibleHeight)
             .background(GeometryReader { g in Color.clear.onAppear { visibleHeight = g.size.height }.onChange(of: g.size.height) { _, h in visibleHeight = h } })
             .onPreferenceChange(ListEndY.self) { endY in
+                // Where the end is on the way to a row put back, not where the user is (review #3418).
+                guard marks.keep == nil else { return }
                 let now = visibleHeight == 0 || endY <= visibleHeight + 40
                 if now != atEnd { withAnimation(.easeOut(duration: 0.15)) { atEnd = now } }
                 if now { unseen = false }
@@ -766,13 +799,15 @@ struct RoomPage: View {
             .scrollDismissesKeyboard(.interactively)
             // A message at the end — the user's own waiting row too: in view.
             .onChange(of: all.last?.id) {
-                if atEnd || all.last?.message.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
+                if atEnd || all.last?.message.from == RoomSeat.you { marks.keep = nil; withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
                 land(rows)
             }
             // The Mac's answer after the room had it, or with another's message after it (review #1078): by its seq.
             .onChange(of: model.sent) { land(rows) }
             .onChange(of: model.focus) { _, seq in
                 guard let seq else { return }
+                marks.keep = nil
+                marks.quietUntil = .now + 0.8
                 // Drawn down from it, if it is above what is.
                 if let i = all.firstIndex(where: { $0.id == seq }) { drawnRows = max(drawnRows, all.count - i + 5) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
@@ -789,11 +824,34 @@ struct RoomPage: View {
             .onChange(of: writing) { _, on in if on && atEnd { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { proxy.scrollTo("end", anchor: .bottom) } } }
             .overlay(alignment: .bottomTrailing) {
                 if !atEnd && !rows.isEmpty {
-                    LatestButton(unseen: unseen) { unseen = false; withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
+                    LatestButton(unseen: unseen) { unseen = false; marks.keep = nil; withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo("end", anchor: .bottom) } }
                         .padding(.trailing, Theme.Space.l)
                 }
             }
         }
+    }
+
+    /// Where the row to be put back is on screen, as it moves; nothing on the others.
+    @ViewBuilder private func keptMark(_ id: Int, proxy: ScrollViewProxy) -> some View {
+        if marks.keep?.row == id {
+            Color.clear.onGeometryChange(for: CGRect.self) { $0.frame(in: .named("roomTimeline")) } action: { keepReading(id, $0, proxy: proxy) }
+        }
+    }
+
+    /// A batch drawn above, laid out: the row that was first put back where it was on screen, so the rows under the top
+    /// of the screen are where they were, whatever their heights and whatever came at the end meanwhile (#3406, review
+    /// #3419). Then counted, the top still near drawing the next; given up after a few tries, as it is or not.
+    private func keepReading(_ id: Int, _ frame: CGRect, proxy: ScrollViewProxy) {
+        guard let keep = marks.keep, keep.row == id else { return }
+        let room = visibleHeight - frame.height
+        if abs(frame.minY - keep.y) < 1 || marks.tries >= 3 || abs(room) < 1 {
+            marks.keep = nil
+            DispatchQueue.main.async { batches += 1 }
+            return
+        }
+        marks.tries += 1
+        // Its top to `keep.y`: its point at `a` of its height on the screen's at `a` of its.
+        proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: keep.y / room))
     }
 
     /// The message just sent, once the room has its row.
@@ -1350,6 +1408,36 @@ private struct RoomWriter: View {
                 .buttonStyle(.plain).accessibilityLabel("Close")
         }
         .foregroundStyle(.secondary)
+    }
+}
+
+/// The top of what is drawn on screen (in the scroll view's space); the row that was first, and where its top is to be
+/// put back once a batch drawn above it is laid out, how many times that was tried, and the batch it is for; whether
+/// the user's finger is on the timeline, and a batch waits for it to be lifted.
+private final class TimelineMarks {
+    var topY: CGFloat = 0
+    var keep: (row: Int, y: CGFloat)?
+    var tries = 0
+    var round = 0
+    var held = false
+    var waits = false
+    /// A message jumped to is being brought to the middle until then.
+    var quietUntil = Date.distantPast
+
+    /// Nothing is being put back, and no jump is landing.
+    var drawsNow: Bool { keep == nil && Date() >= quietUntil }
+}
+
+/// Whether the user's finger is on the scroll view (iOS 18; never known before).
+private struct FingerOnScroll: ViewModifier {
+    let held: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in held(phase == .tracking || phase == .interacting) }
+        } else {
+            content
+        }
     }
 }
 
