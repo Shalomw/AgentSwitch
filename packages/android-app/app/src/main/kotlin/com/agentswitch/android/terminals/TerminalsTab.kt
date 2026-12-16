@@ -647,7 +647,7 @@ fun TerminalsTab() {
                 } else {
                     // Files (docs/chatroom-v0.md §10, 2026-11-22: it left the tab bar): a sheet from the bottom.
                     Box(
-                        Modifier.heightIn(min = 44.dp).width(40.dp).clickable(role = Role.Button, onClickLabel = "Files") { model.filesShown = true },
+                        Modifier.heightIn(min = 44.dp).width(40.dp).semantics { contentDescription = "Files" }.clickable(role = Role.Button, onClickLabel = "Files") { model.filesShown = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (classic) ClassicIcon(ClassicIconKind.Symbol("folder"), 22.dp, 20.dp, Theme.signal)
@@ -1018,7 +1018,7 @@ private fun SearchLine(state: TerminalsTabState) {
         )
         if (state.query.isNotEmpty()) {
             Box(
-                Modifier.clickable(role = Role.Button, onClickLabel = "清除搜索") { state.query = "" }.padding(horizontal = 2.dp, vertical = 2.dp),
+                Modifier.semantics { contentDescription = "清除搜索" }.clickable(role = Role.Button, onClickLabel = "清除搜索") { state.query = "" }.padding(horizontal = 2.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) { LookGlyph("×", LookSymbol.XCircleFill, color = Theme.secondaryInk, size = 15, scale = 1f, bold = false) }
         }

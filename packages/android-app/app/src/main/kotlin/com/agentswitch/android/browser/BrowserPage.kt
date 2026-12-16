@@ -287,6 +287,7 @@ private fun PageBar(
             Box(Modifier.weight(1f).padding(horizontal = 4.dp)) { AddressBar(page, editing, address, onAddress, onEdit, store) }
             Box(
                 Modifier.padding(end = 4.dp).size(width = 44.dp, height = 48.dp).onGloballyPositioned { more = it.boundsInRoot() }
+                    .semantics { contentDescription = "更多" }
                     .clickable(role = Role.Button, onClickLabel = "more") { onMore(more) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -551,7 +552,9 @@ private fun BottomBar(page: BrowserPageModel, zooming: Boolean, onZooming: (Bool
         BarKey("›", "forward", fixed, page.canDrive, 19, com.agentswitch.kit.design.PixelIcon.forward) { scope.launch { page.history(BrowserHistoryAction.Forward) } }
         BarKey("↻", "reload", fixed, page.canDrive, 19, com.agentswitch.kit.design.PixelIcon.refresh) { scope.launch { page.history(BrowserHistoryAction.Reload) } }
         Box(
-            keySlot(fixed).clickable(enabled = page.canDrive, role = Role.Button, onClickLabel = "keyboard") { onEditing(false); page.typing = !page.typing },
+            keySlot(fixed)
+                .semantics { contentDescription = if (page.typing) "隐藏键盘" else "显示键盘" }
+                .clickable(enabled = page.canDrive, role = Role.Button, onClickLabel = "keyboard") { onEditing(false); page.typing = !page.typing },
             contentAlignment = Alignment.Center,
         ) {
             if (LocalLook.current.isClassic) KeyboardGlyph(tint, down = page.typing)
