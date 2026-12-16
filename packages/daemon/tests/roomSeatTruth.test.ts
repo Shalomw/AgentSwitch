@@ -480,7 +480,6 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
           attach: (link) => comp.attach(link),
           stop: () => comp.stop(),
           sayState: () => comp.sayState(),
-          resetSayRetry: () => comp.resetSayRetry(),
           say: (text) => comp.say(text),
         },
       });
@@ -659,7 +658,7 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
       await e3.kit.call(e3.sender.id, "room_post", { text: "@oc 指定会话不换目标" });
       await until(() => e3.host.get(e3.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
       e3.delivery.look();
-      await until(() => postedSessions.length === 2 && e3.host.get(e3.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
+      await until(() => postedSessions.length === 2);
       expect(postedSessions).toEqual(["ses_pin", "ses_pin"]);
       expect(e3.store.get(e3.room.id).receipts[1]?.oc).toBe("sent");
 
@@ -702,66 +701,29 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
       await until(() => e4.store.get(e4.room.id).receipts[1]?.oc === "delivered");
       expect(postedSessions).toEqual(["ses_A", "ses_B"]);
 
-      // E5 (#2917): no --session and /api/session/active stays empty; GET lists [A], POST A returns 503 while draft
-      // blocks typing. Newer main session B appears before next look() -> must keep retrying A (not switch to B)!
-      // Once A recovers (204), temporary target is released so a subsequent independent message picks newer B.
+      // E5 (lead #2922): without `--session` or `lastActive`, failed deliveries do NOT pin a target; if a newer main
+      // session B appears after A returned 503, the next look() delivers to the latest main session B.
       postedSessions.length = 0;
       activeSessions = {};
       const t5 = Date.now();
       sessions = [{ id: "ses_5a", time: { created: t5 } }];
       promptHandler = (sid) => (sid === "ses_5b" ? { status: 204 } : { status: 503 });
       const e5 = await spawnOc();
-      e5.host.write(e5.oc.id, "typed oc-503-sticky-draft\r");
-      await until(() => e5.host.screen(e5.oc.id).rows.some((r) => r.includes("oc-503-sticky-draft")));
+      e5.host.write(e5.oc.id, "typed oc-503-latest-draft\r");
+      await until(() => e5.host.screen(e5.oc.id).rows.some((r) => r.includes("oc-503-latest-draft")));
 
-      await e5.kit.call(e5.sender.id, "room_post", { text: "@oc 503 锁定当前目标" });
+      await e5.kit.call(e5.sender.id, "room_post", { text: "@oc 无活跃会话 503 后投最新主会话" });
       await until(() => e5.host.get(e5.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
       expect(postedSessions).toEqual(["ses_5a"]);
       expect(e5.store.get(e5.room.id).receipts[1]?.oc).toBe("sent");
 
-      // Newer main session ses_5b appears while ses_5a still exists (and ses_5b would return 204).
       sessions = [
         { id: "ses_5a", time: { created: t5 } },
         { id: "ses_5b", time: { created: t5 + 100 } },
       ];
       e5.delivery.look();
-      await until(() => postedSessions.length === 2 && e5.host.get(e5.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
-      expect(postedSessions).toEqual(["ses_5a", "ses_5a"]);
-      expect(e5.store.get(e5.room.id).receipts[1]?.oc).toBe("sent");
-
-      // ses_5a recovers -> delivers #1 to ses_5a and releases temporary target.
-      promptHandler = () => ({ status: 204 });
-      e5.delivery.look();
       await until(() => e5.store.get(e5.room.id).receipts[1]?.oc === "delivered");
-      expect(postedSessions).toEqual(["ses_5a", "ses_5a", "ses_5a"]);
-
-      // Independent next message #2 is NOT pinned to old ses_5a -> picks newer ses_5b!
-      await e5.kit.call(e5.sender.id, "room_post", { text: "@oc 独立下一条" });
-      await until(() => e5.store.get(e5.room.id).receipts[2]?.oc === "delivered");
-      expect(postedSessions).toEqual(["ses_5a", "ses_5a", "ses_5a", "ses_5b"]);
-
-      // E6 (#2917 -> 404): temporary 503 retry target is released if a subsequent retry confirms 404.
-      postedSessions.length = 0;
-      const t6 = Date.now();
-      sessions = [{ id: "ses_6a", time: { created: t6 } }];
-      promptHandler = () => ({ status: 503 });
-      const e6 = await spawnOc();
-      e6.host.write(e6.oc.id, "typed oc-6-draft\r");
-      await until(() => e6.host.screen(e6.oc.id).rows.some((r) => r.includes("oc-6-draft")));
-      await e6.kit.call(e6.sender.id, "room_post", { text: "@oc 先 503 后 404" });
-      await until(() => e6.host.get(e6.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
-      expect(postedSessions).toEqual(["ses_6a"]);
-
-      sessions = [{ id: "ses_6b", time: { created: t6 + 100 } }];
-      promptHandler = (sid) => (sid === "ses_6b" ? { status: 204 } : { status: 404 });
-      e6.delivery.look();
-      await until(() => postedSessions.length === 2 && e6.host.get(e6.oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
-      expect(postedSessions).toEqual(["ses_6a", "ses_6a"]);
-      expect(e6.store.get(e6.room.id).receipts[1]?.oc).toBe("sent");
-
-      e6.delivery.look();
-      await until(() => e6.store.get(e6.room.id).receipts[1]?.oc === "delivered");
-      expect(postedSessions).toEqual(["ses_6a", "ses_6a", "ses_6b"]);
+      expect(postedSessions).toEqual(["ses_5a", "ses_5b"]);
     }
   }, 20_000);
 });
