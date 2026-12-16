@@ -31,6 +31,17 @@ class RoomLifeTests {
     }
 
     @Test
+    fun shortWhereTheLineIsNarrowRoundedTheSame() {
+        assertNull(RoomLife.saysShort(null, now))
+        assertEquals("23m后解散", RoomLife.saysShort(now + 22 * min + 31_000, now))
+        assertEquals("1m后解散", RoomLife.saysShort(now - 1, now))
+        assertEquals("1h后解散", RoomLife.saysShort(now + 60 * min - 1, now))
+        assertEquals("5h后解散", RoomLife.saysShort(now + 5 * 60 * min, now))
+        assertEquals("1d后解散", RoomLife.saysShort(now + 24 * 60 * min, now))
+        assertEquals("3d后解散", RoomLife.saysShort(now + 3 * 24 * 60 * min, now))
+    }
+
+    @Test
     fun endsAtIsReadWhereItIsAndAbsentWhereNot() {
         val list = KitJson.decodeFromString(RoomList.serializer(), """{"rooms":[{"id":"a","endsAt":1800000600000},{"id":"b"}]}""")
         assertEquals(1_800_000_600_000L, list.rooms[0].endsAt)

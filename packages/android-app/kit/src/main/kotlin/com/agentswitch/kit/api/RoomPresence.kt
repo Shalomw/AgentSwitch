@@ -37,14 +37,63 @@ object RoomTitleMembers {
     const val faces = 4
 
     fun words(seats: List<RoomSeat>): String {
+        val more = seats.size - faces
+        return if (more > 0) "+$more · ${word(seats)}" else word(seats)
+    }
+
+    /** What matters most of [seats]: `2 个等你`, else `2 个工作中`, else `3 位成员`. */
+    fun word(seats: List<RoomSeat>): String {
         val needs = seats.count { it.dot == SeatState.Mark.Amber || it.dot == SeatState.Mark.Red }
         val busy = seats.count { it.dot == SeatState.Mark.Spinner }
-        val word = when {
+        return when {
             needs > 0 -> "$needs 个等你"
             busy > 0 -> "$busy 个工作中"
             else -> "${seats.size} 位成员"
         }
-        val more = seats.size - faces
-        return if (more > 0) "+$more · $word" else word
     }
+}
+
+/**
+ * The whole line under the room's name (user #3113; review #3320): the faces and their words (`n Sessions` while none
+ * is seated), whether it is paused, when it dissolves. Where the bar is narrow, said narrower, never without the pause
+ * nor the time: [ways], widest first, of which the page shows the first that fits.
+ */
+object RoomTitleLine {
+    /** One way to say it: the first [faces] of the strip, then [text]. */
+    data class Way(val faces: Int, val text: String)
+
+    /**
+     * Widest first: every face and all the words; when it dissolves said short ([RoomLife.saysShort]); the words
+     * without `+n`; a face fewer at a time, down to one; that face, the pause and the time; the pause and the time;
+     * paused said as the list's widget says it, `‖ 5h后解散`. While it is neither paused nor dissolving, the one face
+     * and its word are the last.
+     */
+    fun ways(seats: List<RoomSeat>, sessions: Int, paused: Boolean, life: String?, lifeShort: String?): List<Way> {
+        val tail = listOfNotNull("Paused".takeIf { paused }, life)
+        val short = listOfNotNull("Paused".takeIf { paused }, lifeShort ?: life)
+        fun line(vararg parts: List<String>) = parts.flatMap { it }.joinToString(" · ")
+        val ways = mutableListOf<Way>()
+        if (seats.isEmpty()) {
+            val head = listOf("$sessions ${if (sessions == 1) "Session" else "Sessions"}")
+            ways += Way(0, line(head, tail))
+            ways += Way(0, line(head, short))
+            if (short.isNotEmpty()) ways += Way(0, line(short))
+        } else {
+            val most = minOf(seats.size, RoomTitleMembers.faces)
+            val words = listOf(RoomTitleMembers.words(seats))
+            ways += Way(most, line(words, tail))
+            ways += Way(most, line(words, short))
+            for (k in most downTo 1) ways += Way(k, line(listOf(RoomTitleMembers.word(seats)), short))
+            if (short.isNotEmpty()) {
+                ways += Way(1, line(short))
+                ways += Way(0, line(short))
+            }
+        }
+        if (paused) ways += Way(0, listOfNotNull("‖", lifeShort ?: life).joinToString(" "))
+        return ways.distinct()
+    }
+
+    /** All of it, for the screen reader whatever way is shown: the widest. */
+    fun spoken(seats: List<RoomSeat>, sessions: Int, paused: Boolean, life: String?): String =
+        ways(seats, sessions, paused, life, null).first().text
 }

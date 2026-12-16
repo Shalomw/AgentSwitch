@@ -14,12 +14,20 @@ object RoomLife {
      * at least 1 — `23 分钟后解散`; from 60 of them the hours, rounded — `5 小时后解散`; from 24 of those the days —
      * `3 天后解散`. Null when it does not.
      */
-    fun says(endsAt: Long?, now: Long): String? {
+    fun says(endsAt: Long?, now: Long): String? = left(endsAt, now)?.let { (n, unit) ->
+        "$n ${when (unit) { 'm' -> "分钟"; 'h' -> "小时"; else -> "天" }}后解散"
+    }
+
+    /** [says], short, where the line under the room's name is narrow (review #3320): `23m后解散`, `5h后解散`, `3d后解散`. */
+    fun saysShort(endsAt: Long?, now: Long): String? = left(endsAt, now)?.let { (n, unit) -> "$n${unit}后解散" }
+
+    /** How long is left, rounded as [says] says it, and in what: `m`, `h` or `d`. */
+    private fun left(endsAt: Long?, now: Long): Pair<Long, Char>? {
         endsAt ?: return null
         val min = maxOf(1L, Math.round((endsAt - now) / 60_000.0))
-        if (min < 60) return "$min 分钟后解散"
+        if (min < 60) return min to 'm'
         val h = Math.round(min / 60.0)
-        return if (h < 24) "$h 小时后解散" else "${Math.round(h / 24.0)} 天后解散"
+        return if (h < 24) h to 'h' else Math.round(h / 24.0) to 'd'
     }
 
     /** The banner over an ended member or several: `@a @b 的会话已经结束。`; null when none has ended. */

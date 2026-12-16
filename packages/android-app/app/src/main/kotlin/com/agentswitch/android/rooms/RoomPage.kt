@@ -320,16 +320,12 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
             subtitle = {
                 if (detail != null) {
                     // The members' faces and what matters most of them (user #3113; how many sessions while none is
-                    // seated), whether it is paused, when it is dissolved. A tap: the members.
-                    val n = detail.sessions.size
-                    val faces = detail.strip
-                    val life = RoomLife.says(detail.room.endsAt, now)
-                    val paused = if (detail.room.paused) " · Paused" else ""
-                    val line = (if (faces.isEmpty()) "$n ${if (n == 1) "Session" else "Sessions"}$paused" else paused) + (life?.let { " · $it" } ?: "")
-                    Row(Modifier.clickable(role = Role.Button, onClickLabel = "Members") { members() }, verticalAlignment = Alignment.CenterVertically) {
-                        if (faces.isNotEmpty()) RoomTitleFaces(faces)
-                        if (line.isNotEmpty()) Text(line, color = Theme.secondaryInk, style = mono(11), maxLines = 1)
-                    }
+                    // seated), whether it is paused, when it is dissolved; narrower where the bar is (review #3320).
+                    // A tap: the members.
+                    RoomTitleFaces(
+                        detail.strip, detail.sessions.size, detail.room.paused, detail.room.endsAt, now,
+                        Modifier.clickable(role = Role.Button, onClickLabel = "Members") { members() },
+                    )
                 }
             },
             leading = { if (!desk) BarBack({ nav.pop(); scope.launch { app.rooms.refresh(app.api) } }, "Rooms") },
