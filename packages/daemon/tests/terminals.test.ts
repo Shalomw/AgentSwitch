@@ -512,12 +512,12 @@ describe("terminal host", () => {
   });
 
   it("keeps waiting sub-agent cards and prompts across main UserPromptSubmit and Stop, settling receipts without taking mail, while main PostToolUse mailNow stays allowed (review #2882, #2883, #2885)", async () => {
-    const mailCalls: boolean[] = [];
+    const mailCalls: { takes: boolean; ok: boolean | undefined }[] = [];
     const saidCalls: unknown[] = [];
     let urgentMail: string | null = null;
     const host = new TerminalHost({
       launcher: fakeLauncher(() => "http://127.0.0.1:9", true),
-      mail: (_id, takes) => { mailCalls.push(takes); return takes ? "queued-room-mail" : null; },
+      mail: (_id, takes, ok) => { mailCalls.push({ takes, ok }); return takes ? "queued-room-mail" : null; },
       mailNow: () => { const m = urgentMail; urgentMail = null; return m; },
       turnSaid: (_id, said) => { saidCalls.push(said); },
     });
@@ -558,7 +558,7 @@ describe("terminal host", () => {
     const stop2 = await hook("Stop", { last_assistant_message: "turn-2" });
     expect(stop2).toBeNull();
     expect(saidCalls).toEqual(["turn-2"]);
-    expect(mailCalls).toEqual([false]);
+    expect(mailCalls).toEqual([{ takes: false, ok: true }]);
     expect(now().status).toBe("waiting");
     expect(now().permissions).toHaveLength(1);
     expect(now().subagents.map((a) => a.id)).toEqual(["bg2"]);
@@ -578,7 +578,7 @@ describe("terminal host", () => {
     const stop3 = await hook("Stop", { last_assistant_message: "turn-3" });
     expect(stop3).toBeNull();
     expect(saidCalls).toEqual(["turn-2", "turn-3"]);
-    expect(mailCalls).toEqual([false, false]);
+    expect(mailCalls).toEqual([{ takes: false, ok: true }, { takes: false, ok: true }]);
     expect(now().status).toBe("waiting");
     expect(await host.say(info.id, "blocked-3")).toBe(false);
     await hook("PostToolUse", { agent_id: "bg3", tool_name: "Bash", tool_input: { command: "id" }, tool_use_id: "b3" });

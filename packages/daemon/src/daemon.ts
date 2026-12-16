@@ -552,7 +552,7 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
       // Whatever the permission mode.
       // A reply refused by Claude's safeguard takes the member back to before the room's message it answered
       // (api/roomRewind.ts, user #288): nothing is handed it meanwhile.
-      mail: (id, takes) => (!roomKit.has(id) ? null : seatRewind?.refused(id, takes) ? null : roomDelivery.atTurnEnd(id, takes)),
+      mail: (id, takes, ok = takes) => (!roomKit.has(id) ? null : seatRewind?.refused(id, ok) ? null : roomDelivery.atTurnEnd(id, takes)),
       failed: (id) => { if (roomKit.has(id)) setTimeout(() => seatRewind?.refused(id), 800).unref(); },
       // Or, when the user chose so, as soon as Claude Code falls back to another model on its safeguard's flag (user #2286).
       fellBack: (id) => { if (roomKit.has(id) && roomSettings.get().safeguardRewind === "fallback") seatRewind?.fellBack(id); },

@@ -366,8 +366,9 @@ export type TerminalHostOptions = {
   readonly floor?: (tool: string, input: Record<string, unknown>, cwd: string) => string | null;
   /** A terminal's turn ended: what waits for its session in a Chat Room (docs/chatroom-v0.md §5). `takes`: its agent
    *  goes on with a text given at this moment (the answer to its end-of-turn hook) — the text, or null for none. For
-   *  an agent that does not, it is only told. */
-  readonly mail?: (id: string, takes: boolean) => string | null;
+   *  an agent that does not, it is only told. `ok`: true when the main turn ended cleanly on `Stop` (separate from
+   *  `takes` so safeguard fallback protection still clears when a sub-agent wait holds back `takes`, review #2888). */
+  readonly mail?: (id: string, takes: boolean, ok?: boolean) => string | null;
   /** A terminal's turn ended with these words of its agent's last (Claude Code's and Codex's end of turn say them):
    *  told before `mail`, which may give it more (a room posts them for it when it posted nothing; user #586). */
   readonly turnSaid?: (id: string, said: unknown) => void;
@@ -1973,7 +1974,7 @@ export class TerminalHost {
         // instead of stopping. Claude Code takes them as added context (no "stop hook" notice on its screen); Codex as
         // the reason it may not stop yet.
         const takes = !this.stillWaiting(s);
-        const mail = this.opts.mail?.(s.id, takes) ?? null;
+        const mail = this.opts.mail?.(s.id, takes, true) ?? null;
         if (!takes || !mail) return null;
         this.setMainStatus(s, "working");
         // Grok's Stop takes the same answer as Codex's (its docs: `{"decision":"block","reason"}`).

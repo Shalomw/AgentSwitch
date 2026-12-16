@@ -2,7 +2,7 @@
 
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { SeatRewind } from "../src/api/roomRewind.js";
@@ -11,7 +11,8 @@ import type { ApiDeps } from "../src/api/shared.js";
 import { RoomSettings } from "../src/rooms/settings.js";
 import { appendPiBranch, claudePoints, codexPoints, opencodePoints, piPoints, codexCutBeforeHanded, codexCutBeforeSent, cutBeforeHanded, cutBeforeRead, cutBeforeRefused, cutBeforeSent, cutRecord, filesBack, piCutBeforeHanded, piCutBeforeSent, putFilesBack, readRecord, refusedLast, writeCodexCut } from "../src/rooms/rewind.js";
 import { RoomStore } from "../src/rooms/store.js";
-import type { TerminalHost, TerminalInfo } from "../src/terminals/host.js";
+import { TerminalHost, type Launcher, type TerminalInfo } from "../src/terminals/host.js";
+import { HOOK_SCRIPT } from "../src/terminals/launch.js";
 
 const S = "old-session";
 const at = (m: number) => new Date(2026, 10, 25, 10, m).toISOString();
@@ -378,6 +379,61 @@ describe("a member taken back", () => {
     rewind.fellBack("t9");
     await new Promise((r) => setTimeout(r, 50));
     expect(stopped()).toBe(1);
+  });
+
+  it("clears fallback loop protection on a successful Stop even when a waiting sub-agent holds back takes=false (review #2888)", async () => {
+    const { store, room, api, rewind, path, calls, host } = made();
+    falling(path, false);
+    rewind.fellBack("t1");
+    await new Promise((r) => setTimeout(r, 50));
+    const session = store.get(room.id).seats.find((s) => s.handle === api)!.session!.id;
+    const fake = host as unknown as { get: (id: string) => TerminalInfo | null; recordFileOf: (id: string) => string | null };
+    fake.get = (id) => (id === "t9" ? { id: "t9", harness: "claude-code", status: "idle", agentSessionId: session, cwd: "/w", modelBeforeFallback: null } as unknown as TerminalInfo : null);
+    fake.recordFileOf = (id) => (id === "t9" ? join(path, "..", `${session}.jsonl`) : null);
+    const stopped = () => calls.filter((c) => c === "DELETE /terminals/t9").length;
+
+    const mailSeen: { takes: boolean; ok: boolean }[] = [];
+    const FAKE = resolve(import.meta.dirname, "fixtures", "fakeTerminalAgent.mjs");
+    const launcher: Launcher = (req) => ({
+      file: process.execPath,
+      args: [FAKE],
+      env: { ...(process.env as Record<string, string>), FAKE_HOOK_SCRIPT: HOOK_SCRIPT, AGENTSWITCH_TERMINAL_ID: req.id, AGENTSWITCH_TERMINAL_URL: "http://127.0.0.1:9", AGENTSWITCH_TERMINAL_HOOK_TOKEN: req.hookToken },
+      hooks: true,
+    });
+    const realHost = new TerminalHost({
+      launcher,
+      // Mirror daemon.ts:555 wiring: `ok` goes to `seatRewind.refused`, `takes` goes to `roomDelivery.atTurnEnd`.
+      mail: (_id, takes, ok = takes) => {
+        mailSeen.push({ takes, ok });
+        return rewind.refused("t9", ok) ? null : (takes ? "queued-room-mail" : null);
+      },
+    });
+    try {
+      const info = await realHost.spawn({ harness: "claude-code", cwd: tmpdir() });
+      const token = (realHost as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+      const hook = (event: string, payload: Record<string, unknown> = {}) => realHost.hook(info.id, token, { event, payload });
+
+      await hook("UserPromptSubmit", { prompt: "work" });
+      await hook("PreToolUse", { agent_id: "bg1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "b1" });
+      const ask = hook("PermissionRequest", { agent_id: "bg1", tool_name: "Bash", tool_input: { command: "ls" } });
+      for (let i = 0; i < 50 && !realHost.get(info.id)!.permissions.length; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(realHost.get(info.id)!.permissions).toHaveLength(1);
+
+      // Successful main Stop while sub-agent waits: must pass takes=false (no new mail taken) AND ok=true (clears cameBack).
+      expect(await hook("Stop", { last_assistant_message: "ok" })).toBeNull();
+      expect(mailSeen).toEqual([{ takes: false, ok: true }]);
+      expect(realHost.get(info.id)!.status).toBe("waiting");
+
+      // Answer the sub-agent card, then trigger fallback again: t9 must be stopped once (cameBack was cleared).
+      expect(realHost.decide(info.id, realHost.get(info.id)!.permissions[0]!.id, "allow")).toBe(true);
+      await ask;
+      expect(realHost.get(info.id)!.status).toBe("idle");
+      rewind.fellBack("t9");
+      await new Promise((r) => setTimeout(r, 50));
+      expect(stopped()).toBe(1);
+    } finally {
+      realHost.closeAll();
+    }
   });
 
   it("a fallback in a turn the user typed is not the room's: it goes on", async () => {
