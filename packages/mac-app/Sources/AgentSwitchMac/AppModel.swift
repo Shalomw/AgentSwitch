@@ -154,6 +154,8 @@ final class AppModel {
         bonjour.onStatus = { [weak self] line in self?.bonjourStatus = line }
         releases.client = { [weak self] in self?.client }
         releases.ready = { [weak self] in self?.daemonReady ?? false }
+        releases.confirm = { AppModel.confirmRelease($0) }
+        releases.inFront = { NSApp.isActive }
     }
 
     var client: DaemonClient {
@@ -339,6 +341,16 @@ final class AppModel {
         alert.addButton(withTitle: "Install & Restart")
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn { Task { await installUpdate() } }
+    }
+
+    /// Asks before a release downloaded by this Mac's service is installed (the window's strip, the menu bar).
+    static func confirmRelease(_ version: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "安装 AgentSwitch \(version)？"
+        alert.informativeText = ReleaseUpdates.confirmText
+        alert.addButton(withTitle: "Install & Restart")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// The switch, all done by this app (macOS lets it touch its own folder; a helper left behind after it quit was held
