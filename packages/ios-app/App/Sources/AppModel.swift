@@ -784,7 +784,7 @@ extension AppModel {
             let start = Date().addingTimeInterval(-150)
             model.connection = .unreachable
             model.connectionProgress = (0..<3).reduce(model.connectionProgress) { p, i in p.after(.unreachable, at: start.addingTimeInterval(Double(i) * 30)) }
-            model.routeReport = (Date().addingTimeInterval(-20), DemoData.routeReport.map { ProbeReport(endpoint: $0.endpoint, outcome: .unreachable("请求超时。"), seconds: 4) })
+            model.routeReport = (Date().addingTimeInterval(-20), DemoData.routeReport.map { ProbeReport(endpoint: $0.endpoint, outcome: .unreachable("请求超时"), seconds: 4) })
         }
         // `-uiDemoLine waiting|connecting|updating|lost`: the connection line saying that, over any screen (lead #2490).
         switch UserDefaults.standard.string(forKey: "uiDemoLine") {

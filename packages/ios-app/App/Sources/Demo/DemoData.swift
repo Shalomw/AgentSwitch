@@ -267,7 +267,7 @@ enum DemoData {
         [
             ProbeReport(endpoint: APIEndpoint(host: "192.168.1.5", port: 4713, kind: .bonjour), outcome: .ok, seconds: 0.3),
             ProbeReport(endpoint: APIEndpoint(host: "192.168.31.20", port: 4713, kind: .lan), outcome: nil, seconds: 0),
-            ProbeReport(endpoint: APIEndpoint(host: "100.101.102.103", port: 4713, kind: .tailnet), outcome: .unreachable("请求超时。"), seconds: 4.0),
+            ProbeReport(endpoint: APIEndpoint(host: "100.101.102.103", port: 4713, kind: .tailnet), outcome: .unreachable("请求超时"), seconds: 4.0),
         ]
     }
 

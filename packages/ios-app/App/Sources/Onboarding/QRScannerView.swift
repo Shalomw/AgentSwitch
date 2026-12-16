@@ -34,11 +34,11 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 Task { @MainActor [weak self] in
-                    if granted { self?.configure() } else { self?.onProblem?("无相机权限。在「设置 › AgentSwitch」中开启。") }
+                    if granted { self?.configure() } else { self?.onProblem?("无相机权限，在「设置 › AgentSwitch」中开启") }
                 }
             }
         default:
-            onProblem?("无相机权限。在「设置 › AgentSwitch」中开启。")
+            onProblem?("无相机权限，在「设置 › AgentSwitch」中开启")
         }
     }
 
@@ -56,13 +56,13 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         let session = capture.session
         guard let device = AVCaptureDevice.default(for: .video),
               let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else {
-            onProblem?("此设备无可用的相机。")
+            onProblem?("此设备无可用的相机")
             return
         }
         session.addInput(input)
         let output = AVCaptureMetadataOutput()
         guard session.canAddOutput(output) else {
-            onProblem?("相机无法识别二维码。")
+            onProblem?("相机无法识别二维码")
             return
         }
         session.addOutput(output)

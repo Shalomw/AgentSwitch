@@ -65,7 +65,7 @@ struct ScannerSheet: View {
                     VStack(spacing: 12) {
                         Image(systemName: "camera.fill").font(.largeTitle).foregroundStyle(.secondary)
                         Text(problem).multilineTextAlignment(.center)
-                        Text("可改用「Paste Pairing Link」。").font(.footnote).foregroundStyle(.secondary)
+                        Text("可改用「Paste Pairing Link」").font(.footnote).foregroundStyle(.secondary)
                     }
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

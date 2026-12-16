@@ -196,7 +196,7 @@ final class ProxyTests: XCTestCase {
         XCTAssertEqual(ProxyDraft(server: "proxy.example").problem?.contains("scheme://host:port"), true)
         XCTAssertEqual(ProxyDraft(server: "http://proxy.example:8080", password: "x").problem, "带密码的代理需要用户名")
         for text in [ProxyText.passwordHint, ProxyText.browserHint, ProxyText.profileHint, ProxyText.restartHint,
-                     AgentSwitchAPI.passwordsTooOld] + Troubleshooting.causes {
+                     AgentSwitchAPI.passwordsTooOld, PairingError.unreachable.errorDescription ?? ""] + Troubleshooting.causes {
             XCTAssertFalse(text.contains("。"), "settings copy must not contain Chinese full stop: \(text)")
         }
         XCTAssertTrue(ProxyDraft(server: " http://proxy.example:8080 ", username: "me", password: "x").canApply)
