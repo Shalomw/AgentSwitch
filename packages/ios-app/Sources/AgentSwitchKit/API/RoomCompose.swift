@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// What stands in the message box for a file it comes with (the Mac's `RoomAttachTokens`, 2026-11-23): `[Image #1]`
 /// for a picture, `[File name.ext]` for anything else, put in the box when the file is picked. Deleting the token takes
@@ -170,6 +171,39 @@ extension RoomFilesBox {
             self.draft = RoomAttachTokens.appended(tokens, to: self.draft)
             self.sendError = why
         }
+    }
+}
+
+/// What is being written in a topic's box: the words, what goes with them, whether the room hears it too, and what is
+/// said above it (lead #3215, as Android's 3153069d). The room's page keeps one for each topic (`RoomTopicBoxes`): a
+/// topic left and opened again has it as it was; a lot read after it was left lands in it all the same.
+@MainActor
+@Observable
+public final class RoomTopicBox<Item: RoomDraftItem>: RoomFilesBox {
+    /// A file's token deleted from the words takes the file off, as in the room's box.
+    public var draft = "" { didSet { if draft != oldValue { files.follow(draft) } } }
+    public var files = RoomDraftFiles<Item>()
+    public var sendError: String?
+    /// The reply goes to the room's own talk as well (「同时发送到群」; user #573: 默认不勾).
+    public var alsoRoom = false
+
+    public init() {}
+}
+
+/// Each topic's box by the topic's number, for as long as the room's page is open: gone with it, as the room's own box
+/// is.
+@MainActor
+public final class RoomTopicBoxes<Item: RoomDraftItem> {
+    private var boxes: [Int: RoomTopicBox<Item>] = [:]
+
+    public init() {}
+
+    /// Topic `n`'s box: the one it was left with, else a new one.
+    public func box(_ n: Int) -> RoomTopicBox<Item> {
+        if let box = boxes[n] { return box }
+        let box = RoomTopicBox<Item>()
+        boxes[n] = box
+        return box
     }
 }
 

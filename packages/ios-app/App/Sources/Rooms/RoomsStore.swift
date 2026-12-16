@@ -309,6 +309,9 @@ final class RoomPageModel {
     var focus: Int?
     /// The pictures and files picked here to go with the next message, and those still being read (`RoomAttaching`).
     var files = RoomDraftFiles<RoomAttachment>()
+    /// Each topic's box (lead #3215): a topic left and opened again has its words, files and 「同时发送到群」 as they
+    /// were; gone with this page, as the room's own box is.
+    let topicBoxes = RoomTopicBoxes<RoomAttachment>()
     /// A read of the room: the outbox takes off what it holds (`RoomOutbox.seen`).
     @ObservationIgnored var read: (@MainActor (String, [RoomMessage]) -> Void)?
     /// Why the last message, or a picture for it, did not go: said above the box until the next try (the page's own

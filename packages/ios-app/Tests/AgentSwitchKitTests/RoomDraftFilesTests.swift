@@ -156,6 +156,40 @@ final class RoomDraftFilesTests: XCTestCase {
         }
     }
 
+    /// A topic left and opened again (lead #3215): its box as it was — the words, the files, 「同时发送到群」 — and a lot
+    /// still being read when it was left is in it too; another topic's box is its own.
+    @MainActor
+    func testATopicsBoxIsKeptWhileTheRoomIsOpen() async {
+        let boxes = RoomTopicBoxes<File>()
+        let left = boxes.box(5)
+        left.draft = "看下"
+        left.alsoRoom = true
+        await left.attach(loading: { ([File(key: "a", name: "a.jpg")], 0) }).value
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let late = left.attach(loading: {
+            for await _ in gate { break }
+            return ([File(key: "b", name: "b.jpg")], 0)
+        })
+        let again = boxes.box(5)
+        XCTAssertTrue(again === left)
+        XCTAssertEqual(again.draft, "看下 [Image #1] ")
+        XCTAssertTrue(again.alsoRoom)
+        XCTAssertTrue(again.files.busy, "still reading what was picked before it was left")
+        open.yield()
+        open.finish()
+        await late.value
+        XCTAssertEqual(again.files.items.map(\.key), ["a", "b"])
+        XCTAssertEqual(again.draft, "看下 [Image #1] [Image #2] ")
+        let other = boxes.box(6)
+        XCTAssertFalse(other === again)
+        XCTAssertEqual(other.draft, "")
+        XCTAssertTrue(other.files.items.isEmpty)
+        XCTAssertFalse(other.alsoRoom)
+        // Its token deleted from the words takes its file off, as in the room's box.
+        again.draft = "看下 [Image #2] "
+        XCTAssertEqual(again.files.items.map(\.key), ["b"])
+    }
+
     /// A lot that comes to nothing lets go all the same: none picked after all says nothing, none read says so.
     @MainActor
     func testALotThatComesToNothingLetsGoAndSaysWhy() async {

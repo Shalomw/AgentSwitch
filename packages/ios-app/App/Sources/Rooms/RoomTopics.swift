@@ -252,14 +252,29 @@ final class RoomTopicModel {
     /// The message it hangs from first, then its replies.
     private(set) var thread: [RoomMessage] = []
     private(set) var loaded = false
+    /// The box: the room's page keeps it for this topic (lead #3215), so what is written here is there again when the
+    /// topic is opened again.
+    let box: RoomTopicBox<RoomAttachment>
     /// What is written; a picture's `[Image #1]` deleted from it takes the picture off, as in the room's box.
-    var draft = "" { didSet { if draft != oldValue { files.follow(draft) } } }
+    var draft: String {
+        get { box.draft }
+        set { box.draft = newValue }
+    }
     /// The pictures and files picked to go with the reply (user #3113), as the room's box has them (`RoomAttaching`).
-    var files = RoomDraftFiles<RoomAttachment>()
-    /// Why a file was not taken: said above the box.
-    var sendError: String?
+    var files: RoomDraftFiles<RoomAttachment> {
+        get { box.files }
+        set { box.files = newValue }
+    }
+    /// Why a file was not taken: said above the box while this page is open.
+    var sendError: String? {
+        get { box.sendError }
+        set { box.sendError = newValue }
+    }
     /// The reply goes to the room's own talk as well (「同时发送到群」; user #573: 默认不勾).
-    var alsoRoom = false
+    var alsoRoom: Bool {
+        get { box.alsoRoom }
+        set { box.alsoRoom = newValue }
+    }
     var error: String?
     /// A read of the talk: the outbox takes off what it holds (`RoomOutbox.seen`).
     @ObservationIgnored var read: (@MainActor (String, [RoomMessage]) -> Void)?
@@ -270,10 +285,11 @@ final class RoomTopicModel {
     /// The talk's first message as the service gave it last.
     private(set) var head: Int?
 
-    init(room: String, n: Int, around: Int? = nil) {
+    init(room: String, n: Int, around: Int? = nil, box: RoomTopicBox<RoomAttachment> = RoomTopicBox()) {
         self.room = room
         self.n = n
         self.around = around
+        self.box = box
     }
 
     /// The talk's first message: the service's word once read (`root`, lead #1832), what was opened till then — what
@@ -364,12 +380,15 @@ final class RoomTopicModel {
             thread.append(RoomMessage(seq: (thread.last?.seq ?? n) + 1, from: RoomSeat.you, text: text, at: Int64(Date().timeIntervalSince1970 * 1000), topic: topic, alsoRoom: alsoRoom))
             files.clear()
             draft = ""
+            alsoRoom = false
             #endif
             return
         }
         rooms.submit(RoomOutgoing(room: room, text: text, topic: topic, alsoRoom: alsoRoom, files: attachments.count), files: attachments)
+        // The box kept for the topic (lead #3215) is emptied; 「同时发送到群」 is for the one reply, as Android's.
         files.clear()
         draft = ""
+        alsoRoom = false
         error = nil
         sendError = nil
         // Said at the talk's end: its latest read — what was asked before let go of.
@@ -423,10 +442,10 @@ struct RoomTopicPage: View {
     init(room: RoomPageModel, n: Int, focus: Int? = nil, leave: ((Int) -> Void)? = nil) {
         self.room = room
         self.leave = leave
-        let model = RoomTopicModel(room: room.id, n: n, around: focus)
+        let model = RoomTopicModel(room: room.id, n: n, around: focus, box: room.topicBoxes.box(n))
         #if DEBUG
         // `-uiDemoScreen roomtopicmention`: a `@` typed in the box, the members offered (lead #2656).
-        if DemoRooms.screen == "roomtopicmention" { model.draft = "看一下 @" }
+        if DemoRooms.screen == "roomtopicmention", model.draft.isEmpty { model.draft = "看一下 @" }
         #endif
         _model = State(initialValue: model)
         _focus = State(initialValue: focus)
@@ -451,6 +470,8 @@ struct RoomTopicPage: View {
         }
         .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) { writer }
+        // What was said above the box goes with the page; the words and files stay in the box (lead #3215).
+        .onDisappear { model.sendError = nil }
         .environment(\.roomPictureZoom, pictureZoom)
         // `#1572` in what is said, a link to it (lead #1582): here when it is this topic's, else the room's page.
         .environment(\.roomRefs, detail.map { d in
