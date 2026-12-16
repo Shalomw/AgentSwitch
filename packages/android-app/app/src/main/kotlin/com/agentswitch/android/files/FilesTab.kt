@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -45,6 +44,7 @@ import com.agentswitch.android.LocalSettings
 import com.agentswitch.android.demo.DemoFiles
 import com.agentswitch.android.demo.LocalDemo
 import com.agentswitch.android.demo.LocalDemoScreen
+import com.agentswitch.android.design.BarFrame
 import com.agentswitch.android.design.BarWord
 import com.agentswitch.android.design.HairRule
 import com.agentswitch.android.design.LocalLook
@@ -221,14 +221,19 @@ fun TerminalChooser(picks: List<MacPick>, session: FilesSession, onDelivered: ()
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.62f).background(Theme.base, shape).clickable(none, null) { }
                 .then(if (session.inTab) Modifier else Modifier.windowInsetsPadding(WindowInsets.navigationBars)),
         ) {
-            // 52dp, or as tall as its two lines are at a larger text size (lead #3334).
-            Box(Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                Row(Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) { BarWord("Cancel", { session.choosing = null }) }
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Add to Reply", color = Theme.ink, style = plain(17, FontWeight.SemiBold))
-                    Text(if (picks.size == 1) "1 File" else "${picks.size} Files", color = Theme.secondaryInk, style = mono(11))
-                }
-            }
+            // 52dp, or as tall as its two lines are at a larger text size (lead #3334); where they would run into Cancel, a
+            // line of their own under it (lead #3400).
+            BarFrame(
+                minHeight = 52.dp,
+                titleBelowWhenNarrow = true,
+                leading = { Row(Modifier.padding(start = 8.dp)) { BarWord("Cancel", { session.choosing = null }) } },
+                middle = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Add to Reply", color = Theme.ink, style = plain(17, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (picks.size == 1) "1 File" else "${picks.size} Files", color = Theme.secondaryInk, style = mono(11), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+            )
             HairRule()
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                 if (terminals.isEmpty()) item { Text("没有开着的终端。请先在 Terminals 页新建一个。", Modifier.padding(Theme.Space.l), color = Theme.secondaryInk, style = plain(15)) }

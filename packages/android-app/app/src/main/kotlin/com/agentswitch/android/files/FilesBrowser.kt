@@ -320,6 +320,8 @@ private fun FolderPage(
                     contentAlignment = Alignment.Center,
                 ) { MoreGlyph(Theme.ink) }
             },
+            // At a large text size `Cancel` ran into the folder's name (lead #3400).
+            titleBelowWhenNarrow = true,
         )
         if (folder.path != null) PathRow(folder.path!!, session)
         HairRule()

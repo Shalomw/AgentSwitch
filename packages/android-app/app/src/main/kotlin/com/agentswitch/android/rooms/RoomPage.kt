@@ -328,6 +328,8 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
                 }
             },
             leading = { if (!desk) BarBack({ nav.pop(); scope.launch { app.rooms.refresh(app.api) } }, "Rooms") },
+            // Where the line under the name would lose its time, back is its arrow alone (lead #3400).
+            narrowLeading = { if (!desk) BarBack({ nav.pop(); scope.launch { app.rooms.refresh(app.api) } }, "Rooms", showWord = false) },
             trailing = {
                 Box(
                     Modifier.heightIn(min = 44.dp).width(34.dp)

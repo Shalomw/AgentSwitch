@@ -23,13 +23,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -74,9 +72,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.IntrinsicMeasurable
 import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.node.LayoutModifierNode
@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -169,6 +170,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * One terminal on the phone (docs/terminal-v0.md §1; the iPhone's `TerminalPage`): the live screen (drag to scroll —
@@ -817,62 +819,139 @@ private fun PageBar(
     val classic = LocalLook.current.isClassic
     var more by remember { mutableStateOf(Rect.Zero) }
     Column(Modifier.fillMaxWidth().background(ground).windowInsetsPadding(WindowInsets.statusBars)) {
-        // 48dp, or as tall as its name and state are at a larger text size (lead #3334). Back lies within that height
-        // and never makes it taller (`besideTitle`): its classic `‹` is a little taller than 48dp at 100% and was always
-        // held to the bar, so nothing moves at 100%. The buttons are 48dp.
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.padding(start = 8.dp).besideTitle()) { BarBack(onBack, "Terminals") }
-            Box(Modifier.weight(1f).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
-                Column(Modifier.glitch(status, whenChanged = { it == TerminalStatus.Waiting || it == TerminalStatus.Exited }), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(title, Modifier.weight(1f, fill = false), color = Theme.ink, style = plain(17, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (git != null) Text(git, color = Theme.secondaryInk, style = mono(12), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 1.dp))
+        // 48dp, or as tall as its name and state are at a larger text size (lead #3334). Where the state would be cut,
+        // back is its arrow alone, and Git shows only beside a name it leaves whole (lead #3400).
+        PageBarLayout(
+            back = { Box(Modifier.padding(start = 8.dp)) { BarBack(onBack, "Terminals") } },
+            arrow = { Box(Modifier.padding(start = 8.dp)) { BarBack(onBack, "Terminals", showWord = false) } },
+            middle = {
+                Box(Modifier.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+                    Column(Modifier.glitch(status, whenChanged = { it == TerminalStatus.Waiting || it == TerminalStatus.Exited }), horizontalAlignment = Alignment.CenterHorizontally) {
+                        NameAndGit(
+                            name = { Text(title, color = Theme.ink, style = plain(17, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            git = git?.let { { Text(it, color = Theme.secondaryInk, style = mono(12), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 1.dp)) } },
+                        )
+                        Row(Modifier.padding(top = 1.dp).asksWholeWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            PageStatusMark(status)
+                            Text(lookWord(statusWord), color = Theme.secondaryInk, style = mono(11), maxLines = 1)
+                        }
                     }
-                    Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        PageStatusMark(status)
-                        Text(lookWord(statusWord), color = Theme.secondaryInk, style = mono(11), maxLines = 1)
+                }
+            },
+            buttons = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The other view of the same session (simple-view-v0 §1).
+                    BarButton(onToggle, if (simple) "terminal view" else "simple view") {
+                        val tint = if (classic) Theme.signal else Theme.ink
+                        if (simple) {
+                            if (classic) TerminalGlyph(tint) else PixelIconView(PixelIcon.terminalInline, tier = PixelIcon.Tier.Nav, color = tint)
+                        } else {
+                            if (classic) AlignLeftGlyph(tint) else PixelIconView(PixelIcon.record, tier = PixelIcon.Tier.Nav, color = tint)
+                        }
+                    }
+                    Box(Modifier.padding(end = 4.dp).onGloballyPositioned { more = it.boundsInRoot() }) {
+                        BarButton({ onMore(more) }, "more") {
+                            val tint = if (classic) Theme.signal else Theme.ink
+                            if (classic) EllipsisGlyph(tint) else PixelIconView(PixelIcon.more, tier = PixelIcon.Tier.Nav, color = tint)
+                        }
                     }
                 }
-            }
-            // The other view of the same session (simple-view-v0 §1).
-            BarButton(onToggle, if (simple) "terminal view" else "simple view") {
-                val tint = if (classic) Theme.signal else Theme.ink
-                if (simple) {
-                    if (classic) TerminalGlyph(tint) else PixelIconView(PixelIcon.terminalInline, tier = PixelIcon.Tier.Nav, color = tint)
-                } else {
-                    if (classic) AlignLeftGlyph(tint) else PixelIconView(PixelIcon.record, tier = PixelIcon.Tier.Nav, color = tint)
-                }
-            }
-            Box(Modifier.padding(end = 4.dp).onGloballyPositioned { more = it.boundsInRoot() }) {
-                BarButton({ onMore(more) }, "more") {
-                    val tint = if (classic) Theme.signal else Theme.ink
-                    if (classic) EllipsisGlyph(tint) else PixelIconView(PixelIcon.more, tier = PixelIcon.Tier.Nav, color = tint)
-                }
-            }
-        }
+            },
+        )
         HairRule()
     }
 }
 
 /**
- * In a bar sized by `height(IntrinsicSize.Min)`: what it stands for never makes the bar taller (it asks for no height),
- * and it is still measured within the bar's height as it comes.
+ * The page bar's row: back, the middle (name and state), the two buttons, as a `Row` with the middle weighted laid them
+ * out. Back says `Terminals` where the middle then still has room for the whole state line (`asksWholeWidth`), else it
+ * is its arrow alone (`arrow`; the one not used is composed but never placed, so neither drawn nor read). The row is
+ * 48dp, or as tall as the middle; back and the buttons lie within that height and never make it taller: the classic `‹`
+ * is a little taller than 48dp at 100% and was always held to the bar.
  */
-private fun Modifier.besideTitle(): Modifier = this then BesideTitle
-
-private data object BesideTitle : ModifierNodeElement<BesideTitleNode>() {
-    override fun create() = BesideTitleNode()
-    override fun update(node: BesideTitleNode) {}
+@Composable
+private fun PageBarLayout(back: @Composable () -> Unit, arrow: @Composable () -> Unit, middle: @Composable () -> Unit, buttons: @Composable () -> Unit) {
+    Layout(contents = listOf(back, arrow, middle, buttons), modifier = Modifier.fillMaxWidth()) { (word, bare, mid, end), constraints ->
+        val width = constraints.maxWidth
+        val endWidth = end.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val state = mid.maxOfOrNull { it.minIntrinsicWidth(Constraints.Infinity) } ?: 0
+        val withWord = word.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val start = if (state <= width - withWord - endWidth) word else bare
+        val startWidth = if (start === word) withWord else bare.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val midWidth = (width - startWidth - endWidth).coerceAtLeast(0)
+        val mids = mid.map { it.measure(Constraints.fixedWidth(midWidth)) }
+        val height = constraints.constrainHeight(maxOf(48.dp.roundToPx(), mids.maxOfOrNull { it.height } ?: 0))
+        val sides = Constraints(maxWidth = width, maxHeight = height)
+        val starts = start.map { it.measure(sides) }
+        val ends = end.map { it.measure(sides) }
+        fun half(space: Int) = (space / 2f).roundToInt()
+        layout(width, height) {
+            var x = 0
+            starts.forEach { it.placeRelative(x, half(height - it.height)); x += it.width }
+            mids.forEach { it.placeRelative(x, half(height - it.height)) }
+            ends.forEach { it.placeRelative(width - it.width, half(height - it.height)) }
+        }
+    }
 }
 
-private class BesideTitleNode : Modifier.Node(), LayoutModifierNode {
+/**
+ * The name, and Git beside it (bottoms lined up, 6dp apart) where both fit whole; else the name alone with the room,
+ * cut with `…` if it must: Git gives way first (lead #3400). It asks for no width of its own (`minIntrinsicWidth` 0),
+ * so the state line under it says what the middle needs.
+ */
+@Composable
+private fun NameAndGit(name: @Composable () -> Unit, git: (@Composable () -> Unit)?) {
+    Layout(contents = listOf(name, git ?: {}), measurePolicy = NameAndGitPolicy)
+}
+
+private object NameAndGitPolicy : MultiContentMeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val (name, git) = measurables
+        val gap = 6.dp.roundToPx()
+        val gitWidth = git.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val nameWidth = name.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val both = git.isNotEmpty() && nameWidth + gap + gitWidth <= constraints.maxWidth
+        val gits = if (both) git.map { it.measure(Constraints(maxWidth = constraints.maxWidth)) } else emptyList()
+        val taken = gits.sumOf { it.width + gap }
+        val names = name.map { it.measure(Constraints(maxWidth = (constraints.maxWidth - taken).coerceAtLeast(0))) }
+        val height = (names + gits).maxOfOrNull { it.height } ?: 0
+        val width = names.sumOf { it.width } + taken
+        return layout(width, height) {
+            var x = 0
+            names.forEach { it.placeRelative(x, height - it.height); x += it.width + gap }
+            gits.forEach { it.placeRelative(x, height - it.height) }
+        }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int) = 0
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int): Int {
+        val (name, git) = measurables
+        return name.sumOf { it.maxIntrinsicWidth(height) } + git.sumOf { it.maxIntrinsicWidth(height) + 6.dp.roundToPx() }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int) =
+        measurables.flatten().maxOfOrNull { it.minIntrinsicHeight(width) } ?: 0
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int) =
+        measurables.flatten().maxOfOrNull { it.maxIntrinsicHeight(width) } ?: 0
+}
+
+/** Asks for all of its width as its least (the state line: shown whole or not at all, so the middle's least is it). */
+private fun Modifier.asksWholeWidth(): Modifier = this then AsksWholeWidth
+
+private data object AsksWholeWidth : ModifierNodeElement<AsksWholeWidthNode>() {
+    override fun create() = AsksWholeWidthNode()
+    override fun update(node: AsksWholeWidthNode) {}
+}
+
+private class AsksWholeWidthNode : Modifier.Node(), LayoutModifierNode {
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val placeable = measurable.measure(constraints)
         return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
 
-    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = 0
-    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) = 0
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = measurable.maxIntrinsicWidth(height)
 }
 
 @Composable

@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
@@ -29,14 +27,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
+import com.agentswitch.kit.design.BarMiddle
 import com.agentswitch.kit.design.PixelIcon
+import kotlin.math.roundToInt
 
 // The pages a standard app would build from the system's own lists (the iPhone's `Form`, `NavigationStack`): a bar
 // with a title, grouped rows. docs/ui-v0.md §7.4: the system's forms keep their round groups in the pixel look too —
@@ -58,24 +63,93 @@ fun NavBar(
     ground: Color = Theme.base,
     leading: @Composable RowScope.() -> Unit = {},
     trailing: @Composable RowScope.() -> Unit = {},
+    /** Where the title and its subtitle do not fit between the two sides: a line of their own under them (`BarFrame`). */
+    titleBelowWhenNarrow: Boolean = false,
+    /** `leading` narrower (back's arrow alone), where the title and its subtitle need the room (`BarFrame`). */
+    narrowLeading: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Column(modifier.fillMaxWidth().background(ground).windowInsetsPadding(WindowInsets.statusBars)) {
-        // 48dp, or as tall as the title and its subtitle are at a larger text size (lead #3334: cut off at 200%). The
-        // two sides lie within that height and never make it taller (`matchParentSize`): the classic `‹` of back is a
-        // little taller than 48dp at 100% and was always held to the bar, so nothing moves at 100%.
-        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Row(Modifier.matchParentSize().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, content = leading)
-            Column(Modifier.align(Alignment.Center).padding(horizontal = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    mark?.invoke()
-                    val titleStyle = if (LocalLook.current.isClassic) plain(17, FontWeight.SemiBold) else mono(16, FontWeight.SemiBold)
-                    if (titleContent != null) titleContent() else Text(title, color = Theme.ink, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BarFrame(
+            minHeight = 48.dp,
+            titleBelowWhenNarrow = titleBelowWhenNarrow,
+            leading = { Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, content = leading) },
+            middle = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        mark?.invoke()
+                        val titleStyle = if (LocalLook.current.isClassic) plain(17, FontWeight.SemiBold) else mono(16, FontWeight.SemiBold)
+                        if (titleContent != null) titleContent() else Text(title, color = Theme.ink, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    subtitle?.invoke()
                 }
-                subtitle?.invoke()
-            }
-            Row(Modifier.matchParentSize().padding(end = 8.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically, content = trailing)
-        }
+            },
+            trailing = { Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically, content = trailing) },
+            narrowLeading = narrowLeading?.let { { Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically, content = it) } },
+        )
         HairRule()
+    }
+}
+
+/**
+ * A bar's three parts. `middle` (the title and what is under it) gets the width the two sides leave and is centred
+ * where that keeps it clear of both, else moved toward the narrower side (Kit's `BarMiddle`, lead #3395); it says less
+ * or ends in `…` there. The bar is `minHeight`, or as tall as `middle` is at a larger text size (lead #3334); the sides
+ * lie within that height and never make it taller: the classic `‹` of back is a little taller than 48dp at 100% and was
+ * always held to the bar. A side's width is asked before it is measured, so a side cannot hold a `BoxWithConstraints`
+ * (it has no intrinsic size); `middle` can (the room's faces).
+ *
+ * `narrowLeading` (the room's back, its arrow alone; lead #3400): used instead of `leading` where `middle` is narrower
+ * than the least it says it needs (its `minIntrinsicWidth`: the room's line, its narrowest way; a title, its longest
+ * word). The one not used is composed but never placed, so neither drawn nor read. `middle` is then asked too.
+ *
+ * `titleBelowWhenNarrow` (the Files page, Add to Reply; lead #3400): where `middle` as wide as it wants would not stay
+ * centred clear of both sides, the sides keep their row and `middle` takes a line of its own under them, centred, 16dp
+ * from each edge at most. Its width is then asked too, so it cannot hold a `BoxWithConstraints` either.
+ */
+@Composable
+fun BarFrame(
+    minHeight: Dp,
+    leading: @Composable () -> Unit,
+    middle: @Composable () -> Unit,
+    trailing: @Composable () -> Unit = {},
+    titleBelowWhenNarrow: Boolean = false,
+    narrowLeading: (@Composable () -> Unit)? = null,
+) {
+    Layout(contents = listOf(leading, middle, trailing, narrowLeading ?: {}), modifier = Modifier.fillMaxWidth()) { (wide, title, end, narrow), constraints ->
+        val width = constraints.maxWidth
+        val endWidth = end.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val wideWidth = wide.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        val least = if (narrow.isEmpty()) 0 else title.maxOfOrNull { it.minIntrinsicWidth(Constraints.Infinity) } ?: 0
+        val start = if (least > BarMiddle.room(width, wideWidth, endWidth)) narrow else wide
+        val startWidth = if (start === wide) wideWidth else narrow.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+        // Halves round as the `Box` this replaces placed them (`Alignment.Center`), so a bar that fits moves no pixel.
+        fun half(space: Int) = (space / 2f).roundToInt()
+        val below = titleBelowWhenNarrow && BarMiddle.below(width, startWidth, endWidth, title.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0)
+        if (below) {
+            val margin = Theme.Space.l.roundToPx()
+            val starts = start.map { it.measure(Constraints(maxWidth = width)) }
+            val ends = end.map { it.measure(Constraints(maxWidth = width)) }
+            val row = maxOf(minHeight.roundToPx(), (starts + ends).maxOfOrNull { it.height } ?: 0)
+            val titles = title.map { it.measure(Constraints(maxWidth = (width - 2 * margin).coerceAtLeast(0))) }
+            val under = titles.maxOfOrNull { it.height } ?: 0
+            val height = constraints.constrainHeight(row + under + Theme.Space.s.roundToPx())
+            layout(width, height) {
+                starts.forEach { it.placeRelative(0, half(row - it.height)) }
+                ends.forEach { it.placeRelative(width - it.width, half(row - it.height)) }
+                titles.forEach { it.placeRelative(half(width - it.width), row) }
+            }
+        } else {
+            val titles = title.map { it.measure(Constraints(maxWidth = BarMiddle.room(width, startWidth, endWidth))) }
+            val height = constraints.constrainHeight(maxOf(minHeight.roundToPx(), titles.maxOfOrNull { it.height } ?: 0))
+            val sides = Constraints(maxWidth = width, maxHeight = height)
+            val starts = start.map { it.measure(sides) }
+            val ends = end.map { it.measure(sides) }
+            layout(width, height) {
+                starts.forEach { it.placeRelative(0, half(height - it.height)) }
+                ends.forEach { it.placeRelative(width - it.width, half(height - it.height)) }
+                titles.forEach { it.placeRelative(BarMiddle.x(width, startWidth, endWidth, it.width), half(height - it.height)) }
+            }
+        }
     }
 }
 
@@ -91,25 +165,29 @@ fun BarWord(word: String, onClick: () -> Unit, modifier: Modifier = Modifier, en
     )
 }
 
-/** `‹ Back`: what leads back from a page. */
+/**
+ * `‹ Back`: what leads back from a page. `showWord` false: the arrow alone where the bar is too narrow for the word
+ * (the terminal page's and the room's, lead #3400), still read as the word.
+ */
 @Composable
-fun BarBack(onClick: () -> Unit, word: String = "Back") {
+fun BarBack(onClick: () -> Unit, word: String = "Back", showWord: Boolean = true) {
     val classic = LocalLook.current.isClassic
     val spoken = word.ifEmpty { "Back" }
+    val arrowOnly = !showWord && word.isNotEmpty()
     Row(
         Modifier
             .clip(lookShape(6.dp))
-            .then(if (word.isEmpty() && !classic) Modifier.semantics { contentDescription = spoken } else Modifier)
+            .then(if (arrowOnly || (word.isEmpty() && !classic)) Modifier.semantics { contentDescription = spoken } else Modifier)
             .clickable(role = Role.Button, onClickLabel = spoken, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (classic) {
-            Text("‹", color = Theme.ink, style = plain(24), modifier = Modifier.padding(end = 4.dp, bottom = 3.dp))
-            Text(word, color = Theme.ink, style = plain(17), maxLines = 1)
+            Text("‹", color = Theme.ink, style = plain(24), modifier = Modifier.padding(end = 4.dp, bottom = 3.dp).then(if (arrowOnly) Modifier.clearAndSetSemantics { } else Modifier))
+            if (!arrowOnly) Text(word, color = Theme.ink, style = plain(17), maxLines = 1)
         } else {
-            PixelIconView(PixelIcon.back, Modifier.padding(end = 6.dp), tier = PixelIcon.Tier.Inline, color = Theme.ink)
-            Text(word, color = Theme.ink, style = mono(15), maxLines = 1)
+            PixelIconView(PixelIcon.back, Modifier.padding(end = if (arrowOnly) 0.dp else 6.dp), tier = PixelIcon.Tier.Inline, color = Theme.ink)
+            if (!arrowOnly) Text(word, color = Theme.ink, style = mono(15), maxLines = 1)
         }
     }
 }
