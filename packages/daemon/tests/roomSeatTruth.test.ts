@@ -422,7 +422,7 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
   }, 20_000);
 
   it("handles real OpenCodeCompanion 503 failure, recovery, first-try 204, and 404->new-session failover (#2903, #2904)", async () => {
-    let sessions: { id: string; time: { created: number } }[] = [];
+    let sessions: { id: string; parentID?: string; time: { created: number } }[] = [];
     let promptHandler: (id: string) => { status: number; body?: string } = () => ({ status: 204 });
     const postedSessions: string[] = [];
 
@@ -557,6 +557,38 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
       expect(postedSessions).toEqual(["ses_old", "ses_new"]);
       const okInfo = (await kit.call(sender.id, "room_info", { show: "members" })).text;
       expect(okInfo.slice(okInfo.indexOf("@oc"))).toContain("idle: it gets the message now");
+    }
+
+    // D (#2908): ignore sub-agent sessions with `parentID` when choosing a session from GET /api/session,
+    // and never POST when only a sub-agent session is listed.
+    {
+      postedSessions.length = 0;
+      const { host, sender, oc, store, kit, room } = await spawnOc();
+      host.write(oc.id, "typed oc-child-draft\r");
+      await until(() => host.screen(oc.id).rows.some((r) => r.includes("oc-child-draft")));
+      const t0 = Date.now();
+      sessions = [{ id: "ses_1", time: { created: t0 } }];
+      promptHandler = () => ({ status: 204 });
+
+      await kit.call(sender.id, "room_post", { text: "@oc 第一条" });
+      await until(() => store.get(room.id).receipts[1]?.oc === "delivered");
+      expect(postedSessions).toEqual(["ses_1"]);
+
+      // A newer child session with parentID appears -> second message MUST still POST to ses_1, not ses_child!
+      sessions = [
+        { id: "ses_1", time: { created: t0 } },
+        { id: "ses_child", parentID: "ses_1", time: { created: t0 + 100 } },
+      ];
+      await kit.call(sender.id, "room_post", { text: "@oc 第二条" });
+      await until(() => store.get(room.id).receipts[2]?.oc === "delivered");
+      expect(postedSessions).toEqual(["ses_1", "ses_1"]);
+
+      // Only a sub-agent session is listed -> must NOT POST to ses_child; falls back to typing (blocked by draft).
+      sessions = [{ id: "ses_child", parentID: "ses_1", time: { created: t0 + 200 } }];
+      await kit.call(sender.id, "room_post", { text: "@oc 只有子会话" });
+      await until(() => host.get(oc.id)?.sayBlocked === "输入框里有字");
+      expect(postedSessions).toEqual(["ses_1", "ses_1"]);
+      expect(store.get(room.id).receipts[3]?.oc).toBe("sent");
     }
   }, 20_000);
 });

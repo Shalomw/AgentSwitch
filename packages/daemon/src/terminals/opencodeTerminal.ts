@@ -353,6 +353,8 @@ export class OpenCodeCompanion implements Companion {
     if (this.lastActive) return this.lastActive;
     const all = (await this.call("GET", `/api/session?${this.loc}`))?.data;
     const mine = (Array.isArray(all) ? all as Json[] : [])
+      // Exclude sub-agent sessions (`parentID` on the listing or already learned via `learn()`; review #2908).
+      .filter((s) => !(typeof s.parentID === "string" && s.parentID.trim()) && !this.known.get(String(s.id ?? ""))?.parent)
       .map((s) => ({ id: String(s.id ?? ""), made: Number((s.time as Json | undefined)?.created) || 0 }))
       .filter((s) => s.id && s.made >= this.since - 2_000)
       .sort((a, b) => b.made - a.made);
