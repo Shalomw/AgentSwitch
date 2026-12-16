@@ -729,9 +729,17 @@ class TerminalPageModel(
         val id: UUID = UUID.randomUUID(),
     )
 
-    /** The files of the reply being written, in the order they were added. */
-    var draftFiles: List<DraftFile> by mutableStateOf(emptyList())
-        private set
+    /**
+     * The files of the reply being written, in the order they were added; kept with its words while the page is closed
+     * (`ReplyDrafts`), so the page opened again has them, and the next one picked counts on from them (lead #3171).
+     */
+    private var kept: List<DraftFile> by mutableStateOf(ReplyDrafts.files[terminal.id].orEmpty())
+    var draftFiles: List<DraftFile>
+        get() = kept
+        private set(value) {
+            kept = value
+            if (value.isEmpty()) ReplyDrafts.files.remove(id) else ReplyDrafts.files[id] = value
+        }
 
     /**
      * While a reply is on its way no file joins the next (lead #3182): its answer empties the files and the page then

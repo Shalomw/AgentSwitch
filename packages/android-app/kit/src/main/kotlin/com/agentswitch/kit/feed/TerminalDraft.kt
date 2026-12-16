@@ -31,4 +31,12 @@ object TerminalDraft {
 
     /** `text` without `token` and the space typed after it. */
     fun remove(token: String, text: String): String = text.replace("$token ", "").replace(token, "")
+
+    /**
+     * The box once `sent` went with the files of `tokens` (review #3211): what was typed after it while it was on its
+     * way stays and what went does not; a box changed within what went keeps its words, but not the placeholders of the
+     * files that went, which stand for nothing now (the next reply would send them as words, without the files).
+     */
+    fun afterSent(sent: String, now: String, tokens: List<String>): String =
+        if (now.startsWith(sent)) now.substring(sent.length).trimStart() else tokens.fold(now) { text, token -> remove(token, text) }
 }

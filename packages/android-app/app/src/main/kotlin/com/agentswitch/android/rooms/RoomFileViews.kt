@@ -101,6 +101,7 @@ import com.agentswitch.android.terminals.pastedImages
 import com.agentswitch.android.files.MacFilesSheet
 import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PixelBoxEffect
+import com.agentswitch.kit.files.PastedWords
 import com.agentswitch.kit.files.UploadFile
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -557,8 +558,8 @@ fun RoomPlusButton(model: RoomWriting, start: String?) {
         MacFilesSheet(terminal = model.roomId, start = start, onPick = { picks -> nav.dismiss("roomfilesmac:${model.roomId}"); model.writing.attachMac(picks) }, onClose = { nav.dismiss("roomfilesmac:${model.roomId}") })
     }
     fun paste() = batch {
-        val images = pastedImages(context)
-        if (images.isEmpty()) model.error = "剪贴板中无图片" else take(images, "pasted")
+        val pasted = pastedImages(context)
+        if (pasted.files.isNotEmpty()) take(pasted.files, "pasted", pasted.said) else model.error = pasted.said
     }
 
     PixelBoxEffect(anchor, { anchor = null }) { at ->
@@ -627,7 +628,8 @@ fun rememberRoomPaste(model: RoomWriting): Modifier {
                     }
                     model.error = null
                     model.writing.attach(read) { data -> ImagePrep.decode(data, 168) }
-                    if (read.size < uris.size) model.error = "有 ${uris.size - read.size} 张图片无法读取或超出数量，没有添加。"
+                    val over = (uris.size - room).coerceAtLeast(0)
+                    PastedWords.given(unreadable = uris.size - over - read.size, over = over, most = RoomFilePath.maxPerMessage)?.let { model.error = it }
                 }
             }
             return rest

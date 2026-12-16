@@ -491,6 +491,23 @@ class RoomPageModel(
         get() = writing.text
         set(value) { writing.text = value }
 
+    /**
+     * Each topic's box, kept here while the room is open: a topic left and opened again has what was written and picked
+     * in it, as the room's own box does (lead #3171; the topic's page made a new one each time). What it says goes to
+     * the topic's page open now.
+     */
+    class TopicBox {
+        var said: (String) -> Unit = {}
+        val writing = RoomDraft { said(it) }
+
+        /** 同时发送到群, as it was left. */
+        var alsoRoom: Boolean by mutableStateOf(false)
+    }
+    private val topicBoxes = HashMap<Int, TopicBox>()
+
+    /** Topic `n`'s box (made the first time), what it says going to `said`. */
+    fun topicBox(n: Int, said: (String) -> Unit): TopicBox = topicBoxes.getOrPut(n) { TopicBox() }.also { it.said = said }
+
     private var replyingTo: Int? by mutableStateOf(null)
 
     /** The message being answered. */

@@ -61,6 +61,18 @@ class TextLogicTests {
     }
 
     /** Pictures and files in a terminal reply (2026-09-30, user: 图片只能插到消息开头……要和 cc 一样给占位符). */
+    /** A reply gone while more was typed (review #3211): what went leaves the box with its placeholders, what came after stays. */
+    @Test
+    fun testWhatWentLeavesTheBoxWhatWasTypedSinceStays() {
+        val went = listOf("[File #1]")
+        assertEquals("", TerminalDraft.afterSent("see [File #1] ", "see [File #1] ", went))
+        assertEquals("new", TerminalDraft.afterSent("see [File #1] ", "see [File #1] new", went))
+        assertEquals("还有", TerminalDraft.afterSent("看这张", "看这张还有", emptyList()))
+        // Changed within what went: its words are left to the user, the placeholder of the file that went is not.
+        assertEquals("look new", TerminalDraft.afterSent("see [File #1] ", "look [File #1] new", went))
+        assertEquals("look new", TerminalDraft.afterSent("see [File #1] ", "look new", went))
+    }
+
     @Test
     fun testPlaceholdersGoWhereTheCaretIsSpacedAsTyped() {
         assertEquals("[Image #1]", TerminalDraft.token(image = true, number = 1))

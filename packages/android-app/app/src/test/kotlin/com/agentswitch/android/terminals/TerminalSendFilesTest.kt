@@ -60,6 +60,8 @@ class TerminalSendFilesTest {
     private fun withPage(test: suspend CoroutineScope.(Mac, TerminalPageModel) -> Unit) = runBlocking {
         val mac = Mac()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        // A reply's files are kept while the app runs (ReplyDrafts): none from another test.
+        ReplyDrafts.forget(terminal.id)
         try {
             withTimeout(5_000) {
                 val api = AgentSwitchAPI(endpoints = FixedEndpoint(APIEndpoint(host = "192.168.1.5", port = 4713, kind = EndpointKind.Lan)), transport = mac, token = "tok")
@@ -69,6 +71,7 @@ class TerminalSendFilesTest {
             }
         } finally {
             scope.cancel()
+            ReplyDrafts.forget(terminal.id)
         }
     }
 

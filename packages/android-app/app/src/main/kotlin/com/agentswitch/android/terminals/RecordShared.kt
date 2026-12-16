@@ -16,9 +16,20 @@ import com.agentswitch.kit.api.RecordFile
  */
 val LocalOpenMacFile = staticCompositionLocalOf<((RecordFile) -> Unit)?> { null }
 
-/** The reply being written to each terminal, kept while its page is closed (for as long as the app runs). */
+/**
+ * The reply being written to each terminal, kept while its page is closed (for as long as the app runs): its words, and
+ * the pictures and files its placeholders stand for (lead #3171: they went with the page, and the placeholders left in
+ * the words stood for nothing).
+ */
 object ReplyDrafts {
     val text = HashMap<String, String>()
+    val files = HashMap<String, List<TerminalPageModel.DraftFile>>()
+
+    /** A terminal closed: nothing of its reply is kept. */
+    fun forget(id: String) {
+        text.remove(id)
+        files.remove(id)
+    }
 }
 
 /**

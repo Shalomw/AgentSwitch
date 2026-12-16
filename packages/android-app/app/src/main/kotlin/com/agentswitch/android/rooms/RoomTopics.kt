@@ -160,14 +160,20 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) : RoomWriting {
     override var error: String? by mutableStateOf(null)
     override val roomId: String get() = room.id
 
-    /** What is written in the topic's box, and the pictures and files waiting to go with it, as the room's (user #3113). */
-    override val writing = RoomDraft { error = it }
+    /**
+     * What is written in the topic's box, and the pictures and files waiting to go with it, as the room's (user #3113);
+     * kept by the room's page, so they are still there when the topic is opened again (lead #3171).
+     */
+    private val box = room.topicBox(n) { error = it }
+    override val writing: RoomDraft get() = box.writing
     var draft: String
         get() = writing.text
         set(value) { writing.text = value }
 
-    /** 同时发送到群: the reply stands in the room's talk too. Off by default (README A). */
-    var alsoRoom: Boolean by mutableStateOf(false)
+    /** 同时发送到群: the reply stands in the room's talk too. Off by default (README A); kept with the box. */
+    var alsoRoom: Boolean
+        get() = box.alsoRoom
+        set(value) { box.alsoRoom = value }
 
     /** Writing what it came to, before it is closed. */
     var closing: Boolean by mutableStateOf(false)

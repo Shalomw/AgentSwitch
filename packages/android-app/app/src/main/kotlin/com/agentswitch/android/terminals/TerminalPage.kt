@@ -144,6 +144,7 @@ import com.agentswitch.kit.feed.SlashCommand
 import com.agentswitch.kit.feed.TappedLink
 import com.agentswitch.kit.feed.TerminalDraft
 import com.agentswitch.kit.feed.TerminalTree
+import com.agentswitch.kit.files.PastedWords
 import com.agentswitch.kit.files.UploadFile
 import com.agentswitch.kit.live.ShadedSprite
 import kotlinx.coroutines.CoroutineStart
@@ -314,6 +315,7 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     LaunchedEffect(page.removed) {
         if (page.removed) {
             TerminalViewMode.forget(settings, page.id)
+            ReplyDrafts.forget(page.id)
             model.terminals.remove(page.id)
             nav.pop()
         }
@@ -419,14 +421,15 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     }
 
     fun pasteImages() = whileReading {
-        val images = pastedImages(context)
-        if (images.isEmpty()) page.error = "剪贴板中无图片" else addFiles(images)
+        val pasted = pastedImages(context)
+        pasted.said?.let { page.error = it }
+        if (pasted.files.isNotEmpty()) addFiles(pasted.files)
     }
 
     /** Pictures the keyboard offered (ReplyBox), read off the main thread; their placeholders where the caret is then. */
     fun takeOffered(uris: List<Uri>) = whileReading {
         val files = withContext(Dispatchers.IO) { uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") } }
-        if (files.size < uris.size) page.error = "有 ${uris.size - files.size} 张图片无法读取，没有添加。"
+        PastedWords.given(unreadable = uris.size - files.size)?.let { page.error = it }
         if (files.isNotEmpty()) addFiles(files)
     }
 
@@ -444,8 +447,13 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     val stops = stopsNow()
 
     suspend fun send(text: String, sealed: Boolean) {
+        // The files it takes: none joins while it is on its way (lead #3182), so these are the ones its answer empties.
+        val tokens = page.draftFiles.filter { text.contains(it.token) }.map { it.token }
         if (page.send(text, sealed)) {
-            if (reply.text.toString() == text) reply.become("")
+            // What went leaves the box with its placeholders; what was typed on meanwhile stays (review #3211).
+            val now = reply.text.toString()
+            val left = TerminalDraft.afterSent(text, now, tokens)
+            if (left != now) reply.become(left, (reply.selection.end - (now.length - left.length)).coerceIn(0, left.length))
             if (sealed) sealing = false
         }
     }
@@ -1269,14 +1277,23 @@ internal fun readFiles(context: Context, uris: List<Uri>): Pair<List<UploadFile>
     return files to skipped
 }
 
+/** The clipboard's pictures (`pastedImages`): those read, and how many it holds that could not be. */
+internal class PastedImages(val files: List<UploadFile>, val unreadable: Int) {
+    /** What to say when not all came, or none was there (lead #3171); null when all came. */
+    val said: String? get() = PastedWords.clipboard(files.size, unreadable)
+}
+
 /** Images on the clipboard, as the files they are sent as (the `+` menu's `Paste Image`; the keyboard's own offer goes through `ReplyBox`). */
-internal suspend fun pastedImages(context: Context): List<UploadFile> {
+internal suspend fun pastedImages(context: Context): PastedImages {
     // The clipboard is read where the user is (the main thread); the pictures off it (review #3153).
-    val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return emptyList()
+    val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return PastedImages(emptyList(), 0)
     val all = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
     return withContext(Dispatchers.IO) {
-        val uris = all.filter { context.contentResolver.getType(it)?.startsWith("image/") == true }
-        uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") }
+        // A picture, or what may be one: an address whose kind is not told is most often another app's own that this
+        // one may not open (lead #3171): tried, and said when it does not read, not taken for "no picture".
+        val uris = all.filter { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") ?: true }
+        val files = uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") }
+        PastedImages(files, uris.size - files.size)
     }
 }
 
