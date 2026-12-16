@@ -151,8 +151,11 @@ public final class RoomOutbox {
         item.state = .sending
         item.why = nil
         item.mayBeThere = false
-        items.removeAll { $0.cid == cid }
-        items.append(item)
+        // One write: a moment with nothing Sending would let go of the time behind just asked for (review #3024).
+        var line = items
+        line.removeAll { $0.cid == cid }
+        line.append(item)
+        items = line
         drain(item.room)
     }
 

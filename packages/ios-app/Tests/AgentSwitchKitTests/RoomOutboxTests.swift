@@ -358,6 +358,26 @@ final class RoomOutboxTests: XCTestCase {
         XCTAssertGreaterThan(settled, 0)
     }
 
+    /// Review #3024: the only one Not Sent, tapped: it is Sending again at once, with no moment between where nothing
+    /// is, so the time behind the app just asked for is kept while it goes.
+    func testRetryOfTheOnlyOneNeverLooksSettled() async {
+        let mac = Mac()
+        mac.script = [.fail(APIError.http(status: 503, message: "busy")), .hold]
+        let box = outbox(mac)
+        var settled = 0
+        box.settled = { settled += 1 }
+        box.submit(RoomOutgoing(room: "r1", text: "a"))
+        await until("not sent") { box.items.first?.state == .notSent }
+        settled = 0
+        box.retry(box.items[0].cid)
+        await until("sent again") { mac.sent.count == 2 }
+        XCTAssertEqual(settled, 0)
+        XCTAssertEqual(box.items.map(\.state), [.sending])
+        mac.letGo()
+        await until("taken") { box.items.isEmpty }
+        XCTAssertGreaterThan(settled, 0)
+    }
+
     // MARK: - review #2980, #2981, #2984
 
     /// Review #2980: A lost on a Mac that keeps numbers waits; another room's answer then comes with none. Back, A is
