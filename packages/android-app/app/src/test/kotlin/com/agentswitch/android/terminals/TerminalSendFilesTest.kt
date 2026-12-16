@@ -96,7 +96,7 @@ class TerminalSendFilesTest {
     @Test
     fun aPictureGivenWhileTheReplyGoesIsRefusedAndTakenOnceItWent() = withPage { mac, page ->
         val first = page.addMacFiles(listOf(a)).single()
-        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("看 $first", sealed = false) }
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("看 $first", sealed = false, fromBox = true) }
         assertEquals(listOf("POST /terminals/t1/input"), mac.asked.toList())
         assertTrue(page.sending)
 
@@ -110,7 +110,7 @@ class TerminalSendFilesTest {
         assertEquals("正在发送，稍后再粘", page.refusal())
         assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
         // Nor does a second reply go.
-        assertFalse(page.send("again", sealed = false))
+        assertFalse(page.send("again", sealed = false, fromBox = true))
         assertEquals(1, mac.asked.size)
 
         mac.gate.complete(Unit)
@@ -122,7 +122,7 @@ class TerminalSendFilesTest {
         var second = ""
         assertNull(page.whileReading { second = page.addMacFiles(listOf(b)).single() })
         assertEquals("[File #1]", second)
-        assertTrue(page.send("再看 $second", sealed = false))
+        assertTrue(page.send("再看 $second", sealed = false, fromBox = true))
         assertTrue("/tmp/demo/b.txt" in mac.bodies[1] && "/tmp/demo/a.txt" !in mac.bodies[1], mac.bodies[1])
     }
 
@@ -135,14 +135,14 @@ class TerminalSendFilesTest {
         var second = ""
         val reading = async(start = CoroutineStart.UNDISPATCHED) { page.whileReading { done.await(); second = page.addMacFiles(listOf(b)).single() } }
         assertEquals(1, page.reading)
-        assertFalse(page.send("看 $first", sealed = false))
+        assertFalse(page.send("看 $first", sealed = false, fromBox = true))
         assertTrue(mac.asked.isEmpty())
         assertFalse(page.sending)
 
         done.complete(Unit)
         assertNull(reading.await())
         assertEquals(0, page.reading)
-        assertTrue(page.send("看 $first $second", sealed = false))
+        assertTrue(page.send("看 $first $second", sealed = false, fromBox = true))
         assertTrue("/tmp/demo/a.txt" in mac.bodies[0] && "/tmp/demo/b.txt" in mac.bodies[0], mac.bodies[0])
 
         // A read that fails stops counting.
@@ -158,13 +158,31 @@ class TerminalSendFilesTest {
     fun aCommandLeavesTheReplysFiles() = withPage { mac, page ->
         mac.gate.complete(Unit)
         val first = page.addMacFiles(listOf(a)).single()
-        assertTrue(page.send("/model", sealed = false))
+        assertTrue(page.send("/model", sealed = false, fromBox = false))
         assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
         assertEquals(listOf("a.txt"), keptFiles())
-        assertTrue(page.send("看 $first", sealed = false))
+        assertTrue(page.send("看 $first", sealed = false, fromBox = true))
         assertTrue("/tmp/demo/a.txt" in mac.bodies[1], mac.bodies[1])
         assertTrue(page.draftFiles.isEmpty())
         assertEquals(emptyList(), keptFiles())
+    }
+
+    /**
+     * Review #3345 (the iPhone's): an answer tapped on a question card, like a command from a menu, takes no file even
+     * when its words have the draft's placeholder; the draft keeps its words and its files. From the box, the same takes it.
+     */
+    @Test
+    fun anAnswerTappedTakesNoFileWhateverItSays() = withPage { mac, page ->
+        mac.gate.complete(Unit)
+        val token = page.addMacFiles(listOf(a)).single()
+        page.type("草稿 $token ")
+        assertTrue(page.send("查看 $token", sealed = false, fromBox = false))
+        assertFalse("/tmp/demo/a.txt" in mac.bodies[0], mac.bodies[0])
+        assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
+        assertEquals("草稿 $token ", keptText())
+        assertTrue(page.send("查看 $token", sealed = false, fromBox = true))
+        assertTrue("/tmp/demo/a.txt" in mac.bodies[1], mac.bodies[1])
+        assertTrue(page.draftFiles.isEmpty())
     }
 
     /** Review #3252: the terminal closed from its page, what was kept for its reply goes; not when closing failed. */
@@ -193,7 +211,7 @@ class TerminalSendFilesTest {
     fun nothingWritesTheReplyBackOnceTheTerminalEnded() = withPage { mac, page ->
         page.addMacFiles(listOf(a))
         page.type("看 [File #1]")
-        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false) }
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false, fromBox = false) }
         assertTrue(page.sending)
         assertTrue(page.close())
         assertNull(keptFiles())
@@ -212,7 +230,7 @@ class TerminalSendFilesTest {
     fun nothingWritesTheReplyBackOnceTheMacRemovedIt() = withPage { mac, page ->
         page.addMacFiles(listOf(a))
         page.type("看 [File #1]")
-        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false) }
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("/model", sealed = false, fromBox = false) }
         page.handle(TerminalEvent.Removed)
         assertTrue(page.removed)
         assertNull(keptFiles())
@@ -233,7 +251,7 @@ class TerminalSendFilesTest {
     @Test
     fun aFileTakenOutAndAnotherGivenWhileTheReplyGoes() = withPage { mac, page ->
         val first = page.addMacFiles(listOf(a)).single()
-        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("看 $first", sealed = false) }
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("看 $first", sealed = false, fromBox = true) }
         assertTrue(page.sending)
         // × on a's chip: its placeholder leaves the box, and the box says so.
         page.keepDraftFiles("看 ")
@@ -251,7 +269,7 @@ class TerminalSendFilesTest {
         assertNull(page.whileReading { second = page.addMacFiles(listOf(b)).single() })
         assertEquals("[File #1]", second)
         assertEquals(listOf("b.txt"), page.draftFiles.map { it.name })
-        assertTrue(page.send("看 $second", sealed = false))
+        assertTrue(page.send("看 $second", sealed = false, fromBox = true))
         assertTrue("/tmp/demo/b.txt" in mac.bodies[1], mac.bodies[1])
         assertTrue(page.draftFiles.isEmpty())
     }
@@ -266,7 +284,7 @@ class TerminalSendFilesTest {
     fun anOldPagesCommandLandingLateLeavesWhatTheNewPageWrote() = withPage { mac, old ->
         old.addMacFiles(listOf(a))
         old.type("看 [File #1]")
-        val going = async(start = CoroutineStart.UNDISPATCHED) { old.send("/model", sealed = false) }
+        val going = async(start = CoroutineStart.UNDISPATCHED) { old.send("/model", sealed = false, fromBox = false) }
         val over = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val new = open(mac, over)
@@ -275,7 +293,7 @@ class TerminalSendFilesTest {
             assertTrue(new.sending)
             assertEquals(emptyList<String>(), new.addMacFiles(listOf(b)))
             assertEquals("正在发送，稍后再粘", new.refusal())
-            assertFalse(new.send("写点别的", sealed = false))
+            assertFalse(new.send("写点别的", sealed = false, fromBox = true))
             // `a`'s placeholder deleted from the box, and other words.
             new.type("写点别的")
             new.keepDraftFiles("写点别的")
@@ -306,7 +324,7 @@ class TerminalSendFilesTest {
         try {
             val old = open(held, under)
             old.addMacFiles(listOf(a, b, c))
-            val going = async(start = CoroutineStart.UNDISPATCHED) { old.send("看 [File #1] [File #3]", sealed = false) }
+            val going = async(start = CoroutineStart.UNDISPATCHED) { old.send("看 [File #1] [File #3]", sealed = false, fromBox = true) }
             assertEquals(listOf("a.txt", "b.txt", "c.txt"), over.draftFiles.map { it.name })
             // × on c, over it.
             over.removeDraftFile(over.draftFiles.last())
@@ -330,12 +348,12 @@ class TerminalSendFilesTest {
         try {
             val new = open(mac, over)
             assertEquals(1, new.reading)
-            assertFalse(new.send("写", sealed = false))
+            assertFalse(new.send("写", sealed = false, fromBox = true))
             assertTrue(mac.asked.isEmpty())
             done.complete(Unit)
             assertNull(reading.await())
             assertEquals(0, new.reading)
-            assertTrue(new.send("看 [File #1]", sealed = false))
+            assertTrue(new.send("看 [File #1]", sealed = false, fromBox = true))
             assertTrue("/tmp/demo/a.txt" in mac.bodies[0], mac.bodies[0])
         } finally {
             over.cancel()
@@ -352,7 +370,7 @@ class TerminalSendFilesTest {
         try {
             val old = open(mac, first)
             old.addMacFiles(listOf(a))
-            val going = first.async(start = CoroutineStart.UNDISPATCHED) { old.send("/model", sealed = false) }
+            val going = first.async(start = CoroutineStart.UNDISPATCHED) { old.send("/model", sealed = false, fromBox = false) }
             assertTrue(old.sending)
             old.stop()
             first.cancel()

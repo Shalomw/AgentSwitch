@@ -459,7 +459,7 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     suspend fun send(text: String, sealed: Boolean) {
         // The files it takes: none joins while it is on its way (lead #3182), so these are the ones its answer empties.
         val tokens = page.draftFiles.filter { text.contains(it.token) }.map { it.token }
-        if (page.send(text, sealed)) {
+        if (page.send(text, sealed, fromBox = true)) {
             // What went leaves the box with its placeholders; what was typed on meanwhile stays (review #3211).
             val now = reply.text.toString()
             val left = TerminalDraft.afterSent(text, now, tokens)
@@ -599,14 +599,14 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
                 rows += PixelBox.Action(if (page.harness == "codex") "Model and Reasoning in Terminal…" else "Choose in Terminal…") {
                     if (resting) {
                         show(TerminalViewMode.Terminal)
-                        scope.launch { page.send(RecordDisplay.modelPicker(page.harness), sealed = false) }
+                        scope.launch { page.send(RecordDisplay.modelPicker(page.harness), sealed = false, fromBox = false) }
                     }
                 }
                 EffortDisplay.picker(page.harness)?.let { picker ->
                     rows += PixelBox.Action("$word in Terminal…") {
                         if (resting) {
                             show(TerminalViewMode.Terminal)
-                            scope.launch { page.send(picker, sealed = false) }
+                            scope.launch { page.send(picker, sealed = false, fromBox = false) }
                         }
                     }
                 }

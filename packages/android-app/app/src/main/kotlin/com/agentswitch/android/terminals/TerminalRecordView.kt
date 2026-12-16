@@ -196,7 +196,7 @@ fun TerminalRecordView(page: TerminalPageModel, record: SessionRecordModel, term
                     ChoiceCard(
                         said = ScreenChoices.said(question.title, null), rows = question.options.map { it to null }, selected = null,
                         foot = "点一个作为回复发出；也可以在下面自己写。",
-                    ) { pick -> scope.launch { page.send(question.options[pick], sealed = false) } }
+                    ) { pick -> scope.launch { page.send(question.options[pick], sealed = false, fromBox = false) } }
                 }
             }
             if (page.status == TerminalStatus.Exited) {

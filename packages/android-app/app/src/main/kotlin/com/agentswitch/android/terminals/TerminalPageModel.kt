@@ -624,14 +624,16 @@ class TerminalPageModel(
      * A reply, pasted in and entered: as typed, or sealed on the Mac first (credentials become ciphertext). Its files go
      * where their placeholders stand: sent to the Mac first, then the reply says where each goes. True when it went.
      * Nothing goes while one is on its way or while files are still read for it (review #3179): asked as it is tapped.
+     * Only one from the box ([fromBox]) takes files: a command from a menu or an answer tapped on a card takes none,
+     * whatever placeholder its words have (review #3345 on the iPhone).
      */
-    suspend fun send(text: String, sealed: Boolean): Boolean {
+    suspend fun send(text: String, sealed: Boolean, fromBox: Boolean): Boolean {
         val api = api ?: return false
         if (text.isBlank() || sending || reading > 0) return false
         sending = true
         try {
             userActed()
-            val files = draftFiles.filter { text.contains(it.token) }
+            val files = if (fromBox) draftFiles.filter { text.contains(it.token) } else emptyList()
             // The phone's own files are sent first; the Mac's are named by where they are (docs/files-v0.md §5).
             val refs = files.mapNotNull { f -> f.macPath?.let { TerminalAttachmentRef(token = f.token, path = it) } }.toMutableList()
             val withFile = files.filter { it.file != null }
