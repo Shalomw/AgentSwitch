@@ -35,8 +35,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +65,7 @@ import com.agentswitch.android.design.framed
 import com.agentswitch.android.design.grounded
 import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
+import com.agentswitch.android.files.MoreGlyph
 import com.agentswitch.kit.design.PixelIcon
 import com.agentswitch.android.WhileStarted
 import com.agentswitch.kit.api.AgentSwitchAPI
@@ -291,6 +299,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     val info = topic.info
     val closed = info?.closed
     var menu by remember { mutableStateOf<PixelBox?>(null) }
+    var moreBounds by remember { mutableStateOf<Rect?>(null) }
     val demo = app.rooms.demoTopics[model.id]?.get(n)
     val focus = remember { FocusRequester() }
 
@@ -338,14 +347,33 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     LaunchedEffect(messages.lastOrNull()?.seq, pending.lastOrNull()?.cid) { if (rows.isNotEmpty()) state.scrollToItem(rows.size + pending.size + 1) }
 
     Column(Modifier.fillMaxSize().background(Theme.base).imePadding()) {
+        val back = detail?.room?.name?.takeIf { it.length <= 8 } ?: "Back"
+        val followWord = if (info?.followed == true) "取消关注" else "关注"
+        fun follow() { val api = app.api; scope.launch { topic.mark(api, follow = info?.followed != true) } }
+        val closeWord = if (closed != null) "重新打开" else "结束"
+        fun closeOrReopen() { if (closed != null) { val api = app.api; scope.launch { topic.mark(api, close = "") } } else topic.closing = !topic.closing }
         NavBar(
             "话题",
-            leading = { BarBack({ nav.pop() }, word = detail?.room?.name?.takeIf { it.length <= 8 } ?: "Back") },
+            leading = { BarBack({ nav.pop() }, word = back) },
             trailing = {
-                val api = app.api
-                BarWord(if (info?.followed == true) "取消关注" else "关注", { scope.launch { topic.mark(api, follow = info?.followed != true) } }, enabled = detail != null)
-                if (closed != null) BarWord("重新打开", { scope.launch { topic.mark(api, close = "") } }, enabled = detail != null)
-                else BarWord("结束", { topic.closing = !topic.closing }, enabled = detail != null)
+                BarWord(followWord, { follow() }, enabled = detail != null)
+                BarWord(closeWord, { closeOrReopen() }, enabled = detail != null)
+            },
+            // Narrow, or the text large (lead #3422): back's arrow alone first, then the two words in `⋯`, so `话题`
+            // stays whole. `⋯` says `More` and offers both as its actions; its menu has them as rows.
+            narrowLeading = { BarBack({ nav.pop() }, word = back, showWord = false) },
+            narrowTrailing = {
+                Box(
+                    Modifier.onGloballyPositioned { moreBounds = it.boundsInRoot() }.heightIn(min = 44.dp).width(44.dp)
+                        .clickable(detail != null, role = Role.Button, onClickLabel = "More") {
+                            menu = PixelBox(anchor = moreBounds, cancel = null, actions = listOf(PixelBox.Action(followWord) { follow() }, PixelBox.Action(closeWord) { closeOrReopen() }))
+                        }
+                        .semantics {
+                            contentDescription = "More"
+                            if (detail != null) customActions = listOf(CustomAccessibilityAction(followWord) { follow(); true }, CustomAccessibilityAction(closeWord) { closeOrReopen(); true })
+                        },
+                    contentAlignment = Alignment.Center,
+                ) { MoreGlyph(if (classic) Theme.signal else Theme.ink) }
             },
         )
         // Its status and whose it is, or `＋ 设状态` (user #837: no tasks, only topics).

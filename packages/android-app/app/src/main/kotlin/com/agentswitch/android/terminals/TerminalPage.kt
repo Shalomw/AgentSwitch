@@ -866,8 +866,7 @@ private fun PageBar(
  * out. Back says `Terminals` where the middle then still has room for the whole name and the whole state line (what
  * it asks as its least width), else it is its arrow alone (`arrow`; the one not used is composed but never placed, so
  * neither drawn nor read): Git gives way first, then back's word, and only then is the name cut (lead #3417). The row is
- * 48dp, or as tall as the middle; back and the buttons lie within that height and never make it taller: the classic `‹`
- * is a little taller than 48dp at 100% and was always held to the bar.
+ * 48dp, or as tall as the middle, back or a button (lead #3422; the classic `‹` asks only down to its baseline).
  */
 @Composable
 private fun PageBarLayout(back: @Composable () -> Unit, arrow: @Composable () -> Unit, middle: @Composable () -> Unit, buttons: @Composable () -> Unit) {
@@ -880,7 +879,8 @@ private fun PageBarLayout(back: @Composable () -> Unit, arrow: @Composable () ->
         val startWidth = if (start === word) withWord else bare.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
         val midWidth = (width - startWidth - endWidth).coerceAtLeast(0)
         val mids = mid.map { it.measure(Constraints.fixedWidth(midWidth)) }
-        val height = constraints.constrainHeight(maxOf(48.dp.roundToPx(), mids.maxOfOrNull { it.height } ?: 0))
+        val tallest = (start + end).maxOfOrNull { it.maxIntrinsicHeight(Constraints.Infinity) } ?: 0
+        val height = constraints.constrainHeight(maxOf(48.dp.roundToPx(), mids.maxOfOrNull { it.height } ?: 0, tallest))
         val sides = Constraints(maxWidth = width, maxHeight = height)
         val starts = start.map { it.measure(sides) }
         val ends = end.map { it.measure(sides) }

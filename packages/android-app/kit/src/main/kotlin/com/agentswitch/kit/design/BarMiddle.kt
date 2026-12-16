@@ -21,4 +21,12 @@ object BarMiddle {
     /** Its left edge. Halves round as Compose's `Alignment.Center` rounds them, so a middle that fits moves no pixel. */
     fun x(bar: Int, start: Int, end: Int, middle: Int): Int =
         ((bar - middle) / 2f).roundToInt().coerceAtMost(bar - end - middle).coerceAtLeast(start)
+
+    /**
+     * Which of a bar's ways of drawing its sides it takes (`sides`: each way's start and end widths, from the widest to
+     * the narrowest): the first that leaves the middle the least it asks (`least`: the title whole), else the narrowest.
+     * The topic page's: back with its word; back's arrow alone; that and `…` for the words at the end (lead #3422).
+     */
+    fun way(bar: Int, least: Int, sides: List<Pair<Int, Int>>): Int =
+        sides.indexOfFirst { (start, end) -> least <= room(bar, start, end) }.takeIf { it >= 0 } ?: sides.lastIndex
 }

@@ -42,4 +42,18 @@ class BarMiddleTests {
         assertEquals(true, BarMiddle.below(1080, 330, 230, 421))
         assertEquals(false, BarMiddle.below(1080, 0, 0, 1080))
     }
+
+    @Test
+    fun theWidestWayOfTheSidesThatLeavesTheTitleWhole() {
+        // Back with its word, its arrow alone, that and `…` at the end (lead #3422).
+        val ways = listOf(300 to 400, 120 to 400, 120 to 130)
+        assertEquals(0, BarMiddle.way(1080, 380, ways))
+        assertEquals(1, BarMiddle.way(1080, 381, ways))
+        assertEquals(1, BarMiddle.way(1080, 560, ways))
+        assertEquals(2, BarMiddle.way(1080, 561, ways))
+        assertEquals(2, BarMiddle.way(1080, 830, ways))
+        // None does: the narrowest, its title cut.
+        assertEquals(2, BarMiddle.way(1080, 831, ways))
+        assertEquals(0, BarMiddle.way(1080, 0, listOf(300 to 400)))
+    }
 }
