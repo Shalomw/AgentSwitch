@@ -387,8 +387,11 @@ struct NodeChoice: View {
                 Button("Nodes…", action: actions.openNodes)
             } label: {
                 HStack(spacing: 5) {
-                    Text(state.node.map { "@ \($0.name)" } ?? ownName).foregroundStyle(state.node == nil ? Look.ink2 : Color.signal)
-                        .truncationMode(.tail)
+                    // At most 200 pt, cut at its end: the rest of the bar is the title's, which matters more (lead #3514).
+                    WidthCap(widest: Self.nameWidest) {
+                        Text(state.node.map { "@ \($0.name)" } ?? ownName).foregroundStyle(state.node == nil ? Look.ink2 : Color.signal)
+                            .truncationMode(.tail)
+                    }
                     LookGlyph(icon: .chevronDown, symbol: "chevron.down", size: 9).foregroundStyle(Look.ink2).fixedSize()
                 }
                 .mono(12)
@@ -409,6 +412,28 @@ struct NodeChoice: View {
 
     private func item(_ name: String, detail: String, current: Bool) -> String {
         "\(current ? "✓ " : "    ")\(name)\(detail.isEmpty ? "" : "  ·  \(detail)")"
+    }
+
+    /// The widest the node's name is drawn in the bar.
+    static let nameWidest: CGFloat = 200
+}
+
+/// Its one view as wide as it would be, but at most `widest` (and at most what it is offered): a name past it is cut
+/// as the view cuts it.
+private struct WidthCap: Layout {
+    let widest: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(capped(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                              proposal: capped(ProposedViewSize(width: bounds.width, height: bounds.height)))
+    }
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: min(proposal.width ?? .infinity, widest), height: proposal.height)
     }
 }
 
