@@ -498,6 +498,30 @@ final class RoomPageModel {
     /// How many pages above a message is read for at most.
     static let revealPages = 10
 
+    /// The page above the oldest the page has is being read (lead #3112: all of it drawn, the top reached).
+    private(set) var readingAbove = false
+    /// Since which start the Mac has had nothing above the oldest the page has in the room's own talk (none, or only
+    /// topics' replies): not asked again until the page starts over.
+    private var noneAboveSince: Int?
+    var noneAbove: Bool { noneAboveSince == startedOver }
+
+    /// What reading the page above came to.
+    enum Above { case read, noMore, failed, skipped }
+
+    /// The page above the oldest the page has (Android's `loadOlder`), put above it.
+    func readAbove(api: AgentSwitchAPI?) async -> Above {
+        guard let api, !readingAbove, !noneAbove, let top = shown.first?.seq, top > 1 else { return .skipped }
+        readingAbove = true
+        defer { readingAbove = false }
+        let era = startedOver
+        guard let page = try? await api.roomMessages(id, before: top, limit: 200, main: true) else { return .failed }
+        // The page started over meanwhile (review #2759): what was above its old first is not above its first now.
+        guard era == startedOver else { return .skipped }
+        guard !page.messages.isEmpty else { noneAboveSince = era; return .noMore }
+        timeline.putAbove(page.messages)
+        return .read
+    }
+
     /// The words found in the room, newest first.
     func search(_ query: String, api: AgentSwitchAPI?) async throws -> [RoomMessage] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
