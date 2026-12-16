@@ -14,6 +14,7 @@ import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -28,9 +29,9 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 /**
- * A terminal's reply with files in it (review #3175): a file added while the reply is on its way (the keyboard gives
- * pictures while it is) stays for the next one when the reply's answer comes; only the reply's own leave. And while
- * one is on its way, another does not go.
+ * A terminal's reply and its files, in the three orders review #3175, #3179 and #3181 found (lead #3182): while a reply
+ * is on its way the box takes no file and says so, and takes them again once it went; while files are read no reply goes.
+ * The keyboard, a long press and `+` all come through `whileReading`, or `addMacFiles` for the Mac's.
  */
 class TerminalSendFilesTest {
     /** A Mac whose replies wait for `gate`; the stream never says anything. */
@@ -52,9 +53,11 @@ class TerminalSendFilesTest {
     }
 
     private val terminal = TerminalInfo(id = "t1", harness = "claude", cwd = "/tmp/demo", name = "demo", status = TerminalStatus.Idle, createdAt = 0, lastOutputAt = 0)
+    private val a = MacPick("/tmp/demo/a.txt", isFolder = false)
+    private val b = MacPick("/tmp/demo/b.txt", isFolder = false)
 
-    @Test
-    fun aFileAddedWhileTheReplyGoesStaysForTheNext() = runBlocking {
+    /** A page on a Mac that holds every reply until `mac.gate` opens. */
+    private fun withPage(test: suspend CoroutineScope.(Mac, TerminalPageModel) -> Unit) = runBlocking {
         val mac = Mac()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
@@ -62,26 +65,98 @@ class TerminalSendFilesTest {
                 val api = AgentSwitchAPI(endpoints = FixedEndpoint(APIEndpoint(host = "192.168.1.5", port = 4713, kind = EndpointKind.Lan)), transport = mac, token = "tok")
                 val page = TerminalPageModel(terminal, 12f, showsScreen = false, screenId = "phone-test", scope = scope)
                 page.start(api, null)
-                val first = page.addMacFiles(listOf(MacPick("/tmp/demo/a.txt", isFolder = false))).single()
-                val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("看 $first", sealed = false) }
-                assertEquals(listOf("POST /terminals/t1/input"), mac.asked.toList())
-                assertTrue(page.sending)
-                // On its way: another does not go, and a file added now is kept.
-                assertFalse(page.send("again", sealed = false))
-                assertEquals(1, mac.asked.size)
-                val second = page.addMacFiles(listOf(MacPick("/tmp/demo/b.txt", isFolder = false))).single()
-                assertEquals("[File #2]", second)
-                mac.gate.complete(Unit)
-                assertTrue(going.await())
-                assertEquals(listOf("b.txt"), page.draftFiles.map { it.name }, "only what went leaves")
-                assertTrue("/tmp/demo/a.txt" in mac.bodies[0] && "/tmp/demo/b.txt" !in mac.bodies[0], mac.bodies[0])
-                // The next takes the one kept.
-                assertTrue(page.send(second, sealed = false))
-                assertTrue("/tmp/demo/b.txt" in mac.bodies[1], mac.bodies[1])
-                assertTrue(page.draftFiles.isEmpty())
+                test(mac, page)
             }
         } finally {
             scope.cancel()
         }
+    }
+
+    /** Review #3175: a picture given while the reply goes is refused and said, not lost later; after, it is taken. */
+    @Test
+    fun aPictureGivenWhileTheReplyGoesIsRefusedAndTakenOnceItWent() = withPage { mac, page ->
+        val first = page.addMacFiles(listOf(a)).single()
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("看 $first", sealed = false) }
+        assertEquals(listOf("POST /terminals/t1/input"), mac.asked.toList())
+        assertTrue(page.sending)
+
+        // The keyboard's or a long press's picture, `+` › Paste Image: not read, said.
+        var read = false
+        assertEquals("正在发送，稍后再粘", page.whileReading { read = true; page.addMacFiles(listOf(b)) })
+        assertFalse(read)
+        assertEquals(0, page.reading)
+        // `+` › Files on Mac, or one handed over: not added either.
+        assertEquals(emptyList<String>(), page.addMacFiles(listOf(b)))
+        assertEquals("正在发送，稍后再粘", page.refusal())
+        assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
+        // Nor does a second reply go.
+        assertFalse(page.send("again", sealed = false))
+        assertEquals(1, mac.asked.size)
+
+        mac.gate.complete(Unit)
+        assertTrue(going.await())
+        assertTrue(page.draftFiles.isEmpty())
+        assertNull(page.refusal())
+
+        // Once it went, the same picture is taken, and the next reply carries it.
+        var second = ""
+        assertNull(page.whileReading { second = page.addMacFiles(listOf(b)).single() })
+        assertEquals("[File #1]", second)
+        assertTrue(page.send("再看 $second", sealed = false))
+        assertTrue("/tmp/demo/b.txt" in mac.bodies[1] && "/tmp/demo/a.txt" !in mac.bodies[1], mac.bodies[1])
+    }
+
+    /** Review #3179: Send asked while a picture is still read sends nothing; once it is in, the reply goes with it. */
+    @Test
+    fun nothingGoesWhileAPictureIsStillRead() = withPage { mac, page ->
+        mac.gate.complete(Unit)
+        val first = page.addMacFiles(listOf(a)).single()
+        val done = CompletableDeferred<Unit>()
+        var second = ""
+        val reading = async(start = CoroutineStart.UNDISPATCHED) { page.whileReading { done.await(); second = page.addMacFiles(listOf(b)).single() } }
+        assertEquals(1, page.reading)
+        assertFalse(page.send("看 $first", sealed = false))
+        assertTrue(mac.asked.isEmpty())
+        assertFalse(page.sending)
+
+        done.complete(Unit)
+        assertNull(reading.await())
+        assertEquals(0, page.reading)
+        assertTrue(page.send("看 $first $second", sealed = false))
+        assertTrue("/tmp/demo/a.txt" in mac.bodies[0] && "/tmp/demo/b.txt" in mac.bodies[0], mac.bodies[0])
+
+        // A read that fails stops counting.
+        runCatching { page.whileReading { error("unreadable") } }
+        assertEquals(0, page.reading)
+    }
+
+    /**
+     * Review #3181: the reply's file taken out (×) while it goes, then another given, which would get the same
+     * `[File #1]`: refused and said; once the reply went it is taken as `[File #1]` and goes with the next.
+     */
+    @Test
+    fun aFileTakenOutAndAnotherGivenWhileTheReplyGoes() = withPage { mac, page ->
+        val first = page.addMacFiles(listOf(a)).single()
+        val going = async(start = CoroutineStart.UNDISPATCHED) { page.send("看 $first", sealed = false) }
+        assertTrue(page.sending)
+        // × on a's chip: its placeholder leaves the box, and the box says so.
+        page.keepDraftFiles("看 ")
+        assertTrue(page.draftFiles.isEmpty())
+        var read = false
+        assertEquals("正在发送，稍后再粘", page.whileReading { read = true; page.addMacFiles(listOf(b)) })
+        assertFalse(read)
+        assertTrue(page.draftFiles.isEmpty())
+
+        mac.gate.complete(Unit)
+        assertTrue(going.await())
+        assertTrue("/tmp/demo/a.txt" in mac.bodies[0], mac.bodies[0])
+
+        var second = ""
+        assertNull(page.whileReading { second = page.addMacFiles(listOf(b)).single() })
+        assertEquals("[File #1]", second)
+        assertEquals(listOf("b.txt"), page.draftFiles.map { it.name })
+        assertTrue(page.send("看 $second", sealed = false))
+        assertTrue("/tmp/demo/b.txt" in mac.bodies[1], mac.bodies[1])
+        assertTrue(page.draftFiles.isEmpty())
     }
 }

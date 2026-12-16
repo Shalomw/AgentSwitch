@@ -248,9 +248,6 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
 
     // The reply's field (lead #3144: a field over a state, so the keyboard offers it pictures), the caret at the end.
     val reply = remember { TextFieldState(ReplyDrafts.text[id].orEmpty()) }
-    // Pictures and files being read for the reply, from when they are given until their placeholders are in the box:
-    // nothing is sent meanwhile, or the words would go without them (as the rooms' boxes, review #3135, #3145).
-    var reading by remember { mutableIntStateOf(0) }
     var replying by remember { mutableStateOf(false) }
     var sealing by remember { mutableStateOf(false) }
     var showKeys by remember { mutableStateOf(false) }
@@ -352,20 +349,31 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
 
     // MARK: files in the reply
 
+    /**
+     * While a reply is on its way the box takes no picture or file, from the keyboard, a long press or `+` (lead #3182):
+     * said for a moment (an error line would be cleared by the reply's answer), and true.
+     */
+    fun refused(): Boolean {
+        val why = page.refusal() ?: return false
+        say(why)
+        return true
+    }
+
     /** Picked files: kept for the reply, their placeholders put where the caret is now; nothing is sent yet. */
     fun addFiles(files: List<UploadFile>) {
+        if (refused()) return
         val tokens = page.addDraftFiles(files)
         if (tokens.isEmpty()) return
         reply.putTokens(tokens, replying)
         focusReply()
     }
 
-    /** Files being read for the reply: counted from now, before any reading, until `work` ends, however it ends. */
+    /**
+     * Files being read for the reply: counted from now, before any reading, until `work` ends, however it ends; while a
+     * reply is on its way not read, and said (`TerminalPageModel.whileReading`).
+     */
     fun whileReading(work: suspend () -> Unit) {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            reading += 1
-            try { work() } finally { reading -= 1 }
-        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { page.whileReading(work)?.let { say(it) } }
     }
 
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap: Bitmap? ->
@@ -396,6 +404,7 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
 
     /** Files of the Mac's, from the Files tab or its sheet: placeholders in the reply, their paths go to the agent. */
     fun takeMacFiles(picks: List<MacPick>) {
+        if (refused()) return
         val tokens = page.addMacFiles(picks)
         if (tokens.isEmpty()) return
         reply.putTokens(tokens, replying)
@@ -429,17 +438,14 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     // MARK: sending
 
     // Looked at again when Send is tapped, not as the page last drew: a picture given since is being read (review #3179).
-    fun canSendNow() = reading == 0 && !page.sending && page.status != TerminalStatus.Exited && reply.text.isNotBlank()
+    fun canSendNow() = page.reading == 0 && !page.sending && page.status != TerminalStatus.Exited && reply.text.isNotBlank()
     fun stopsNow() = simple && page.status == TerminalStatus.Working && page.permissions.isEmpty() && reply.text.isBlank() && !page.sending
     val canSend = canSendNow()
     val stops = stopsNow()
 
     suspend fun send(text: String, sealed: Boolean) {
         if (page.send(text, sealed)) {
-            // What went leaves the box; what was added while it was on its way stays (review #3175).
-            val now = reply.text.toString()
-            val left = TerminalDraft.afterSent(text, now)
-            if (left != now) reply.become(left, (reply.selection.end - (now.length - left.length)).coerceIn(0, left.length))
+            if (reply.text.toString() == text) reply.become("")
             if (sealed) sealing = false
         }
     }
@@ -632,11 +638,12 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
 
     fun openPlusMenu(anchor: Rect) {
         val rows = ArrayList<PixelBox.Action>()
-        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) rows += PixelBox.Action("Camera", icon = "camera") { hideKeyboard(); capture() }
-        rows += PixelBox.Action("Photos", icon = "photo.on.rectangle") { hideKeyboard(); pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-        rows += PixelBox.Action("Files", icon = "folder") { hideKeyboard(); pickFiles.launch(arrayOf("*/*")) }
+        // While a reply is on its way, said at once rather than after something is picked (lead #3182).
+        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) rows += PixelBox.Action("Camera", icon = "camera") { if (!refused()) { hideKeyboard(); capture() } }
+        rows += PixelBox.Action("Photos", icon = "photo.on.rectangle") { if (!refused()) { hideKeyboard(); pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }
+        rows += PixelBox.Action("Files", icon = "folder") { if (!refused()) { hideKeyboard(); pickFiles.launch(arrayOf("*/*")) } }
         // The Mac's own files, as a sheet at this terminal's folder; what is picked lands in this reply box.
-        rows += PixelBox.Action("Files on Mac", icon = "laptopcomputer") { hideKeyboard(); presentMacFiles() }
+        rows += PixelBox.Action("Files on Mac", icon = "laptopcomputer") { if (!refused()) { hideKeyboard(); presentMacFiles() } }
         rows += PixelBox.Action("Paste Image", icon = "doc.on.clipboard") { pasteImages() }
         // The keys are out of the way under the record until they are wanted.
         if (simple) rows += PixelBox.Action(if (showKeys) "Hide Keys" else "Keys", icon = "keyboard") { showKeys = !showKeys }
@@ -666,10 +673,11 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     }
     if (renaming) RenameDialog(page.name, onSave = { name -> renaming = false; scope.launch { page.rename(name) } }, onCancel = { renaming = false })
 
-    // What the Files tab handed over for this terminal, taken as the page appears or as it arrives.
+    // What the Files tab handed over for this terminal, taken as the page appears or as it arrives (once a reply on its
+    // way has gone: lead #3182).
     val handoff = model.files.handoff
-    LaunchedEffect(handoff) {
-        if (handoff != null && handoff.terminal == id) {
+    LaunchedEffect(handoff, page.sending) {
+        if (handoff != null && handoff.terminal == id && !page.sending) {
             model.files.handoff = null
             takeMacFiles(handoff.picks)
         }
@@ -731,6 +739,9 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
                         )
                     }
                 }
+                // What the page says for a moment, over the record as over the screen (a picture refused while a reply
+                // goes, lead #3182).
+                said?.let { Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) { Chip(it.words) } }
             } else {
                 ScreenBody(page, wheeled, said?.words, onOrigin = { screenOrigin = it }, onTap = ::tapped, onHold = ::held, onWheel = ::wheel,
                     onPinchEnded = { settings.putFloat("terminal.fontSize", it) })

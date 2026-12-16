@@ -29,12 +29,6 @@ object TerminalDraft {
         return Inserted(before + joined + after, at + joined.length)
     }
 
-    /**
-     * What is left in the box once `sent` went: what was added after it while it was on its way (a picture pasted,
-     * words typed on) stays, what went does not. A box changed within what went is left as it is.
-     */
-    fun afterSent(sent: String, now: String): String = if (now.startsWith(sent)) now.substring(sent.length).trimStart() else now
-
     /** `text` without `token` and the space typed after it. */
     fun remove(token: String, text: String): String = text.replace("$token ", "").replace(token, "")
 }

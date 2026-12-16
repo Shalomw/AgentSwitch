@@ -3,6 +3,7 @@ package com.agentswitch.android.terminals
 import android.graphics.Bitmap
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -127,6 +128,13 @@ class TerminalPageModel(
     var sealedNote: String? by mutableStateOf(null)
         private set
     var sending: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * Pictures and files being read for the reply, from when they are given until their placeholders are in the box:
+     * no reply goes meanwhile, or its words would go without them (review #3135, #3179).
+     */
+    var reading: Int by mutableIntStateOf(0)
         private set
 
     val screen: TerminalScreenController = TerminalScreenController(fontSize)
@@ -604,12 +612,11 @@ class TerminalPageModel(
     /**
      * A reply, pasted in and entered: as typed, or sealed on the Mac first (credentials become ciphertext). Its files go
      * where their placeholders stand: sent to the Mac first, then the reply says where each goes. True when it went.
-     * One at a time: asked again while one is on its way, nothing goes. Once it went only its files leave the reply: one
-     * pasted while it was on its way stays for the next (review #3175).
+     * Nothing goes while one is on its way or while files are still read for it (review #3179): asked as it is tapped.
      */
     suspend fun send(text: String, sealed: Boolean): Boolean {
         val api = api ?: return false
-        if (text.isBlank() || sending) return false
+        if (text.isBlank() || sending || reading > 0) return false
         sending = true
         try {
             userActed()
@@ -622,8 +629,7 @@ class TerminalPageModel(
                 refs += withFile.zip(staged).map { (f, s) -> TerminalAttachmentRef(token = f.token, upload = s.id) }
             }
             val result = api.sendTerminalInput(id, text = text, sealed = sealed, attachments = refs)
-            val went = files.map { it.id }.toSet()
-            draftFiles = draftFiles.filter { it.id !in went }
+            draftFiles = emptyList()
             val notes = mutableListOf<String>()
             if (result.sealed > 0) notes.add(if (result.sealed == 1) "1 secret sealed" else "${result.sealed} secrets sealed")
             val attached = result.attached
@@ -728,10 +734,34 @@ class TerminalPageModel(
         private set
 
     /**
+     * While a reply is on its way no file joins the next (lead #3182): its answer empties the files and the page then
+     * clears the box by its words, so one given meanwhile would be lost (review #3175, #3181). What the page says to
+     * one given then; null when files are taken.
+     */
+    fun refusal(): String? = if (sending) busySending else null
+
+    /**
+     * Files given for the reply, read by `read` (which adds them): counted in [reading] from now until `read` ends,
+     * however it ends. While a reply is on its way `read` is not run: what the page says instead ([refusal]).
+     */
+    suspend fun whileReading(read: suspend () -> Unit): String? {
+        refusal()?.let { return it }
+        reading += 1
+        try {
+            read()
+        } finally {
+            reading -= 1
+        }
+        return null
+    }
+
+    /**
      * Pictures and files picked (made small and upright on the phone, no location leaves it): kept for the reply;
-     * their placeholders, to put in the box. Prepared here, on the main thread, as on the iPhone.
+     * their placeholders, to put in the box. Prepared here, on the main thread, as on the iPhone. None while a reply
+     * is on its way ([refusal]).
      */
     fun addDraftFiles(files: List<UploadFile>): List<String> {
+        if (refusal() != null) return emptyList()
         val tokens = mutableListOf<String>()
         for (file in files) {
             val prepared = ImagePrep.prepare(file) ?: continue
@@ -747,9 +777,11 @@ class TerminalPageModel(
 
     /**
      * Files and folders of the Mac's, picked in Files (docs/files-v0.md §5): not copied, their paths go to the agent;
-     * their placeholders, to put in the box. One already in the reply is not added twice.
+     * their placeholders, to put in the box. One already in the reply is not added twice; none while a reply is on its
+     * way ([refusal]).
      */
     fun addMacFiles(picks: List<MacPick>): List<String> {
+        if (refusal() != null) return emptyList()
         val tokens = mutableListOf<String>()
         for (pick in picks) {
             if (draftFiles.any { it.macPath == pick.path }) continue
@@ -919,6 +951,9 @@ class TerminalPageModel(
     }
 
     companion object {
+        /** Said to a picture or file given while a reply is on its way (lead #3182). */
+        const val busySending = "正在发送，稍后再粘"
+
         /** How long what was being written stays once the part is done. */
         const val writingKeepMs = 1500L
 
