@@ -79,8 +79,6 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.node.LayoutModifierNode
-import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -93,6 +91,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.text.input.TextFieldState
+import com.agentswitch.android.design.asksWholeWidth
 import com.agentswitch.android.design.become
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -864,8 +863,9 @@ private fun PageBar(
 
 /**
  * The page bar's row: back, the middle (name and state), the two buttons, as a `Row` with the middle weighted laid them
- * out. Back says `Terminals` where the middle then still has room for the whole state line (`asksWholeWidth`), else it
- * is its arrow alone (`arrow`; the one not used is composed but never placed, so neither drawn nor read). The row is
+ * out. Back says `Terminals` where the middle then still has room for the whole name and the whole state line (what
+ * it asks as its least width), else it is its arrow alone (`arrow`; the one not used is composed but never placed, so
+ * neither drawn nor read): Git gives way first, then back's word, and only then is the name cut (lead #3417). The row is
  * 48dp, or as tall as the middle; back and the buttons lie within that height and never make it taller: the classic `‹`
  * is a little taller than 48dp at 100% and was always held to the bar.
  */
@@ -874,9 +874,9 @@ private fun PageBarLayout(back: @Composable () -> Unit, arrow: @Composable () ->
     Layout(contents = listOf(back, arrow, middle, buttons), modifier = Modifier.fillMaxWidth()) { (word, bare, mid, end), constraints ->
         val width = constraints.maxWidth
         val endWidth = end.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
-        val state = mid.maxOfOrNull { it.minIntrinsicWidth(Constraints.Infinity) } ?: 0
+        val least = mid.maxOfOrNull { it.minIntrinsicWidth(Constraints.Infinity) } ?: 0
         val withWord = word.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
-        val start = if (state <= width - withWord - endWidth) word else bare
+        val start = if (least <= width - withWord - endWidth) word else bare
         val startWidth = if (start === word) withWord else bare.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) }
         val midWidth = (width - startWidth - endWidth).coerceAtLeast(0)
         val mids = mid.map { it.measure(Constraints.fixedWidth(midWidth)) }
@@ -896,8 +896,8 @@ private fun PageBarLayout(back: @Composable () -> Unit, arrow: @Composable () ->
 
 /**
  * The name, and Git beside it (bottoms lined up, 6dp apart) where both fit whole; else the name alone with the room,
- * cut with `…` if it must: Git gives way first (lead #3400). It asks for no width of its own (`minIntrinsicWidth` 0),
- * so the state line under it says what the middle needs.
+ * cut with `…` if it must: Git gives way first (lead #3400). Its least width (`minIntrinsicWidth`) is the name whole,
+ * so the bar gives up back's word before the name is cut (lead #3417).
  */
 @Composable
 private fun NameAndGit(name: @Composable () -> Unit, git: (@Composable () -> Unit)?) {
@@ -923,7 +923,8 @@ private object NameAndGitPolicy : MultiContentMeasurePolicy {
         }
     }
 
-    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int) = 0
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int) =
+        measurables.first().sumOf { it.maxIntrinsicWidth(height) }
 
     override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<List<IntrinsicMeasurable>>, height: Int): Int {
         val (name, git) = measurables
@@ -935,23 +936,6 @@ private object NameAndGitPolicy : MultiContentMeasurePolicy {
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int) =
         measurables.flatten().maxOfOrNull { it.maxIntrinsicHeight(width) } ?: 0
-}
-
-/** Asks for all of its width as its least (the state line: shown whole or not at all, so the middle's least is it). */
-private fun Modifier.asksWholeWidth(): Modifier = this then AsksWholeWidth
-
-private data object AsksWholeWidth : ModifierNodeElement<AsksWholeWidthNode>() {
-    override fun create() = AsksWholeWidthNode()
-    override fun update(node: AsksWholeWidthNode) {}
-}
-
-private class AsksWholeWidthNode : Modifier.Node(), LayoutModifierNode {
-    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        val placeable = measurable.measure(constraints)
-        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-    }
-
-    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = measurable.maxIntrinsicWidth(height)
 }
 
 @Composable

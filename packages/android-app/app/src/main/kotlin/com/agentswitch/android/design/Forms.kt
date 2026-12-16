@@ -27,7 +27,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -78,7 +85,8 @@ fun NavBar(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         mark?.invoke()
                         val titleStyle = if (LocalLook.current.isClassic) plain(17, FontWeight.SemiBold) else mono(16, FontWeight.SemiBold)
-                        if (titleContent != null) titleContent() else Text(title, color = Theme.ink, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // Its least width is the title whole: back gives up its word before the title is cut (lead #3417).
+                        if (titleContent != null) titleContent() else Text(title, Modifier.asksWholeWidth(), color = Theme.ink, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     subtitle?.invoke()
                 }
@@ -99,8 +107,9 @@ fun NavBar(
  * (it has no intrinsic size); `middle` can (the room's faces).
  *
  * `narrowLeading` (the room's back, its arrow alone; lead #3400): used instead of `leading` where `middle` is narrower
- * than the least it says it needs (its `minIntrinsicWidth`: the room's line, its narrowest way; a title, its longest
- * word). The one not used is composed but never placed, so neither drawn nor read. `middle` is then asked too.
+ * than the least it says it needs (its `minIntrinsicWidth`: the title whole, and the room's line its narrowest way; lead
+ * #3417: a long room name keeps its words before back keeps `Rooms`). The one not used is composed but never placed, so
+ * neither drawn nor read. `middle` is then asked too.
  *
  * `titleBelowWhenNarrow` (the Files page, Add to Reply; lead #3400): where `middle` as wide as it wants would not stay
  * centred clear of both sides, the sides keep their row and `middle` takes a line of its own under them, centred, 16dp
@@ -151,6 +160,26 @@ fun BarFrame(
             }
         }
     }
+}
+
+/**
+ * Asks for all of its width as its least (`minIntrinsicWidth`), for a bar deciding what to give up: a title or a state
+ * line shown whole if it can be, so back's word goes before it is cut (lead #3417). Measured and placed as it is.
+ */
+fun Modifier.asksWholeWidth(): Modifier = this then AsksWholeWidth
+
+private data object AsksWholeWidth : ModifierNodeElement<AsksWholeWidthNode>() {
+    override fun create() = AsksWholeWidthNode()
+    override fun update(node: AsksWholeWidthNode) {}
+}
+
+private class AsksWholeWidthNode : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(measurable: IntrinsicMeasurable, height: Int) = measurable.maxIntrinsicWidth(height)
 }
 
 /** A word in a bar that acts (`Cancel`, `Done`, `New`): the look's short-word font, the ink; dim when it cannot act. */
