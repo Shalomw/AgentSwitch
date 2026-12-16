@@ -139,29 +139,24 @@ struct TallyMark: View {
 }
 
 /// With the rooms on: how many wait for you, how many run and how many are unread, each beside its mark; the red
-/// bubble alone while a message is on show and nothing is unread. `island`, right of the camera: the marks without
-/// their counts (user #2469) — the lock screen card's title line says how many, the expanded island each room's unread
-/// in its row (review #2481) — and what runs as a word, not a lone dot (user #2475), nothing beside the red bubble.
+/// bubble alone while a message is on show and nothing is unread. The island's right says it in
+/// `IslandCompactTrailing.marks`.
 struct ChatTally: View {
     let state: LiveState
-    var island = false
 
     var body: some View {
         let classic = state.isClassic
         let waiting = state.waiting + state.questions
-        let red = state.unread > 0 || state.message != nil
         HStack(spacing: 6) {
-            if waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: island ? nil : waiting) }
-            if island {
-                if state.running > 0, !red { BusyWord(classic: classic) }
-            } else if state.running > 0 {
+            if waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: waiting) }
+            if state.running > 0 {
                 HStack(spacing: 3) {
                     BusyDot(classic: classic)
                     Text("\(state.running)")
                 }
             }
             if state.unread > 0 {
-                TallyMark(symbol: TallyMark.unread, color: LiveLook.unreadRed, count: island ? nil : state.unread)
+                TallyMark(symbol: TallyMark.unread, color: LiveLook.unreadRed, count: state.unread)
             } else if state.message != nil {
                 TallyMark(symbol: TallyMark.unread, color: LiveLook.unreadRed)
             } else if waiting == 0 && state.running == 0 {

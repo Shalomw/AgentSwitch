@@ -13,6 +13,17 @@ enum LiveDemo {
               startedAt: Date().addingTimeInterval(-20), needsYou: true, doing: "Allow?"),
     ], running: 1, waiting: 2)
 
+    /// Terminals at work, none waiting, the rooms off (`-liveDemo YES -liveDemoRunning YES`): the grey terminal right of
+    /// the camera (user #3138).
+    static var running: LiveState { LiveState(rows: state.rows.filter { !$0.needsYou }, running: 1, waiting: 0) }
+
+    /// The rooms on and nothing new in them while members work (`-liveDemo YES -liveDemoChat quiet`): the grey bubble.
+    static var quiet: LiveState {
+        let chat = chat(message: false)
+        let rooms = chat.roomList.map { LiveState.Room(id: $0.id, name: $0.name, working: $0.working, last: $0.last, faces: $0.faces) }
+        return LiveState(rows: chat.rows, running: chat.running, waiting: 0, rooms: rooms)
+    }
+
     /// With the rooms (user #418): `-liveDemo YES -liveDemoChat YES`; `-liveDemoChat message` shows a message by itself.
     static func chat(message: Bool) -> LiveState {
         func face(_ handle: String, _ bits: Int, _ color: Int) -> LiveState.Avatar { .init(handle: handle, bits: bits, color: color) }

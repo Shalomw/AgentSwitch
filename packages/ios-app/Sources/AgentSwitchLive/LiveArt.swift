@@ -21,6 +21,10 @@ public enum LiveArt {
     /// The lit lane from the source to its end, the way the busy block runs.
     public static let laneA: [(x: Int, y: Int)] = [(3, 4), (4, 3), (5, 2), (6, 1), (7, 1), (8, 1), (9, 1), (10, 1)]
 
+    /// A terminal, filled, its `>_` cut out: right of the camera while terminals run with the rooms off (user #3138),
+    /// as solid as the grey bubble beside it with them on. The app's terminals tab has it outlined (`PixelArt`).
+    public static let terminal = ["#########", "#########", "##.######", "###.#####", "##.##..##", "#########", "#########"]
+
     /// Each agent's 5 × 5 mark, by harness.
     public static let agents: [String: [String]] = [
         "claude-code": ["#.#.#", ".###.", "#####", ".###.", "#.#.#"],

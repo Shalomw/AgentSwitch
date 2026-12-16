@@ -126,7 +126,9 @@ struct AgentSwitchApp: App {
                     guard UserDefaults.standard.bool(forKey: "liveDemo") else { return }
                     let chat = UserDefaults.standard.string(forKey: "liveDemoChat")
                     let pictured = chat == "pictures" ? LiveIslandDemo.seated(classic: InterfaceLook.current.isClassic) : nil
-                    await model.live.sync(pictured ?? (chat == nil ? LiveDemo.state : LiveDemo.chat(message: chat == "message")), macName: "Mac mini")
+                    let running = UserDefaults.standard.bool(forKey: "liveDemoRunning")
+                    let demo = chat == "quiet" ? LiveDemo.quiet : chat != nil ? LiveDemo.chat(message: chat == "message") : running ? LiveDemo.running : LiveDemo.state
+                    await model.live.sync(pictured ?? demo, macName: "Mac mini")
                 }
                 #endif
         }

@@ -35,6 +35,13 @@ final class LiveRenderTests: XCTestCase {
         ("rooms", chat(message: false, waits: false)),
         ("roomsWaiting", chat(message: false, waits: true)),
         ("roomsOnly", LiveState(rows: [], running: 0, waiting: 0, rooms: Array(chat(message: false, waits: false).roomList))),
+        // Nothing new in the rooms (user #3138: then the grey bubble), members at work, one waiting, or no one at work.
+        ("roomsQuiet", quiet(chat(message: false, waits: false))),
+        ("roomsQuietWaiting", quiet(chat(message: false, waits: true))),
+        ("roomsQuietIdle", quiet(LiveState(rows: [], running: 0, waiting: 0, rooms: Array(chat(message: false, waits: false).roomList)))),
+        // One terminal, waiting for you to allow (`Allow?` beside the camera before user #3108).
+        ("oneWaiting", LiveState(rows: [.init(id: "a", title: "fix-login", step: "Bash: npm test -- --watch=false", model: "Claude Code",
+                                              startedAt: now.addingTimeInterval(-42), needsYou: true, doing: "Allow?")], running: 0, waiting: 1)),
         ("message", chat(message: true, waits: false)),
         // The message on show is read already (user #2440: then a red bubble beside the camera, not a count).
         ("messageRead", read(chat(message: true, waits: false))),
@@ -85,6 +92,12 @@ final class LiveRenderTests: XCTestCase {
             LiveState.Room(id: $0.id, name: $0.name, forYou: $0.forYou, questions: $0.questions, working: $0.working, last: $0.last, faces: $0.faces)
         }
         return LiveState(rows: state.rows, running: state.running, waiting: state.waiting, rooms: rooms, message: rooms.first)
+    }
+
+    /// The same rooms with nothing new: nothing unread, no question, no message on show.
+    static func quiet(_ state: LiveState) -> LiveState {
+        let rooms = state.roomList.map { LiveState.Room(id: $0.id, name: $0.name, working: $0.working, last: $0.last, faces: $0.faces) }
+        return LiveState(rows: state.rows, running: state.running, waiting: state.waiting, rooms: rooms)
     }
 
     /// The same rooms with many unread and many asking; twelve at work and ten waiting.
@@ -161,7 +174,7 @@ final class LiveRenderTests: XCTestCase {
     }
 
     /// Right of the camera, how a turn ended only while that is what the island says (review #2480): a room's question
-    /// waiting after the last turn ended is the hand there, as the expanded island's `Waiting`.
+    /// waiting after the last turn ended is the red bubble there (user #3108), as the expanded island says `Waiting`.
     func testTheCompactIslandSaysAnEndOnlyWhenTheIslandDoes() throws {
         let states = Dictionary(uniqueKeysWithValues: Self.states)
         let endedRooms = try XCTUnwrap(states["endedRooms"])
@@ -173,6 +186,48 @@ final class LiveRenderTests: XCTestCase {
         for name in ["rooms", "roomsWaiting", "message", "running3", "needsYou"] {
             XCTAssertNil(IslandCompactTrailing.end(try XCTUnwrap(states[name])), name)
         }
+    }
+
+    /// Right of the camera, marks and no words (user #3108, #3138; lead #3110): the hand only for a terminal waiting for
+    /// you, the red bubble for anything new in the rooms (a question for you too), both side by side; else the grey
+    /// bubble with the rooms on, members at work or not, and a grey terminal while terminals run with them off.
+    func testWhatStandsRightOfTheCamera() {
+        let states = Dictionary(uniqueKeysWithValues: Self.states)
+        let marks = { (name: String) in IslandCompactTrailing.marks(states[name]!) }
+        XCTAssertEqual(marks("routing"), [.terminal], "one terminal at work: no `Route`")
+        XCTAssertEqual(marks("running3"), [.terminal], "no `Working`")
+        XCTAssertEqual(marks("needsYou"), [.hand], "the one at work says nothing beside the hand")
+        XCTAssertEqual(marks("terminal"), [.hand])
+        XCTAssertEqual(marks("oneWaiting"), [.hand], "no `Allow?`")
+        XCTAssertEqual(marks("rooms"), [.unread], "a room's question is the bubble's, not the hand's")
+        XCTAssertEqual(marks("roomsWaiting"), [.hand, .unread])
+        XCTAssertEqual(marks("roomsMany"), [.hand, .unread])
+        XCTAssertEqual(marks("roomsOnly"), [.unread])
+        XCTAssertEqual(marks("message"), [.unread])
+        XCTAssertEqual(marks("messageRead"), [.unread], "a message on show, read: still the red bubble (user #2440)")
+        XCTAssertEqual(marks("roomsQuiet"), [.rooms], "members at work, nothing new: the grey bubble, not a terminal")
+        XCTAssertEqual(marks("roomsQuietWaiting"), [.hand])
+        XCTAssertEqual(marks("roomsQuietIdle"), [.rooms])
+        XCTAssertEqual(marks("endedRooms"), [.unread], "a question after the turns ended")
+        XCTAssertEqual(marks("ended"), [.end(Self.ends[0])])
+        XCTAssertEqual(marks("result"), [.end(Self.ends[1])])
+        XCTAssertEqual(marks("resultRunning"), [.end(Self.ends[0])])
+        let asking = LiveState(rows: [], running: 0, waiting: 0, rooms: [.init(id: "r", name: "问答", questions: 1)])
+        XCTAssertEqual(IslandCompactTrailing.marks(asking), [.unread], "a question alone, nothing unread")
+        XCTAssertEqual(IslandCompactTrailing.marks(LiveState(rows: [], running: 0, waiting: 0)), [])
+        for (name, state) in Self.states {
+            XCTAssertEqual(IslandCompactTrailing.marks(state), IslandCompactTrailing.marks(state.looking(classic: true)), "\(name): the same in either look")
+        }
+        // What VoiceOver says of them.
+        let spoken = { (name: String, classic: Bool) in
+            let state = states[name]!.looking(classic: classic)
+            return IslandCompactTrailing.spoken(IslandCompactTrailing.marks(state), state)
+        }
+        XCTAssertEqual(spoken("roomsWaiting", false), "1 waiting, 4 unread")
+        XCTAssertEqual(spoken("messageRead", false), "Message")
+        XCTAssertEqual(spoken("roomsQuiet", false), "Rooms")
+        XCTAssertEqual([spoken("running3", false), spoken("running3", true)], ["Busy", "Working"])
+        XCTAssertEqual(spoken("result", false), "Incomplete")
     }
 
     /// The lock screen gives a Live Activity about 160 pt; what is taller is cut at its top, the title line first

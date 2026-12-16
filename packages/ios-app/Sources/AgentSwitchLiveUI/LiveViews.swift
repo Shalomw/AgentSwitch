@@ -249,14 +249,43 @@ struct StateDot: View {
     }
 }
 
-/// At work right of the camera, as one terminal at work is said there: a word, not a lone dot by the camera, which reads
-/// as the phone's own light (user #2473, #2475).
-struct BusyWord: View {
+/// Terminals at work right of the camera with the rooms off and nothing waiting (user #3108, #3138): a terminal, solid
+/// and in the grey bubble's grey, not the word `Working`, which was wider than the hand and loud for what needs nothing;
+/// nor a lone dot, which reads as the phone's own light (user #2473). The system's in the classic look, drawn by cells
+/// in the pixel one. Still: the island does not animate.
+struct TerminalMark: View {
     let classic: Bool
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        Text(classic ? "Working" : "Busy").font(LiveLook.mono(13, .medium, classic: classic)).foregroundStyle(LiveLook.secondary)
-            .lineLimit(1).fixedSize()
+        Group {
+            if classic {
+                Image(systemName: "terminal.fill").font(.system(size: 11))
+            } else {
+                // Four device pixels a cell on a phone with an island (all 3x): about as big as the bubble and the hand.
+                PixelRows(rows: LiveArt.terminal, cell: (displayScale >= 3 ? 4 : 2) / displayScale)
+            }
+        }
+        .foregroundStyle(LiveLook.faint)
+    }
+}
+
+/// A one-colour picture of cells (`#` drawn), in the foreground style.
+struct PixelRows: View {
+    let rows: [String]
+    let cell: CGFloat
+
+    var body: some View {
+        let rows = rows, cell = cell
+        Canvas { context, _ in
+            for (y, row) in rows.enumerated() {
+                for (x, c) in row.enumerated() where c == "#" {
+                    context.fill(Path(CGRect(x: CGFloat(x) * cell, y: CGFloat(y) * cell, width: cell, height: cell)), with: .foreground)
+                }
+            }
+        }
+        .frame(width: CGFloat(rows.first?.count ?? 0) * cell, height: CGFloat(rows.count) * cell)
+        .accessibilityHidden(true)
     }
 }
 
@@ -290,19 +319,16 @@ public struct LiveClock: View {
     }
 }
 
-/// How many wait and how many run, by their marks (✋ 1 ■ 2, each in its colour). `island`, right of the camera: the
-/// hand alone (user #2469), and what runs as a word (user #2475).
+/// How many wait and how many run, by their marks (✋ 1 ■ 2, each in its colour); the island's right says it in
+/// `IslandCompactTrailing.marks`.
 struct Tally: View {
     let state: LiveState
-    var island = false
 
     var body: some View {
         let classic = state.isClassic
         HStack(spacing: 8) {
-            if state.waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: island ? nil : state.waiting) }
-            if island {
-                if state.running > 0 { BusyWord(classic: classic) }
-            } else if state.running > 0 {
+            if state.waiting > 0 { TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic), count: state.waiting) }
+            if state.running > 0 {
                 HStack(spacing: 3) {
                     BusyDot(classic: classic)
                     Text("\(state.running)")
@@ -355,35 +381,78 @@ public struct IslandMinimal: View {
     }
 }
 
-/// Compact island, right of the camera: what the one terminal is doing in a word (amber while it waits for you;
-/// 2026-10-01, user: 这个计时有点没用，换成更实用点的信息 — the clock stays in the expanded island); when
-/// several run or the rooms are on, their marks without counts (user #2469), what runs in that word (user #2475).
+/// Compact island, right of the camera: marks, not words (user #3108, #3138; lead #3110), without counts (user #2469:
+/// the lock screen card's title line says how many, the expanded island each room's unread in its row). `marks` says
+/// which.
 public struct IslandCompactTrailing: View {
     let state: LiveState
     public init(state: LiveState) { self.state = state }
 
+    /// What stands right of the camera, in order.
+    public enum Mark: Hashable, Sendable {
+        /// How a turn ended, while that is on show or all of them are over (`end`).
+        case end(LiveState.End)
+        /// A terminal waits for you to allow or answer; only that (user #3108).
+        case hand
+        /// The red bubble: anything new in the rooms, a message on show, a question for you.
+        case unread
+        /// The grey bubble: the rooms are on and nothing is new, members at work or not (user #3138).
+        case rooms
+        /// The grey terminal: terminals at work, the rooms off.
+        case terminal
+    }
+
+    /// The hand and the red bubble side by side when both are there; else the grey bubble with the rooms on, the grey
+    /// terminal while one runs with them off. Before, a room's question raised the hand too, and what ran was a word
+    /// (`Working`, `Allow?`, `Route`), wider than either mark and loud for what needs nothing.
+    public static func marks(_ state: LiveState) -> [Mark] {
+        if let end = end(state) { return [.end(end)] }
+        let hand: [Mark] = state.waiting > 0 || state.lead?.needsYou == true ? [.hand] : []
+        if state.chat {
+            if state.unread > 0 || state.message != nil || state.questions > 0 { return hand + [.unread] }
+            return hand.isEmpty ? [.rooms] : hand
+        }
+        return hand.isEmpty && (state.running > 0 || state.lead != nil) ? [.terminal] : hand
+    }
+
     public var body: some View {
         let classic = state.isClassic
-        Group {
-            if let end = Self.end(state) {
-                EndGlyph(end: end)
-            } else if state.chat {
-                ChatTally(state: state, island: true)
-            } else if state.running + state.waiting > 1 {
-                Tally(state: state, island: true)
-            } else if let lead = state.lead {
-                Text(lead.doing ?? (lead.needsYou ? (classic ? "Needs You" : "Waiting") : (classic ? "Working" : "Busy")))
-                    .font(LiveLook.mono(13, .medium, classic: classic)).lineLimit(1).fixedSize()
-                    .foregroundStyle(lead.needsYou ? LiveLook.waiting(in: classic) : LiveLook.secondary)
+        let marks = Self.marks(state)
+        HStack(spacing: 6) {
+            ForEach(marks, id: \.self) { mark in
+                switch mark {
+                case .end(let end): EndGlyph(end: end)
+                case .hand: TallyMark(symbol: TallyMark.waiting, color: LiveLook.waiting(in: classic))
+                case .unread: TallyMark(symbol: TallyMark.unread, color: LiveLook.unreadRed)
+                case .rooms: TallyMark(symbol: TallyMark.unread, color: LiveLook.faint)
+                case .terminal: TerminalMark(classic: classic)
+                }
             }
         }
+        .fixedSize()
         .padding(.trailing, 4)
         .environment(\.liveClassic, classic)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.spoken(marks, state))
+    }
+
+    /// The marks in words, for VoiceOver.
+    public static func spoken(_ marks: [Mark], _ state: LiveState) -> String {
+        marks.map { mark in
+            switch mark {
+            case .end(let end): end.ok ? "Done" : "Incomplete"
+            case .hand: "\(max(state.waiting, 1)) waiting"
+            case .unread: state.unread > 0 ? "\(state.unread) unread" : "Message"
+            case .rooms: "Rooms"
+            case .terminal: state.isClassic ? "Working" : "Busy"
+            }
+        }
+        .joined(separator: ", ")
     }
 
     /// The turn whose end is said here, as the capsule's: how it ended in its colour while one is on show or all of
     /// them are over; a tick or `!`, not a dot (user #2440). Not while a room's question waits for the user (review
-    /// #2480): then the hand, as the expanded island's `Waiting` and the mark on the left.
+    /// #2480): then the red bubble, as the expanded island says `Waiting` and the mark on the left is amber.
     public static func end(_ state: LiveState) -> LiveState.End? {
         state.phase == .result || state.phase == .ended ? LiveLook.end(state) : nil
     }
