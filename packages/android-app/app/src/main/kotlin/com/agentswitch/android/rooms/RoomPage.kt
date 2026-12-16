@@ -327,8 +327,8 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
             trailing = {
                 Box(
                     Modifier.heightIn(min = 44.dp).width(34.dp)
-                        .semantics { contentDescription = "搜索" }
-                        .clickable(detail != null, role = Role.Button, onClickLabel = "搜索") { search() },
+                        .clickable(detail != null, role = Role.Button, onClickLabel = "搜索") { search() }
+                        .semantics { contentDescription = "搜索" },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (classic) LookSymbolIcon(LookSymbol.Magnifier, side = 18.dp, color = Theme.signal)
@@ -336,8 +336,8 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
                 }
                 Box(
                     Modifier.heightIn(min = 44.dp).width(34.dp)
-                        .semantics { contentDescription = "Members" }
-                        .clickable(detail != null, role = Role.Button, onClickLabel = "Members") { members() },
+                        .clickable(detail != null, role = Role.Button, onClickLabel = "Members") { members() }
+                        .semantics { contentDescription = "Members" },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (classic) ClassicIcon(ClassicIconKind.Symbol("person.2"), 22.dp, 20.dp, Theme.signal)
@@ -345,8 +345,8 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
                 }
                 Box(
                     Modifier.onGloballyPositioned { moreBounds = it.boundsInRoot() }.heightIn(min = 44.dp).width(34.dp)
-                        .semantics { contentDescription = "More" }
-                        .clickable(detail != null, role = Role.Button, onClickLabel = "More") { moreMenu() },
+                        .clickable(detail != null, role = Role.Button, onClickLabel = "More") { moreMenu() }
+                        .semantics { contentDescription = "More" },
                     contentAlignment = Alignment.Center,
                 ) { MoreGlyph(if (classic) Theme.signal else Theme.ink) }
             },
@@ -455,7 +455,7 @@ private fun CarryBanner(c: Carrying, dismiss: () -> Unit) {
                     Text("✕", Modifier.clickable(role = Role.Button, onClickLabel = "关闭", onClick = dismiss).padding(6.dp), color = Theme.secondaryInk, style = plain(14))
                 } else {
                     Box(
-                        Modifier.semantics { contentDescription = "关闭" }.clickable(role = Role.Button, onClickLabel = "关闭", onClick = dismiss).padding(6.dp),
+                        Modifier.clickable(role = Role.Button, onClickLabel = "关闭", onClick = dismiss).semantics { contentDescription = "关闭" }.padding(6.dp),
                         contentAlignment = Alignment.Center,
                     ) { PixelIconView(PixelIcon.close, tier = PixelIcon.Tier.Micro, color = Theme.secondaryInk) }
                 }
@@ -917,7 +917,7 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
                         Text("×", Modifier.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(15))
                     } else {
                         Box(
-                            Modifier.semantics { contentDescription = "Close" }.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.padding(6.dp),
+                            Modifier.clickable(role = Role.Button, onClickLabel = "Close") { model.replyTo = null }.semantics { contentDescription = "Close" }.padding(6.dp),
                             contentAlignment = Alignment.Center,
                         ) { PixelIconView(PixelIcon.close, tier = PixelIcon.Tier.Micro, color = Theme.secondaryInk) }
                     }

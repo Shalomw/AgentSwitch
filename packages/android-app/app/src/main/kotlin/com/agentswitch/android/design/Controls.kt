@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -107,7 +109,8 @@ fun SquareIconButton(
             modifier.size(side)
                 .background(if (active) (if (pressed) Theme.signal else Theme.fill) else Color.Transparent)
                 .border(1.dp, if (active) Color.Transparent else Theme.line, RectangleShape)
-                .clickable(source, null, active, onClickLabel = label, role = Role.Button, onClick = onClick),
+                .clickable(source, null, active, onClickLabel = label, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
             content(if (active) (if (pressed) Color.Black else Theme.base) else Theme.inkDim)
