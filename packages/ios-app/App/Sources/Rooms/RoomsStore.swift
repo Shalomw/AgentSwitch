@@ -481,8 +481,8 @@ final class RoomPageModel {
                 guard still(jump) else { return nil }
                 guard let page else { failed = true; break }
                 // The page started over meanwhile (review #2759): what was above its old first is not above its first
-                // now — read on from where it is.
-                guard era == startedOver else { continue }
+                // now — read on from where it is. So too when the page above was read above it meanwhile (review #3534).
+                guard era == startedOver, shown.first?.seq == top else { continue }
                 guard !page.messages.isEmpty else { break }
                 timeline.putAbove(page.messages)
             }
@@ -515,11 +515,11 @@ final class RoomPageModel {
         defer { readingAbove = false }
         let era = startedOver
         guard let page = try? await api.roomMessages(id, before: top, limit: 200, main: true) else { return .failed }
-        // The page started over meanwhile (review #2759): what was above its old first is not above its first now.
-        guard era == startedOver else { return .skipped }
+        // The page started over meanwhile (review #2759): what was above its old first is not above its first now. Or
+        // a jump read above it first (review #3534): this page is that one, put once.
+        guard era == startedOver, shown.first?.seq == top else { return .skipped }
         guard !page.messages.isEmpty else { noneAboveSince = era; return .noMore }
-        timeline.putAbove(page.messages)
-        return .read
+        return timeline.putAbove(page.messages) > 0 ? .read : .skipped
     }
 
     /// The words found in the room, newest first.

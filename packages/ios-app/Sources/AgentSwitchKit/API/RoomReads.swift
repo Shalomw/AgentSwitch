@@ -200,9 +200,17 @@ public struct RoomTimeline: Sendable, Equatable {
         detail = detail?.with(messages: [])
     }
 
-    /// A page read above the first shown.
-    public mutating func putAbove(_ page: [RoomMessage]) {
-        older = marked((page + older).sorted { $0.seq < $1.seq })
+    /// A page read above the first shown. Read twice (a read above and a jump's, both above the same first; review
+    /// #3534): each message once, one here kept as it is, not taken again from a read that came later. How many it
+    /// added.
+    @discardableResult
+    public mutating func putAbove(_ page: [RoomMessage]) -> Int {
+        let here = Set(older.map(\.seq))
+        var added: [Int: RoomMessage] = [:]
+        for m in page where !here.contains(m.seq) { added[m.seq] = m }
+        guard !added.isEmpty else { return 0 }
+        older = marked((older + added.values).sorted { $0.seq < $1.seq })
+        return added.count
     }
 
     /// Deleted or taken back here, the Mac said so: shown deleted at once, and from then on.

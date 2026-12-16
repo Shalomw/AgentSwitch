@@ -192,6 +192,28 @@ final class RoomReadsTests: XCTestCase {
         XCTAssertEqual(own.message(202)?.deleted, false)
     }
 
+    /// Review #3534: the page above read twice (by a read above and by a jump's, both above the same first) is put once:
+    /// each message once, so no row and no jump's target twice; one here stays as it is, not the later read's copy.
+    func testAPageAboveReadTwiceIsPutOnce() {
+        var timeline = RoomTimeline()
+        timeline.show(Self.room(301...500))
+        let first = timeline.putAbove(Self.room(101...300).messages)
+        let again = timeline.putAbove(Self.room(101...300).messages)
+        XCTAssertEqual(timeline.shown.map(\.seq), Array(101...500), "each once, in order")
+        XCTAssertEqual([first, again], [200, 0], "the same page again adds none")
+        // Overlapping what is here: only those not here.
+        let more = timeline.putAbove(Self.room(1...150).messages)
+        XCTAssertEqual(more, 100)
+        XCTAssertEqual(timeline.shown.map(\.seq), Array(1...500))
+
+        var kept = RoomTimeline()
+        kept.show(Self.room(301...500))
+        kept.putAbove([Self.m(250, "先到的")])
+        kept.putAbove([Self.m(250, "后到的"), Self.m(249)])
+        XCTAssertEqual(kept.message(250)?.text, "先到的", "the one here kept")
+        XCTAssertEqual(kept.shown.map(\.seq), [249, 250] + Array(301...500))
+    }
+
     /// Review #3080: the user's own, said back to the outbox and no read has it yet, deleted here: shown deleted though
     /// the next read fails; and one taken back that the page let go of (exactly the most an after brings), the whole
     /// read after failing, the same.
