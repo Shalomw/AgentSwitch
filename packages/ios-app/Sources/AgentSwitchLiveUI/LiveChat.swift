@@ -27,18 +27,26 @@ extension LiveLook {
 public struct LiveAvatar: View {
     let avatar: LiveState.Avatar
     let side: CGFloat
+    var bordered = true
+    @Environment(\.liveClassic) private var classic
 
     public init(avatar: LiveState.Avatar, side: CGFloat = 28) {
         self.avatar = avatar
         self.side = side
     }
 
+    init(avatar: LiveState.Avatar, side: CGFloat = 28, bordered: Bool) {
+        self.avatar = avatar
+        self.side = side
+        self.bordered = bordered
+    }
+
     public var body: some View {
         let color = LiveLook.faceColor(avatar.color)
-        Group {
+        let content = Group {
             if let picture = LiveAvatar.picture(avatar.pic) {
                 // The member as the app drew it, as the rooms do (user #432, #944); the face where it is not there.
-                picture.resizable().interpolation(.high).scaledToFill().background(Color.white.opacity(0.1))
+                picture.resizable().interpolation(classic ? .high : .none).scaledToFill().background(Rectangle().fill(Color.white.opacity(0.1)))
             } else if avatar.bits != nil {
                 Canvas { context, size in
                     let cell = (size.width * 0.62 / 5).rounded(.down)
@@ -47,15 +55,28 @@ public struct LiveAvatar: View {
                         context.fill(Path(CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell, height: cell)), with: .color(color))
                     } }
                 }
-                .background(color.opacity(0.2))
+                .background(Rectangle().fill(color.opacity(0.2)))
             } else {
-                Text(avatar.initial).font(.system(size: side * 0.5, weight: .bold)).foregroundStyle(.black.opacity(0.75))
+                Text(avatar.initial).font(LiveLook.mono(side * 0.5, .bold, classic: classic)).foregroundStyle(.black.opacity(0.75))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(color)
+                    .background(Rectangle().fill(color))
             }
         }
         .frame(width: side, height: side)
-        .clipShape(Circle())
+
+        Group {
+            if classic {
+                content.clipShape(Circle())
+            } else {
+                content
+                    .clipShape(Rectangle())
+                    .overlay {
+                        if bordered {
+                            Rectangle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                        }
+                    }
+            }
+        }
         .accessibilityLabel(LiveLook.who(avatar.handle))
     }
 }
@@ -73,6 +94,7 @@ extension LiveAvatar {
 struct LiveRoomPicture: View {
     let room: LiveState.Room
     var side: CGFloat = 30
+    @Environment(\.liveClassic) private var classic
 
     var body: some View {
         let faces = Array(room.faces.prefix(4))
@@ -80,12 +102,21 @@ struct LiveRoomPicture: View {
             LiveAvatar(avatar: faces.first ?? LiveState.Avatar(handle: room.name, bits: nil, color: 5), side: side)
         } else {
             let cell = (side - 2) / 2
-            VStack(spacing: 2) {
+            let grid = VStack(spacing: 2) {
                 HStack(spacing: 2) { tile(faces, 0, cell); tile(faces, 1, cell) }
                 HStack(spacing: 2) { tile(faces, 2, cell); tile(faces, 3, cell) }
             }
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: side * 0.28, style: .continuous))
+
+            Group {
+                if classic {
+                    grid.clipShape(RoundedRectangle(cornerRadius: side * 0.28, style: .continuous))
+                } else {
+                    grid
+                        .clipShape(Rectangle())
+                        .overlay(Rectangle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+                }
+            }
             .accessibilityHidden(true)
         }
     }
@@ -93,29 +124,39 @@ struct LiveRoomPicture: View {
     @ViewBuilder private func tile(_ faces: [LiveState.Avatar], _ i: Int, _ cell: CGFloat) -> some View {
         if i < faces.count, let picture = LiveAvatar.picture(faces[i].pic) {
             // Whole, as the Mac's island draws a room (user #944): the rooms' picture of the member in its square.
-            picture.resizable().interpolation(.high).scaledToFit().frame(width: cell, height: cell)
-                .clipShape(RoundedRectangle(cornerRadius: cell * 0.22, style: .continuous))
+            let img = picture.resizable().interpolation(classic ? .high : .none).scaledToFit().frame(width: cell, height: cell)
+            if classic {
+                img.clipShape(RoundedRectangle(cornerRadius: cell * 0.22, style: .continuous))
+            } else {
+                img.clipShape(Rectangle())
+            }
         } else if i < faces.count {
             // Not drawn (no app group, or not yet): the face whole in its square too (review #979).
-            LiveAvatar(avatar: faces[i], side: cell)
+            LiveAvatar(avatar: faces[i], side: cell, bordered: false)
         } else {
             Color.white.opacity(0.08).frame(width: cell, height: cell)
         }
     }
 }
 
-/// A count as a chat app's badge: red when it is for you, grey otherwise.
+/// A count as a chat app's badge: red when it is for you, grey otherwise; sharp square in Pixel mode.
 struct LiveBadge: View {
     let count: Int
     var hot = true
+    @Environment(\.liveClassic) private var classic
 
     var body: some View {
-        Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: 11, weight: .bold)).monospacedDigit()
+        let fill = hot ? LiveLook.unreadRed : Color.white.opacity(0.22)
+        let label = Text(count > 99 ? "99+" : "\(count)")
+            .font(LiveLook.mono(11, .bold, classic: classic)).monospacedDigit()
             .foregroundStyle(.white)
             .padding(.horizontal, count > 9 ? 5 : 0)
             .frame(minWidth: 17, minHeight: 17)
-            .background(Capsule().fill(hot ? LiveLook.unreadRed : Color.white.opacity(0.22)))
+        if classic {
+            label.background(Capsule().fill(fill))
+        } else {
+            label.background(Rectangle().fill(fill))
+        }
     }
 }
 
@@ -126,13 +167,18 @@ struct TallyMark: View {
     let symbol: String
     let color: Color
     var count: Int?
+    @Environment(\.liveClassic) private var classic
 
     static let waiting = "hand.raised.fill"
     static let unread = "bubble.left.fill"
 
     var body: some View {
-        HStack(spacing: 2) {
-            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(color)
+        HStack(spacing: classic ? 2 : 3) {
+            if classic {
+                Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(color)
+            } else {
+                PixelIconView(icon: symbol == Self.waiting ? .handRaised : .rooms, tier: .micro, color: color)
+            }
             if let count { Text(count > 99 ? "99+" : "\(count)") }
         }
     }
@@ -239,17 +285,28 @@ struct ResultBanner: View {
     }
 }
 
-/// How a turn ended, as a round mark: a tick in green, `!` in red.
+/// How a turn ended: a round SF Symbol in Classic; a flat framed PixelIcon badge in Pixel mode.
 struct EndMark: View {
     let end: LiveState.End
     let side: CGFloat
     @Environment(\.liveClassic) private var classic
 
     var body: some View {
-        Image(systemName: end.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-            .font(.system(size: side * 0.78)).foregroundStyle(LiveLook.ended(end, classic: classic))
-            .frame(width: side, height: side)
-            .accessibilityLabel(end.ok ? "Done" : "Incomplete")
+        let tint = LiveLook.ended(end, classic: classic)
+        Group {
+            if classic {
+                Image(systemName: end.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.system(size: side * 0.78)).foregroundStyle(tint)
+            } else {
+                ZStack {
+                    Rectangle().fill(tint.opacity(0.16))
+                    Rectangle().strokeBorder(tint, lineWidth: 1)
+                    PixelIconView(icon: end.ok ? .check : .warning, tier: side >= 34 ? .nav : .inline, color: tint)
+                }
+            }
+        }
+        .frame(width: side, height: side)
+        .accessibilityLabel(end.ok ? "Done" : "Incomplete")
     }
 }
 
@@ -260,9 +317,16 @@ struct EndGlyph: View {
     @Environment(\.liveClassic) private var classic
 
     var body: some View {
-        Image(systemName: end.ok ? "checkmark" : "exclamationmark")
-            .font(.system(size: 13, weight: .heavy)).foregroundStyle(LiveLook.ended(end, classic: classic))
-            .accessibilityLabel(end.ok ? "Done" : "Incomplete")
+        let tint = LiveLook.ended(end, classic: classic)
+        Group {
+            if classic {
+                Image(systemName: end.ok ? "checkmark" : "exclamationmark")
+                    .font(.system(size: 13, weight: .heavy)).foregroundStyle(tint)
+            } else {
+                PixelIconView(icon: end.ok ? .check : .warning, tier: .micro, color: tint)
+            }
+        }
+        .accessibilityLabel(end.ok ? "Done" : "Incomplete")
     }
 }
 
@@ -328,7 +392,13 @@ struct ChatList: View {
                     if let seat = row.seat {
                         LiveAvatar(avatar: seat.face, side: 28)
                     } else if let model = row.model, let harness = LiveArt.harness(named: model) {
-                        LiveSprite(harness: harness).frame(width: 28, height: 28).background(Circle().fill(Color.white.opacity(0.1)))
+                        if classic {
+                            LiveSprite(harness: harness).frame(width: 28, height: 28).background(Circle().fill(Color.white.opacity(0.1)))
+                        } else {
+                            LiveSprite(harness: harness).frame(width: 28, height: 28)
+                                .background(Rectangle().fill(Color.white.opacity(0.08)))
+                                .overlay(Rectangle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+                        }
                     } else {
                         RowGlyph(color: LiveLook.waiting(in: classic), busy: !asks).frame(width: 28, height: 28)
                     }
@@ -338,9 +408,13 @@ struct ChatList: View {
                         Text(row.seat.map { LiveLook.who($0.face.handle) } ?? row.title).font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(LiveLook.text).lineLimit(1)
                         if let seat = row.seat, !seat.roomName.isEmpty {
-                            Text("# \(seat.roomName)").font(.system(size: 11, weight: .medium)).foregroundStyle(LiveLook.secondary).lineLimit(1)
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(Capsule().fill(Color.white.opacity(0.1)))
+                            let tag = Text("# \(seat.roomName)").font(LiveLook.mono(11, .medium, classic: classic)).foregroundStyle(LiveLook.secondary).lineLimit(1)
+                                .padding(.horizontal, classic ? 6 : 5).padding(.vertical, 1)
+                            if classic {
+                                tag.background(Capsule().fill(Color.white.opacity(0.1)))
+                            } else {
+                                tag.background(Rectangle().fill(Color.white.opacity(0.1)))
+                            }
                         }
                     }
                     Text(row.step).font(.system(size: 12.5)).foregroundStyle(asks ? LiveLook.waiting(in: classic) : LiveLook.secondary).lineLimit(1)
@@ -348,8 +422,15 @@ struct ChatList: View {
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 3) {
                     if asks {
-                        Text(row.doing ?? "Waiting").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)
-                            .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(LiveLook.waiting(in: classic)))
+                        let pill = Text(classic ? (row.doing ?? "Waiting") : "[\(row.doing ?? "Waiting")]")
+                            .font(LiveLook.mono(classic ? 11 : 10.5, classic ? .semibold : .bold, classic: classic))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, classic ? 5 : 4).padding(.vertical, 1)
+                        if classic {
+                            pill.background(Capsule().fill(LiveLook.waiting(in: true)))
+                        } else {
+                            pill.background(Rectangle().fill(LiveLook.waiting(in: false)))
+                        }
                     } else {
                         BusyDot(classic: classic)
                     }
@@ -394,8 +475,15 @@ struct ChatList: View {
                     }
                     HStack(spacing: 6) {
                         if room.questions > 0 {
-                            Text("等你回答").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black).fixedSize()
-                                .padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(LiveLook.waiting(in: classic)))
+                            let badge = Text(classic ? "等你回答" : "[等你回答]")
+                                .font(LiveLook.mono(classic ? 11 : 10.5, classic ? .semibold : .bold, classic: classic))
+                                .foregroundStyle(.black).fixedSize()
+                                .padding(.horizontal, classic ? 5 : 4).padding(.vertical, 1)
+                            if classic {
+                                badge.background(Capsule().fill(LiveLook.waiting(in: true)))
+                            } else {
+                                badge.background(Rectangle().fill(LiveLook.waiting(in: false)))
+                            }
                         } else if room.working > 0 {
                             HStack(spacing: 3) {
                                 BusyDot(classic: classic)

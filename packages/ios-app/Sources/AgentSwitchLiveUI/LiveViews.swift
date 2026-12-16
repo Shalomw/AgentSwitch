@@ -179,11 +179,10 @@ public struct LiveMark: View {
         case .result, .ended: LiveLook.end(state).map { LiveLook.ended($0, classic: false) }
         case .chat, .message: nil
         }
-        // A whole number of pixels a cell: 3 in the island (17 pt with the shadow, clear of the 37 pt circle's edge),
-        // 4 on the lock screen. The block where the app's mark has it on its fourth beat.
+        // Flat crisp mark in Pixel v2: whole physical pixels a cell, zero muddy drop shadow on black ground.
         let cell = CGFloat(ShadedSprite.cell(scale: Double(displayScale), points: Double(pixel) * 0.75))
-        let paint = ShadedMarkPaint(depth: true, end: end, block: state.phase == .running ? [(step: LiveMark.stillStep, alpha: 1)] : [], busy: .white)
-        let side = (CGFloat(ShadedMark.picture.width + 1) * cell).rounded(.up)
+        let paint = ShadedMarkPaint(depth: false, end: end, block: state.phase == .running ? [(step: LiveMark.stillStep, alpha: 1)] : [], busy: .white)
+        let side = (CGFloat(ShadedMark.picture.width) * cell).rounded(.up)
         return Canvas { context, _ in paint.draw(&context, cell: cell) }
             .frame(width: side, height: side, alignment: .topLeading)
             .accessibilityElement()
@@ -193,33 +192,35 @@ public struct LiveMark: View {
     static let stillStep = 3
 }
 
-/// A status square as a small key (§9): its colour, a light edge above and left, a dark one below and right.
+/// A flat Pixel v2 status square (zero 3D key bevels).
 struct LiveKey: View {
     let color: Color
-    var side: CGFloat = 7
+    var side: CGFloat = 6
 
     var body: some View {
-        let side = side
-        Canvas { context, _ in
-            context.fill(Path(CGRect(x: 0, y: 0, width: side, height: side)), with: .color(color))
-            ShadedPaint.keyEdges(in: &context, side: side, edge: 1, raised: true)
-        }
-        .frame(width: side, height: side)
+        Rectangle()
+            .fill(color)
+            .frame(width: side, height: side)
     }
 }
 
-/// An agent's mark: its shaded picture (§9), without the shadow, a little under full strength beside the text.
+/// An agent's mark: flat monochrome PixelIcon v2 in Pixel mode; shaded picture in Classic mode.
 struct LiveSprite: View {
     let harness: String
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.liveClassic) private var classic
 
     var body: some View {
-        if let sprite = ShadedSprite.agents[harness] {
-            let cell = CGFloat(ShadedSprite.cell(scale: Double(displayScale)))
-            Canvas { context, _ in ShadedPaint.draw(sprite, in: &context, cell: cell, dark: true, shadow: false) }
-                .frame(width: (CGFloat(sprite.width) * cell).rounded(.up), height: (CGFloat(sprite.height) * cell).rounded(.up), alignment: .topLeading)
-                .opacity(0.8)
-                .accessibilityHidden(true)
+        if classic {
+            if let sprite = ShadedSprite.agents[harness] {
+                let cell = CGFloat(ShadedSprite.cell(scale: Double(displayScale)))
+                Canvas { context, _ in ShadedPaint.draw(sprite, in: &context, cell: cell, dark: true, shadow: false) }
+                    .frame(width: (CGFloat(sprite.width) * cell).rounded(.up), height: (CGFloat(sprite.height) * cell).rounded(.up), alignment: .topLeading)
+                    .opacity(0.8)
+                    .accessibilityHidden(true)
+            }
+        } else if let icon = PixelIcon.agent(for: harness) {
+            PixelIconView(icon: icon, tier: .inline, color: LiveLook.text.opacity(0.88))
         }
     }
 }
