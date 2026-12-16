@@ -20,22 +20,14 @@ struct RootView: View {
             return .handled
         })
         .background(SceneHook { [lock] scene in LockCover.shared.attach(scene, lock: lock) })
-        // Said once a Mac is paired: over whatever is on the screen (BannerWindow). Before, on the pairing page.
-        .onChange(of: model.banner, initial: true) { _, said in shout(said) }
-        // Paired: what the pairing page said is done with. Only that (review #3582): the first Mac's list not saved is
-        // said in the same turn the Mac is paired, and is said over the tabs.
-        .onChange(of: model.isPaired) { _, paired in
-            guard paired else { return }
-            if let said = onPairingPage, model.banner == said { model.banner = nil }
-            onPairingPage = nil
-        }
+        // Said once a Mac is paired: over whatever is on the screen (BannerWindow). Before, on the pairing page. Nil
+        // while not paired, so that the same words said again once paired are a change (review #3588: the list not
+        // saved on the pairing page, and again as the Mac is paired, was not said). What the pairing page said goes as
+        // the first Mac is saved (AppModel.save).
+        .onChange(of: model.isPaired ? model.banner : nil, initial: true) { _, said in shout(said) }
     }
 
-    /// What the pairing page says now (`AppModel.banner` while no Mac is paired).
-    @State private var onPairingPage: String?
-
     private func shout(_ said: String?) {
-        guard model.isPaired else { onPairingPage = said; return BannerWindow.shared.hide() }
         guard let said else { return BannerWindow.shared.hide() }
         BannerWindow.shared.show(said) { [model] in if model.banner == said { model.banner = nil } }
     }

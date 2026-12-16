@@ -290,6 +290,9 @@ final class AppModel {
     }
 
     private func save(_ next: PairedMacs) {
+        // The first Mac paired: what the pairing page said is done with; the list not saved now is said anew (review
+        // #3583, #3588).
+        if macs.isEmpty, !next.isEmpty { banner = nil }
         macs = next
         do { try store?.saveMacs(next) } catch { banner = error.localizedDescription }
     }
