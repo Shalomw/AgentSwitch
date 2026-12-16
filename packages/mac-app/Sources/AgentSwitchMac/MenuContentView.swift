@@ -47,6 +47,12 @@ struct MenuContentView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
             }
+            if let line = model.releases.line {
+                HairRule().padding(.horizontal, 12)
+                release(line)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+            }
             HairRule().padding(.horizontal, 12)
             actions
                 .padding(.horizontal, 6)
@@ -146,6 +152,64 @@ struct MenuContentView: View {
                 Button("Install…") { model.askToInstallUpdate(built) }
                     .buttonStyle(PixelSettingsButtonStyle(prominent: true))
             }
+        }
+    }
+
+    /// A newer release, as the main window's strip offers it (lead #3512, user #3522): the line and `Update…` (under
+    /// the line when both do not fit in one), under them the two ways to be left alone.
+    private func release(_ line: ReleaseOffer.Line) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    releaseText(line).fixedSize()
+                    Spacer(minLength: 8)
+                    releaseButton(line)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        releaseText(line).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    releaseButton(line).padding(.leading, look.isClassic ? 18 : 0)
+                }
+            }
+            if !line.busy {
+                HStack(spacing: 14) {
+                    Button("Skip This Version") { model.releases.skip() }
+                    Button("Don't Remind Me") { model.releases.dontRemind() }
+                        .help("以后不再提示，可以在 设置 › General › App Updates 里再打开")
+                }
+                .buttonStyle(QuietButtonStyle())
+                .mono(11)
+                .lineLimit(1)
+                .padding(.leading, look.isClassic ? 18 : 0)
+            }
+        }
+    }
+
+    private func releaseText(_ line: ReleaseOffer.Line) -> some View {
+        HStack(spacing: 8) {
+            if look.isClassic { Color.clear.frame(width: 10, height: 1) }
+            Text(line.text).mono(11).foregroundStyle(line.bad ? Color.failed : .secondary)
+        }
+    }
+
+    /// `Update…`, `Install…` once verified; the spinner while it downloads or installs.
+    @ViewBuilder
+    private func releaseButton(_ line: ReleaseOffer.Line) -> some View {
+        let releases = model.releases
+        if line.busy {
+            BrailleSpinner(size: 11)
+        } else if look.isClassic {
+            Button(releases.readyToInstall ? "Install…" : "Update…") { releases.update() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .mono(11)
+                .disabled(!line.actionable || releases.busy)
+        } else {
+            Button(releases.readyToInstall ? "Install…" : "Update…") { releases.update() }
+                .buttonStyle(PixelSettingsButtonStyle(prominent: true))
+                .disabled(!line.actionable || releases.busy)
         }
     }
 

@@ -86,6 +86,11 @@ private struct MainWindowLayout: View {
                               hide: { stripHidden = true })
                     HairRule(color: Look.line)
                 }
+                // A newer release (lead #3512): in the app's own window, not in one opened for a node.
+                if state.offersUpdates, model.releases.line != nil {
+                    UpdateStrip(releases: model.releases)
+                    HairRule(color: Look.line)
+                }
                 HStack(spacing: 0) {
                     // The rail; put away it leaves no column (docs/dispatch-v0.md §1 图标栏可以收起): the page runs to
                     // the window's edge.

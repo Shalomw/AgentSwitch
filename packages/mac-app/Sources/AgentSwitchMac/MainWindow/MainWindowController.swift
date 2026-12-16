@@ -92,6 +92,7 @@ final class MainWindowController: NSObject {
         state = MainWindowState(page: MainPage.restored(UserDefaults.standard.string(forKey: MainPage.storeKey)),
                                 railHidden: MainRailLayout.hidden(UserDefaults.standard.object(forKey: MainRailLayout.hiddenKey) as? Bool))
         super.init()
+        state.offersUpdates = frameName == MainWindowController.frameName
         if let node { state.use(node: node) }
         // The rail put away stays put away the next time (docs/dispatch-v0.md §1 图标栏可以收起).
         state.onShowTerminal = { [weak self] id in self?.show(terminal: id, node: self?.state.nodeId) }
