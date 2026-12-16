@@ -153,9 +153,19 @@ final class DaemonClientTests: XCTestCase {
         }
     }
 
-    /// The app asks for a client each time it needs one (AppModel.client): they share one session, so requests one
-    /// after another go over one connection instead of a new session and a new connection each.
-    func testClientsMadeOneAfterAnotherShareOneConnection() async throws {
+    /// The app asks for a client each time it needs one (AppModel.client): made without a transport of their own they
+    /// share one session, so requests one after another can go over one connection instead of a new session and a new
+    /// connection each. Which connection a request takes is the system's to decide, at its own moment: on a busy machine
+    /// it now and then opens another while the last is not back in its pool yet (v1.5.23's tag run: 3 for 4 requests;
+    /// by hand under load, all 4), so the session is what is looked at here, not the connections (lead #3338).
+    func testClientsMadeOneAfterAnotherShareOneSession() async throws {
+        func session(_ client: DaemonClient) -> URLSession? { (client.transport as? URLSessionTransport)?.session }
+        let a = DaemonClient(port: 1), b = DaemonClient(port: 2)
+        XCTAssertNotNil(session(a))
+        XCTAssertTrue(session(a) === session(b))
+        XCTAssertTrue(session(a) === URLSessionTransport.shared.session)
+        XCTAssertFalse(session(a) === URLSessionTransport().session, "a transport of its own is a session of its own")
+        // And the shared one carries one client's request after another's to a service that keeps its connections.
         let server = KeepAliveServer(body: #"{"ok":true}"#)
         defer { server.stop() }
         for _ in 0..<4 {
@@ -163,9 +173,6 @@ final class DaemonClientTests: XCTestCase {
             XCTAssertEqual(String(decoding: data, as: UTF8.self), #"{"ok":true}"#)
         }
         XCTAssertEqual(server.requests, 4)
-        // Shared, they are fewer than the requests. Not always one: on CI's machines the system now and then opens a
-        // second at once (2026-12-12, the v1.5.6 run, twice), which a client of its own each would not keep either.
-        XCTAssertLessThan(server.connections, 3)
     }
 
     /// The Terminals page reads the earlier sessions every twenty seconds or so: with the version of the list it has,
@@ -251,7 +258,6 @@ final class KeepAliveServer: @unchecked Sendable {
     private let fd: Int32
     private let response: Data
     private let lock = NSLock()
-    private var accepted = 0
     private var answered = 0
 
     init(body: String) {
@@ -273,14 +279,12 @@ final class KeepAliveServer: @unchecked Sendable {
         Thread { [self] in accepting() }.start()
     }
 
-    var connections: Int { lock.withLock { accepted } }
     var requests: Int { lock.withLock { answered } }
 
     private func accepting() {
         while true {
             let client = accept(fd, nil, nil)
             if client < 0 { return }
-            lock.withLock { accepted += 1 }
             Thread { [self] in serve(client) }.start()
         }
     }

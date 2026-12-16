@@ -9,7 +9,7 @@ public struct URLSessionTransport: HTTPTransport {
     /// it needs one (AppModel.client), several a second: a session each meant a new connection for every request.
     public static let shared = URLSessionTransport()
 
-    private let session: URLSession
+    let session: URLSession
 
     public init(timeout: TimeInterval = 5) {
         let config = URLSessionConfiguration.ephemeral
