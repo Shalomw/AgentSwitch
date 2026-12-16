@@ -81,6 +81,10 @@ public struct RoomDraftFiles<Item: RoomDraftItem> {
     private var tokens = RoomAttachTokens()
     /// Lots being read, not yet in.
     public private(set) var reading = 0
+    /// What did not join of the lots read together since the last pick made with none being read (review #3272): one
+    /// lot's failure is still said when another comes in after it.
+    private var unreadTogether = 0
+    private var overTogether = false
 
     public init() {}
 
@@ -89,19 +93,32 @@ public struct RoomDraftFiles<Item: RoomDraftItem> {
     /// How many more the message takes.
     public var room: Int { max(0, RoomMessage.maxFiles - items.count) }
 
-    /// A lot is being read.
-    public mutating func startReading() { reading += 1 }
+    /// A lot is being read; picked with none being read, it starts afresh what is said of them.
+    public mutating func startReading() {
+        if reading == 0 {
+            unreadTogether = 0
+            overTogether = false
+        }
+        reading += 1
+    }
 
     /// What came of a lot (`unread`: how many of it could not be read or were too big), or files taken as they are
     /// (the Mac's, `reading: false`): as many as the message still takes join; each one's token, to go at the end of
-    /// the box; and why not all of them, if not.
+    /// the box; and why not all of them, if not — for a lot read, of all the lots read with it.
     public mutating func add(_ new: [Item], unread: Int = 0, reading wasRead: Bool = true) -> (tokens: [String], why: String?) {
-        if wasRead { reading = max(0, reading - 1) }
         let taken = Array(new.prefix(room))
         items += taken
         let added = taken.map { tokens.add($0.key, name: $0.name) }
+        var unread = unread, over = taken.count < new.count
+        if wasRead {
+            reading = max(0, reading - 1)
+            unreadTogether += unread
+            overTogether = overTogether || over
+            unread = unreadTogether
+            over = overTogether
+        }
         let why: String? = unread > 0 ? "有 \(unread) 个文件读不出来或超过 25 MB，没有加上。"
-            : taken.count < new.count ? "一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。" : nil
+            : over ? "一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。" : nil
         return (added, why)
     }
 

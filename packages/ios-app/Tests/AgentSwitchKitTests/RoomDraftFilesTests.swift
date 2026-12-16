@@ -104,6 +104,37 @@ final class RoomDraftFilesTests: XCTestCase {
         XCTAssertEqual(box.draft, "看下 [Image #1] [Image #2] ")
     }
 
+    /// Lots read together say together what did not join (review #3272): a failed one is not unsaid by one that comes
+    /// in after it, whichever is the slow one; the next pick made on its own starts afresh.
+    @MainActor
+    func testWhatDidNotJoinIsSaidTillTheNextPick() async {
+        let failed = "有 1 个文件读不出来或超过 25 MB，没有加上。"
+        for slowFails in [false, true] {
+            let box = Box()
+            let (gate, open) = AsyncStream<Void>.makeStream()
+            let slow = box.attach(loading: {
+                for await _ in gate { break }
+                return slowFails ? ([], 1) : ([File(key: "a", name: "a.jpg")], 0)
+            })
+            await box.attach(loading: { slowFails ? ([File(key: "b", name: "b.jpg")], 0) : ([], 1) }).value
+            XCTAssertEqual(box.sendError, slowFails ? nil : failed)
+            open.yield()
+            open.finish()
+            await slow.value
+            XCTAssertFalse(box.files.busy)
+            XCTAssertEqual(box.files.items.count, 1)
+            XCTAssertEqual(box.sendError, failed, slowFails ? "the slow one failed" : "the quick one's failure still said")
+            await box.attach(loading: { ([File(key: "c", name: "c.jpg")], 0) }).value
+            XCTAssertNil(box.sendError, "a pick on its own starts afresh")
+        }
+        // Two failing together are counted together.
+        var files = RoomDraftFiles<File>()
+        files.startReading()
+        files.startReading()
+        XCTAssertEqual(files.add([], unread: 1).why, failed)
+        XCTAssertEqual(files.add([], unread: 2).why, "有 3 个文件读不出来或超过 25 MB，没有加上。")
+    }
+
     /// A lot that comes to nothing lets go all the same: none picked after all says nothing, none read says so.
     @MainActor
     func testALotThatComesToNothingLetsGoAndSaysWhy() async {
