@@ -129,6 +129,9 @@ export class OpenCodeCompanion implements Companion {
   /** The model still to be set on the session gone on with, and the looks that found no models listed yet. */
   private wanted: { readonly model: string; readonly variant: string | null } | null;
   private modelLooks = 0;
+  /** Number of in-flight `say()` HTTP requests, and the outcome of the last attempt (`#2903`). */
+  private saying = 0;
+  private sayOutcome: "none" | "ok" | "failed" = "none";
 
   constructor(private readonly o: OpenCodeCompanionOptions) {
     this.loc = `directory=${encodeURIComponent(o.cwd)}`;
@@ -414,21 +417,37 @@ export class OpenCodeCompanion implements Companion {
     });
   }
 
-  /** Whether `say` can deliver through the companion's server right now without falling back to typing into the TUI. */
-  canSay(): boolean {
-    if (!this.server || this.stopped) return false;
+  /** How `say` through the companion's server stands right now (`#2903`, `#2904`). Never writes `lastActive` from
+   *  `GET /api/session`, and never hides a failed `POST /prompt` behind a session id. */
+  sayState(): "ready" | "sending" | "failed" | "none" {
+    if (!this.server || this.stopped) return "none";
+    if (this.saying > 0) return "sending";
+    if (this.sayOutcome === "failed") return "failed";
+    if (this.sayOutcome === "ok") return "ready";
     const at = this.o.args.indexOf("--session");
-    return Boolean(this.lastActive || (at >= 0 && this.o.args[at + 1]));
+    return this.lastActive || (at >= 0 && this.o.args[at + 1]) ? "ready" : "none";
   }
 
   /** A message to the session the TUI is on (docs/chatroom-v0.md §12): the server starts a turn with it, or takes it
-   *  after the one at work. False before the TUI has a session. */
+   *  after the one at work. False before the TUI has a session, or when the server refuses the prompt. */
   async say(text: string): Promise<boolean> {
-    const id = await this.session();
-    if (!id) return false;
-    this.lastActive ??= id;
-    await this.call("POST", `/api/session/${encodeURIComponent(id)}/prompt?${this.loc}`, { text });
-    return true;
+    if (!this.server || this.stopped) return false;
+    this.saying += 1;
+    try {
+      const id = await this.session();
+      if (!id) {
+        this.sayOutcome = "none";
+        return false;
+      }
+      await this.call("POST", `/api/session/${encodeURIComponent(id)}/prompt?${this.loc}`, { text });
+      this.sayOutcome = "ok";
+      return true;
+    } catch {
+      this.sayOutcome = "failed";
+      return false;
+    } finally {
+      this.saying -= 1;
+    }
   }
 
   /** 撤回 (user #288, #296): the session the TUI is on goes back to before the message `pick` chooses among its

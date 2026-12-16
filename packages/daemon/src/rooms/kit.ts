@@ -8,7 +8,7 @@ import { statSync } from "node:fs";
 import type { RoomDelivery } from "./delivery.js";
 import { leftIn, lifetimeOf } from "./lifetime.js";
 import { YOU } from "./names.js";
-import { agentName, seatMeets, type SeatLive, type SeatLookup } from "./state.js";
+import { agentName, seatMeets, STATE_MEETS, WAITER_RECONNECTING, type SeatLive, type SeatLookup } from "./state.js";
 import { classicFrom, defaultBg, LIBRARY_SAYS, pixelFrom, type ClassicAvatar, type PixelAvatar } from "./avatars.js";
 import { stageItemFor, type StageSources } from "./stage.js";
 import { when } from "./when.js";
@@ -886,8 +886,9 @@ export class RoomKit {
     const lines = message.to.map((handle) => {
       if (handle === YOU) return "@you: the user sees it in the room";
       const target = now.seats.find((s) => s.handle === handle);
+      const delivered = now.receipts[String(message.seq)]?.[handle] === "delivered";
       const live = this.liveOf(target?.terminal);
-      return `@${handle}: ${seatMeets(live)}${target?.muted ? ` (muted by @${target.muted.by}: it can read, but can not answer until unmuted)` : ""}`;
+      return `@${handle}: ${delivered ? STATE_MEETS.idle : seatMeets(live)}${target?.muted ? ` (muted by @${target.muted.by}: it can read, but can not answer until unmuted)` : ""}`;
     });
     return [`#${message.seq} sent in ${where}${now.paused ? " (the user has paused this room: nothing is given until they resume it)" : ""}.`, ...lines, "Do not wait for a reply: one arrives as a room message when it is written."].join("\n");
   }
@@ -1004,14 +1005,25 @@ export class RoomKit {
     return `#${m.seq} ${hm(m.at)}${aboutTag(m, room.tasks)} @${m.from}${m.to.length ? ` → ${m.to.map((h) => `@${h}`).join(" ")}` : ""}${m.replyTo === undefined ? "" : ` (re #${m.replyTo})`}${parts > 1 ? ` — part ${p} of ${parts}` : ""}\n${text}${m.files?.length && p === parts ? `\nFiles: ${m.files.join(", ")}` : ""}${p < parts ? `\n(room_read { seq: ${m.seq}, part: ${p + 1} } for the rest)` : ""}${answers ? `\n(${answers} repl${answers === 1 ? "y" : "ies"} to it: room_read { replies: ${m.seq} })` : ""}${opener === undefined ? "" : `\n(said in #${opener}'s conversation: room_read { replies: ${opener} })`}`;
   }
 
-  /** Live seat state as delivery actually sees it: typing-only blockers do not stop a live waiting hook program. */
+  /** Live seat state as delivery actually sees it: a live waiter bypasses terminal typing; a recently disconnected
+   *  waiter holds delivery during GONE_MS while waiting to reconnect (review #2902). */
   private liveOf(terminal: string | undefined): SeatLive | null {
     if (!terminal) return null;
     const live = this.o.seat(terminal);
-    if (!live) return null;
-    if (live.sayBlocked && live.sayBlockedTypingOnly && this.o.delivery.waitingNow(terminal)) {
-      const { sayBlocked: _ignored, sayBlockedTypingOnly: _ignoredTyping, ...rest } = live;
-      return rest;
+    if (!live || live.state !== "idle") return live;
+    const w = this.o.delivery.waiterState(terminal);
+    if (w === "live") {
+      if (live.sayBlocked && live.sayBlockedTypingOnly) {
+        const { sayBlocked: _ignored, sayBlockedTypingOnly: _ignoredTyping, ...rest } = live;
+        return rest;
+      }
+      return live;
+    }
+    if (w === "grace") {
+      if (!live.sayBlocked || live.sayBlockedTypingOnly) {
+        return { ...live, sayBlocked: WAITER_RECONNECTING, sayBlockedTypingOnly: true };
+      }
+      return live;
     }
     return live;
   }

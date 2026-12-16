@@ -14,13 +14,23 @@ export type SeatCard = SeatWas & {
   readonly node: string | null;
 };
 
+/** How a resting terminal's waiting hook program (`RoomDelivery.wait`) stands right now:
+ *  - `"live"`: actively listening (messages deliver immediately via hook without typing)
+ *  - `"grace"`: recently disconnected within `GONE_MS` (delivery waits for reconnect before falling back to typing)
+ *  - `"none"`: no live waiting program (delivery uses `host.say`) */
+export type WaiterState = "live" | "grace" | "none";
+
+/** Reason shown when an idle seat's waiting hook program disconnected within `GONE_MS` and delivery is holding for it. */
+export const WAITER_RECONNECTING = "等待接收程序重新连接";
+/** Reason shown while an asynchronous companion delivery (`companion.say`) is currently in flight. */
+export const SAY_SENDING = "正在尝试投递";
+
 export type SeatLive = {
   readonly state: SeatState;
   readonly card: SeatCard;
-  /** When `state === "idle"` yet `host.say` cannot deliver right now: why (never contains terminal input text). */
+  /** When `state === "idle"` yet delivery cannot go in right now: why (never contains terminal input text). */
   readonly sayBlocked?: string;
-  /** True when `sayBlocked` only prevents typed terminal delivery (`host.say`) and a live waiting hook program
-   *  (`RoomDelivery.waitingNow`) still delivers directly without typing. */
+  /** True when `sayBlocked` does not prevent a live waiting hook program (`WaiterState = "live"`) from delivering. */
   readonly sayBlockedTypingOnly?: boolean;
 };
 
@@ -44,7 +54,9 @@ export const STATE_MEETS: Readonly<Record<SeatState, string>> = {
 /** What a message addressed to a seat in its current live state meets (including why an idle seat cannot take input). */
 export function seatMeets(live: SeatLive | null): string {
   if (!live) return STATE_MEETS.exited;
-  if (live.state === "idle" && live.sayBlocked) return `idle，但现在打不进去：${live.sayBlocked}`;
+  if (live.state === "idle" && live.sayBlocked) {
+    return live.sayBlocked === SAY_SENDING ? `idle，${live.sayBlocked}` : `idle，但现在打不进去：${live.sayBlocked}`;
+  }
   return STATE_MEETS[live.state];
 }
 

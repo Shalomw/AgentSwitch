@@ -15,7 +15,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { agentName, type SeatLive, type SeatLookup, type SeatState } from "./state.js";
+import { agentName, type SeatLive, type SeatLookup, type SeatState, type WaiterState } from "./state.js";
 import { YOU } from "./names.js";
 import { MAX_SESSION_TEXT, type Message, type Room, type RoomStore, type Seat } from "./store.js";
 
@@ -251,10 +251,12 @@ export class RoomDelivery {
   /** Whether this terminal's agent can be woken while it rests. */
   canWake(terminal: string): boolean { return this.wakes.has(terminal); }
 
-  /** Whether a waiting hook program is currently listening (or was seen moments ago) and takes messages directly
-   *  without typing into the terminal (`host.say`). */
-  waitingNow(terminal: string): boolean {
-    return this.waiters.has(terminal) || (this.wakes.has(terminal) && this.now() - (this.seen.get(terminal) ?? 0) < GONE_MS);
+  /** How this terminal's waiting hook program stands right now (`"live"` listening, `"grace"` disconnected within
+   *  `GONE_MS` while delivery holds off, `"none"` falling back to `host.say`). */
+  waiterState(terminal: string): WaiterState {
+    if (this.waiters.has(terminal)) return "live";
+    if (this.wakes.has(terminal) && this.now() - (this.seen.get(terminal) ?? 0) < GONE_MS) return "grace";
+    return "none";
   }
 
   /** Everything that has not arrived is looked at again: after a message, a seat, a pause, and every little while (a

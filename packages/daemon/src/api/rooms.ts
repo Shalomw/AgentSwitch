@@ -20,7 +20,7 @@ import { SAFEGUARD_REWIND } from "../rooms/settings.js";
 import { when } from "../rooms/when.js";
 import { classicFrom, defaultBg, EMOJI, FACES, pixelFrom, type ClassicAvatar, type PixelAvatar } from "../rooms/avatars.js";
 import { PIXEL_ART } from "../rooms/avatarArt.js";
-import type { SeatCard, SeatLive, SeatState } from "../rooms/state.js";
+import { WAITER_RECONNECTING, type SeatCard, type SeatLive, type SeatState, type WaiterState } from "../rooms/state.js";
 
 export type { SeatCard, SeatState } from "../rooms/state.js";
 import { goesOnWith, isTypingOnlySayBlock, SAY_BLOCK_REASONS, type TerminalHost, type TerminalInfo } from "../terminals/host.js";
@@ -123,32 +123,33 @@ export function runningOf(info: TerminalInfo): Running {
 }
 
 /** Why an idle terminal cannot take a room message right now; null when it can (or is not idle). Never contains
- *  terminal input text (lead #2895). When `canWake` is true (a live waiting hook program delivers directly without
- *  typing), typing-only blockers on the terminal screen do not prevent delivery. */
-export function seatSayBlocked(info: TerminalInfo | null, canWake = false): string | null {
+ *  terminal input text (lead #2895, review #2902). When `waiter === "live"`, a listening hook program delivers
+ *  directly without typing; when `waiter === "grace"`, delivery holds during `GONE_MS` for the program to reconnect. */
+export function seatSayBlocked(info: TerminalInfo | null, waiter: WaiterState = "none"): string | null {
   if (!info || seatState(info) !== "idle") return null;
   const reason = info.sayBlocked !== undefined
     ? info.sayBlocked
     : (info.permissions?.length ? SAY_BLOCK_REASONS.waiting : info.choices?.own ? SAY_BLOCK_REASONS.choices : null);
-  if (!reason) return null;
-  if (canWake && isTypingOnlySayBlock(reason)) return null;
+  if (reason && !isTypingOnlySayBlock(reason)) return reason;
+  if (waiter === "live") return null;
+  if (waiter === "grace") return WAITER_RECONNECTING;
   return reason;
 }
 
 /** A terminal as a seat is now, for the rooms' own work (delivery, the Kit). */
-export function seatLive(info: TerminalInfo | null, canWake = false): SeatLive | null {
+export function seatLive(info: TerminalInfo | null, waiter: WaiterState = "none"): SeatLive | null {
   if (!info) return null;
   const state = seatState(info);
-  const sayBlocked = state === "idle" ? seatSayBlocked(info, canWake) : null;
+  const sayBlocked = state === "idle" ? seatSayBlocked(info, waiter) : null;
   return {
     state,
     card: { ...wasOf(info), mode: info.modeNow ?? info.mode, node: null },
     ...(sayBlocked ? { sayBlocked } : {}),
-    ...(sayBlocked && isTypingOnlySayBlock(sayBlocked) ? { sayBlockedTypingOnly: true } : {}),
+    ...(sayBlocked && (sayBlocked === WAITER_RECONNECTING || isTypingOnlySayBlock(sayBlocked)) ? { sayBlockedTypingOnly: true } : {}),
   };
 }
 
-export function seatView(seat: Seat, host: TerminalHost | undefined, kit?: (terminal: string) => boolean, stats?: SeatStats, unread = 0, canWake = false): SeatView {
+export function seatView(seat: Seat, host: TerminalHost | undefined, kit?: (terminal: string) => boolean, stats?: SeatStats, unread = 0, waiter: WaiterState = "none"): SeatView {
   const info = seat.terminal ? host?.get(seat.terminal) ?? null : null;
   const base = { handle: seat.handle, kind: seat.kind, terminal: seat.terminal ?? null, face: seat.face, joinedAt: seat.joinedAt, addedBy: seat.addedBy, canAdd: seat.canAdd, byAgent: seat.byAgent, left: seat.left ?? null, muted: seat.muted !== undefined, mutedBy: seat.muted?.by ?? null,
     rewound: seat.rewound ? { at: seat.rewound.at, why: seat.rewound.why, seq: seat.rewound.seq, marked: seat.rewound.marked } : null };
@@ -157,7 +158,7 @@ export function seatView(seat: Seat, host: TerminalHost | undefined, kit?: (term
   const from = seat.imported?.node || null;
   const turn = info && seat.terminal ? host?.lastTurn?.(seat.terminal) ?? null : null;
   const failed = info && info.status !== "working" && info.status !== "exited" && turn && !turn.ok && !turn.retrying && turn.at >= info.statusSince - 5_000 ? { at: turn.at, line: turn.line.slice(0, 300) } : null;
-  const sayBlocked = seatSayBlocked(info, canWake);
+  const sayBlocked = seatSayBlocked(info, waiter);
   return { ...base, from, compacting: info?.status === "working" && info.activity?.tool === "Compact", failed, retrying: info?.retry ?? null, state: seatState(info), ...(sayBlocked ? { sayBlocked } : {}), card: was ? { ...was, mode: info ? info.modeNow ?? info.mode : null, node: info ? null : from } : null, kit: seat.terminal && info && kit ? kit(seat.terminal) : false, stats: stats ?? { wakes: 0, chars: 0, posts: 0, calls: 0 }, unread,
     asks: info?.choices && info.status !== "exited" ? { title: info.choices.title, options: info.choices.options.map((o) => o.label), selected: info.choices.selected, trust: trustYes(info) !== null } : null };
 }
@@ -202,9 +203,9 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     throw err;
   };
 
-  const waitingNow = (terminal: string | undefined): boolean => (terminal ? deps.roomDelivery?.waitingNow(terminal) ?? false : false);
+  const waiterOf = (terminal: string | undefined): WaiterState => (terminal ? deps.roomDelivery?.waiterState(terminal) ?? "none" : "none");
   const seatsOf = (room: Room): SeatView[] => { const unread = rooms.unreadCounts(room.id); return room.seats.map((seat) => {
-    const view = { ...seatView(seat, host(), hasKit, room.stats[seat.handle], seat.kind === "session" && seat.left === undefined ? unread.get(seat.handle) ?? 0 : 0, waitingNow(seat.terminal)), avatar: rooms.avatarOf(seat), ...(seat.kind === "user" ? { name: rooms.userName() } : {}),
+    const view = { ...seatView(seat, host(), hasKit, room.stats[seat.handle], seat.kind === "session" && seat.left === undefined ? unread.get(seat.handle) ?? 0 : 0, waiterOf(seat.terminal)), avatar: rooms.avatarOf(seat), ...(seat.kind === "user" ? { name: rooms.userName() } : {}),
       // Working, for another room's message or the user's word in its terminal (user #636): not typing here.
       ...(seat.kind === "session" && seat.terminal && deps.roomDelivery && !deps.roomDelivery.workingFor(seat.terminal, room.id) ? { elsewhere: true } : {}) };
     // What it is called now is kept for the day its terminal is gone.
@@ -553,7 +554,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     try {
       const made = seat(c.req.param("id"), body.data.terminal, body.data.canAdd);
       deps.roomsChanged?.(c.req.param("id"));
-      return c.json({ seat: seatView(made, host(), hasKit, undefined, 0, waitingNow(made.terminal)) }, 201);
+      return c.json({ seat: seatView(made, host(), hasKit, undefined, 0, waiterOf(made.terminal)) }, 201);
     } catch (err) { return refused(c, err); }
   });
 
@@ -574,7 +575,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const named = body.data.name === undefined ? handle : rooms.rename(id, YOU, handle, body.data.name).handle;
       const seat = rooms.get(id).seats.find((s) => s.handle === named);
       if (!seat) throw new RoomError(404, `房间里没有 @${handle}`);
-      return c.json({ seat: seatView(seat, host(), hasKit, undefined, 0, waitingNow(seat.terminal)) });
+      return c.json({ seat: seatView(seat, host(), hasKit, undefined, 0, waiterOf(seat.terminal)) });
     } catch (err) { return refused(c, err); }
   });
 
@@ -657,7 +658,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       if (info.status === "exited") throw new RoomError(409, "这个会话已经结束，恢复之后再拉进来");
       const taken = rooms.rebind(id, handle, info.id, wasOf(info));
       deps.roomsChanged?.(id);
-      return c.json({ seat: seatView(taken, host(), hasKit, undefined, 0, waitingNow(taken.terminal)) });
+      return c.json({ seat: seatView(taken, host(), hasKit, undefined, 0, waiterOf(taken.terminal)) });
     } catch (err) { return refused(c, err); }
   });
 
@@ -681,7 +682,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const done = await resumeSeat(rooms, roomOrg(deps.callLocal), id, kept, (terminal) => { const now = host()?.get(terminal); return now ? wasOf(now) : null; });
       const after = host()?.get(done.terminal) ?? null;
       deps.roomsChanged?.(id);
-      return c.json({ seat: seatView(done.seat, host(), hasKit, undefined, 0, waitingNow(done.seat.terminal)), terminal: after ? { id: after.id, status: after.status } : { id: done.terminal } }, 201);
+      return c.json({ seat: seatView(done.seat, host(), hasKit, undefined, 0, waiterOf(done.seat.terminal)), terminal: after ? { id: after.id, status: after.status } : { id: done.terminal } }, 201);
     } catch (err) { return refused(c, err); }
   });
 

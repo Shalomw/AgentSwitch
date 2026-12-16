@@ -273,8 +273,9 @@ export type Companion = {
   /** Another model, or another level, for the session the program is on, where the companion can set them (OpenCode's
    *  server). What it is on afterwards; throws with a sentence a screen can show. */
   setModel?(want: { model?: string | null; variant?: string | null; session?: string | null }): Promise<{ model: string; variant: string | null }>;
-  /** Whether `say` can deliver through the companion's server right now without falling back to typing into the TUI. */
-  canSay?(): boolean;
+  /** How `companion.say` stands right now: `"ready"` (known session, no failed delivery pending), `"sending"` (HTTP
+   *  request in flight), `"failed"` (last `say` attempt failed), or `"none"` (stopped or no session yet). */
+  sayState?(): "ready" | "sending" | "failed" | "none";
   /** A text for the session the program is on, as a message to it, where the companion's server takes one
    *  (OpenCode's `prompt`: it starts a turn, or is taken after the one at work). False: it has no session yet. */
   say?(text: string): Promise<boolean>;
@@ -755,6 +756,8 @@ export const SAY_BLOCK_REASONS = {
   waiting: "正在等权限或回答",
   autoRetry: "正在自动重试",
   confirming: "正在确认上一轮结果",
+  sending: "正在尝试投递",
+  companionFailed: "上次通过伴随服务投递失败",
   unsupported: "该终端不支持直接输入投递",
   learning: "正在读取命令列表",
   setup: "正在做首次设置",
@@ -2337,7 +2340,12 @@ export class TerminalHost {
     if (s.mainStatus !== "idle") return SAY_BLOCK_REASONS.working;
     if (this.retryBusy(s)) return SAY_BLOCK_REASONS.autoRetry;
     if (s.agyHolding || s.codexLook !== null) return SAY_BLOCK_REASONS.confirming;
-    if (!afterCompanion && s.companion?.say && (s.companion.canSay ? s.companion.canSay() : true)) return null;
+    if (!afterCompanion && s.companion?.say) {
+      const state = s.companion.sayState ? s.companion.sayState() : "ready";
+      if (state === "ready") return null;
+      if (state === "sending") return SAY_BLOCK_REASONS.sending;
+      if (state === "failed") return this.sayBlockReason(s, true) !== null ? SAY_BLOCK_REASONS.companionFailed : null;
+    }
     if (s.acp) return null;
     if (!SAY_HARNESSES.has(s.harness)) return SAY_BLOCK_REASONS.unsupported;
     if (this.choicesNow(s)) {

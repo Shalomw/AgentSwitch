@@ -2,6 +2,8 @@
  *  screen, first-run setup, auto-retry in flight, post-turn confirmation hold, missing prompt, or unsupported harness
  *  without a live waiter. Never leaks terminal input text; delivers automatically on `look()` once the blocker clears. */
 
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,9 +11,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { seatLive, seatState, seatView } from "../src/api/rooms.js";
 import { RoomDelivery } from "../src/rooms/delivery.js";
 import { RoomKit } from "../src/rooms/kit.js";
+import { WAITER_RECONNECTING } from "../src/rooms/state.js";
 import { RoomStore } from "../src/rooms/store.js";
 import { SAY_BLOCK_REASONS, TerminalHost, type Companion, type Launcher, type TerminalEvent, type TerminalInfo } from "../src/terminals/host.js";
 import { AGY_STATUS_EVENT } from "../src/terminals/agy.js";
+import { OpenCodeCompanion } from "../src/terminals/opencodeTerminal.js";
+import type { StdioServe } from "../src/harness/opencodeStdio.js";
 
 const FAKE = join(import.meta.dirname, "fixtures", "fakeTerminalAgent.mjs");
 
@@ -58,7 +63,7 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
 
     const store = new RoomStore(dir);
     let delivery!: RoomDelivery;
-    const seat = (id: string) => seatLive(host.get(id), delivery.waitingNow(id));
+    const seat = (id: string) => seatLive(host.get(id), delivery.waiterState(id));
     delivery = new RoomDelivery({ store, seat, push: (id, text) => host.say(id, text) });
     const kit = new RoomKit({ store, seat, delivery });
 
@@ -231,7 +236,7 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
       start: async () => ({ args: [FAKE], env: { ...(process.env as Record<string, string>) } }),
       attach: () => undefined,
       stop: () => undefined,
-      canSay: () => ocReady,
+      sayState: () => (ocReady ? "ready" : "none"),
       say: async (text) => { if (!ocReady) return false; ocSent.push(text); return true; },
     });
 
@@ -272,11 +277,12 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
     await until(() => host.screen(cc.id).rows.some((r) => r.includes("draft-secret")));
     const ctl = new AbortController();
     const ccWait = delivery.wait(cc.id, ctl.signal);
-    expect(seatLive(host.get(cc.id), delivery.waitingNow(cc.id))?.sayBlocked).toBeUndefined();
+    expect(seatLive(host.get(cc.id), delivery.waiterState(cc.id))?.sayBlocked).toBeUndefined();
     ctl.abort();
     await ccWait;
+    expect(seatLive(host.get(cc.id), delivery.waiterState(cc.id))).toMatchObject({ state: "idle", sayBlocked: WAITER_RECONNECTING });
     now += 20_000;
-    expect(seatLive(host.get(cc.id), delivery.waitingNow(cc.id))).toMatchObject({ state: "idle", sayBlocked: "输入框里有字" });
+    expect(seatLive(host.get(cc.id), delivery.waiterState(cc.id))).toMatchObject({ state: "idle", sayBlocked: "输入框里有字" });
     expect((await kit.call(pi.id, "room_info", { show: "members" })).text).toContain("idle，但现在打不进去：输入框里有字");
 
     // 3. OpenCode companion ready -> not blocked even with no prompt line; when companion has no session yet -> falls back to typing checks.
@@ -306,7 +312,87 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
     // 6. Synthetic TerminalInfo with `choices.own === true` or `permissions` still works in `seatLive`, and no reason uses `。`.
     const synthOwn = { id: "s1", harness: "codex", cwd: "/w", workdir: "/w", model: null, modelNow: null, modeNow: null, mode: "default", name: "x", status: "idle", notices: [], permissions: [], choices: { title: "Models", options: [{ label: "a" }], selected: 0, own: true }, profile: null } as unknown as TerminalInfo;
     expect(seatLive(synthOwn)).toMatchObject({ state: "idle", sayBlocked: "屏幕上有选项列表" });
-    for (const reason of Object.values(SAY_BLOCK_REASONS)) expect(reason).not.toContain("。");
+    for (const reason of [...Object.values(SAY_BLOCK_REASONS), WAITER_RECONNECTING]) expect(reason).not.toContain("。");
+  }, 20_000);
+
+  it("distinguishes live waiter from 15s reconnect grace window and keeps delivered reply accurate (review #2902)", async () => {
+    let now = 2_000_000;
+    const dir = mkdtempSync(join(tmpdir(), "as-seat-grace-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const host = new TerminalHost({ launcher: fakeLauncher(), choiceLookMs: 20, now: () => now });
+    closers.push(() => host.closeAll());
+
+    const sender = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const cc = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const ccEvents: TerminalEvent[] = [];
+    host.subscribe(cc.id, null, (e) => ccEvents.push(e));
+    await until(() => host.get(sender.id)!.title === "fake agent" && host.get(cc.id)!.title === "fake agent");
+
+    const store = new RoomStore(dir, () => now);
+    let delivery!: RoomDelivery;
+    const seat = (id: string) => seatLive(host.get(id), delivery.waiterState(id));
+    delivery = new RoomDelivery({ store, seat, push: (id, text) => host.say(id, text), now: () => now });
+    const kit = new RoomKit({ store, seat, delivery });
+
+    const room = store.create({ name: "宽限期验证" });
+    store.seat(room.id, { terminal: sender.id, was: { agent: "claude-code", name: "lead", cwd: tmpdir(), model: null, profile: null } });
+    store.seat(room.id, { terminal: cc.id, was: { agent: "claude-code", name: "cc", cwd: tmpdir(), model: null, profile: null } });
+
+    const secret = "grace-secret-draft-77";
+    host.write(cc.id, `typed ${secret}\r`);
+    await until(() => host.screen(cc.id).rows.some((r) => r.includes(secret)));
+
+    // 1. Live waiter picks up message -> room_post answers as delivered ("idle: it gets the message now"), NOT reconnecting!
+    const liveWait = delivery.wait(cc.id);
+    expect((await kit.call(sender.id, "room_info", { show: "members" })).text).toContain("@cc —");
+    const liveInfo = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+    expect(liveInfo.slice(liveInfo.indexOf("@cc"))).toContain("idle: it gets the message now");
+    const firstPost = (await kit.call(sender.id, "room_post", { text: "@cc 活跃接走" })).text;
+    expect(firstPost).toContain("@cc: idle: it gets the message now");
+    expect(firstPost).not.toContain(WAITER_RECONNECTING);
+    expect(await liveWait).toMatchObject({ text: expect.stringContaining("@cc 活跃接走") });
+    expect(store.get(room.id).receipts[1]?.cc).toBe("delivered");
+
+    // 2. Aborted waiter enters 15s grace window -> 0ms..14999ms reports WAITER_RECONNECTING and keeps receipt "sent".
+    const ctl = new AbortController();
+    const aborted = delivery.wait(cc.id, ctl.signal);
+    ctl.abort();
+    await aborted;
+
+    const gracePost = (await kit.call(sender.id, "room_post", { text: "@cc 宽限期内" })).text;
+    expect(gracePost).toContain(`@cc: idle，但现在打不进去：${WAITER_RECONNECTING}`);
+    expect(gracePost).not.toContain("it gets the message now");
+    expect(gracePost).not.toContain(secret);
+    expect(store.get(room.id).receipts[2]?.cc).toBe("sent");
+
+    // At 14999ms: still in grace window -> still WAITER_RECONNECTING, still "sent", nothing typed.
+    now += 14_999;
+    delivery.look();
+    await sleep(25);
+    expect(store.get(room.id).receipts[2]?.cc).toBe("sent");
+    const info14999 = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+    expect(info14999.slice(info14999.indexOf("@cc"))).toContain(`idle，但现在打不进去：${WAITER_RECONNECTING}`);
+    expect(info14999).not.toContain(secret);
+    expect(outText(ccEvents)).not.toContain("宽限期内");
+
+    // At 15000ms: grace ends -> falls back to host.say -> reports draft without leaking text, receipt stays "sent".
+    now += 1;
+    delivery.look();
+    await sleep(25);
+    expect(store.get(room.id).receipts[2]?.cc).toBe("sent");
+    const info15000 = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+    expect(info15000.slice(info15000.indexOf("@cc"))).toContain("idle，但现在打不进去：输入框里有字");
+    expect(info15000).not.toContain(secret);
+    expect(outText(ccEvents)).not.toContain("宽限期内");
+
+    // 3. Clear draft -> room_info reports ready, next look() delivers automatically!
+    host.write(cc.id, "setup-done\r");
+    await until(() => !host.screen(cc.id).rows.some((r) => r.includes(secret)) && host.screen(cc.id).rows.some((r) => r.includes("❯")));
+    const infoReady = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+    expect(infoReady.slice(infoReady.indexOf("@cc"))).toContain("idle: it gets the message now");
+    delivery.look();
+    await until(() => outText(ccEvents).includes("宽限期内"));
+    await until(() => store.get(room.id).receipts[2]?.cc === "delivered");
   }, 20_000);
 
   it("reports learning commands while learnCommands holds `/` in the input box, then clears once done", async () => {
@@ -333,5 +419,144 @@ describe("idle seat truth when host.say refuses (#2895)", () => {
     await learning;
     await until(() => seatLive(host.get(codex.id))?.sayBlocked === undefined, 3000);
     expect(await host.say(codex.id, "after-learn")).toBe(true);
+  }, 20_000);
+
+  it("handles real OpenCodeCompanion 503 failure, recovery, first-try 204, and 404->new-session failover (#2903, #2904)", async () => {
+    let sessions: { id: string; time: { created: number } }[] = [];
+    let promptHandler: (id: string) => { status: number; body?: string } = () => ({ status: 204 });
+    const postedSessions: string[] = [];
+
+    const server = createServer((req, res) => {
+      req.resume();
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (url.pathname === "/api/session/active") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: {} })); return; }
+      if (url.pathname === "/api/permission/request" || url.pathname === "/api/form") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: [] })); return; }
+      if (url.pathname === "/api/event") { res.writeHead(200, { "content-type": "text/event-stream" }); return; }
+      if (req.method === "GET" && url.pathname === "/api/session") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: sessions }));
+        return;
+      }
+      const pm = /^\/api\/session\/([^/]+)\/prompt$/.exec(url.pathname);
+      if (req.method === "POST" && pm) {
+        const sid = decodeURIComponent(pm[1]!);
+        postedSessions.push(sid);
+        const reply = promptHandler(sid);
+        res.writeHead(reply.status, { "content-type": "application/json" });
+        res.end(reply.body ?? "");
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    closers.push(() => server.close());
+    const port = (server.address() as AddressInfo).port;
+    const fakeServe = async (): Promise<StdioServe> => ({
+      url: `http://127.0.0.1:${port}`,
+      password: "pw",
+      stderrTail: () => "",
+      child: { once: () => undefined, kill: () => true } as unknown as StdioServe["child"],
+    });
+
+    const spawnOc = async () => {
+      const comp = new OpenCodeCompanion({ binary: "opencode", cwd: tmpdir(), env: {}, args: [], asks: false, pollMs: 60_000, serve: fakeServe });
+      const launcher: Launcher = (req) => ({
+        file: process.execPath,
+        args: [FAKE],
+        env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id },
+        hooks: false,
+        companion: {
+          start: async () => { await comp.start(); return { args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id } }; },
+          attach: (link) => comp.attach(link),
+          stop: () => comp.stop(),
+          sayState: () => comp.sayState(),
+          say: (text) => comp.say(text),
+        },
+      });
+      const host = new TerminalHost({ launcher, choiceLookMs: 20 });
+      closers.push(() => host.closeAll());
+      const sender = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+      const oc = await host.spawn({ harness: "opencode", cwd: tmpdir() });
+      await until(() => host.get(sender.id)!.title === "fake agent" && host.get(oc.id)!.title === "fake agent");
+      const dir = mkdtempSync(join(tmpdir(), "as-seat-oc-"));
+      closers.push(() => rmSync(dir, { recursive: true, force: true }));
+      const store = new RoomStore(dir);
+      let delivery!: RoomDelivery;
+      const seat = (id: string) => seatLive(host.get(id), delivery.waiterState(id));
+      delivery = new RoomDelivery({ store, seat, push: (id, text) => host.say(id, text) });
+      const kit = new RoomKit({ store, seat, delivery });
+      const room = store.create({ name: "oc-room" });
+      store.seat(room.id, { terminal: sender.id, was: { agent: "claude-code", name: "lead", cwd: tmpdir(), model: null, profile: null } });
+      store.seat(room.id, { terminal: oc.id, was: { agent: "opencode", name: "oc", cwd: tmpdir(), model: null, profile: null } });
+      return { host, sender, oc, store, delivery, kit, room };
+    };
+
+    // A (#2903): GET finds ses_1, POST returns 503 while terminal has draft -> sending during post, failed afterwards (no 503/draft leaked), recovers on 204!
+    {
+      const { host, sender, oc, store, delivery, kit, room } = await spawnOc();
+      host.write(oc.id, "typed oc-secret-draft\r");
+      await until(() => host.screen(oc.id).rows.some((r) => r.includes("oc-secret-draft")));
+      sessions = [{ id: "ses_1", time: { created: Date.now() } }];
+      promptHandler = () => ({ status: 503, body: '{"error":"upstream-secret-503"}' });
+
+      const postText = (await kit.call(sender.id, "room_post", { text: "@oc 试一下" })).text;
+      expect(postText).toContain("@oc: idle，正在尝试投递");
+      expect(postText).not.toContain("输入框里有字");
+      expect(postText).not.toContain("oc-secret-draft");
+
+      await until(() => host.get(oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
+      expect(store.get(room.id).receipts[1]?.oc).toBe("sent");
+      const failInfo = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+      expect(failInfo.slice(failInfo.indexOf("@oc"))).toContain(`idle，但现在打不进去：${SAY_BLOCK_REASONS.companionFailed}`);
+      expect(failInfo).not.toContain("503");
+      expect(failInfo).not.toContain("upstream-secret-503");
+      expect(failInfo).not.toContain("oc-secret-draft");
+
+      // Server recovers -> look() retries and delivers!
+      promptHandler = () => ({ status: 204 });
+      delivery.look();
+      await until(() => store.get(room.id).receipts[1]?.oc === "delivered");
+      const okInfo = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+      expect(okInfo.slice(okInfo.indexOf("@oc"))).toContain("idle: it gets the message now");
+    }
+
+    // B (#2903 reverse): first GET finds ses_ok and POST returns 204 while terminal has draft -> room_post says 正在尝试投递 (not 输入框里有字), then delivered!
+    {
+      const { host, sender, oc, store, kit, room } = await spawnOc();
+      host.write(oc.id, "typed oc-reverse-draft\r");
+      await until(() => host.screen(oc.id).rows.some((r) => r.includes("oc-reverse-draft")));
+      sessions = [{ id: "ses_ok", time: { created: Date.now() } }];
+      promptHandler = () => ({ status: 204 });
+
+      const postText = (await kit.call(sender.id, "room_post", { text: "@oc 首次成功" })).text;
+      expect(postText).toContain("@oc: idle，正在尝试投递");
+      expect(postText).not.toContain("输入框里有字");
+      await until(() => store.get(room.id).receipts[1]?.oc === "delivered");
+      const okInfo = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+      expect(okInfo.slice(okInfo.indexOf("@oc"))).toContain("idle: it gets the message now");
+    }
+
+    // C (#2904): ses_old returns 404, then list replaces it with ses_new returning 204 -> next look() must NOT stay stuck on ses_old!
+    {
+      postedSessions.length = 0;
+      const { host, sender, oc, store, delivery, kit, room } = await spawnOc();
+      host.write(oc.id, "typed oc-404-draft\r");
+      await until(() => host.screen(oc.id).rows.some((r) => r.includes("oc-404-draft")));
+      sessions = [{ id: "ses_old", time: { created: Date.now() } }];
+      promptHandler = (sid) => (sid === "ses_new" ? { status: 204 } : { status: 404 });
+
+      await kit.call(sender.id, "room_post", { text: "@oc 换会话" });
+      await until(() => host.get(oc.id)?.sayBlocked === SAY_BLOCK_REASONS.companionFailed);
+      expect(postedSessions).toEqual(["ses_old"]);
+      expect(store.get(room.id).receipts[1]?.oc).toBe("sent");
+
+      // Server now lists only ses_new -> next look() discovers ses_new and delivers!
+      sessions = [{ id: "ses_new", time: { created: Date.now() } }];
+      delivery.look();
+      await until(() => store.get(room.id).receipts[1]?.oc === "delivered");
+      expect(postedSessions).toEqual(["ses_old", "ses_new"]);
+      const okInfo = (await kit.call(sender.id, "room_info", { show: "members" })).text;
+      expect(okInfo.slice(okInfo.indexOf("@oc"))).toContain("idle: it gets the message now");
+    }
   }, 20_000);
 });
