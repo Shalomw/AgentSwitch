@@ -51,9 +51,9 @@ final class ReadsInOrderTests: XCTestCase {
 
     func testAnAnswerFromBeforeThatComesLateIsTheLaterOneAndNotKept() async throws {
         let (api, _) = api([Scripted(wait: .milliseconds(200), body: "old"), Scripted(body: "new")])
-        let old = Task { try await Self.read(api) }
+        let old = Task { try await ReadsInOrderTests.read(api) }
         try await Task.sleep(for: .milliseconds(30))
-        let new = try await Self.read(api)
+        let new = try await ReadsInOrderTests.read(api)
         XCTAssertEqual(new.0, "new")
         XCTAssertEqual(kept(api), "new")
         let late = try await old.value
@@ -65,18 +65,18 @@ final class ReadsInOrderTests: XCTestCase {
 
     func testAFailureFromBeforeIsTheLaterAnswer() async throws {
         let (api, _) = api([Scripted(wait: .milliseconds(200), fails: true), Scripted(body: "new")])
-        let old = Task { try await Self.read(api) }
+        let old = Task { try await ReadsInOrderTests.read(api) }
         try await Task.sleep(for: .milliseconds(30))
-        _ = try await Self.read(api)
+        _ = try await ReadsInOrderTests.read(api)
         let late = try await old.value
         XCTAssertEqual(late.0, "new", "no error over what a later read showed")
     }
 
     func testAnAnswerInItsTurnIsItsOwn() async throws {
         let (api, _) = api([Scripted(wait: .milliseconds(30), body: "first"), Scripted(wait: .milliseconds(120), body: "second")])
-        let first = Task { try await Self.read(api) }
+        let first = Task { try await ReadsInOrderTests.read(api) }
         try await Task.sleep(for: .milliseconds(10))
-        let second = try await Self.read(api)
+        let second = try await ReadsInOrderTests.read(api)
         let one = try await first.value
         XCTAssertEqual(one.0, "first")
         XCTAssertEqual(second.0, "second")
@@ -88,9 +88,9 @@ final class ReadsInOrderTests: XCTestCase {
     func testA304IsNotGivenToAnotherAsker() async throws {
         let (api, transport) = api([Scripted(wait: .milliseconds(150), body: "v1", etag: "\"B\""), Scripted(status: 304, etag: "\"A\""),
                                     Scripted(body: "v2", etag: "\"A\"")])
-        let whole = Task { try await Self.read(api, ["rooms"]) }
+        let whole = Task { try await ReadsInOrderTests.read(api, ["rooms"]) }
         try await Task.sleep(for: .milliseconds(30))
-        let same = try await Self.read(api, ["rooms"], etag: "\"A\"")
+        let same = try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"")
         XCTAssertEqual(same.1, 304)
         let got = try await whole.value
         XCTAssertEqual(got.1, 200, "words, not an unchanged it had no copy for")
@@ -100,9 +100,9 @@ final class ReadsInOrderTests: XCTestCase {
 
         // Its own words of the copy the 304 said holds: they stand.
         let (again, more) = self.api([Scripted(wait: .milliseconds(150), body: "v1", etag: "\"A\""), Scripted(status: 304, etag: "\"A\"")])
-        let first = Task { try await Self.read(again, ["rooms"]) }
+        let first = Task { try await ReadsInOrderTests.read(again, ["rooms"]) }
         try await Task.sleep(for: .milliseconds(30))
-        _ = try await Self.read(again, ["rooms"], etag: "\"A\"")
+        _ = try await ReadsInOrderTests.read(again, ["rooms"], etag: "\"A\"")
         let own = try await first.value
         XCTAssertEqual(own.0, "v1")
         XCTAssertEqual(more.requests.count, 2)
@@ -114,9 +114,9 @@ final class ReadsInOrderTests: XCTestCase {
         let (api, transport) = api([Scripted(wait: .milliseconds(40), body: "B", etag: "\"B\""),
                                     Scripted(wait: .milliseconds(150), status: 304, etag: "\"A\""),
                                     Scripted(body: "A", etag: "\"A\"")])
-        let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+        let old = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
         try await Task.sleep(for: .milliseconds(10))
-        let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+        let new = try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"")
         let older = try await old.value
         XCTAssertEqual(older.0, "B")
         XCTAssertEqual(new.1, 200)
@@ -128,9 +128,9 @@ final class ReadsInOrderTests: XCTestCase {
         // The copy taken is the one the 304 holds for: unchanged it is.
         let (again, more) = self.api([Scripted(wait: .milliseconds(40), body: "A", etag: "\"A\""),
                                       Scripted(wait: .milliseconds(150), status: 304, etag: "\"A\"")])
-        let first = Task { try await Self.read(again, ["rooms"], etag: "\"Z\"") }
+        let first = Task { try await ReadsInOrderTests.read(again, ["rooms"], etag: "\"Z\"") }
         try await Task.sleep(for: .milliseconds(10))
-        let second = try await Self.read(again, ["rooms"], etag: "\"A\"")
+        let second = try await ReadsInOrderTests.read(again, ["rooms"], etag: "\"A\"")
         _ = try await first.value
         XCTAssertEqual(second.1, 304)
         XCTAssertEqual(more.requests.count, 2)
@@ -142,9 +142,9 @@ final class ReadsInOrderTests: XCTestCase {
         let (api, transport) = api([Scripted(wait: .milliseconds(150), body: "B", etag: "\"B\""),
                                     Scripted(status: 304, etag: "\"A\""),
                                     Scripted(body: "A", etag: "\"A\"")])
-        let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+        let old = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
         try await Task.sleep(for: .milliseconds(20))
-        let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+        let new = try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"")
         XCTAssertEqual(new.1, 304)
         let late = try await old.value
         XCTAssertEqual(late.0, "A", "read again whole, not B over the A said to hold")
@@ -158,9 +158,9 @@ final class ReadsInOrderTests: XCTestCase {
         let (failing, _) = self.api([Scripted(wait: .milliseconds(150), body: "B", etag: "\"B\""), Scripted(status: 304, etag: "\"A\""),
                                      Scripted(fails: true)])
         failing.cache?.clear()
-        let first = Task { try await Self.read(failing, ["rooms"], etag: "\"A\"") }
+        let first = Task { try await ReadsInOrderTests.read(failing, ["rooms"], etag: "\"A\"") }
         try await Task.sleep(for: .milliseconds(20))
-        _ = try await Self.read(failing, ["rooms"], etag: "\"A\"")
+        _ = try await ReadsInOrderTests.read(failing, ["rooms"], etag: "\"A\"")
         do { _ = try await first.value; XCTFail("read again and failed: no B") } catch {}
         XCTAssertNil(kept(failing, ["rooms"]), "B not written while it was read again")
     }
@@ -184,10 +184,10 @@ final class ReadsInOrderTests: XCTestCase {
             built.cache = ResponseCache(folder: folder)
             built.coalescer = nil
             let api = built
-            let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+            let old = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
             try await Task.sleep(for: .milliseconds(10))
             do {
-                let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+                let new = try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"")
                 XCTAssertFalse(stopped, "stopped: no answer")
                 XCTAssertEqual(new.0, "A")
                 XCTAssertEqual(transport.requests.last?.url?.host, "100.64.0.1", "to the address there is now")
@@ -202,10 +202,10 @@ final class ReadsInOrderTests: XCTestCase {
     /// Review #2622 ①: numbered where the read goes out; one shared takes what it comes to.
     func testThoseSharingAReadTakeWhatItComesTo() async throws {
         let (api, transport) = api([Scripted(wait: .milliseconds(200), body: "v0", etag: "\"0\""), Scripted(body: "v1", etag: "\"1\"")], coalesce: true)
-        let first = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+        let first = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
         try await Task.sleep(for: .milliseconds(20))
-        let whole = try await Self.read(api, ["rooms"])
-        let joined = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+        let whole = try await ReadsInOrderTests.read(api, ["rooms"])
+        let joined = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
         let one = try await first.value
         let three = try await joined.value
         XCTAssertEqual(whole.0, "v1")
@@ -218,10 +218,10 @@ final class ReadsInOrderTests: XCTestCase {
     /// Review #2623: kept while a read before it is on its way, whatever else is read meanwhile.
     func testTheLaterAnswerIsKeptWhileOneBeforeIsOnItsWay() async throws {
         let (api, _) = api([Scripted(wait: .milliseconds(400), body: "v0"), Scripted(body: "v1")])
-        let old = Task { try await Self.read(api, ["rooms"]) }
+        let old = Task { try await ReadsInOrderTests.read(api, ["rooms"]) }
         try await Task.sleep(for: .milliseconds(20))
-        _ = try await Self.read(api, ["rooms"])
-        for i in 0..<60 { _ = try await Self.read(api, ["rooms", "r\(i)"]) }
+        _ = try await ReadsInOrderTests.read(api, ["rooms"])
+        for i in 0..<60 { _ = try await ReadsInOrderTests.read(api, ["rooms", "r\(i)"]) }
         let late = try await old.value
         XCTAssertEqual(late.0, "v1")
         XCTAssertEqual(kept(api, ["rooms"]), "v1")
@@ -233,10 +233,10 @@ final class ReadsInOrderTests: XCTestCase {
     func testReadsAskingForOtherThingsAreTheirOwn() async throws {
         let (api, _) = api([Scripted(wait: .milliseconds(150), body: "with the ampersand"), Scripted(body: "docs")])
         let first = Task {
-            try await Self.read(api, ["files"], query: [URLQueryItem(name: "path", value: "/docs&hidden=1"), URLQueryItem(name: "hidden", value: "0")])
+            try await ReadsInOrderTests.read(api, ["files"], query: [URLQueryItem(name: "path", value: "/docs&hidden=1"), URLQueryItem(name: "hidden", value: "0")])
         }
         try await Task.sleep(for: .milliseconds(20))
-        let second = try await Self.read(api, ["files"], query: [URLQueryItem(name: "path", value: "/docs"), URLQueryItem(name: "hidden", value: "1")])
+        let second = try await ReadsInOrderTests.read(api, ["files"], query: [URLQueryItem(name: "path", value: "/docs"), URLQueryItem(name: "hidden", value: "1")])
         let one = try await first.value
         XCTAssertEqual(second.0, "docs")
         XCTAssertEqual(one.0, "with the ampersand")
@@ -255,9 +255,9 @@ final class ReadsInOrderTests: XCTestCase {
 
     func testAnErrorOfTheMacMomentIsNoAnswerToGiveAnother() async throws {
         let (api, _) = api([Scripted(wait: .milliseconds(150), body: "v0"), Scripted(status: 503, body: #"{"error":"busy"}"#)])
-        let old = Task { try await Self.read(api) }
+        let old = Task { try await ReadsInOrderTests.read(api) }
         try await Task.sleep(for: .milliseconds(20))
-        let busy = try await Self.read(api)
+        let busy = try await ReadsInOrderTests.read(api)
         XCTAssertEqual(busy.1, 503)
         let got = try await old.value
         XCTAssertEqual(got.0, "v0", "a 503 says nothing of what is there")
@@ -269,9 +269,9 @@ final class ReadsInOrderTests: XCTestCase {
         for slow in [Scripted(wait: .milliseconds(140), fails: true), Scripted(wait: .milliseconds(140), error: .unreachable),
                      Scripted(wait: .milliseconds(140), status: 503, body: #"{"error":"busy"}"#)] {
             let (api, _) = api([slow, Scripted(status: 304, etag: "\"A\"")])
-            let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+            let old = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
             try await Task.sleep(for: .milliseconds(20))
-            let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+            let new = try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"")
             XCTAssertEqual(new.1, 304)
             let got: (String, Int)
             do { got = try await old.value } catch { return XCTFail("\(slow.status): the old trouble given: \(error)") }
@@ -281,11 +281,11 @@ final class ReadsInOrderTests: XCTestCase {
         }
         let (other, _) = api([Scripted(wait: .milliseconds(140), fails: true), Scripted(wait: .zero, status: 503, body: #"{"error":"busy"}"#),
                               Scripted(status: 304, etag: "\"A\"")])
-        let failing = Task { try await Self.read(other, ["rooms"], etag: "\"Z\"") }
+        let failing = Task { try await ReadsInOrderTests.read(other, ["rooms"], etag: "\"Z\"") }
         try await Task.sleep(for: .milliseconds(20))
-        let own = try await Self.read(other, ["rooms"], etag: "\"A\"")
+        let own = try await ReadsInOrderTests.read(other, ["rooms"], etag: "\"A\"")
         XCTAssertEqual(own.1, 503, "answered before the 304 was heard: its own")
-        _ = try await Self.read(other, ["rooms"], etag: "\"A\"")
+        _ = try await ReadsInOrderTests.read(other, ["rooms"], etag: "\"A\"")
         do { _ = try await failing.value; XCTFail("asked about Z: its own failure") } catch {}
     }
 
@@ -294,9 +294,9 @@ final class ReadsInOrderTests: XCTestCase {
     func testTroubleNotOfTheNetworkAfterA304IsItsOwn() async throws {
         for trouble in [APIError.pinMismatch(seen: "ab12"), .unauthorized] {
             let (api, _) = api([Scripted(wait: .milliseconds(140), error: trouble), Scripted(status: 304, etag: "\"A\"")])
-            let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+            let old = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
             try await Task.sleep(for: .milliseconds(20))
-            let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+            let new = try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"")
             XCTAssertEqual(new.1, 304)
             do {
                 let got = try await old.value
