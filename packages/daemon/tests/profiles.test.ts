@@ -2,7 +2,7 @@
  *  sessions linked in and nothing of the account carried over; the current one is what new terminals start under; the
  *  Mac's own folder is never written to. */
 
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1114,6 +1114,35 @@ describe("a Codex profile that signs in with a ChatGPT account (§6.2)", () => {
     store.keepLinked("codex", key.id);
     store.keepLinked("codex", "default");
     expect(store.homeOf("codex", key.id)).toBeNull();
+  });
+
+  it("shares the Mac's folder of thread locks, so a thread open in the Mac's own Codex is not written from it too (user #3465)", () => {
+    const { own, store } = codexWorld();
+    const team = store.create("codex", "Team", "subscription");
+    const dir = store.homeOf("codex", team.id)!;
+    expect(readlinkSync(join(dir, "thread-writer-locks"))).toBe(join(own, "thread-writer-locks"));
+    expect(lstatSync(join(own, "thread-writer-locks")).isDirectory()).toBe(true);
+    // A profile from before, whose Codex made a folder of its own: its lock files go, the link takes its place.
+    const old = store.create("codex", "Old", "subscription");
+    const oldDir = store.homeOf("codex", old.id)!;
+    rmSync(join(oldDir, "thread-writer-locks"));
+    mkdirSync(join(oldDir, "thread-writer-locks"));
+    writeFileSync(join(oldDir, "thread-writer-locks", "0199-a.lock"), "");
+    store.keepLinked("codex", old.id);
+    expect(readlinkSync(join(oldDir, "thread-writer-locks"))).toBe(join(own, "thread-writer-locks"));
+    // Anything else in it: left as it is, not linked.
+    const odd = store.create("codex", "Odd", "subscription");
+    const oddDir = store.homeOf("codex", odd.id)!;
+    rmSync(join(oddDir, "thread-writer-locks"));
+    mkdirSync(join(oddDir, "thread-writer-locks"));
+    writeFileSync(join(oddDir, "thread-writer-locks", "notes.txt"), "mine");
+    store.keepLinked("codex", odd.id);
+    expect(lstatSync(join(oddDir, "thread-writer-locks")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(oddDir, "thread-writer-locks", "notes.txt"), "utf8")).toBe("mine");
+    // Isolated, it has its own again.
+    store.isolateCodex(team.id, []);
+    expect(existsSync(join(dir, "thread-writer-locks"))).toBe(false);
+    expect(existsSync(join(own, "thread-writer-locks"))).toBe(true);
   });
 
   it("goes with its folder, the sessions staying where they are", () => {

@@ -107,9 +107,15 @@ const CLAUDE_PROJECT_CARRIED = ["hasTrustDialogAccepted", "hasCompletedProjectOn
 /** The same for Codex (docs/profiles-v0.md §6.1–6.2): the user's own set-up — `config.toml` too, which holds no account
  *  (Codex writes through the link: the hooks' trust, a trusted folder, a model chosen land in the Mac's own) — and the
  *  sessions, which Codex finds under a linked `sessions/` both ways. What stays the profile's own: `auth.json`,
- *  `installation_id`, the databases, the caches, the locks. */
+ *  `installation_id`, the databases, the caches — and, linked like the sessions, the threads' writer locks (below). */
 const CODEX_LINKED = ["config.toml", "AGENTS.md", "AGENTS.override.md", "skills", "rules", "prompts", "plugins"] as const;
 const CODEX_SESSIONS = ["sessions", "archived_sessions"] as const;
+/** Codex's lock on a thread being written (`thread-writer-locks/<thread>.lock`, 0.169 on: a second Codex that opens the
+ *  thread only reads it, "Close it there and press R to continue here"). It holds only within one Codex home, so a
+ *  profile linked to the Mac's sessions shares the Mac's folder of locks too: a thread open in the Mac's own Codex, or
+ *  in ChatGPT's app, is not written from a profile at the same time, which would mix the two into one record (user
+ *  #3465, 2026-12-16). An isolated profile keeps its own, with its own sessions. */
+const CODEX_LOCKS = "thread-writer-locks";
 /** What a Codex profile with a folder all its own (isolated, 2026-11-22) may be given a copy of when it is made: the
  *  Mac's own settings, instructions and what was added to it. Never its sign-in, its sessions or its state. */
 export const CODEX_COPYABLE = ["config.toml", "AGENTS.md", "skills", "rules", "prompts", "plugins"] as const;
@@ -665,7 +671,7 @@ export class ProfileStore {
     const own = join(this.userHome, ".codex"), home = join(this.dir, "codex", id, "home");
     mkdirSync(home, { recursive: true, mode: 0o700 });
     // The links go, each replaced by a copy where one is asked for; what the profile has of its own stays.
-    for (const name of [...CODEX_LINKED, ...CODEX_SESSIONS]) {
+    for (const name of [...CODEX_LINKED, ...CODEX_SESSIONS, CODEX_LOCKS]) {
       const at = join(home, name);
       let link = false;
       try { link = lstatSync(at).isSymbolicLink(); } catch { /* not there */ }
@@ -699,6 +705,15 @@ export class ProfileStore {
       if (!existsSync(target) || present(join(home, name))) continue;
       symlinkSync(target, join(home, name));
     }
+    // The locks: the Mac's folder, made if Codex has not yet. A profile's own folder from before holds only Codex's empty
+    // lock files; it goes and the link takes its place (anything else in it: left as it is, unlinked).
+    const locks = join(home, CODEX_LOCKS);
+    mkdirSync(join(own, CODEX_LOCKS), { recursive: true, mode: 0o700 });
+    try {
+      const st = lstatSync(locks);
+      if (st.isDirectory() && readdirSync(locks).every((name) => name.endsWith(".lock"))) rmSync(locks, { recursive: true, force: true });
+    } catch { /* not there */ }
+    if (!present(locks)) symlinkSync(join(own, CODEX_LOCKS), locks);
   }
 
   private read(): File {
