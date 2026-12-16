@@ -1117,7 +1117,7 @@ describe("a Codex profile that signs in with a ChatGPT account (§6.2)", () => {
   });
 
   it("shares the Mac's folder of thread locks, so a thread open in the Mac's own Codex is not written from it too (user #3465)", () => {
-    const { own, store } = codexWorld();
+    const { own, home, userHome, store } = codexWorld();
     const team = store.create("codex", "Team", "subscription");
     const dir = store.homeOf("codex", team.id)!;
     expect(readlinkSync(join(dir, "thread-writer-locks"))).toBe(join(own, "thread-writer-locks"));
@@ -1152,6 +1152,25 @@ describe("a Codex profile that signs in with a ChatGPT account (§6.2)", () => {
       kept();
     }
     expect(readFileSync(join(own, "AGENTS.md"), "utf8")).toBe("be brief\n");
+    // Held by a Codex of the profile still running (review #3499): kept until no one has it open, then linked.
+    const held = { pids: [4242] as number[] | null };
+    const asked: string[][] = [];
+    const busy = new ProfileStore({ home, userHome, holders: (files) => { asked.push([...files]); return held.pids; } });
+    const busyDir = busy.homeOf("codex", old.id)!;
+    rmSync(join(busyDir, "thread-writer-locks"));
+    mkdirSync(join(busyDir, "thread-writer-locks"));
+    writeFileSync(join(busyDir, "thread-writer-locks", "0199-e.lock"), "");
+    busy.keepLinked("codex", old.id);
+    expect(asked).toEqual([[join(busyDir, "thread-writer-locks", "0199-e.lock")]]);
+    expect(lstatSync(join(busyDir, "thread-writer-locks")).isSymbolicLink()).toBe(false);
+    expect(existsSync(join(busyDir, "thread-writer-locks", "0199-e.lock"))).toBe(true);
+    // Could not be told (no lsof): kept too.
+    held.pids = null;
+    busy.keepLinked("codex", old.id);
+    expect(lstatSync(join(busyDir, "thread-writer-locks")).isSymbolicLink()).toBe(false);
+    held.pids = [];
+    busy.keepLinked("codex", old.id);
+    expect(readlinkSync(join(busyDir, "thread-writer-locks"))).toBe(join(own, "thread-writer-locks"));
     // Isolated, it has its own again.
     store.isolateCodex(team.id, []);
     expect(existsSync(join(dir, "thread-writer-locks"))).toBe(false);

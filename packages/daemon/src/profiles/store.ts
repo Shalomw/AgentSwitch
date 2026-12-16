@@ -15,6 +15,7 @@ import type { AddonPlace } from "./addons.js";
 import { moveCodexSession } from "./context.js";
 import { DEFAULT_DIRECT, directRule } from "../util/directRules.js";
 import { changeClaudeCopies, claudeCopyOptions, claudeCopyState, prepareClaudeCopies, type ClaudeCopies, type ClaudeCopyList } from "./claudeCopies.js";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -126,7 +127,24 @@ const DEVICE = /^[0-9a-f]{16,128}$/;
 const MAX_SESSIONS = 4000;
 type SessionNotes = Record<string, Record<string, { p: string; at: number }>>;
 
-export type ProfileStoreOptions = { /** `$AGENTSWITCH_HOME`. */ readonly home: string; readonly userHome?: string; readonly now?: () => number };
+export type ProfileStoreOptions = {
+  /** `$AGENTSWITCH_HOME`. */ readonly home: string; readonly userHome?: string; readonly now?: () => number;
+  /** Tests: the pids that have any of these files open (lsof); null when that could not be told. */
+  readonly holders?: (files: readonly string[]) => number[] | null;
+};
+
+/** The pids that have any of `files` open, by lsof (which exits 1 when some are not open, printing the ones that are);
+ *  null when it could not be asked. */
+function lsofHolders(files: readonly string[]): number[] | null {
+  if (!files.length) return [];
+  const pids = (out: unknown) => String(out ?? "").split("\n").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  try {
+    return pids(execFileSync("lsof", ["-t", "--", ...files], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }));
+  } catch (err) {
+    const e = err as { status?: number | null; stdout?: unknown };
+    return e.status === 1 ? pids(e.stdout) : null;
+  }
+}
 
 export class ProfileStore {
   private readonly dir: string;
@@ -135,6 +153,7 @@ export class ProfileStore {
    *  is written into the agent's own files (a conversation stays what its own CLI made). */
   private readonly sessionsFile: string;
   private sessions: SessionNotes | null = null;
+  private readonly holders: (files: readonly string[]) => number[] | null;
   private readonly userHome: string;
   private readonly now: () => number;
 
@@ -144,6 +163,7 @@ export class ProfileStore {
     this.sessionsFile = join(this.dir, "sessions.json");
     this.userHome = o.userHome ?? homedir();
     this.now = o.now ?? Date.now;
+    this.holders = o.holders ?? lsofHolders;
   }
 
   /** Every agent's profiles, `Default` first. */
@@ -706,16 +726,19 @@ export class ProfileStore {
       symlinkSync(target, join(home, name));
     }
     // The locks: the Mac's folder, made if Codex has not yet. A profile's own folder from before goes, and the link takes
-    // its place, only when all it holds is Codex's empty lock files: each one looked at, removed one by one, then the
-    // folder, which is removed only if empty — anything else in it (a lock file with something in it, a folder, a link,
-    // one come meanwhile) and it is left as it is, unlinked (review #3498).
+    // its place, only when all it holds is Codex's empty lock files that no process has open — a Codex of this profile
+    // still running holds its thread's (review #3499), and the profile keeps its own until then, so its next start writes
+    // under the same locks as that one: each one looked at, removed one by one, then the folder, which is removed only
+    // if empty — anything else in it (a lock file with something in it, a folder, a link) and it is left as it is,
+    // unlinked (review #3498); one come meanwhile keeps the folder too, though empty locks already removed stay gone
+    // (Codex makes a thread's lock again when it opens it).
     const locks = join(home, CODEX_LOCKS);
     mkdirSync(join(own, CODEX_LOCKS), { recursive: true, mode: 0o700 });
     try {
       if (lstatSync(locks).isDirectory()) {
         const names = readdirSync(locks);
         const empty = (name: string) => { try { const st = lstatSync(join(locks, name)); return name.endsWith(".lock") && st.isFile() && st.size === 0; } catch { return false; } };
-        if (names.every(empty)) {
+        if (names.every(empty) && this.holders(names.map((name) => join(locks, name)))?.length === 0) {
           for (const name of names) unlinkSync(join(locks, name));
           rmdirSync(locks);
         }
