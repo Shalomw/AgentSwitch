@@ -276,10 +276,9 @@ class PinnedTransportTLSTests {
 
     /**
      * However a stream's block ends, its response is closed (audit #1069): refusals one after another looked at by their
-     * status alone, a block that throws, one cancelled while it waits. Each gives its connection back, so all of them,
-     * and a request after, go over the one connection. The waiting block is cancelled once it is there, not by a timer:
-     * a timer that ran out before the head was in cancelled the call, and a cancelled call's connection is closed, not
-     * given back (#3058: it failed so on CI). A body read in part is the next test's.
+     * status alone, a block that throws. Each gives its short response's connection back, so all of them, and a request
+     * after, go over the one connection. A body read in part and a block cancelled while it waits are the next two
+     * tests': whether their connection is given back or closed depends on how far the body had come (#3058, #3064).
      */
     @Test
     fun aStreamsResponseIsClosedHoweverItsBlockEnds() = runBlocking {
@@ -289,15 +288,11 @@ class PinnedTransportTLSTests {
         // Refusals one after another, looked at by their status alone: the body never collected.
         repeat(2) { assertEquals(404, transport.stream(get(endpoint, "missing")) { head, _ -> head.statusCode }) }
         assertFailsWith<IllegalStateException> { transport.stream(get(endpoint, "missing")) { _, _ -> error("given up") } }
-        val waiting = CompletableDeferred<Unit>()
-        val waiter = launch { transport.stream(get(endpoint, "events")) { _, _ -> waiting.complete(Unit); awaitCancellation() } }
-        withTimeout(5.seconds) { waiting.await() }
-        waiter.cancelAndJoin()
         assertEquals(200, transport.send(get(endpoint, "healthz")).second.statusCode)
-        val seen = List(5) { assertNotNull(server!!.takeRequest(5, TimeUnit.SECONDS), "request ${it + 1} arrived") }
+        val seen = List(4) { assertNotNull(server!!.takeRequest(5, TimeUnit.SECONDS), "request ${it + 1} arrived") }
         assertEquals(listOf("HTTP/1.1"), seen.map { it.version }.distinct())
-        assertEquals(List(5) { 0 }, seen.map { it.connectionIndex }, "one connection: ${seen.map { "${it.target}@${it.connectionIndex}" }}")
-        assertEquals(listOf(0, 1, 2, 3, 4), seen.map { it.exchangeIndex })
+        assertEquals(List(4) { 0 }, seen.map { it.connectionIndex }, "one connection: ${seen.map { "${it.target}@${it.connectionIndex}" }}")
+        assertEquals(listOf(0, 1, 2, 3), seen.map { it.exchangeIndex })
     }
 
     /**
@@ -313,6 +308,26 @@ class PinnedTransportTLSTests {
         server!!.protocols = listOf(okhttp3.Protocol.HTTP_1_1)
         val transport = PinnedSessionTransport(fingerprint = fp)
         assertEquals("event: a\n", transport.stream(get(endpoint, "endless")) { _, body -> body.first().decodeToString() })
+        assertNotNull(withTimeoutOrNull(5.seconds) { endlessClosed.await() }, "the connection closed")
+        assertEquals(200, transport.send(get(endpoint, "healthz")).second.statusCode)
+    }
+
+    /**
+     * A block cancelled while it waits, its body never read: closed, its connection with it when the rest of the body is
+     * not there at once. Cancelled once it is in the block, not by a timer: a timer that ran out before the head was in
+     * cancelled the call (#3058: it failed so on CI). On a body that was not all there yet the connection was closed,
+     * not given back (#3064), so the Mac's stream here never ends, and what is looked at is that the connection is
+     * closed at all (audit #1069).
+     */
+    @Test
+    fun aStreamCancelledWhileItsBlockWaitsClosesItsConnection() = runBlocking {
+        val (endpoint, fp) = startServer()
+        server!!.protocols = listOf(okhttp3.Protocol.HTTP_1_1)
+        val transport = PinnedSessionTransport(fingerprint = fp)
+        val waiting = CompletableDeferred<Unit>()
+        val waiter = launch { transport.stream(get(endpoint, "endless")) { _, _ -> waiting.complete(Unit); awaitCancellation() } }
+        withTimeout(5.seconds) { waiting.await() }
+        waiter.cancelAndJoin()
         assertNotNull(withTimeoutOrNull(5.seconds) { endlessClosed.await() }, "the connection closed")
         assertEquals(200, transport.send(get(endpoint, "healthz")).second.statusCode)
     }
