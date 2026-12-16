@@ -79,6 +79,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -112,6 +114,7 @@ import com.agentswitch.android.design.HairRule
 import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PixelBoxEffect
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.PixelSprite
 import com.agentswitch.android.design.PlainField
 import com.agentswitch.android.design.SquareButton
@@ -137,6 +140,7 @@ import com.agentswitch.kit.api.TerminalModelMenu
 import com.agentswitch.kit.api.TerminalModelOption
 import com.agentswitch.kit.api.TerminalStatus
 import com.agentswitch.kit.design.PixelArt
+import com.agentswitch.kit.design.PixelIcon
 import com.agentswitch.kit.feed.EffortDisplay
 import com.agentswitch.kit.feed.LinkAction
 import com.agentswitch.kit.feed.ModelName
@@ -824,15 +828,15 @@ private fun PageBar(
             BarButton(onToggle, if (simple) "terminal view" else "simple view") {
                 val tint = if (classic) Theme.signal else Theme.ink
                 if (simple) {
-                    if (classic) TerminalGlyph(tint) else PixelSprite(PixelArt.terminalWindow, pixel = 2.dp, color = Theme.ink, strength = 1f, shadow = false)
+                    if (classic) TerminalGlyph(tint) else PixelIconView(PixelIcon.terminalInline, tier = PixelIcon.Tier.Nav, color = tint)
                 } else {
-                    if (classic) AlignLeftGlyph(tint) else Text("≡", color = tint, style = mono(16, FontWeight.Medium))
+                    if (classic) AlignLeftGlyph(tint) else PixelIconView(PixelIcon.record, tier = PixelIcon.Tier.Nav, color = tint)
                 }
             }
             Box(Modifier.padding(end = 4.dp).onGloballyPositioned { more = it.boundsInRoot() }) {
                 BarButton({ onMore(more) }, "more") {
                     val tint = if (classic) Theme.signal else Theme.ink
-                    if (classic) EllipsisGlyph(tint) else Text("⋯", color = tint, style = mono(17))
+                    if (classic) EllipsisGlyph(tint) else PixelIconView(PixelIcon.more, tier = PixelIcon.Tier.Nav, color = tint)
                 }
             }
         }
@@ -843,7 +847,9 @@ private fun PageBar(
 @Composable
 private fun BarButton(onClick: () -> Unit, label: String, content: @Composable () -> Unit) {
     Box(
-        Modifier.size(width = 44.dp, height = 48.dp).clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+        Modifier.size(width = 44.dp, height = 48.dp)
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -931,7 +937,7 @@ private fun Controls(
         page.error?.let { error ->
             Row(Modifier.fillMaxWidth().padding(horizontal = Theme.Space.l).padding(top = 6.dp).glitch(error, onAppear = true), verticalAlignment = Alignment.CenterVertically) {
                 Text(error, Modifier.weight(1f), color = Theme.failed, style = plain(13), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "dismiss") { page.error = null }, contentAlignment = Alignment.Center) { CrossGlyph(Theme.secondaryInk, 15.dp) }
+                Box(Modifier.size(32.dp).clickable(role = Role.Button, onClickLabel = "dismiss") { page.error = null }.semantics { contentDescription = "dismiss" }, contentAlignment = Alignment.Center) { CrossGlyph(Theme.secondaryInk, 15.dp) }
             }
         }
         if (simple) TasksRow(record.plan)
@@ -996,7 +1002,7 @@ private fun Composer(
                         val ink = if (classic) Theme.ink else Color.Black
                         PixelSprite(PixelArt.lock, pixel = 2.dp, color = if (classic) Theme.signal else Color.Black, strength = 1f, shadow = false, picture = ShadedSprite.lockSmall, onDark = false)
                         Text("Sealed → ${page.name}", Modifier.weight(1f), color = ink, style = mono(12, if (classic) FontWeight.SemiBold else FontWeight.Normal), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.size(width = 28.dp, height = 26.dp).clickable(role = Role.Button, onClickLabel = "cancel", onClick = onCloseSealing), contentAlignment = Alignment.Center) { CrossGlyph(ink, 15.dp) }
+                        Box(Modifier.size(width = 28.dp, height = 26.dp).clickable(role = Role.Button, onClickLabel = "cancel", onClick = onCloseSealing).semantics { contentDescription = "cancel" }, contentAlignment = Alignment.Center) { CrossGlyph(ink, 15.dp) }
                     }
                 }
                 Row(
@@ -1009,10 +1015,13 @@ private fun Composer(
                         Box(
                             Modifier.onGloballyPositioned { plus = it.boundsInRoot() }.then(
                                 if (classic) Modifier.size(width = 34.dp, height = 38.dp) else Modifier.size(38.dp).border(1.dp, Theme.line, RectangleShape),
-                            ).clickable(enabled, role = Role.Button, onClickLabel = "attach") { onPlus(plus) }.alpha(if (enabled) 1f else 0.4f),
+                            ).clickable(enabled, role = Role.Button, onClickLabel = "attach") { onPlus(plus) }
+                                .semantics { contentDescription = "attach" }
+                                .alpha(if (enabled) 1f else 0.4f),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (classic) PlusCircleGlyph(Theme.ink.copy(alpha = 0.72f)) else Text("+", color = Theme.ink.copy(alpha = 0.72f), style = com.agentswitch.android.design.code(20))
+                            if (classic) PlusCircleGlyph(Theme.ink.copy(alpha = 0.72f))
+                            else PixelIconView(PixelIcon.plus, tier = PixelIcon.Tier.Inline, color = Theme.ink.copy(alpha = 0.72f))
                         }
                     }
                     // A framed line; a round field on its own ground in the classic look.
@@ -1032,9 +1041,9 @@ private fun Composer(
                         SquareIconButton(onSend, if (stops) "stop" else "send", active = canSend || page.sending || stops) { color ->
                             when {
                                 page.sending -> BrailleSpinner(color = Theme.base)
-                                stops -> if (classic) Box(Modifier.size(13.dp).background(color, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))) else Text("■", color = color, style = com.agentswitch.android.design.code(15, FontWeight.Bold))
+                                stops -> if (classic) Box(Modifier.size(13.dp).background(color, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))) else PixelIconView(PixelIcon.stop, tier = PixelIcon.Tier.Inline, color = color)
                                 classic -> ArrowUpGlyph(color)
-                                else -> Text("↑", color = color, style = com.agentswitch.android.design.code(18, FontWeight.Bold))
+                                else -> PixelIconView(PixelIcon.send, tier = PixelIcon.Tier.Inline, color = color)
                             }
                         }
                     }
@@ -1083,8 +1092,12 @@ private fun DraftStrip(page: TerminalPageModel, remove: (TerminalPageModel.Draft
                         }
                         if (d.macPath != null) Text("on Mac", color = Theme.inkDim, style = mono(11))
                     }
+                    val classic = LocalLook.current.isClassic
                     Box(
-                        Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(18.dp).background(Theme.ink, CircleShape).clickable(role = Role.Button, onClickLabel = "remove ${d.token}") { remove(d) },
+                        Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(18.dp)
+                            .background(Theme.ink, if (classic) CircleShape else RectangleShape)
+                            .clickable(role = Role.Button, onClickLabel = "remove ${d.token}") { remove(d) }
+                            .semantics { contentDescription = "remove ${d.token}" },
                         contentAlignment = Alignment.Center,
                     ) { CrossGlyph(Theme.base, 11.dp) }
                 }
@@ -1334,7 +1347,7 @@ private fun CrossGlyph(color: Color, size: Dp) {
             drawLine(color, Offset(this.size.width, 0f), Offset(0f, this.size.height), w, StrokeCap.Round)
         }
     } else {
-        Text("×", color = color, style = com.agentswitch.android.design.code((size.value).toInt()), maxLines = 1)
+        PixelIconView(PixelIcon.close, tier = PixelIcon.Tier.Micro, color = color)
     }
 }
 
@@ -1347,12 +1360,16 @@ private fun DownGlyph(color: Color) {
             drawLine(color, Offset(size.width, 0f), Offset(size.width / 2, size.height), w, StrokeCap.Round)
         }
     } else {
-        Text("▾", color = color, style = com.agentswitch.android.design.code(11), maxLines = 1)
+        PixelIconView(PixelIcon.chevronDown, tier = PixelIcon.Tier.Micro, color = color)
     }
 }
 
 @Composable
 private fun KeyboardGlyph(color: Color) {
+    if (!LocalLook.current.isClassic) {
+        PixelIconView(PixelIcon.keyboardHide, tier = PixelIcon.Tier.Inline, color = color)
+        return
+    }
     // `keyboard.chevron.compact.down`: a keyboard's key rows with a chevron under them.
     Canvas(Modifier.size(width = 22.dp, height = 18.dp)) {
         val w = 1.4.dp.toPx()
@@ -1418,6 +1435,10 @@ private fun EllipsisGlyph(color: Color) {
 
 @Composable
 private fun FileGlyph(folder: Boolean, color: Color) {
+    if (!LocalLook.current.isClassic) {
+        PixelIconView(if (folder) PixelIcon.folder else PixelIcon.doc, tier = PixelIcon.Tier.Inline, color = color)
+        return
+    }
     Canvas(Modifier.size(18.dp)) {
         val w = 1.3.dp.toPx()
         if (folder) {

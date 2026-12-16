@@ -78,7 +78,7 @@ import com.agentswitch.android.design.ClassicIconKind
 import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.NavBar
 import com.agentswitch.android.design.PlainField
-import com.agentswitch.android.design.PixelSprite
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.SquareButton
 import com.agentswitch.android.design.Theme
 import com.agentswitch.android.design.code
@@ -110,6 +110,7 @@ import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.FileRefusal
 import com.agentswitch.kit.api.FileSize
 import com.agentswitch.kit.api.RoomFilePath
+import com.agentswitch.kit.design.PixelIcon
 import com.agentswitch.kit.api.maxFileDownload
 import com.agentswitch.kit.api.roomFileContent
 import com.agentswitch.kit.design.PixelArt
@@ -580,7 +581,8 @@ fun RoomPlusButton(model: RoomWriting, start: String?) {
             .semantics { contentDescription = "attach" },
         contentAlignment = Alignment.Center,
     ) {
-        Text("+", color = Theme.secondaryInk, style = if (classic) plain(22) else mono(20))
+        if (classic) Text("+", color = Theme.secondaryInk, style = plain(22))
+        else PixelIconView(PixelIcon.plus, tier = PixelIcon.Tier.Inline, color = Theme.secondaryInk)
     }
 }
 
@@ -679,7 +681,10 @@ private fun AttachmentTile(item: RoomAttachment, removable: Boolean, remove: () 
                     .clickable(role = Role.Button, onClickLabel = "移除 ${item.name}", onClick = remove)
                     .semantics { contentDescription = "移除 ${item.name}" },
                 contentAlignment = Alignment.Center,
-            ) { Text("×", color = Color.White, style = plain(15, FontWeight.Bold)) }
+            ) {
+                if (LocalLook.current.isClassic) Text("×", color = Color.White, style = plain(15, FontWeight.Bold))
+                else PixelIconView(PixelIcon.close, tier = PixelIcon.Tier.Micro, color = Color.White)
+            }
         }
     }
 }

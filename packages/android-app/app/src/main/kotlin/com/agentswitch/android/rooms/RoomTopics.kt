@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -47,12 +48,15 @@ import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.NavBar
 import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PixelBoxEffect
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.PlainField
+import com.agentswitch.android.design.SquareIconButton
 import com.agentswitch.android.design.Theme
 import com.agentswitch.android.design.framed
 import com.agentswitch.android.design.grounded
 import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
+import com.agentswitch.kit.design.PixelIcon
 import com.agentswitch.android.WhileStarted
 import com.agentswitch.kit.api.AgentSwitchAPI
 import com.agentswitch.kit.api.RoomDetail
@@ -95,7 +99,8 @@ internal fun TopicFoot(info: RoomTopicInfo, detail: RoomDetail, new: Boolean = i
         RoomTopicWords.last(info, RoomWords::time)?.let {
             Text(it, Modifier.weight(1f, fill = false), color = Theme.inkDim, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text("›", color = Theme.inkDim, style = plain(15))
+        if (classic) Text("›", color = Theme.inkDim, style = plain(15))
+        else PixelIconView(PixelIcon.chevronRight, tier = PixelIcon.Tier.Micro, color = Theme.inkDim)
     }
 }
 
@@ -137,7 +142,8 @@ internal fun TopicClosedLine(info: RoomTopicInfo, open: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(RoomTopicWords.closedLine(info), Modifier.weight(1f), color = Theme.secondaryInk, style = plain(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("›", Modifier.padding(start = 6.dp), color = Theme.inkDim, style = plain(15))
+        if (classic) Text("›", Modifier.padding(start = 6.dp), color = Theme.inkDim, style = plain(15))
+        else PixelIconView(PixelIcon.chevronRight, Modifier.padding(start = 6.dp), tier = PixelIcon.Tier.Micro, color = Theme.inkDim)
     }
 }
 
@@ -375,18 +381,29 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                     Modifier.weight(1f).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp),
                     placeholder = "回复话题…",
                 )
-                BarWord("Send", { topic.send(app.rooms, app.api) }, enabled = topic.writing.canSend && app.api != null, color = Theme.signal)
+                if (classic) {
+                    BarWord("Send", { topic.send(app.rooms, app.api) }, enabled = topic.writing.canSend && app.api != null, color = Theme.signal)
+                } else {
+                    SquareIconButton({ topic.send(app.rooms, app.api) }, "Send", active = topic.writing.canSend && app.api != null) { tint ->
+                        PixelIconView(PixelIcon.send, tier = PixelIcon.Tier.Inline, color = tint)
+                    }
+                }
             }
             // 同时发送到群 (README A: off unless asked): the room sees it, but it wakes nobody `@`-named there.
             Row(
-                Modifier.clickable(role = Role.Checkbox) { topic.alsoRoom = !topic.alsoRoom }.padding(vertical = 2.dp),
+                Modifier.toggleable(value = topic.alsoRoom, role = Role.Checkbox) { topic.alsoRoom = it }.padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(
                     Modifier.size(18.dp).grounded(if (topic.alsoRoom) Theme.signal else Color.Transparent, if (classic) 5.dp else 0.dp)
                         .framed(if (topic.alsoRoom) Theme.signal else Theme.secondaryInk, if (classic) 5.dp else 0.dp),
                     contentAlignment = Alignment.Center,
-                ) { if (topic.alsoRoom) Text("✓", color = Color.White, style = mono(12, FontWeight.Bold)) }
+                ) {
+                    if (topic.alsoRoom) {
+                        if (classic) Text("✓", color = Color.White, style = mono(12, FontWeight.Bold))
+                        else PixelIconView(PixelIcon.check, tier = PixelIcon.Tier.Micro, color = Color.White)
+                    }
+                }
                 Text("同时发送到群", color = Theme.ink, style = plain(14))
                 Text("群里的人都能看到，但不叫醒被 @ 的成员", Modifier.weight(1f, fill = false), color = Theme.inkDim, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
