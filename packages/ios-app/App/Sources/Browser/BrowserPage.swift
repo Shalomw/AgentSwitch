@@ -52,9 +52,8 @@ struct BrowserPage: View {
             page.store = model.browser
             let known = model.browser.knownSpeed(on: model.connection.endpoint) ?? nil
             mbps = known
-            page.start(model.browserAPI, options: streamOptions(mbps: known))
-            // Opened under the lock: the tab is not taken until it is seen.
-            if LockCover.shared.locked { page.stop() }
+            // Opened under the lock: nothing streamed and the tab not taken until it is seen.
+            page.start(model.browserAPI, options: streamOptions(mbps: known), seen: !LockCover.shared.locked)
             measure()
             #if DEBUG
             switch UserDefaults.standard.string(forKey: "uiDemoScreen") {

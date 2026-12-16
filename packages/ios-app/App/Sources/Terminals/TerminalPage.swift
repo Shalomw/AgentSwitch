@@ -272,9 +272,8 @@ struct TerminalPage: View {
                                .init(label: "Sealed", role: .primary) { Task { await send(text, sealed: true) } }])
         }
         .onAppear {
-            page.start(model.api, style: model.terminals.style)
-            // Opened under the lock (a notification tapped): no size taken until it is seen.
-            if LockCover.shared.locked { page.suspend() }
+            // Opened under the lock (a notification tapped): no stream and no size taken until it is seen.
+            page.start(model.api, style: model.terminals.style, seen: !LockCover.shared.locked)
             #if DEBUG
             switch UserDefaults.standard.string(forKey: "uiDemoScreen") {
             case "terminalsealed":

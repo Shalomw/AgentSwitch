@@ -132,6 +132,8 @@ final class LockCover {
     @ObservationIgnored private var watching: [NSObjectProtocol] = []
     /// The cover is up: a box shown now stays out of VoiceOver's way (PixelBoxWindow).
     @ObservationIgnored private(set) var up = false
+    /// The app was locked and is not any more: what waited for the user to see it goes now (AppModel).
+    @ObservationIgnored var unlocked: (@MainActor () -> Void)?
 
     /// The scene the app's window is in, handed over by the root once it is on the screen. Another scene (the system
     /// let the last one go and made a new one): the old one's window goes, and the lock is put up anew in this one as
@@ -165,7 +167,9 @@ final class LockCover {
 
     /// Up when locked, away when unlocked.
     func follow(_ locked: Bool) {
+        let was = self.locked
         self.locked = locked
+        if was, !locked { unlocked?() }
         guard let scene, let lock, locked != up else { return }
         up = locked
         if locked {

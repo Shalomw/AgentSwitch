@@ -63,8 +63,9 @@ final class TerminalPageModel {
     @ObservationIgnored private var claiming = false
     /// The claim's own request (a layout change's resize does not cancel it).
     @ObservationIgnored private var claimTask: Task<Void, Never>?
-    /// The app is in front.
+    /// The page is seen: the app in front and unlocked.
     @ObservationIgnored private var active = true
+    @ObservationIgnored private var commandsAsked = false
     private var mine: Bool { owner == screenId }
 
     /// The page draws the terminal's screen. False in the simple view (docs/simple-view-v0.md §1): the stream then
@@ -149,10 +150,13 @@ final class TerminalPageModel {
         screen.onSize = { [weak self] cols, rows in self?.sizeChanged(cols: cols, rows: rows) }
     }
 
-    func start(_ api: AgentSwitchAPI?, style: TerminalStyle?) {
+    /// Opened: the stream, and the size when no other screen has it. Not `seen` (opened under the lock, a notification
+    /// tapped): no stream and no size until `resume()` (review #2978).
+    func start(_ api: AgentSwitchAPI?, style: TerminalStyle?, seen: Bool = true) {
         if let style { screen.apply(style) }
         guard follow == nil else { return }
         self.api = api
+        active = seen
         guard let api else {
             #if DEBUG
             screen.snapshot(DemoData.terminalScreen)
@@ -162,6 +166,16 @@ final class TerminalPageModel {
             #endif
             return
         }
+        guard seen else { return }
+        askCommands(api)
+        claimOnConnect = showsScreen
+        startStream(api)
+    }
+
+    /// The agent's slash commands, asked once the page is seen.
+    private func askCommands(_ api: AgentSwitchAPI) {
+        guard !commandsAsked else { return }
+        commandsAsked = true
         let id = id
         Task { [weak self] in
             do {
@@ -172,8 +186,6 @@ final class TerminalPageModel {
                 self?.commandsUnavailable = true
             }
         }
-        claimOnConnect = showsScreen
-        startStream(api)
     }
 
     private func startStream(_ api: AgentSwitchAPI) {
@@ -197,19 +209,26 @@ final class TerminalPageModel {
         if let api { startStream(api) }
     }
 
-    /// The app went to the background: the stream ends, and a few seconds later this phone's hold on the size (the Mac
-    /// takes it back).
+    /// The app went to the background, or locked: the stream ends, and a few seconds later this phone's hold on the
+    /// size (the Mac takes it back). A size on its way, or a claim's, is let go of: its answer starts nothing (review
+    /// #3008: a claim answered after the lock opened the stream again).
     func suspend() {
         active = false
         follow?.cancel()
         follow = nil
         resizing?.cancel()
+        claimTask?.cancel()
+        claimTask = nil
+        claiming = false
+        claimOnConnect = false
+        held = []
     }
 
-    /// Back in front: the stream again, and the size (the user is looking here).
+    /// Back in front and unlocked: the stream again, and the size (the user is looking here).
     func resume() {
         active = true
         guard follow == nil, let api, !removed else { return }
+        askCommands(api)
         claimOnConnect = showsScreen && status != .exited
         startStream(api)
     }
@@ -374,15 +393,17 @@ final class TerminalPageModel {
 
     // MARK: size
 
-    /// The text size or the space changed: the service hears it while the size is this phone's.
+    /// The text size or the space changed: the service hears it while the size is this phone's and the page is seen. Not
+    /// seen (behind, or under the lock: the phone turned, the keyboard let go), the size went back with the stream, and
+    /// `resume()` takes it at the grid there is then (review #2978).
     private func sizeChanged(cols: Int, rows: Int) {
-        guard drawn, mine else { return }
+        guard drawn, mine, active else { return }
         tellSize(cols: cols, rows: rows, redraw: false)
     }
 
     /// Debounced: a pinch or the keyboard sliding in changes the grid many times.
     private func tellSize(cols: Int, rows: Int, redraw: Bool) {
-        guard cols >= 20, rows >= 5, status != .exited, let api else { return }
+        guard cols >= 20, rows >= 5, status != .exited, active, let api else { return }
         let id = id
         let same = told.map { $0.cols == cols && $0.rows == rows } ?? false
         resizing?.cancel()
@@ -415,7 +436,8 @@ final class TerminalPageModel {
         claimTask?.cancel()
         claimTask = Task { [weak self] in
             try? await api.resizeTerminal(id, cols: cols, rows: rows, screen: me)
-            guard let self else { return }
+            // Let go of meanwhile (another claim, the page not seen any more): nothing more of this one (review #3008).
+            guard let self, !Task.isCancelled, self.active else { return }
             self.claiming = false
             if wasAway { self.restartStream() }
             // The same size makes no redraw on its own: ask for one.

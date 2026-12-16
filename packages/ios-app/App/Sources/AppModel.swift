@@ -55,8 +55,9 @@ final class AppModel {
     private var terminalDone = TerminalDoneTracker()
     /// The phone's own notifications (Live/Notifier.swift).
     let notifier = Notifier()
-    /// The terminal whose page is on screen: nothing is notified of it while the app is in front.
-    var viewedTerminal: String? { didSet { if let viewedTerminal { notifier.clear(terminal: viewedTerminal) } } }
+    /// The terminal whose page is on screen: nothing is notified of it while the app is in front and unlocked. Its
+    /// notifications go as it opens — opened under the lock, as the lock goes (review #3007).
+    var viewedTerminal: String? { didSet { if let viewedTerminal, !LockCover.shared.locked { notifier.clear(terminal: viewedTerminal) } } }
     /// The room whose page is on screen: its messages do not pop up in the Live Activity.
     var viewedRoom: String?
     /// `GET /live`'s rooms and each terminal's room (user #418); nil before it is read, or from a service without it.
@@ -91,6 +92,9 @@ final class AppModel {
     @ObservationIgnored var wentBehind = true
     /// The app is in front (the scene is active).
     var inFront = true { didSet { if inFront && !oldValue { frontTimes += 1 } } }
+    /// What the app shows is seen: in front and unlocked (review #2969, #3007). Under the lock in front, a terminal
+    /// that newly waits or ends its turn, or a room's message, is told as if the app were behind.
+    var looking: Bool { inFront && !LockCover.shared.locked }
     /// Each time the app came to the front: a turn's end waited on behind is not told once the app was in front since.
     @ObservationIgnored private var frontTimes = 0
     var sheet: HomeSheet?
@@ -152,8 +156,12 @@ final class AppModel {
         // Nothing pops up of the terminal or the room on screen: a push from the Mac about it included. Under the lock
         // nothing is on screen (review #2969).
         notifier.onScreen = { [weak self] in
-            guard let self, self.inFront, !LockCover.shared.locked else { return (nil, nil) }
+            guard let self, self.looking else { return (nil, nil) }
             return (self.viewedTerminal, self.viewedRoom)
+        }
+        // Unlocked: the terminal on screen is seen now, its notifications gone as when it opened.
+        LockCover.shared.unlocked = { [weak self] in
+            if let self, let terminal = self.viewedTerminal { self.notifier.clear(terminal: terminal) }
         }
     }
 
@@ -562,7 +570,7 @@ final class AppModel {
             endsOver(feed)
             // A turn's end by itself (lead #2017), as a message is, with no alert of the app's: where the Mac pushes, its
             // push opens the island. Told as a notification only where there is no card to show it (lead #2052).
-            if let end = liveResults.receive(feed, watching: inFront ? viewedTerminal : nil) {
+            if let end = liveResults.receive(feed, watching: looking ? viewedTerminal : nil) {
                 if liveMessage == nil {
                     liveResult = end.id
                     liveResultUntil = Date().addingTimeInterval(LiveResults.shown)
@@ -589,14 +597,14 @@ final class AppModel {
                 }
                 Task { [weak self] in
                     await synced?.value
-                    guard let self, asked == self.session, LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macTells: macTells()) else { return }
+                    guard let self, asked == self.session, LiveEndNotice.tells(end, inFront: self.looking, cards: live.states, macTells: macTells()) else { return }
                     try? await Task.sleep(for: .seconds(LiveEndNotice.wait))
                     guard asked == self.session, self.frontTimes == fronted,
-                          LiveEndNotice.tells(end, inFront: self.inFront, cards: live.states, macTells: macTells()) else { return }
+                          LiveEndNotice.tells(end, inFront: self.looking, cards: live.states, macTells: macTells()) else { return }
                     self.notifier.post(terminal: end.id, title: "\(name) · " + (end.ok ? "Done" : "Incomplete"), body: end.ok ? "这一轮结束了" : "这一轮出错了")
                 }
             }
-            guard let said = liveMessages.receive(feed, watching: inFront ? viewedRoom : nil) else {
+            guard let said = liveMessages.receive(feed, watching: looking ? viewedRoom : nil) else {
                 if let shown = liveMessage { liveMessage = feed.rooms.first { $0.id == shown.id } ?? shown }
                 return
             }
@@ -642,9 +650,9 @@ final class AppModel {
         filesShown = true
     }
 
-    /// What newly waits in a room (等你处理), told while the app is not in front: one notification each.
+    /// What newly waits in a room (等你处理), told while the app is not in front, or locked: one notification each.
     private func tellAttention(_ items: [RoomAttentionItem]) {
-        guard !inFront else { return }
+        guard !looking else { return }
         for item in items where !(macPushes && pushedByMac(item)) {
             let at = RoomAttentionPage.where(item)
             notifier.post(room: item.room, id: item.id, title: item.roomName.isEmpty ? "等你处理" : item.roomName,
@@ -700,14 +708,14 @@ final class AppModel {
             if feedback.settings.voiceMode { speaker.say(fresh.map(\.spokenWait).joined(separator: "。"), key: "terminals:" + fresh.map(\.id).joined(separator: ",")) }
         }
         // A notification for each that newly waits and each whose turn ended — not for the one on screen in front.
-        let seen = inFront ? viewedTerminal : nil
+        let seen = looking ? viewedTerminal : nil
         // Where the Mac pushes, it told of those that wait already (push-v2-plan.md §2.8); the turns ended are told here.
         for terminal in fresh where terminal.id != seen && !macPushes { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Needs You", body: terminal.noticeWait) }
         // A turn's end is told from `/live`'s ends (refreshLive, lead #2052): a turn a room's message started that ended
         // well is not one. From a working terminal gone idle only where the Mac has no `/live`.
         let done = terminalDone.newlyDone(terminals.terminals)
         if liveUnsupported {
-            for terminal in done where terminal.id != seen && !inFront { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了", ring: false) }
+            for terminal in done where terminal.id != seen && !looking { notifier.post(terminal: terminal.id, title: "\(terminal.noticeName) · Done", body: "这一轮结束了", ring: false) }
         }
         await refreshLive()
         guard asked == session else { return }

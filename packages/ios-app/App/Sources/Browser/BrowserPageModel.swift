@@ -117,7 +117,9 @@ final class BrowserPageModel {
 
     // MARK: the stream
 
-    func start(_ api: AgentSwitchAPI?, options: BrowserStreamOptions) {
+    /// Opened or back in sight: the stream, and your own tab taken when nobody holds it. Not `seen` (opened under the
+    /// lock): nothing streamed or taken until `resume()` (review #2978).
+    func start(_ api: AgentSwitchAPI?, options: BrowserStreamOptions, seen: Bool = true) {
         guard follow == nil, closed == nil else { return }
         self.api = api
         self.options = options
@@ -127,6 +129,7 @@ final class BrowserPageModel {
             #endif
             return
         }
+        guard seen else { return }
         // The page opens on the list's copy of the tab, read every 2 s: for that long after a page was left it may still
         // say this phone holds the tab it gave back on leaving. The stream's first word decides; until then the tab is
         // nobody's here, as after handBackQuietly (a zoom key pressed in that moment set a size the Mac refused).
