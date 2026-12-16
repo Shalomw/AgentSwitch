@@ -1948,10 +1948,12 @@ export class TerminalHost {
         // The one after a compaction is the same session going on: in the middle of a turn it is still at work, and
         // its sub-agents with it. A sub-agent's own start is not the terminal's.
         if (agentId || p.source === "compact") return null;
-        this.noSubagents(s); this.setMainStatus(s, "idle"); return null;
+        this.settleMain(s); this.clearMainCalls(s); this.clearIdleSubagents(s); this.setMainStatus(s, "idle"); return null;
       case "UserPromptSubmit": {
         if (agentId) return null;
-        this.settleAll(s); s.calls.clear(); this.progressed(s, null); this.setMainStatus(s, "working");
+        // Main turn start settles only main's own pending requests and calls; any waiting background sub-agent keeps
+        // its card/prompt until answered or stopped (review #2882).
+        this.settleMain(s); this.clearMainCalls(s); this.progressed(s, null); this.setMainStatus(s, "working");
         const prompt = typeof p.prompt === "string" ? p.prompt : "";
         // Claim our own one-shot auto-retry submission so `opts.prompted` keeps the room turn attribution and
         // `lastGiven` intact, without globally ignoring a hand-typed `继续` from the user (review #2802, user #2070).
@@ -1962,13 +1964,17 @@ export class TerminalHost {
       }
       case "Stop": {
         if (agentId) { this.clearSubagent(s, agentId); return null; }
-        this.settleAll(s); s.calls.clear(); this.noSubagents(s); this.turnEnded(s, true, p.last_assistant_message); this.setMainStatus(s, "idle"); this.daybreakLooks(s);
+        // Main turn end clears only main's own pending requests/calls and non-waiting sub-agents; any sub-agent still
+        // waiting on a permission card or prompt stays intact and keeps `takes = false` on `opts.mail` so receipts
+        // still settle without taking new room mail (review #2883).
+        this.settleMain(s); this.clearMainCalls(s); this.clearIdleSubagents(s); this.turnEnded(s, true, p.last_assistant_message); this.setMainStatus(s, "idle"); this.daybreakLooks(s);
         this.opts.turnSaid?.(s.id, p.last_assistant_message);
         // A room's messages that waited for this turn to end (docs/chatroom-v0.md §5, §12): it goes on with them
         // instead of stopping. Claude Code takes them as added context (no "stop hook" notice on its screen); Codex as
         // the reason it may not stop yet.
-        const mail = this.opts.mail?.(s.id, true) ?? null;
-        if (!mail) return null;
+        const takes = !this.stillWaiting(s);
+        const mail = this.opts.mail?.(s.id, takes) ?? null;
+        if (!takes || !mail) return null;
         this.setMainStatus(s, "working");
         // Grok's Stop takes the same answer as Codex's (its docs: `{"decision":"block","reason"}`).
         return s.harness === "codex" || s.harness === "grok" ? { decision: "block", reason: mail } : { hookSpecificOutput: { hookEventName: "Stop", additionalContext: mail } };
@@ -1996,7 +2002,7 @@ export class TerminalHost {
             return null;
           }
         }
-        if (!wasMainIdle) { this.settleAll(s); this.noSubagents(s); }
+        if (!wasMainIdle) { this.settleMain(s); this.clearMainCalls(s); this.clearIdleSubagents(s); }
         this.turnEnded(s, false, line, true);
         if (!wasMainIdle) this.setMainStatus(s, "idle");
         this.handleFailure(s, classify, true);
@@ -2043,7 +2049,9 @@ export class TerminalHost {
           this.syncStatus(s);
         }
         // Between two tool calls of Claude Code's own turn (not a sub-agent's), what must not wait for the turn's end
-        // is put in front of it (docs/chatroom-v0.md §5): the user's words in a room.
+        // is put in front of it (docs/chatroom-v0.md §5): the user's words in a room. Intentionally stays enabled even
+        // while a background sub-agent has a pending permission card — this returns hook `additionalContext` without
+        // typing into the terminal or displacing the sub-agent's prompt (review #2884, lead #2885).
         if (s.harness === "claude-code" && !agentId) {
           const now = this.opts.mailNow?.(s.id) ?? null;
           if (now) return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: now } };
@@ -2069,7 +2077,7 @@ export class TerminalHost {
       // It rests; that is no result to tell of.
       case "StopCancelled": {
         if (agentId) { this.clearSubagent(s, agentId); return null; }
-        this.settleAll(s); s.calls.clear(); this.noSubagents(s);
+        this.settleMain(s); this.clearMainCalls(s); this.clearIdleSubagents(s);
         this.abortAutoRetry(s);
         this.workDone(s); this.setMainStatus(s, "idle");
         return null;
@@ -3061,6 +3069,22 @@ export class TerminalHost {
     for (const id of [...s.pending.keys()]) this.settle(s, id, null, true, false);
   }
 
+  /** Settles only the main session's pending permission requests and prompt wait, leaving active sub-agent waits
+   *  intact across main turn boundaries (review #2882, #2883). */
+  private settleMain(s: Session): void {
+    s.mainPromptWait = false;
+    for (const [id, p] of [...s.pending.entries()]) {
+      if (!p.agentId) this.settle(s, id, null, true, false);
+    }
+  }
+
+  /** Clears only main-session open tool calls, preserving background sub-agent calls for binding/PostToolUse. */
+  private clearMainCalls(s: Session): void {
+    for (const [cid, c] of [...s.calls.entries()]) {
+      if (c.agentId === null) s.calls.delete(cid);
+    }
+  }
+
   /** It begins compacting its context, or that is over. While it lasts the terminal is at work on `Compact`; after,
    *  it is what it was before. Not a turn: no result is kept. */
   private compacts(s: Session, on: boolean): void {
@@ -3608,8 +3632,18 @@ export class TerminalHost {
     if (changed) this.doing(s);
   }
 
-  /** The turn ended (or a new session began): its sub-agents with it. One still at work in the background comes back
-   *  with its next tool call. */
+  /** Clears sub-agents that are not currently waiting on a permission card or prompt; waiting background sub-agents
+   *  stay listed until answered or stopped (review #2883). */
+  private clearIdleSubagents(s: Session): void {
+    const waiting = new Set<string>(s.subagentWaits);
+    for (const p of s.pending.values()) if (p.agentId) waiting.add(p.agentId);
+    for (const id of [...s.subagents.keys()]) {
+      if (!waiting.has(id)) s.subagents.delete(id);
+    }
+    s.launches = [];
+  }
+
+  /** Terminal ended (or non-hook harness reset): drop all sub-agents and waits. */
   private noSubagents(s: Session): void {
     s.subagents.clear();
     s.subagentWaits.clear();

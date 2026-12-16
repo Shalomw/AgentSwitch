@@ -511,6 +511,82 @@ describe("terminal host", () => {
     expect(await host.say(info.id, "now-idle")).toBe(true);
   });
 
+  it("keeps waiting sub-agent cards and prompts across main UserPromptSubmit and Stop, settling receipts without taking mail, while main PostToolUse mailNow stays allowed (review #2882, #2883, #2885)", async () => {
+    const mailCalls: boolean[] = [];
+    const saidCalls: unknown[] = [];
+    let urgentMail: string | null = null;
+    const host = new TerminalHost({
+      launcher: fakeLauncher(() => "http://127.0.0.1:9", true),
+      mail: (_id, takes) => { mailCalls.push(takes); return takes ? "queued-room-mail" : null; },
+      mailNow: () => { const m = urgentMail; urgentMail = null; return m; },
+      turnSaid: (_id, said) => { saidCalls.push(said); },
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+
+    // 1. Plain main UserPromptSubmit while a background sub-agent PermissionRequest waits must keep the sub card alive (#2882);
+    //    meanwhile main's own PostToolUse still delivers mailNow via hook additionalContext without displacing the sub card (#2885).
+    await hook("PreToolUse", { agent_id: "bg1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "b1" });
+    const ask1 = hook("PermissionRequest", { agent_id: "bg1", tool_name: "Bash", tool_input: { command: "ls" } });
+    await until(() => now().permissions.length === 1);
+    const card1 = now().permissions[0]!.id;
+    await hook("UserPromptSubmit", { prompt: "main starts" });
+    expect(now().status).toBe("waiting");
+    expect(now().permissions.map((p) => p.id)).toEqual([card1]);
+    urgentMail = "urgent user note";
+    const postMain = await hook("PostToolUse", { tool_name: "Read", tool_input: { file_path: "/w/a.ts" }, tool_use_id: "m1" });
+    expect(postMain).toEqual({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "urgent user note" } });
+    expect(now().status).toBe("waiting");
+    expect(now().permissions.map((p) => p.id)).toEqual([card1]);
+    expect(host.decide(info.id, card1, "allow")).toBe(true);
+    await ask1;
+    expect(now().status).toBe("working");
+    await hook("SubagentStop", { agent_id: "bg1", agent_type: "Explore" });
+
+    // 2. Main working + sub PermissionRequest -> main Stop: preserves sub card, settles receipt (turnSaid + mail(takes=false)),
+    //    does NOT take new mail or allow host.say, while non-waiting sibling sub-agent is cleared (#2883).
+    await hook("SubagentStart", { agent_id: "idle-sib", agent_type: "Explore" });
+    await hook("PreToolUse", { agent_id: "bg2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "b2" });
+    const ask2 = hook("PermissionRequest", { agent_id: "bg2", tool_name: "Bash", tool_input: { command: "pwd" } });
+    await until(() => now().permissions.length === 1);
+    const stop2 = await hook("Stop", { last_assistant_message: "turn-2" });
+    expect(stop2).toBeNull();
+    expect(saidCalls).toEqual(["turn-2"]);
+    expect(mailCalls).toEqual([false]);
+    expect(now().status).toBe("waiting");
+    expect(now().permissions).toHaveLength(1);
+    expect(now().subagents.map((a) => a.id)).toEqual(["bg2"]);
+    expect(await host.say(info.id, "blocked-2")).toBe(false);
+    expect(host.decide(info.id, now().permissions[0]!.id, "allow")).toBe(true);
+    await ask2;
+    await hook("SubagentStop", { agent_id: "bg2", agent_type: "Explore" });
+    expect(now()).toMatchObject({ status: "idle", subagents: [], permissions: [] });
+    expect(await host.say(info.id, "ok-2")).toBe(true);
+
+    // 3. Main working + sub Notification(permission_prompt) -> main Stop: same (mail(takes=false), stays waiting, host.say false) (#2883).
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: "m3" });
+    await hook("PreToolUse", { agent_id: "bg3", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "id" }, tool_use_id: "b3" });
+    await hook("Notification", { agent_id: "bg3", notification_type: "permission_prompt" });
+    const stop3 = await hook("Stop", { last_assistant_message: "turn-3" });
+    expect(stop3).toBeNull();
+    expect(saidCalls).toEqual(["turn-2", "turn-3"]);
+    expect(mailCalls).toEqual([false, false]);
+    expect(now().status).toBe("waiting");
+    expect(await host.say(info.id, "blocked-3")).toBe(false);
+    await hook("PostToolUse", { agent_id: "bg3", tool_name: "Bash", tool_input: { command: "id" }, tool_use_id: "b3" });
+    await hook("SubagentStop", { agent_id: "bg3", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+    expect(await host.say(info.id, "ok-3")).toBe(true);
+  });
+
   it("a screen that (re)connects gets every request waiting, whole: one answered while it was away is gone", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
     closers.push(() => host.closeAll());

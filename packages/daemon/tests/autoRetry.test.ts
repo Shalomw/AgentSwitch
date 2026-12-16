@@ -1561,4 +1561,84 @@ describe("TerminalHost automatic one-shot retry", () => {
     await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
     expect(await host.say(info.id, "after-timeout")).toBe(true);
   });
+
+  it("keeps waiting sub-agent cards across retry UserPromptSubmit and suppresses auto-retry when StopFailure(503) arrives with a waiting sub-agent (review #2882, #2883)", async () => {
+    const failedCalls: string[] = [];
+    const promptedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 60,
+      autoRetryStartMs: 250,
+      failed: (id) => failedCalls.push(id),
+      prompted: (_id, prompt) => { promptedCalls.push(prompt); return null; },
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. Main 503 -> awaiting-start -> sub PreToolUse + PermissionRequest -> main UserPromptSubmit("继续"):
+    //    sub card MUST stay pending (decide returns true), status stays waiting until answered, then working;
+    //    auto-retry prompt is still claimed so prompted() does not treat it as user speech (#2882).
+    await hook("UserPromptSubmit", { prompt: "m1" });
+    expect(promptedCalls).toEqual(["m1"]);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 1);
+    await hook("PreToolUse", { agent_id: "bg1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "b1" });
+    const ask1 = hook("PermissionRequest", { agent_id: "bg1", tool_name: "Bash", tool_input: { command: "ls" } });
+    await until(() => now().permissions.length === 1);
+    const card1 = now().permissions[0]!.id;
+    await hook("UserPromptSubmit", { prompt: AUTO_RETRY_TEXT });
+    expect(promptedCalls).toEqual(["m1"]);
+    expect(now().status).toBe("waiting");
+    expect(now().permissions.map((p) => p.id)).toEqual([card1]);
+    expect(host.decide(info.id, card1, "allow")).toBe(true);
+    await ask1;
+    expect(now().status).toBe("working");
+    await hook("SubagentStop", { agent_id: "bg1", agent_type: "Explore" });
+    await hook("Stop", { last_assistant_message: "recovered" });
+
+    // 2. Main working + sub PermissionRequest -> main first StopFailure(503):
+    //    sub card MUST stay pending, status stays waiting, and NO auto-retry fires (#2883).
+    host.write(info.id, "\x15setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: "m2" });
+    await hook("PreToolUse", { agent_id: "bg2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "b2" });
+    const ask2 = hook("PermissionRequest", { agent_id: "bg2", tool_name: "Bash", tool_input: { command: "pwd" } });
+    await until(() => now().permissions.length === 1);
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(now().status).toBe("waiting");
+    expect(now().permissions).toHaveLength(1);
+    expect(failedCalls).toEqual([info.id]);
+    await sleep(140);
+    expect(retries()).toBe(1);
+    expect(host.decide(info.id, now().permissions[0]!.id, "allow")).toBe(true);
+    await ask2;
+    await hook("SubagentStop", { agent_id: "bg2", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+
+    // 3. Main working + sub Notification(permission_prompt) -> main first StopFailure(503):
+    //    sub prompt wait MUST stay active, status stays waiting, and NO auto-retry fires (#2883).
+    await hook("UserPromptSubmit", { prompt: "m3" });
+    await hook("Stop", { last_assistant_message: "reset" });
+    await hook("UserPromptSubmit", { prompt: "m4" });
+    await hook("PreToolUse", { agent_id: "bg3", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "id" }, tool_use_id: "b3" });
+    await hook("Notification", { agent_id: "bg3", notification_type: "permission_prompt" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    expect(now().status).toBe("waiting");
+    expect(failedCalls).toEqual([info.id, info.id]);
+    await sleep(140);
+    expect(retries()).toBe(1);
+    await hook("PostToolUse", { agent_id: "bg3", tool_name: "Bash", tool_input: { command: "id" }, tool_use_id: "b3" });
+    await hook("SubagentStop", { agent_id: "bg3", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+  });
 });
