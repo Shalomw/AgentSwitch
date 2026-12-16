@@ -65,8 +65,17 @@ public enum RoomRefs {
     private static func placeholder(_ text: String, hash: String.Index, end: String.Index) -> Bool {
         let head = text[..<hash], tail = text[end...]
         if head.hasSuffix("[Image "), tail.hasPrefix("]") { return true }
-        if tail.hasPrefix("]"), let open = head.lastIndex(of: "["), head[open...].hasPrefix("[File "),
-           !head[open...].contains(where: { $0 == "]" || $0.isNewline }) { return true }
+        if tail.hasPrefix("]") {
+            // Back to the `[` it is in: no further than a `]` or the line's start, so a long line is not walked
+            // again for each number in it (review #3235).
+            var k = hash
+            while k > text.startIndex {
+                k = text.index(before: k)
+                let c = text[k]
+                if c == "[" { if text[k...].hasPrefix("[File ") { return true }; break }
+                if c == "]" || c.isNewline { break }
+            }
+        }
         guard head.hasSuffix("[Pasted text "), tail.hasPrefix(" +") else { return false }
         let count = tail.dropFirst(2).prefix { $0.isASCII && $0.isNumber }
         return !count.isEmpty && tail.dropFirst(2 + count.count).hasPrefix(" lines]")

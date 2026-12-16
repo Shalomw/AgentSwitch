@@ -90,5 +90,8 @@ final class RoomRefsTests: XCTestCase {
         XCTAssertEqual(seqs("[File #1] 和 [File 周报 v2.pdf #2]，[Image #3] [File #4]"), [])
         XCTAssertEqual(seqs("[File #1] 见 #12"), [12])
         XCTAssertEqual(seqs("File #4] [File #5 x [file #6] [Files #7] [File a] #8] [File a\n#9]"), [4, 5, 6, 7, 8, 9])
+        // A long line of them (review #3235): each looked back from only as far as the `]` before it.
+        XCTAssertEqual(seqs(String(repeating: "#1] ", count: 4000)), Array(repeating: 1, count: 4000))
+        XCTAssertEqual(seqs("[File " + String(repeating: "#1 ", count: 4000) + "#2]"), Array(repeating: 1, count: 4000))
     }
 }
