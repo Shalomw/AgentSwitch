@@ -833,7 +833,7 @@ struct RoomPage: View {
     private func topicsButton(_ detail: RoomDetail) -> some View {
         let badge = RoomTopicList.badge(detail)
         return Button { topicList = true } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: look.isClassic ? 3 : 4) {
                 if look.isClassic {
                     Image(systemName: "bubble.left.and.text.bubble.right")
                 } else {

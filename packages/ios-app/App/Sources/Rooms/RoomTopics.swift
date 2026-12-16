@@ -496,7 +496,11 @@ struct RoomTopicPage: View {
             if !chain { ToolbarItem(placement: .primaryAction) {
                 let following = info?.followed ?? false
                 Button { Task { if await model.mark(app.api, follow: !following) { await room.refresh(app.api) } } } label: {
-                    LookGlyph(icon: following ? .bellFilled : .bell, symbol: following ? "bell.fill" : "bell", size: 15, weight: .regular, tier: .bar)
+                    if look.isClassic {
+                        Image(systemName: following ? "bell.fill" : "bell")
+                    } else {
+                        PixelIconView(icon: following ? .bellFilled : .bell, tier: .bar)
+                    }
                 }
                 .tint(look.isClassic ? Theme.signal : Theme.ink)
                 .disabled(!model.writable)
