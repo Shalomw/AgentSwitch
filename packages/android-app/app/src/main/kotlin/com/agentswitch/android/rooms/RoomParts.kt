@@ -131,12 +131,16 @@ fun RoomAvatarView(seat: RoomSeat?, modifier: Modifier = Modifier, you: Boolean 
     if (seat?.rewound?.marked != true) { AvatarDrawn(seat, modifier, you, side, handle); return }
     Box(modifier) {
         AvatarDrawn(seat, Modifier, you, side, handle)
+        val classicRewind = LocalLook.current.isClassic
         val mark = maxOf(side * 0.44f, 11.dp)
         Box(
             Modifier.align(Alignment.TopEnd).offset(x = side * 0.16f, y = -side * 0.16f).size(mark)
-                .background(Theme.waiting, androidx.compose.foundation.shape.CircleShape),
+                .background(Theme.waiting, if (classicRewind) androidx.compose.foundation.shape.CircleShape else RectangleShape),
             contentAlignment = Alignment.Center,
-        ) { Text("↺", color = Color.White, style = plain(maxOf((side.value * 0.32f).toInt(), 8), FontWeight.Bold)) }
+        ) {
+            if (classicRewind) Text("↺", color = Color.White, style = plain(maxOf((side.value * 0.32f).toInt(), 8), FontWeight.Bold))
+            else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.rewind, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Color.Black)
+        }
     }
 }
 

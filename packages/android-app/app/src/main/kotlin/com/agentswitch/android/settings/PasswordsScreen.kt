@@ -237,7 +237,8 @@ private fun PasswordSearch(query: String, onChange: (String) -> Unit) {
         Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp).background(Theme.raised, lookShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        LookSymbolIcon(LookSymbol.Magnifier, side = 16.dp, color = Theme.secondaryInk)
+        if (LocalLook.current.isClassic) LookSymbolIcon(LookSymbol.Magnifier, side = 16.dp, color = Theme.secondaryInk)
+        else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.searchInline, tier = com.agentswitch.kit.design.PixelIcon.Tier.Inline, color = Theme.secondaryInk)
         PlainField(query, onChange, Modifier.weight(1f), placeholder = "Search", style = plain(16),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
         if (query.isNotEmpty()) Text("×", Modifier.clickable(role = Role.Button, onClickLabel = "clear") { onChange("") }.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(15))

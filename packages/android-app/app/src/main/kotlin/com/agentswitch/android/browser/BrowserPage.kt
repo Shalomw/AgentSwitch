@@ -290,7 +290,8 @@ private fun PageBar(
                     .clickable(role = Role.Button, onClickLabel = "more") { onMore(more) },
                 contentAlignment = Alignment.Center,
             ) {
-                if (classic) EllipsisGlyph(Theme.signal) else Text("⋯", color = Theme.ink, style = mono(17))
+                if (classic) EllipsisGlyph(Theme.signal)
+                else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.more, tier = com.agentswitch.kit.design.PixelIcon.Tier.Bar, color = Theme.ink)
             }
         }
     }
@@ -546,13 +547,20 @@ private fun BottomBar(page: BrowserPageModel, zooming: Boolean, onZooming: (Bool
     val fixed = if (showsHold) 46.dp else null
     val tint = if (page.canDrive) Theme.ink else Theme.inkDim
     Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        BarKey("‹", "back", fixed, page.canDrive, 19) { scope.launch { page.history(BrowserHistoryAction.Back) } }
-        BarKey("›", "forward", fixed, page.canDrive, 19) { scope.launch { page.history(BrowserHistoryAction.Forward) } }
-        BarKey("↻", "reload", fixed, page.canDrive, 19) { scope.launch { page.history(BrowserHistoryAction.Reload) } }
+        BarKey("‹", "back", fixed, page.canDrive, 19, com.agentswitch.kit.design.PixelIcon.back) { scope.launch { page.history(BrowserHistoryAction.Back) } }
+        BarKey("›", "forward", fixed, page.canDrive, 19, com.agentswitch.kit.design.PixelIcon.forward) { scope.launch { page.history(BrowserHistoryAction.Forward) } }
+        BarKey("↻", "reload", fixed, page.canDrive, 19, com.agentswitch.kit.design.PixelIcon.refresh) { scope.launch { page.history(BrowserHistoryAction.Reload) } }
         Box(
             keySlot(fixed).clickable(enabled = page.canDrive, role = Role.Button, onClickLabel = "keyboard") { onEditing(false); page.typing = !page.typing },
             contentAlignment = Alignment.Center,
-        ) { KeyboardGlyph(tint, down = page.typing) }
+        ) {
+            if (LocalLook.current.isClassic) KeyboardGlyph(tint, down = page.typing)
+            else com.agentswitch.android.design.PixelIconView(
+                if (page.typing) com.agentswitch.kit.design.PixelIcon.keyboardHide else com.agentswitch.kit.design.PixelIcon.keyboard,
+                tier = com.agentswitch.kit.design.PixelIcon.Tier.Bar,
+                color = tint,
+            )
+        }
         val percent = page.zoomPercent
         val closed = page.closed != null
         Box(
@@ -579,11 +587,24 @@ private fun androidx.compose.foundation.layout.RowScope.keySlot(fixed: androidx.
     (if (fixed != null) Modifier.width(fixed) else Modifier.weight(1f)).height(44.dp)
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.BarKey(glyph: String, label: String, fixed: androidx.compose.ui.unit.Dp?, enabled: Boolean, size: Int, onClick: () -> Unit) {
+private fun androidx.compose.foundation.layout.RowScope.BarKey(
+    glyph: String,
+    label: String,
+    fixed: androidx.compose.ui.unit.Dp?,
+    enabled: Boolean,
+    size: Int,
+    icon: com.agentswitch.kit.design.PixelIcon? = null,
+    onClick: () -> Unit,
+) {
+    val classic = LocalLook.current.isClassic
+    val tint = if (enabled) Theme.ink else Theme.inkDim
     Box(
         keySlot(fixed).semantics { contentDescription = label }.clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(glyph, color = if (enabled) Theme.ink else Theme.inkDim, style = mono(size), maxLines = 1) }
+    ) {
+        if (!classic && icon != null) com.agentswitch.android.design.PixelIconView(icon, tier = com.agentswitch.kit.design.PixelIcon.Tier.Bar, color = tint)
+        else Text(glyph, color = tint, style = mono(size), maxLines = 1)
+    }
 }
 
 /**

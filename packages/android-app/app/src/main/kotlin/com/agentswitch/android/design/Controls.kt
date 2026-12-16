@@ -127,7 +127,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     if (LocalLook.current.isClassic) {
         Text(text, modifier, color = Theme.secondaryInk, style = plain(13, FontWeight.SemiBold))
     } else {
-        Text("// $text", modifier, color = Theme.secondaryInk, style = mono(11).copy(letterSpacing = 1.4.sp))
+        Text("// $text", modifier, color = Theme.inkDim, style = mono(11).copy(letterSpacing = 0.6.sp))
     }
 }
 

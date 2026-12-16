@@ -32,8 +32,10 @@ import com.agentswitch.android.demo.LocalDemoScreen
 import com.agentswitch.android.design.FormRow
 import com.agentswitch.android.design.FormSection
 import com.agentswitch.android.design.LabeledRow
+import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PixelBoxEffect
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.PixelMarkView
 import com.agentswitch.android.design.PixelSprite
 import com.agentswitch.android.design.Theme
@@ -48,6 +50,7 @@ import com.agentswitch.kit.connection.ConnectionPhase
 import com.agentswitch.kit.connection.ConnectionState
 import com.agentswitch.kit.design.InterfaceLook
 import com.agentswitch.kit.design.PixelArt
+import com.agentswitch.kit.design.PixelIcon
 
 /**
  * Everything behind the gear (app-v0 §5, docs/ui-v0.md): the Mac and its connection on top; the look (Appearance,
@@ -115,7 +118,8 @@ fun SettingsTab() {
             FormSection {
                 FormRow(first = true, onClick = { open(SettingsRoute.Mac) }) {
                     MacHeader(Modifier.weight(1f))
-                    LookSymbolIcon(LookSymbol.ChevronRight, side = 13.dp, color = Theme.inkDim, bold = true)
+                    if (LocalLook.current.isClassic) LookSymbolIcon(LookSymbol.ChevronRight, side = 13.dp, color = Theme.inkDim, bold = true)
+                    else PixelIconView(PixelIcon.chevronRight, tier = PixelIcon.Tier.Micro, color = Theme.inkDim)
                 }
                 for (mac in others) FormRow(onClick = { model.switchTo(mac.fingerprint) }) {
                     Text(mac.name, Modifier.weight(1f), color = Theme.ink, style = plain(16), maxLines = 1)
@@ -172,8 +176,9 @@ private fun AppearanceSection() {
             Segmented(looks.map { it.label }, looks.indexOf(settings.look), { settings.chooseLook(looks[it]) })
         }
         FormRow {
-            Text("Text Size", Modifier.weight(1f), color = Theme.ink, style = plain(16))
-            Text(if (step == 0) "Default" else if (step > 0) "+$step" else "$step", color = Theme.secondaryInk, style = plain(16))
+            val classic = LocalLook.current.isClassic
+            Text("Text Size", Modifier.weight(1f), color = Theme.ink, style = if (classic) plain(16) else mono(14))
+            Text(if (step == 0) "Default" else if (step > 0) "+$step" else "$step", color = Theme.secondaryInk, style = if (classic) plain(16) else mono(13))
             Stepper({ set(step - 1) }, { set(step + 1) }, step > RecordTextSize.steps.first, step < RecordTextSize.steps.last)
         }
     }
@@ -186,11 +191,14 @@ private fun AppearanceSection() {
 @Composable
 private fun RoomsSection() {
     val settings = LocalSettings.current
+    val classic = LocalLook.current.isClassic
     FormSection("Rooms", footer = "话题入口：群列表最上面的 Topics，和群顶部的「话题」按钮。") {
         com.agentswitch.kit.api.RoomTopicEntry.entries.forEachIndexed { i, entry ->
+            val on = settings.topicEntry == entry
             FormRow(first = i == 0, onClick = { settings.chooseTopicEntry(entry) }) {
+                if (!classic) Text(if (on) "<x>" else "< >", color = if (on) Theme.signal else Theme.inkDim, style = mono(13, if (on) FontWeight.SemiBold else FontWeight.Normal))
                 Text(entry.word, Modifier.weight(1f), color = Theme.ink, style = plain(16))
-                if (settings.topicEntry == entry) Text("✓", color = Theme.signal, style = plain(16, FontWeight.SemiBold))
+                if (classic && on) Text("✓", color = Theme.signal, style = plain(16, FontWeight.SemiBold))
             }
         }
     }

@@ -200,7 +200,7 @@ fun RoomsTab() {
 @Composable
 fun PinMark() {
     if (LocalLook.current.isClassic) ClassicIcon(ClassicIconKind.Symbol("pin.fill"), 13.dp, 13.dp, Theme.secondaryInk)
-    else PixelSprite(RoomArt.pin, pixel = 2.dp, color = Theme.secondaryInk)
+    else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.pin, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Theme.secondaryInk)
 }
 
 /** Which of the list's groups are folded, as this phone left them. */
@@ -294,7 +294,10 @@ private fun RoomListRow(room: RoomSummary, index: Int, last: Boolean, modifier: 
                 // The sessions have been talking among themselves (§7): told, not stopped. Amber: it is for the user to look.
                 if (room.paused) Text("Paused", color = Theme.inkDim, style = mono(11), maxLines = 1)
                 // Dissolves by itself (dispatch-rooms/phones.md §2): a small hourglass; the time is on its page.
-                if (room.endsAt != null) Text("⧗", color = Theme.secondaryInk, style = mono(13), maxLines = 1)
+                if (room.endsAt != null) {
+                    if (classic) Text("⧗", color = Theme.secondaryInk, style = mono(13), maxLines = 1)
+                    else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.clock, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Theme.secondaryInk)
+                }
                 if (room.desk && room.name != "调度台") DeskBadge()
                 if (room.unread > 0) UnreadCount(room.unread, room.forYou)
             }
@@ -309,7 +312,9 @@ private fun RoomListRow(room: RoomSummary, index: Int, last: Boolean, modifier: 
 @Composable
 private fun DeskMark() {
     if (LocalLook.current.isClassic) ClassicIcon(ClassicIconKind.Lanes, 18.dp, 16.dp, Theme.signal)
-    else Box(Modifier.size(width = 22.dp, height = 18.dp), contentAlignment = Alignment.Center) { ShadedSpriteView(ShadedSprite.dispatch, shadow = false, cell = 1.0) }
+    else Box(Modifier.size(width = 22.dp, height = 18.dp), contentAlignment = Alignment.Center) {
+        com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.desk, tier = com.agentswitch.kit.design.PixelIcon.Tier.Inline, color = Theme.signal)
+    }
 }
 
 /** `调度台`, said beside a desk whose name is another. */

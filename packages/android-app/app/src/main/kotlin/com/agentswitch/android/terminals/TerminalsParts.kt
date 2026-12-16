@@ -39,6 +39,7 @@ import com.agentswitch.android.design.ClassicWaitingDot
 import com.agentswitch.android.design.BrailleSpinner
 import com.agentswitch.android.design.Fonts
 import com.agentswitch.android.design.LocalLook
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.PixelSprite
 import com.agentswitch.android.design.Theme
 import com.agentswitch.android.design.WaitingSquare
@@ -50,6 +51,7 @@ import com.agentswitch.kit.api.ProfileColor
 import com.agentswitch.kit.api.TerminalStatus
 import com.agentswitch.kit.connection.ConnectionPhase
 import com.agentswitch.kit.design.PixelArt
+import com.agentswitch.kit.design.PixelIcon
 import java.util.Calendar
 
 // The small parts the Terminals tab is made of and that other pages use too (TerminalsTab.swift's `TerminalStatusMark`,
@@ -110,14 +112,19 @@ fun ProfileDot(color: ProfileColor, modifier: Modifier = Modifier, side: Dp = 7.
     val fill = colorOf(if (Theme.isDark) color.dark else color.light)
     val classic = LocalLook.current.isClassic
     Canvas(modifier.size(side).clearAndSetSemantics { }) {
-        // The glow: a few widening, fainter copies behind the dot (the iPhone's shadow of 0.8 opacity, radius 0.45 side).
-        val spread = size.width * 0.45f
-        for ((grow, alpha) in listOf(1f to 0.12f, 0.6f to 0.18f, 0.25f to 0.28f)) {
-            val g = spread * grow
-            val r = Rect(Offset(-g, -g), Size(size.width + 2 * g, size.height + 2 * g))
-            if (classic) drawOval(fill.copy(alpha = alpha), r.topLeft, r.size) else drawRect(fill.copy(alpha = alpha), r.topLeft, r.size)
+        if (classic) {
+            // The glow: a few widening, fainter copies behind the dot (the iPhone's shadow of 0.8 opacity, radius 0.45 side).
+            val spread = size.width * 0.45f
+            for ((grow, alpha) in listOf(1f to 0.12f, 0.6f to 0.18f, 0.25f to 0.28f)) {
+                val g = spread * grow
+                val r = Rect(Offset(-g, -g), Size(size.width + 2 * g, size.height + 2 * g))
+                drawOval(fill.copy(alpha = alpha), r.topLeft, r.size)
+            }
+            drawOval(fill, Offset.Zero, size)
+        } else {
+            // Pixel v2 flat crisp square (zero blur halo).
+            drawRect(fill, Offset.Zero, size)
         }
-        if (classic) drawOval(fill, Offset.Zero, size) else drawRect(fill, Offset.Zero, size)
     }
 }
 
@@ -141,7 +148,8 @@ fun ConnectionBanner(modifier: Modifier = Modifier) {
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 // No network: nothing is being tried, so nothing turns (lead #2527; the iPhone's wifi.slash, #2534).
                 if (phase == ConnectionPhase.WaitingForNetwork) {
-                    ClassicIcon(ClassicIconKind.Symbol("wifi.slash"), 13.dp, 13.dp, Theme.secondaryInk)
+                    if (LocalLook.current.isClassic) ClassicIcon(ClassicIconKind.Symbol("wifi.slash"), 13.dp, 13.dp, Theme.secondaryInk)
+                    else PixelIconView(PixelIcon.wifiSlash, tier = PixelIcon.Tier.Inline, color = Theme.secondaryInk)
                 } else {
                     BrailleSpinner(color = Theme.secondaryInk)
                 }
@@ -189,11 +197,41 @@ enum class LookSymbol { ChevronRight, ChevronDown, ChevronUp, Folder, Clock, Mag
  * `size`: the glyph's size in sp; the symbol is `scale` of it.
  */
 @Composable
-fun LookGlyph(glyph: String, symbol: LookSymbol, modifier: Modifier = Modifier, color: Color = Theme.secondaryInk, size: Int = 13, scale: Float = 0.85f, bold: Boolean = true) {
+fun LookGlyph(
+    glyph: String,
+    symbol: LookSymbol,
+    modifier: Modifier = Modifier,
+    color: Color = Theme.secondaryInk,
+    size: Int = 13,
+    scale: Float = 0.85f,
+    bold: Boolean = true,
+    icon: PixelIcon? = null,
+    tier: PixelIcon.Tier? = null,
+) {
     if (LocalLook.current.isClassic) {
         LookSymbolIcon(symbol, modifier, (size * scale).dp, color, bold)
     } else {
-        Text(glyph, modifier, color = color, style = androidx.compose.ui.text.TextStyle(fontSize = size.sp, fontFamily = Fonts.mono))
+        val resolved = icon ?: PixelIcon.forGlyph(glyph) ?: when (symbol) {
+            LookSymbol.ChevronRight -> PixelIcon.chevronRight
+            LookSymbol.ChevronDown -> PixelIcon.chevronDown
+            LookSymbol.ChevronUp -> PixelIcon.chevronUp
+            LookSymbol.Folder -> PixelIcon.folder
+            LookSymbol.Clock -> PixelIcon.clock
+            LookSymbol.Magnifier -> PixelIcon.searchInline
+            LookSymbol.XCircleFill -> PixelIcon.close
+            LookSymbol.Circle -> null
+            LookSymbol.CheckCircleFill -> PixelIcon.check
+        }
+        if (resolved != null) {
+            val resolvedTier = tier ?: when {
+                size >= 17 -> PixelIcon.Tier.Bar
+                size <= 11 -> PixelIcon.Tier.Micro
+                else -> PixelIcon.Tier.Inline
+            }
+            PixelIconView(resolved, modifier, tier = resolvedTier, color = color)
+        } else {
+            Text(glyph, modifier, color = color, style = androidx.compose.ui.text.TextStyle(fontSize = size.sp, fontFamily = Fonts.mono))
+        }
     }
 }
 

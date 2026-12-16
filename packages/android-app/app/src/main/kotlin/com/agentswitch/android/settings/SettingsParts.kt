@@ -43,13 +43,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.agentswitch.android.LocalNav
 import com.agentswitch.android.design.FormRow
+import com.agentswitch.android.design.LocalLook
+import com.agentswitch.android.design.LookSwitch
 import com.agentswitch.android.design.NavBar
+import com.agentswitch.android.design.PixelIconView
+import com.agentswitch.android.design.PixelSegmentedSwitch
+import com.agentswitch.android.design.PixelStepper
 import com.agentswitch.android.design.Theme
 import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
 import com.agentswitch.android.terminals.LookSymbol
 import com.agentswitch.android.terminals.LookSymbolIcon
 import com.agentswitch.kit.api.SessionSummary
+import com.agentswitch.kit.design.PixelIcon
 import kotlinx.coroutines.launch
 
 /** Where Settings can lead: the Mac's details, the Mac's coding sessions and one of them, the pages of its groups, and About's open-source licenses and each one's text. */
@@ -103,20 +109,23 @@ internal fun SettingsPage(
 /** A row that leads to a page: its word, what it says now, and the chevron. Dim and still when `enabled` is false. */
 @Composable
 internal fun NavRow(label: String, first: Boolean = false, value: String? = null, enabled: Boolean = true, monoValue: Boolean = true, onClick: () -> Unit) {
+    val classic = LocalLook.current.isClassic
     FormRow(Modifier.alpha(if (enabled) 1f else 0.4f), first = first, onClick = if (enabled) onClick else null) {
         Text(label, color = Theme.ink, style = plain(16), maxLines = 1)
         Spacer(Modifier.weight(1f))
         if (value != null) Text(value, color = Theme.secondaryInk, style = if (monoValue) mono(13) else plain(16), maxLines = 1)
-        LookSymbolIcon(LookSymbol.ChevronRight, side = 13.dp, color = Theme.inkDim, bold = true)
+        if (classic) LookSymbolIcon(LookSymbol.ChevronRight, side = 13.dp, color = Theme.inkDim, bold = true)
+        else PixelIconView(PixelIcon.chevronRight, tier = PixelIcon.Tier.Micro, color = Theme.inkDim)
     }
 }
 
-/** A row with a switch (the system's own control, tinted by the theme). */
+/** A row with a switch: native Material 3 Switch in Classic, sharp Pixel square switch in Pixel mode. */
 @Composable
 internal fun ToggleRow(label: String, checked: Boolean, first: Boolean = false, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val classic = LocalLook.current.isClassic
     FormRow(Modifier.alpha(if (enabled) 1f else 0.4f), first = first, onClick = if (enabled) ({ onChange(!checked) }) else null) {
-        Text(label, Modifier.weight(1f), color = Theme.ink, style = plain(16))
-        Switch(checked = checked, onCheckedChange = if (enabled) onChange else null, enabled = enabled)
+        Text(label, Modifier.weight(1f), color = Theme.ink, style = if (classic) plain(16) else mono(14))
+        LookSwitch(checked = checked, onCheckedChange = if (enabled) onChange else null, enabled = enabled)
     }
 }
 
@@ -134,9 +143,13 @@ internal fun NoteRow(text: String, first: Boolean = false, color: androidx.compo
     FormRow(first = first) { Text(text, Modifier.weight(1f), color = color, style = plain(13)) }
 }
 
-/** The system's segmented control, in the theme's colours. */
+/** Segmented control: rounded in Classic, sharp equal-width PixelSegmentedSwitch in Pixel mode. */
 @Composable
 internal fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    if (!LocalLook.current.isClassic) {
+        PixelSegmentedSwitch(labels, selected, onSelect, modifier)
+        return
+    }
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Theme.base).padding(2.dp)) {
         for ((i, label) in labels.withIndex()) {
             Box(
@@ -149,9 +162,13 @@ internal fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> U
     }
 }
 
-/** `−  |  +`, the system's stepper. */
+/** `− | +` stepper: rounded pill in Classic, crisp square PixelStepper in Pixel mode. */
 @Composable
 internal fun Stepper(onMinus: () -> Unit, onPlus: () -> Unit, canMinus: Boolean, canPlus: Boolean) {
+    if (!LocalLook.current.isClassic) {
+        PixelStepper(onMinus, onPlus, canMinus, canPlus)
+        return
+    }
     Row(Modifier.clip(RoundedCornerShape(8.dp)).background(Theme.base).height(32.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(46.dp).fillMaxSize().clickable(canMinus, role = Role.Button, onClickLabel = "Smaller", onClick = onMinus), contentAlignment = Alignment.Center) {
             Text("−", color = if (canMinus) Theme.ink else Theme.inkDim, style = plain(20))

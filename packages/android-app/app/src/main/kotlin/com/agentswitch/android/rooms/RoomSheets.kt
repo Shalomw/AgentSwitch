@@ -282,7 +282,7 @@ private fun SeatCardPage(model: RoomPageModel, handle: String, back: () -> Unit,
                 fun set(on: Boolean) { scope.launch { busy = true; model.run(app.api) { it.setSeat(handle, model.id, on) }; busy = false } }
                 FormRow(Modifier.alpha(if (can) 1f else 0.4f), first = true, onClick = if (can) ({ set(!seat.canAdd) }) else null) {
                     Text("Admin", Modifier.weight(1f), color = Theme.ink, style = plain(16))
-                    Switch(checked = seat.canAdd, onCheckedChange = if (can) ({ on: Boolean -> set(on) }) else null, enabled = can)
+                    com.agentswitch.android.design.LookSwitch(checked = seat.canAdd, onCheckedChange = if (can) ({ on: Boolean -> set(on) }) else null, enabled = can)
                 }
             }
             // What goes on with it: mention, its terminal, its name here, back from an end, its voice.

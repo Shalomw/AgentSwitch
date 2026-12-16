@@ -651,7 +651,7 @@ fun TerminalsTab() {
                         contentAlignment = Alignment.Center,
                     ) {
                         if (classic) ClassicIcon(ClassicIconKind.Symbol("folder"), 22.dp, 20.dp, Theme.signal)
-                        else PixelSprite(RoomArt.files, pixel = 2.dp, color = Theme.ink)
+                        else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.folder, tier = com.agentswitch.kit.design.PixelIcon.Tier.Bar, color = Theme.ink)
                     }
                     if (classic) PlusButton(enabled = store.list != null) { state.newTerminal() }
                     else BarWord("New", { state.newTerminal() }, enabled = store.list != null)

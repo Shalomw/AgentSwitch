@@ -92,7 +92,7 @@ internal fun TopicTaskChip(task: RoomTopicTask) {
         Modifier.background(color.copy(alpha = 0.12f), RoundedCornerShape(if (classic) 8.dp else 0.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(Modifier.size(6.dp).background(color, CircleShape))
+        com.agentswitch.android.design.PixelDot(color)
         Text(RoomTopicTask.word(task.state), color = Theme.ink, style = plain(11, FontWeight.Medium), maxLines = 1)
     }
 }
@@ -177,7 +177,8 @@ internal fun TopicsEntryRow(news: Int, modifier: Modifier, open: () -> Unit) {
         modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Topics", onClick = open).padding(horizontal = Theme.Space.l, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(if (classic) "💬" else "#", color = Theme.signal, style = if (classic) plain(15) else mono(15, FontWeight.Bold))
+        if (classic) Text("💬", color = Theme.signal, style = plain(15))
+        else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.topics, tier = com.agentswitch.kit.design.PixelIcon.Tier.Bar, color = Theme.signal)
         Text("Topics", Modifier.weight(1f), color = Theme.ink, style = plain(16, FontWeight.SemiBold), maxLines = 1)
         if (news > 0) {
             if (classic) Box(
@@ -186,7 +187,8 @@ internal fun TopicsEntryRow(news: Int, modifier: Modifier, open: () -> Unit) {
             ) { Text(news.toString(), color = Color.White, style = plain(12, FontWeight.Bold), maxLines = 1) }
             else Text("[$news]", color = Theme.signal, style = mono(13), maxLines = 1)
         }
-        Text("›", color = Theme.inkDim, style = plain(17))
+        if (classic) Text("›", color = Theme.inkDim, style = plain(17))
+        else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.chevronRight, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Theme.inkDim)
     }
 }
 
@@ -238,6 +240,15 @@ fun RoomTopicsPage() {
 @Composable
 private fun FilterChips(words: List<String>, chosen: Int, pick: (Int) -> Unit) {
     val classic = LocalLook.current.isClassic
+    if (!classic) {
+        com.agentswitch.android.design.PixelSegmentedSwitch(
+            labels = words,
+            selected = chosen,
+            onSelect = pick,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        return
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         words.forEachIndexed { i, w ->
             val on = i == chosen
@@ -269,7 +280,13 @@ private fun FollowedTopicCard(t: RoomFollowedTopic, open: () -> Unit) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("# " + t.roomName.ifEmpty { t.room }, Modifier.weight(1f, fill = false), color = Theme.secondaryInk, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
             task?.let { TopicTaskChip(it); it.owner?.let { o -> Text("@$o", color = Theme.secondaryInk, style = plain(12), maxLines = 1) } }
-            if (t.closed) Text("✓ 已结", color = Theme.done, style = plain(12, FontWeight.Medium), maxLines = 1)
+            if (t.closed) {
+                if (classic) Text("✓ 已结", color = Theme.done, style = plain(12, FontWeight.Medium), maxLines = 1)
+                else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.check, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Theme.done)
+                    Text("已结", color = Theme.done, style = mono(11, FontWeight.Medium), maxLines = 1)
+                }
+            }
             Spacer(Modifier.weight(1f))
             if (t.unseen && !t.closed) Text(
                 "新回复", Modifier.background(Theme.signal, RoundedCornerShape(if (classic) 8.dp else 0.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
@@ -340,13 +357,15 @@ internal fun TopicsBarButton(open: Int, news: Boolean, enabled: Boolean, onClick
                 .semantics { contentDescription = "话题 $open" + if (news) "，有新回复" else "" },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(if (classic) "💬" else "#", color = Theme.signal, style = if (classic) plain(13) else mono(13, FontWeight.Bold))
+            if (classic) Text("💬", color = Theme.signal, style = plain(13))
+            else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.topics, tier = com.agentswitch.kit.design.PixelIcon.Tier.Inline, color = Theme.signal)
             Text("话题", color = Theme.ink, style = plain(14, FontWeight.Medium), maxLines = 1)
-            Text("$open", color = Theme.secondaryInk, style = plain(13), maxLines = 1)
-            if (news) Box(Modifier.size(6.dp).background(Theme.signal, CircleShape))
+            Text("$open", color = Theme.secondaryInk, style = if (classic) plain(13) else mono(12), maxLines = 1)
+            if (news) com.agentswitch.android.design.PixelDot(Theme.signal)
             Spacer(Modifier.weight(1f))
             Text(if (news) "有新回复" else "进行中的、已结的", color = if (news) Theme.signal else Theme.inkDim, style = plain(12), maxLines = 1)
-            Text("›", color = Theme.inkDim, style = plain(15))
+            if (classic) Text("›", color = Theme.inkDim, style = plain(15))
+            else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.chevronRight, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Theme.inkDim)
         }
         HairRule()
     }
@@ -403,7 +422,7 @@ private fun TopicListRow(item: RoomTopicItem, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "打开话题", onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.padding(top = 7.dp).size(7.dp).background(if (info.news) Theme.signal else Color.Transparent, CircleShape))
+        com.agentswitch.android.design.PixelDot(if (info.news) Theme.signal else Color.Transparent, Modifier.padding(top = 7.dp), side = 7.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 RoomWords.text(item.title, emptySet(), classic, if (info.closed == null) Theme.ink else Theme.secondaryInk, Theme.base, Theme.signal, Theme.code),
@@ -412,7 +431,10 @@ private fun TopicListRow(item: RoomTopicItem, onClick: () -> Unit) {
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item.task?.let { TopicTaskChip(it); it.owner?.let { o -> Text("@$o", color = Theme.secondaryInk, style = plain(12), maxLines = 1) } }
-                if (info.followed && item.task == null) Text("🔔", Modifier.width(14.dp), style = plain(10), maxLines = 1)
+                if (info.followed && item.task == null) {
+                    if (classic) Text("🔔", Modifier.width(14.dp), style = plain(10), maxLines = 1)
+                    else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.bellFilled, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Theme.secondaryInk)
+                }
                 Text(RoomTopicList.line(info, RoomWords::stamp), Modifier.weight(1f, fill = false), color = Theme.inkDim, style = plain(12), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

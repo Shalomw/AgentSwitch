@@ -8,10 +8,16 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,11 +48,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.agentswitch.android.AppSettings
-import com.agentswitch.kit.design.PixelArt
+import com.agentswitch.android.design.DitherShadow
+import com.agentswitch.android.design.LocalLook
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.PixelSprite
+import com.agentswitch.android.design.Scanlines
+import com.agentswitch.android.design.SectionLabel
 import com.agentswitch.android.design.SquareButton
 import com.agentswitch.android.design.Theme
+import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
+import com.agentswitch.kit.design.PixelArt
+import com.agentswitch.kit.design.PixelIcon
 import java.util.concurrent.Executor
 
 /**
@@ -286,14 +299,34 @@ fun LockWindow(lock: AppLock) {
 @Composable
 fun LockView(lock: AppLock) {
     val activity = rememberActivity()
-    Column(
-        Modifier.fillMaxSize().background(Theme.base).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        PixelSprite(PixelArt.lock, pixel = 6.dp, color = Theme.secondaryInk, strength = 0.9f, cell = 7.0 / 3)
-        Text("AgentSwitch 已锁定", color = Theme.ink, style = plain(20, FontWeight.Bold))
-        SquareButton("Unlock with ${lock.biometryName}", { lock.unlock(activity) }, expand = false, prominent = true)
-        lock.lastError?.let { Text(it, color = Theme.failed, style = plain(13), textAlign = TextAlign.Center) }
+    if (LocalLook.current.isClassic) {
+        Column(
+            Modifier.fillMaxSize().background(Theme.base).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            PixelSprite(PixelArt.lock, pixel = 6.dp, color = Theme.secondaryInk, strength = 0.9f, cell = 7.0 / 3)
+            Text("AgentSwitch 已锁定", color = Theme.ink, style = plain(20, FontWeight.Bold))
+            SquareButton("Unlock with ${lock.biometryName}", { lock.unlock(activity) }, expand = false, prominent = true)
+            lock.lastError?.let { Text(it, color = Theme.failed, style = plain(13), textAlign = TextAlign.Center) }
+        }
+        return
+    }
+    Box(Modifier.fillMaxSize().background(Theme.base), contentAlignment = Alignment.Center) {
+        Scanlines(Modifier.fillMaxSize())
+        Box(Modifier.padding(horizontal = 24.dp).widthIn(max = 320.dp)) {
+            DitherShadow(Modifier.matchParentSize().offset(6.dp, 6.dp))
+            Column(
+                Modifier.fillMaxWidth().background(Theme.panel, RectangleShape).border(1.dp, Theme.line, RectangleShape).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SectionLabel("LOCKED")
+                PixelIconView(PixelIcon.lock, tier = PixelIcon.Tier.Hero, color = Theme.ink)
+                Text("AgentSwitch 已锁定", color = Theme.ink, style = mono(18, FontWeight.Bold))
+                SquareButton("Unlock with ${lock.biometryName}", { lock.unlock(activity) }, expand = true, prominent = true)
+                lock.lastError?.let { Text(it, color = Theme.failed, style = mono(12), textAlign = TextAlign.Center) }
+            }
+        }
     }
 }

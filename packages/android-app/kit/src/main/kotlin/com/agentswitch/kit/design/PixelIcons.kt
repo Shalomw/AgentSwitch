@@ -1,0 +1,349 @@
+package com.agentswitch.kit.design
+
+import com.agentswitch.kit.live.ShadedSprite
+import kotlin.math.roundToInt
+
+/**
+ * Unified flat 1-2 tone Pixel Design System v2 icons (92 total: 78 Mac v2 shared + 14 mobile-specific).
+ * Bit-for-bit identical to iOS `AgentSwitchLive/PixelIcons.swift` and Mac `PixelIcons.swift`.
+ *
+ * Glyph alphabet:
+ * - `.` transparent
+ * - `#` primary ink (100% tint)
+ * - `:` secondary ink (42% tint)
+ */
+data class PixelIcon(val rows: List<String>) {
+    data class Cell(val x: Int, val y: Int, val primary: Boolean)
+
+    enum class Tier(val targetDp: Double) {
+        Nav(1.65),
+        Bar(1.35),
+        Inline(1.15),
+        Micro(1.0),
+        Hero(2.65),
+    }
+
+    val width: Int get() = rows.firstOrNull()?.length ?: 0
+    val height: Int get() = rows.size
+
+    val cells: List<Cell> = rows.flatMapIndexed { y, row ->
+        row.mapIndexedNotNull { x, ch ->
+            when (ch) {
+                '#' -> Cell(x, y, primary = true)
+                ':' -> Cell(x, y, primary = false)
+                else -> null
+            }
+        }
+    }
+
+    companion object {
+        /** Snap a cell size in dp to an exact integer number of physical pixels at `density`. */
+        fun cellPx(density: Float, dp: Double): Float {
+            val d = maxOf(1.0, density.toDouble())
+            return maxOf(1, (dp * d).roundToInt()).toFloat()
+        }
+
+        val terminals = PixelIcon(listOf(".............", "#############", "#:::::::::::#", "#############", "#...........#", "#.#.........#", "#..#........#", "#...#.......#", "#..#........#", "#.#...###...#", "#...........#", "#############", "............."))
+        val dispatch = PixelIcon(listOf(".............", "..........###", ".....########", "....#.....###", "...#.........", "###.......:::", "###::::::::::", "###.......:::", "...:.........", "....:.....:::", ".....::::::::", "..........:::", "............."))
+        val rooms = PixelIcon(listOf(".............", "#############", "#...........#", "#..#######..#", "#...........#", "#..:::::....#", "#...........#", "#...........#", "####..#######", "...#.#.......", "...##........", "...#.........", "............."))
+        val browser = PixelIcon(listOf("....#####....", "..##.:.:.##..", ".#..:...:..#.", ".#..:...:..#.", "#...:...:...#", "#...:...:...#", "#:::::::::::#", "#...:...:...#", "#...:...:...#", ".#..:...:..#.", ".#..:...:..#.", "..##.:.:.##..", "....#####...."))
+        val clash = PixelIcon(listOf(".............", ".#.........#.", ".##.......##.", ".#.#.....#.#.", ".#..#####..#.", "#...........#", "#..##...##..#", "#...#...#...#", "#.....:.....#", ".#.........#.", "..##.....##..", "....#####....", "............."))
+        val passwords = PixelIcon(listOf(".............", "....#####....", "...#.....#...", "...#.....#...", "...#.....#...", ".###########.", ".#.........#.", ".#...###...#.", ".#....#....#.", ".#....#....#.", ".#.........#.", ".###########.", "............."))
+        val settings = PixelIcon(listOf(".............", "...##........", "#####::::::::", "...##........", ".............", "........##...", "##########:::", "........##...", ".............", ".....##......", "#######::::::", ".....##......", "............."))
+        val list = PixelIcon(listOf(".............", "#############", "#:::#.......#", "#:::#.......#", "#:::#.......#", "#:::#.......#", "#:::#.......#", "#:::#.......#", "#:::#.......#", "#:::#.......#", "#:::#.......#", "#############", "............."))
+        val files = PixelIcon(listOf(".............", "#####........", "#:::#........", "#:::#########", "#...........#", "#...........#", "#...........#", "#...........#", "#...........#", "#...........#", "#...........#", "#############", "............."))
+        val side = PixelIcon(listOf(".............", "#############", "#.......#:::#", "#.......#:::#", "#.......#:::#", "#.......#:::#", "#.......#:::#", "#.......#:::#", "#.......#:::#", "#.......#:::#", "#.......#:::#", "#############", "............."))
+        val splitRight = PixelIcon(listOf(".............", "#############", "#.....#:::::#", "#.....#:::::#", "#.....#:::::#", "#.....#:::::#", "#.....#:::::#", "#.....#:::::#", "#.....#:::::#", "#.....#:::::#", "#.....#:::::#", "#############", "............."))
+        val splitDown = PixelIcon(listOf(".............", "#############", "#...........#", "#...........#", "#...........#", "#...........#", "#############", "#:::::::::::#", "#:::::::::::#", "#:::::::::::#", "#:::::::::::#", "#############", "............."))
+        val code = PixelIcon(listOf(".............", ".......#.....", ".......#.....", "...#..#..#...", "..#...#...#..", ".#...#.....#.", "#....#......#", ".#..#......#.", "..#.#.....#..", "...#.....#...", "....#........", "....#........", "............."))
+        val new = PixelIcon(listOf(".............", "......#......", "......#......", "......#......", "......#......", "......#......", ".###########.", "......#......", "......#......", "......#......", "......#......", "......#......", "............."))
+        val people = PixelIcon(listOf(".............", "...###.......", "..#...#......", "..#...#..:::.", "...###...:.:.", ".........:::.", "..#####......", ".#.....#.:::.", ".#.....#....:", ".#.....#....:", ".#######.::::", ".............", "............."))
+        val topics = PixelIcon(listOf(".............", "....:::::::::", "....:.......:", "#########...:", "#.......#...:", "#.:::::.#...:", "#.......#...:", "#.......#::::", "###..####....", "..#.#........", "..##.........", ".............", "............."))
+        val search = PixelIcon(listOf(".............", "...####......", "..#....#.....", ".#......#....", ".#......#....", ".#......#....", ".#......#....", "..#....#.....", "...####.#....", ".........#...", "..........#..", "...........#.", "............."))
+        val more = PixelIcon(listOf("............", "............", "............", "............", "............", ".##..##..##.", ".##..##..##.", "............", "............", "............", "............", "............"))
+        val record = PixelIcon(listOf(".............", ".###########.", ".#.........#.", ".#.#######.#.", ".#.........#.", ".#.:::::::.#.", ".#.........#.", ".#.#####...#.", ".#.........#.", ".#.:::::...#.", ".#.........#.", ".###########.", "............."))
+        val collapse = PixelIcon(listOf("...........", "...........", "....#...#..", "...#...#...", "..#...#....", ".#...#.....", "..#...#....", "...#...#...", "....#...#..", "...........", "..........."))
+        val expand = PixelIcon(listOf("...........", "...........", "..#...#....", "...#...#...", "....#...#..", ".....#...#.", "....#...#..", "...#...#...", "..#...#....", "...........", "..........."))
+        val plus = PixelIcon(listOf("...........", ".....#.....", ".....#.....", ".....#.....", ".....#.....", ".#########.", ".....#.....", ".....#.....", ".....#.....", ".....#.....", "..........."))
+        val close = PixelIcon(listOf("...........", "...........", "..#.....#..", "...#...#...", "....#.#....", ".....#.....", "....#.#....", "...#...#...", "..#.....#..", "...........", "..........."))
+        val attach = PixelIcon(listOf("...........", ".....###...", "....#...#..", "...#.....#.", "..#..#..#..", ".#..#..#...", ".#.#..#....", ".#.#.#.....", ".#..#......", "..##.......", "..........."))
+        val reply = PixelIcon(listOf("...........", "...........", "....#......", "...#.......", "..######...", "...#....#..", "....#....#.", ".........#.", ".......##..", "...........", "..........."))
+        val topicInline = PixelIcon(listOf("...........", ".#########.", ".#.......#.", ".#.#####.#.", ".#.......#.", ".#.:::...#.", ".#.......#.", ".###..####.", "...#.#.....", "...##......", "..........."))
+        val searchInline = PixelIcon(listOf("...........", "..####.....", ".#....#....", "#......#...", "#......#...", "#......#...", ".#....#....", "..####.#...", "........#..", ".........#.", "..........."))
+        val lock = PixelIcon(listOf("...........", "...#####...", "..#.....#..", "..#.....#..", ".#########.", ".#.......#.", ".#...#...#.", ".#...#...#.", ".#.......#.", ".#########.", "..........."))
+        val pin = PixelIcon(listOf("...........", "......##...", ".....#..#..", "....#....#.", "...#....#..", "....#..#...", "...###.....", "..#..#.....", ".#.........", "...........", "..........."))
+        val send = PixelIcon(listOf("...........", ".....#.....", "....###....", "...#.#.#...", "..#..#..#..", ".....#.....", ".....#.....", ".....#.....", ".....#.....", ".....#.....", "..........."))
+        val stop = PixelIcon(listOf("...........", "...........", "..#######..", "..#######..", "..#######..", "..#######..", "..#######..", "..#######..", "..#######..", "...........", "..........."))
+        val bell = PixelIcon(listOf("...........", ".....#.....", "...#####...", "..#.....#..", "..#.....#..", "..#.....#..", ".#.......#.", ".#########.", "...........", "....###....", "..........."))
+        val bellFilled = PixelIcon(listOf("...........", ".....#.....", "...#####...", "..#######..", "..#######..", "..#######..", ".#########.", ".#########.", "...........", "....###....", "..........."))
+        val back = PixelIcon(listOf("...........", "...........", "......#....", ".....#.....", "....#......", "...#.......", "....#......", ".....#.....", "......#....", "...........", "..........."))
+        val forward = PixelIcon(listOf("...........", "...........", "....#......", ".....#.....", "......#....", ".......#...", "......#....", ".....#.....", "....#......", "...........", "..........."))
+        val refresh = PixelIcon(listOf("...........", "...####.#..", "..#....##..", ".#....###..", ".#.........", ".#.......#.", ".........#.", "..###....#.", "..##....#..", "..#.####...", "..........."))
+        val home = PixelIcon(listOf("...........", ".....#.....", "....#.#....", "...#...#...", "..#.....#..", ".#.......#.", "..#.....#..", "..#..#..#..", "..#..#..#..", "..#######..", "..........."))
+        val preview = PixelIcon(listOf("...........", ".#########.", ".#.......#.", ".#.......#.", ".#.......#.", ".#########.", ".#:::::::#.", ".#:::::::#.", ".#:::::::#.", ".#########.", "..........."))
+        val globe = PixelIcon(listOf("...........", "...#####...", "..#.:.:.#..", ".#..:.:..#.", ".#..:.:..#.", ".#:::::::#.", ".#..:.:..#.", ".#..:.:..#.", "..#.:.:.#..", "...#####...", "..........."))
+        val terminalInline = PixelIcon(listOf("...........", ".#########.", ".#.......#.", ".#.#.....#.", ".#..#....#.", ".#...#...#.", ".#..#....#.", ".#.#..##.#.", ".#.......#.", ".#########.", "..........."))
+        val check = PixelIcon(listOf("...........", "...........", ".........#.", "........#..", ".......#...", ".#....#....", "..#..#.....", "...##......", "...........", "...........", "..........."))
+        val warning = PixelIcon(listOf("...........", ".....#.....", "....#.#....", "....#.#....", "...#.#.#...", "...#.#.#...", "..#..#..#..", "..#.....#..", ".#...#...#.", ".#########.", "..........."))
+        val folder = PixelIcon(listOf("...........", ".####......", ".#::######.", ".#.......#.", ".#.......#.", ".#.......#.", ".#.......#.", ".#.......#.", ".#########.", "...........", "..........."))
+        val doc = PixelIcon(listOf("...........", "..#####....", "..#...##...", "..#....##..", "..#.:::.#..", "..#.....#..", "..#.:::.#..", "..#.....#..", "..#######..", "...........", "..........."))
+        val up = PixelIcon(listOf("...........", "...........", ".....#.....", "....#.#....", "...#.#.#...", "..#..#..#..", ".....#.....", ".....#.....", ".....#.....", "...........", "..........."))
+        val desk = PixelIcon(listOf("...........", ".....#.....", "....#.#....", "...#...#...", "..#..#..#..", ".#..###..#.", "..#..#..#..", "...#...#...", "....#.#....", ".....#.....", "..........."))
+        val menuPair = PixelIcon(listOf("...........", ".###.#.###.", ".#.#...#.#.", ".###.#.###.", ".....#.....", ".#.##.#.##.", ".....#.....", ".###..#.#..", ".#.#.#..##.", ".###.#.#.#.", "..........."))
+        val menuRestart = PixelIcon(listOf("...........", "...####.#..", "..#....##..", ".#....###..", ".#.........", ".#.......#.", ".........#.", "..###....#.", "..##....#..", "..#.####...", "..........."))
+        val menuQuit = PixelIcon(listOf("...........", ".....#.....", "...#.#.#...", "..#..#..#..", ".#...#...#.", ".#...#...#.", ".#.......#.", ".#.......#.", "..#.....#..", "...#####...", "..........."))
+        val arrowRight = PixelIcon(listOf("...........", "...........", ".....#.....", "......#....", ".......#...", ".#########.", ".......#...", "......#....", ".....#.....", "...........", "..........."))
+        val arrowTurnDownRight = PixelIcon(listOf("...........", "..#........", "..#........", "..#........", "..#...#....", "..#....#...", "..#######..", ".......#...", "......#....", "...........", "..........."))
+        val plusCircle = PixelIcon(listOf("...........", ".#########.", ".#.......#.", ".#...#...#.", ".#...#...#.", ".#.#####.#.", ".#...#...#.", ".#...#...#.", ".#.......#.", ".#########.", "..........."))
+        val clock = PixelIcon(listOf("...........", "...#####...", "..#.....#..", ".#...#...#.", ".#...#...#.", ".#...###.#.", ".#.......#.", ".#.......#.", "..#.....#..", "...#####...", "..........."))
+        val sparkle = PixelIcon(listOf("...........", ".....#.....", ".....#.....", "..:..#..:..", "....###....", ".#########.", "....###....", "..:..#..:..", ".....#.....", ".....#.....", "..........."))
+        val minus = PixelIcon(listOf("...........", "...........", "...........", "...........", "...........", "..#######..", "...........", "...........", "...........", "...........", "..........."))
+        val chevronUp = PixelIcon(listOf(".......", ".......", "...#...", "..###..", ".#####.", ".......", "......."))
+        val chevronDown = PixelIcon(listOf(".......", ".......", ".#####.", "..###..", "...#...", ".......", "......."))
+        val chevronRight = PixelIcon(listOf(".......", "..#....", "..##...", "..###..", "..##...", "..#....", "......."))
+        val chevronLeft = PixelIcon(listOf(".......", "....#..", "...##..", "..###..", "...##..", "....#..", "......."))
+        val hash = PixelIcon(listOf(".........", "..#...#..", ".#######.", "..#...#..", "..#...#..", "..#...#..", ".#######.", "..#...#..", "........."))
+        val at = PixelIcon(listOf(".........", "..#####..", ".#.....#.", "#..###..#", "#.#..#..#", "#.#..#..#", "#..####..", ".#.......", "..#####.."))
+        val settingsPairing = PixelIcon(listOf("...........", ".###.#.###.", ".#.#...#.#.", ".###.#.###.", ".....#.....", ".#.##.#.##.", ".....#.....", ".###..#.#..", ".#.#.#..##.", ".###.#.#.#.", "..........."))
+        val settingsNodes = PixelIcon(listOf("...........", "....###....", "....#.#....", "....###....", "...:...:...", "..:.....:..", ".###...###.", ".#.#...#.#.", ".###:::###.", "...........", "..........."))
+        val settingsRedaction = PixelIcon(listOf("...........", "........#..", "...####.#..", "..#....#...", ".#..##..#..", "#..#::#..#.", ".#..##..#..", "...#....#..", "..#.####...", "..#........", "..........."))
+        val settingsAgents = PixelIcon(listOf("...........", "....###....", "..##...##..", ".#..:::..#.", ".#:.....:#.", ".#..:#:..#.", ".#...#...#.", ".#...#...#.", "..##.#.##..", "....###....", "..........."))
+        val settingsProfiles = PixelIcon(listOf("...........", ".#########.", ".#.......#.", ".#.###...#.", ".#.#.#:::#.", ".#.###...#.", ".#.....::#.", ".#.#####.#.", ".#.......#.", ".#########.", "..........."))
+        val settingsAddons = PixelIcon(listOf("...........", "....###....", "..##...##..", ".#.......#.", "..##...##..", "....###....", ".:.......:.", "..::...::..", "....:::....", "...........", "..........."))
+        val settingsEnv = PixelIcon(listOf("...........", ".##..#####.", ".##........", "...........", ".##..#####.", ".##........", "...........", ".::..:::::.", ".::........", "...........", "..........."))
+        val settingsGeneral = PixelIcon(listOf("...........", "..##.......", "####:::::::", "..##.......", ".......##..", "#########::", ".......##..", "....##.....", "######:::::", "....##.....", "..........."))
+        val settingsChannels = PixelIcon(listOf("...........", ".#########.", ".#.......#.", ".#.#####.#.", ".#.......#.", ".#.:::...#.", ".#.......#.", ".###..####.", "...#.#.....", "...##......", "..........."))
+        val settingsStorage = PixelIcon(listOf("...........", "...........", ".#########.", ".#.......#.", ".#.......#.", ".#########.", ".#..:::..#.", ".#.......#.", ".#########.", "...........", "..........."))
+        val settingsDesk = PixelIcon(listOf("...........", ".....#.....", "....#.#....", "...#...#...", "..#..#..#..", ".#..###..#.", "..#..#..#..", "...#...#...", "....#.#....", ".....#.....", "..........."))
+        val agentClaude = PixelIcon(listOf("...........", "...........", ".#########.", ".##.###.##.", "###########", "###########", ".#########.", ".#.#...#.#.", ".#.#...#.#.", "...........", "..........."))
+        val agentCodex = PixelIcon(listOf("...........", "...........", ".##........", "..##.......", "...##......", "....##.....", "...##......", "..##.......", ".##...####.", "...........", "..........."))
+        val agentOpencode = PixelIcon(listOf("...........", "..#######..", "..#######..", "..##...##..", "..##...##..", "..##...##..", "..##...##..", "..##...##..", "..#######..", "..#######..", "..........."))
+        val agentPi = PixelIcon(listOf("...........", "...........", "..##.......", "..##.......", "..####::::.", "..####::::.", "..##::####.", "..##::####.", "..##..::::.", "..##..::::.", "..........."))
+        val agentGrok = PixelIcon(listOf("...........", "........##.", "...####.#..", "..#....#...", ".#....#..#.", ".#...#...#.", ".#..#....#.", "..##....#..", ".##.####...", "...........", "..........."))
+        val agentAgy = PixelIcon(listOf("...........", "....###....", "...#####...", "..###.###..", "..::...::..", ".####.####.", ".###...###.", "###.....###", "##.......##", "...........", "..........."))
+        val share = PixelIcon(listOf("...........", ".....#.....", "....###....", "...#.#.#...", ".....#.....", "..#..#..#..", "..#..#..#..", "..#.....#..", "..#:::::#..", "..#######..", "..........."))
+        val trash = PixelIcon(listOf("...........", "....###....", ".#########.", "..#.....#..", "..#.#.#.#..", "..#.#.#.#..", "..#.#.#.#..", "..#.#.#.#..", "..#:::::#..", "..#######..", "..........."))
+        val keyboard = PixelIcon(listOf("...........", "...........", ".#########.", ".#.......#.", ".#.#.#.#.#.", ".#.......#.", ".#.:###:.#.", ".#.......#.", ".#########.", "...........", "..........."))
+        val keyboardHide = PixelIcon(listOf("...........", ".#########.", ".#.#.#.#.#.", ".#.:###:.#.", ".#########.", "...........", "...........", "...#####...", "....###....", ".....#.....", "..........."))
+        val wifiSlash = PixelIcon(listOf("...........", ".#.........", "..#######..", ".#.#.....#.", "....#......", "..##.#.##..", "......#....", "....#..#...", ".....#..#..", ".........#.", "..........."))
+        val camera = PixelIcon(listOf("...........", "...#####...", "..#.....#..", ".#########.", ".#..###..#.", ".#..#:#..#.", ".#..###..#.", ".#.......#.", ".#########.", "...........", "..........."))
+        val photo = PixelIcon(listOf("...........", ".#########.", ".#.......#.", ".#.#.....#.", ".#....#..#.", ".#.#.#:#.#.", ".#:#::#::#.", ".#:::::::#.", ".#########.", "...........", "..........."))
+        val qrcode = PixelIcon(listOf("...........", ".###.#.###.", ".#.#...#.#.", ".###.#.###.", ".....#.....", ".#.##.#.##.", ".....#.....", ".###..#.#..", ".#.#.#..##.", ".###.#.#.#.", "..........."))
+        val filter = PixelIcon(listOf("...........", "...........", ".#########.", "...........", "..#######..", "...........", "...#####...", "...........", "....###....", "...........", "..........."))
+        val pause = PixelIcon(listOf("...........", "...........", "..##...##..", "..##...##..", "..##...##..", "..##...##..", "..##...##..", "..##...##..", "..##...##..", "...........", "..........."))
+        val handRaised = PixelIcon(listOf("...........", "....#.#....", "..#.#.#.#..", "..#.#.#.#..", "..#.#.#.#..", "..#######..", "..#:::::#..", "..#:::::#..", "...#####...", "....###....", "..........."))
+        val rewind = PixelIcon(listOf("...........", "...#.......", "..###.###..", ".###....#..", "..#......#.", ".........#.", "..#......#.", "..#.....#..", "...#####...", "...........", "..........."))
+        val arrowDown = PixelIcon(listOf("...........", ".....#.....", ".....#.....", ".....#.....", ".....#.....", ".....#.....", "..#..#..#..", "...#.#.#...", "....###....", ".....#.....", "..........."))
+        val export = PixelIcon(listOf("...........", ".....#.....", ".....#.....", "..#..#..#..", "...#.#.#...", "....###....", ".#...#...#.", ".#.......#.", ".#:::::::#.", ".#########.", "..........."))
+
+        val all: List<Pair<String, PixelIcon>> = listOf(
+            "terminals" to terminals,
+            "dispatch" to dispatch,
+            "rooms" to rooms,
+            "browser" to browser,
+            "clash" to clash,
+            "passwords" to passwords,
+            "settings" to settings,
+            "list" to list,
+            "files" to files,
+            "side" to side,
+            "splitRight" to splitRight,
+            "splitDown" to splitDown,
+            "code" to code,
+            "new" to new,
+            "people" to people,
+            "topics" to topics,
+            "search" to search,
+            "more" to more,
+            "record" to record,
+            "collapse" to collapse,
+            "expand" to expand,
+            "plus" to plus,
+            "close" to close,
+            "attach" to attach,
+            "reply" to reply,
+            "topicInline" to topicInline,
+            "searchInline" to searchInline,
+            "lock" to lock,
+            "pin" to pin,
+            "send" to send,
+            "stop" to stop,
+            "bell" to bell,
+            "bellFilled" to bellFilled,
+            "back" to back,
+            "forward" to forward,
+            "refresh" to refresh,
+            "home" to home,
+            "preview" to preview,
+            "globe" to globe,
+            "terminalInline" to terminalInline,
+            "check" to check,
+            "warning" to warning,
+            "folder" to folder,
+            "doc" to doc,
+            "up" to up,
+            "desk" to desk,
+            "menuPair" to menuPair,
+            "menuRestart" to menuRestart,
+            "menuQuit" to menuQuit,
+            "arrowRight" to arrowRight,
+            "arrowTurnDownRight" to arrowTurnDownRight,
+            "plusCircle" to plusCircle,
+            "clock" to clock,
+            "sparkle" to sparkle,
+            "minus" to minus,
+            "chevronUp" to chevronUp,
+            "chevronDown" to chevronDown,
+            "chevronRight" to chevronRight,
+            "chevronLeft" to chevronLeft,
+            "hash" to hash,
+            "at" to at,
+            "settingsPairing" to settingsPairing,
+            "settingsNodes" to settingsNodes,
+            "settingsRedaction" to settingsRedaction,
+            "settingsAgents" to settingsAgents,
+            "settingsProfiles" to settingsProfiles,
+            "settingsAddons" to settingsAddons,
+            "settingsEnv" to settingsEnv,
+            "settingsGeneral" to settingsGeneral,
+            "settingsChannels" to settingsChannels,
+            "settingsStorage" to settingsStorage,
+            "settingsDesk" to settingsDesk,
+            "agentClaude" to agentClaude,
+            "agentCodex" to agentCodex,
+            "agentOpencode" to agentOpencode,
+            "agentPi" to agentPi,
+            "agentGrok" to agentGrok,
+            "agentAgy" to agentAgy,
+            "share" to share,
+            "trash" to trash,
+            "keyboard" to keyboard,
+            "keyboardHide" to keyboardHide,
+            "wifiSlash" to wifiSlash,
+            "camera" to camera,
+            "photo" to photo,
+            "qrcode" to qrcode,
+            "filter" to filter,
+            "pause" to pause,
+            "handRaised" to handRaised,
+            "rewind" to rewind,
+            "arrowDown" to arrowDown,
+            "export" to export,
+        )
+
+        /** Maps an executor harness id to its 11x11 monochrome CLI pixel mark. */
+        fun agent(harness: String): PixelIcon? = when (harness.lowercase()) {
+            "claude-code", "claude" -> agentClaude
+            "codex" -> agentCodex
+            "opencode" -> agentOpencode
+            "pi" -> agentPi
+            "grok" -> agentGrok
+            "agy", "antigravity" -> agentAgy
+            else -> null
+        }
+
+        /** Maps a legacy ShadedSprite to its flat Pixel v2 replacement. */
+        fun forShaded(shaded: ShadedSprite): PixelIcon? = when (shaded) {
+            ShadedSprite.terminals -> terminals
+            ShadedSprite.dispatch -> dispatch
+            ShadedSprite.browser -> browser
+            ShadedSprite.settings -> settings
+            ShadedSprite.list -> list
+            ShadedSprite.splitRight -> splitRight
+            ShadedSprite.splitDown -> splitDown
+            ShadedSprite.new -> new
+            ShadedSprite.lock, ShadedSprite.lockSmall -> lock
+            ShadedSprite.stack -> terminals
+            else -> ShadedSprite.agents.entries.firstOrNull { it.value == shaded }?.key?.let(::agent)
+        }
+
+        /** Maps a legacy 1-bit PixelArt sprite to its flat Pixel v2 replacement. */
+        fun standing(rows: List<String>): PixelIcon? = when (rows) {
+            PixelArt.lock -> lock
+            PixelArt.globe -> globe
+            PixelArt.terminalWindow -> terminals
+            PixelArt.share -> share
+            PixelArt.trash -> trash
+            PixelArt.picture -> photo
+            else -> PixelArt.agents.entries.firstOrNull { it.value == rows }?.key?.let(::agent)
+        }
+
+        /** Maps ClassicIconKind.Symbol / SF symbol names to flat Pixel v2 icons. */
+        fun forSymbol(symbol: String): PixelIcon? = when (symbol) {
+            "terminal" -> terminals
+            "bubble.left", "bubble.left.and.bubble.right", "bubble.left.and.bubble.right.fill" -> rooms
+            "bubble.left.and.text.bubble.right" -> topics
+            "globe" -> globe
+            "gearshape" -> settings
+            "folder", "folder.fill" -> folder
+            "doc", "doc.text", "doc.on.doc" -> doc
+            "lock", "lock.fill" -> lock
+            "magnifyingglass" -> searchInline
+            "xmark", "xmark.circle.fill" -> close
+            "plus" -> plus
+            "plus.circle" -> plusCircle
+            "minus" -> minus
+            "trash" -> trash
+            "square.and.arrow.up" -> share
+            "square.and.arrow.down" -> export
+            "arrow.clockwise" -> refresh
+            "arrow.counterclockwise", "arrow.uturn.backward" -> rewind
+            "chevron.backward" -> back
+            "chevron.forward" -> forward
+            "chevron.left" -> chevronLeft
+            "chevron.right" -> chevronRight
+            "chevron.down" -> chevronDown
+            "chevron.up" -> chevronUp
+            "ellipsis", "ellipsis.circle" -> more
+            "wifi.slash" -> wifiSlash
+            "camera", "camera.fill" -> camera
+            "photo" -> photo
+            "qrcode" -> qrcode
+            "pause", "pause.fill" -> pause
+            "stop", "stop.fill" -> stop
+            "pin", "pin.fill" -> pin
+            "bell" -> bell
+            "bell.fill" -> bellFilled
+            "checkmark", "checkmark.circle.fill" -> check
+            "exclamationmark.triangle", "exclamationmark.triangle.fill", "exclamationmark.circle.fill", "exclamationmark" -> warning
+            "hand.raised", "hand.raised.fill" -> handRaised
+            "arrow.down", "arrow.down.circle" -> arrowDown
+            "arrow.up", "arrow.up.circle.fill" -> send
+            "arrow.right" -> arrowRight
+            "arrow.turn.down.right" -> arrowTurnDownRight
+            "arrowshape.turn.up.left" -> reply
+            "paperclip" -> attach
+            "keyboard" -> keyboard
+            "keyboard.chevron.compact.down" -> keyboardHide
+            "line.3.horizontal.decrease.circle", "line.3.horizontal.decrease.circle.fill" -> filter
+            "clock", "hourglass" -> clock
+            "house" -> home
+            "point.3.filled.connected.trianglepath.dotted" -> desk
+            else -> null
+        }
+
+        /** Maps Pixel glyph characters used in LookGlyph to flat Pixel v2 icons. */
+        fun forGlyph(glyph: String): PixelIcon? = when (glyph) {
+            "«" -> collapse
+            "»" -> expand
+            "+" -> plus
+            "×", "✕" -> close
+            "⎘" -> attach
+            "↩" -> reply
+            "≡" -> topicInline
+            "›" -> chevronRight
+            "‹" -> back
+            "▸" -> chevronRight
+            "▾" -> chevronDown
+            "▴" -> chevronUp
+            "↻" -> refresh
+            "↑" -> send
+            "↓" -> arrowDown
+            "⚠" -> warning
+            "⊤" -> pin
+            "⧗" -> clock
+            "⋯", "..." -> more
+            else -> null
+        }
+    }
+}

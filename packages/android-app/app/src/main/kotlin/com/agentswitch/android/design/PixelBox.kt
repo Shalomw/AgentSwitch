@@ -333,6 +333,10 @@ private fun MenuRow(a: PixelBox.Action, close: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(a.label, Modifier.weight(1f), color = ink, style = if (classic) plain(15) else mono(14), maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        if (a.icon != null) ClassicIcon(ClassicIconKind.Symbol(a.icon), 18.dp, 18.dp, ink)
+        if (a.icon != null) {
+            val flat = if (!classic) com.agentswitch.kit.design.PixelIcon.forSymbol(a.icon) else null
+            if (flat != null) PixelIconView(flat, tier = com.agentswitch.kit.design.PixelIcon.Tier.Inline, color = ink)
+            else ClassicIcon(ClassicIconKind.Symbol(a.icon), 18.dp, 18.dp, ink)
+        }
     }
 }

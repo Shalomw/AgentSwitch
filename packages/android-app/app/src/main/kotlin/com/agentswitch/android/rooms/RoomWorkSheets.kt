@@ -139,7 +139,16 @@ private fun RowScope.TaskRow(task: RoomTask, detail: RoomDetail) {
             task.topic?.let { detail.topic(it) }?.takeIf { it.replies > 0 }?.let { Text("· ${it.replies} 条回复", color = Theme.inkDim, style = plain(12), maxLines = 1) }
         }
         val blocked = task.state == RoomTaskState.Blocked
-        task.note?.let { Text(if (blocked) "⚠ 卡住：$it" else it, color = if (blocked) Theme.waiting else Theme.secondaryInk, style = plain(12), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        task.note?.let {
+            if (blocked && !classic) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.warning, tier = com.agentswitch.kit.design.PixelIcon.Tier.Micro, color = Theme.waiting)
+                    Text("卡住：$it", color = Theme.waiting, style = plain(12), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Text(if (blocked) "⚠ 卡住：$it" else it, color = if (blocked) Theme.waiting else Theme.secondaryInk, style = plain(12), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
         detail.taskStats(task.n)?.let { Text(it.says, color = Theme.inkDim, style = mono(11), maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }

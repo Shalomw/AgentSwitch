@@ -30,10 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.agentswitch.kit.design.PixelIcon
 
 // The pages a standard app would build from the system's own lists (the iPhone's `Form`, `NavigationStack`): a bar
 // with a title, grouped rows. docs/ui-v0.md §7.4: the system's forms keep their round groups in the pixel look too —
@@ -62,7 +65,8 @@ fun NavBar(
             Column(Modifier.align(Alignment.Center).padding(horizontal = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     mark?.invoke()
-                    if (titleContent != null) titleContent() else Text(title, color = Theme.ink, style = plain(17, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val titleStyle = if (LocalLook.current.isClassic) plain(17, FontWeight.SemiBold) else mono(16, FontWeight.SemiBold)
+                    if (titleContent != null) titleContent() else Text(title, color = Theme.ink, style = titleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 subtitle?.invoke()
             }
@@ -77,7 +81,7 @@ fun NavBar(
 fun BarWord(word: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Theme.ink) {
     Text(
         word,
-        modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
+        modifier.clip(lookShape(6.dp)).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
         color = if (enabled) color else Theme.inkDim,
         style = mono(16),
         maxLines = 1,
@@ -87,12 +91,23 @@ fun BarWord(word: String, onClick: () -> Unit, modifier: Modifier = Modifier, en
 /** `‹ Back`: what leads back from a page. */
 @Composable
 fun BarBack(onClick: () -> Unit, word: String = "Back") {
+    val classic = LocalLook.current.isClassic
+    val spoken = word.ifEmpty { "Back" }
     Row(
-        Modifier.clip(RoundedCornerShape(6.dp)).clickable(role = Role.Button, onClickLabel = word, onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
+        Modifier
+            .clip(lookShape(6.dp))
+            .then(if (word.isEmpty() && !classic) Modifier.semantics { contentDescription = spoken } else Modifier)
+            .clickable(role = Role.Button, onClickLabel = spoken, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("‹", color = Theme.ink, style = plain(24), modifier = Modifier.padding(end = 4.dp, bottom = 3.dp))
-        Text(word, color = Theme.ink, style = plain(17), maxLines = 1)
+        if (classic) {
+            Text("‹", color = Theme.ink, style = plain(24), modifier = Modifier.padding(end = 4.dp, bottom = 3.dp))
+            Text(word, color = Theme.ink, style = plain(17), maxLines = 1)
+        } else {
+            PixelIconView(PixelIcon.back, Modifier.padding(end = 6.dp), tier = PixelIcon.Tier.Inline, color = Theme.ink)
+            Text(word, color = Theme.ink, style = mono(15), maxLines = 1)
+        }
     }
 }
 

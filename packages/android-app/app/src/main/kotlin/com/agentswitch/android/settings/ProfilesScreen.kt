@@ -494,7 +494,7 @@ fun ProfileAddonsView(agent: String, id: String) {
                                 (item.about ?: item.command)?.takeIf { it.isNotEmpty() }?.let { Text(it, color = Theme.secondaryInk, style = plain(13), maxLines = 2) }
                             }
                             if (item.shared) Text("Shared", color = Theme.waiting, style = mono(12))
-                            if (item.kind == "mcp" && !item.shared) androidx.compose.material3.Switch(item.isOn, { on ->
+                            if (item.kind == "mcp" && !item.shared) com.agentswitch.android.design.LookSwitch(item.isOn, { on ->
                                 change { api -> api.switchAddonServer(agent, item.name, on, listOf(id)) }
                             }, enabled = !busy)
                         }

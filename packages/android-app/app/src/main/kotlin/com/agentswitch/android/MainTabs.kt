@@ -31,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -48,14 +49,14 @@ import com.agentswitch.android.rooms.rooms
 import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.ClassicIcon
 import com.agentswitch.android.design.ClassicIconKind
-import com.agentswitch.android.design.ShadedSpriteView
-import com.agentswitch.android.design.folder
+import com.agentswitch.android.design.PixelIconView
 import com.agentswitch.android.design.Theme
+import com.agentswitch.android.design.mono
 import com.agentswitch.android.design.plain
 import com.agentswitch.android.settings.SettingsTab
 import com.agentswitch.android.terminals.TerminalsStore
 import com.agentswitch.android.terminals.TerminalsTab
-import com.agentswitch.kit.live.ShadedSprite
+import com.agentswitch.kit.design.PixelIcon
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 
@@ -152,17 +153,17 @@ val LocalTabBarHidden = staticCompositionLocalOf<MutableState<Boolean>> { mutabl
 
 /** `classic`: what the classic look draws in the picture's place, as the iPhone's tab bar does (line icons, the app's
  *  own mark for Dispatch). */
-private class TabItem(val tab: MainTab, val word: String, val picture: ShadedSprite, val classic: ClassicIconKind)
+private class TabItem(val tab: MainTab, val word: String, val pixelIcon: PixelIcon, val classic: ClassicIconKind)
 
 private val tabItems = listOf(
-    TabItem(MainTab.Terminals, "Terminals", ShadedSprite.terminals, ClassicIconKind.Symbol("terminal")),
-    TabItem(MainTab.Dispatch, "Dispatch", ShadedSprite.dispatch, ClassicIconKind.Lanes),
-    TabItem(MainTab.Rooms, "Rooms", ShadedSprite.rooms, ClassicIconKind.Symbol("bubble.left")),
-    TabItem(MainTab.Browser, "Browser", ShadedSprite.browser, ClassicIconKind.Symbol("globe")),
-    TabItem(MainTab.Settings, "Settings", ShadedSprite.settings, ClassicIconKind.Symbol("gearshape")),
+    TabItem(MainTab.Terminals, "Terminals", PixelIcon.terminals, ClassicIconKind.Symbol("terminal")),
+    TabItem(MainTab.Dispatch, "Dispatch", PixelIcon.dispatch, ClassicIconKind.Lanes),
+    TabItem(MainTab.Rooms, "Rooms", PixelIcon.rooms, ClassicIconKind.Symbol("bubble.left")),
+    TabItem(MainTab.Browser, "Browser", PixelIcon.browser, ClassicIconKind.Symbol("globe")),
+    TabItem(MainTab.Settings, "Settings", PixelIcon.settings, ClassicIconKind.Symbol("gearshape")),
 )
 
-/** The bar under the tabs: a picture and a word each, a count on a red disc where something waits for you. */
+/** The bar under the tabs: flat Pixel v2 icons + square badges in Pixel mode, system icons + red disc in Classic. */
 @Composable
 private fun TabBar(current: MainTab, badges: Map<MainTab, Int>, onSelect: (MainTab) -> Unit) {
     val classic = LocalLook.current.isClassic
@@ -180,19 +181,27 @@ private fun TabBar(current: MainTab, badges: Map<MainTab, Int>, onSelect: (MainT
                 ) {
                     Box(Modifier.size(width = 44.dp, height = 28.dp), contentAlignment = Alignment.Center) {
                         if (classic) ClassicIcon(item.classic, 24.dp, 22.dp, if (on) Theme.signal else Theme.secondaryInk)
-                        else ShadedSpriteView(item.picture, strength = if (on) 1f else 0.55f, shadow = false, cell = 1.6)
+                        else PixelIconView(item.pixelIcon, tier = PixelIcon.Tier.Nav, color = if (on) Theme.ink else Theme.secondaryInk)
                         val count = badges[item.tab] ?: 0
                         if (count > 0) {
-                            Box(
-                                Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp).size(17.dp).background(Color(0xFFFF3B30), CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) { Text(if (count > 9) "9+" else count.toString(), color = Color.White, style = plain(11, FontWeight.SemiBold)) }
+                            if (classic) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp).size(17.dp).background(Color(0xFFFF3B30), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text(if (count > 9) "9+" else count.toString(), color = Color.White, style = plain(11, FontWeight.SemiBold)) }
+                            } else {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(width = 18.dp, height = 15.dp).background(Theme.failed, RectangleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text(if (count > 9) "9+" else count.toString(), color = Color.White, style = mono(10, FontWeight.Bold)) }
+                            }
                         }
                     }
                     Text(
                         item.word, Modifier.padding(top = 3.dp),
                         color = if (on) (if (classic) Theme.signal else Theme.ink) else Theme.secondaryInk,
-                        style = plain(11, if (on) FontWeight.SemiBold else FontWeight.Medium), maxLines = 1,
+                        style = if (classic) plain(11, if (on) FontWeight.SemiBold else FontWeight.Medium) else mono(10, if (on) FontWeight.SemiBold else FontWeight.Medium),
+                        maxLines = 1,
                     )
                 }
             }

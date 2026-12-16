@@ -278,7 +278,10 @@ private fun Other(
                 contentScale = ContentScale.Fit,
             )
         } else {
-            Box(Modifier.heightIn(min = 54.dp), contentAlignment = Alignment.Center) { FileGlyph(FileKinds.of(d.name), Theme.secondaryInk, side = 54.dp) }
+            Box(Modifier.heightIn(min = 54.dp), contentAlignment = Alignment.Center) {
+                if (classic) FileGlyph(FileKinds.of(d.name), Theme.secondaryInk, side = 54.dp)
+                else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.doc, tier = com.agentswitch.kit.design.PixelIcon.Tier.Hero, color = Theme.secondaryInk)
+            }
         }
         Text(filePreviewFacts(d), color = Theme.secondaryInk, style = mono(12))
         if (tooLarge) {

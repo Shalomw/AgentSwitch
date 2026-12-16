@@ -113,12 +113,17 @@ internal fun NavRow(onClick: () -> Unit, first: Boolean = false, content: @Compo
 /** A row with a switch at the right (Material's, which is what the system draws). */
 @Composable
 internal fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, first: Boolean = false, enabled: Boolean = true) {
+    val classic = com.agentswitch.android.design.LocalLook.current.isClassic
     FormRow(first = first) {
-        Text(title, Modifier.weight(1f), color = if (enabled) Theme.ink else Theme.secondaryInk, style = plain(16), maxLines = 2)
-        Switch(
-            checked, onChange, enabled = enabled,
-            colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Theme.signal, checkedBorderColor = Theme.signal),
-        )
+        Text(title, Modifier.weight(1f), color = if (enabled) Theme.ink else Theme.secondaryInk, style = if (classic) plain(16) else mono(14), maxLines = 2)
+        if (classic) {
+            Switch(
+                checked, onChange, enabled = enabled,
+                colors = androidx.compose.material3.SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Theme.signal, checkedBorderColor = Theme.signal),
+            )
+        } else {
+            com.agentswitch.android.design.LookSwitch(checked, onChange, enabled = enabled)
+        }
     }
 }
 

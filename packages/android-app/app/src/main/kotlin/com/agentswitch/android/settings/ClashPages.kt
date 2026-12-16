@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import com.agentswitch.android.design.deck
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.agentswitch.android.LocalAppModel
@@ -202,8 +203,11 @@ private fun ChosenGroup(showEdit: Boolean, editing: Boolean, toggle: () -> Unit,
             Spacer(Modifier.weight(1f))
             if (showEdit) BarWord(if (editing) "Done" else "Edit", toggle)
         }
+        val classic = com.agentswitch.android.design.LocalLook.current.isClassic
         androidx.compose.foundation.layout.Column(
-            Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(Theme.raised), content = content,
+            if (classic) Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(Theme.raised)
+            else Modifier.fillMaxWidth().deck(),
+            content = content,
         )
         Text("从上到下，用第一个连得上的。", Modifier.padding(start = 16.dp, end = 16.dp, top = 7.dp), color = Theme.secondaryInk, style = plain(13))
     }
@@ -225,7 +229,8 @@ private fun SearchField(query: String, onChange: (String) -> Unit) {
         Modifier.fillMaxWidth().padding(top = 6.dp).background(Theme.raised, lookShape(10.dp)).padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        LookSymbolIcon(LookSymbol.Magnifier, side = 16.dp, color = Theme.secondaryInk)
+        if (com.agentswitch.android.design.LocalLook.current.isClassic) LookSymbolIcon(LookSymbol.Magnifier, side = 16.dp, color = Theme.secondaryInk)
+        else com.agentswitch.android.design.PixelIconView(com.agentswitch.kit.design.PixelIcon.searchInline, tier = com.agentswitch.kit.design.PixelIcon.Tier.Inline, color = Theme.secondaryInk)
         PlainField(query, onChange, Modifier.weight(1f), placeholder = "Search", style = plain(16))
         if (query.isNotEmpty()) Text("×", Modifier.clickable(role = Role.Button, onClickLabel = "clear") { onChange("") }.padding(horizontal = 6.dp), color = Theme.secondaryInk, style = mono(15))
     }

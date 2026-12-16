@@ -19,10 +19,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.agentswitch.kit.design.Motion
 import com.agentswitch.kit.design.PixelArt
+import com.agentswitch.kit.design.PixelIcon
 import com.agentswitch.kit.design.motionInterval
 import com.agentswitch.kit.design.standing
 import com.agentswitch.kit.live.ShadedMark
 import com.agentswitch.kit.live.ShadedSprite
+import com.agentswitch.android.rooms.rooms
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -64,35 +66,52 @@ fun PixelSprite(
             return
         }
     }
-    val shaded = if (!LocalLook.current.isClassic && strength != null) picture ?: ShadedSprite.standing(rows) else null
-    if (shaded != null && strength != null) {
-        ShadedSpriteView(shaded, modifier, strength, shadow, cell, onDark)
-        return
+    if (!LocalLook.current.isClassic) {
+        if (rows == PixelArt.square) {
+            // Pixel v2 flat 6-8dp status square (zero 3D keyEdges bevel).
+            val side = (pixel.value * 3f).coerceIn(6f, 8f).dp
+            Canvas(modifier.size(side).clearAndSetSemantics { }) {
+                drawRect(color, Offset.Zero, size)
+            }
+            return
+        }
+        if (rows == PixelArt.hollow) {
+            // Pixel v2 flat 1dp hollow status square (zero 3D keyEdges bevel).
+            val side = (pixel.value * 3f).coerceIn(6f, 8f).dp
+            val strokePx = with(LocalDensity.current) { 1.dp.toPx() }
+            Canvas(modifier.size(side).clearAndSetSemantics { }) {
+                drawRect(color, Offset(0f, 0f), Size(size.width, strokePx))
+                drawRect(color, Offset(0f, size.height - strokePx), Size(size.width, strokePx))
+                drawRect(color, Offset(0f, strokePx), Size(strokePx, size.height - 2 * strokePx))
+                drawRect(color, Offset(size.width - strokePx, strokePx), Size(strokePx, size.height - 2 * strokePx))
+            }
+            return
+        }
+        val flatIcon = picture?.let(::pixelIconForShaded) ?: PixelIcon.standing(rows)
+        if (flatIcon != null) {
+            val tier = when {
+                cell >= 2.2 -> PixelIcon.Tier.Hero
+                cell >= 1.6 -> PixelIcon.Tier.Bar
+                else -> PixelIcon.Tier.Inline
+            }
+            val tint = if (strength != null) (if (onDark == true) Color(0xFFECEAE4) else Theme.secondaryInk) else color
+            PixelIconView(flatIcon, modifier.alpha(strength ?: 1f), tier = tier, color = tint)
+            return
+        }
     }
     val px = wholeCell(pixel)
     val density = LocalDensity.current.density
     val columns = rows.firstOrNull()?.length ?: 0
     val lit = PixelArt.sprite(rows)
-    // A status square is a small key: a light edge above and left, a dark one below and right (§9). A hollow one is
-    // the key's empty seat: dark above and left, light below and right.
-    val key = rows == PixelArt.square
-    val seat = rows == PixelArt.hollow
     Canvas(modifier.size((columns * px / density).dp, (rows.size * px / density).dp).clearAndSetSemantics { }) {
         for (at in lit) drawRect(color, Offset(at.x * px, at.y * px), Size(px, px))
-        if (key || seat) keyEdges(side = columns * px, edge = max(1f, (px / 2).roundToInt().toFloat()), raised = key)
     }
 }
 
-/** A status square's edges: a key has a light one above and left and a dark one below and right; its empty seat the other way round. */
-private fun DrawScope.keyEdges(side: Float, edge: Float, raised: Boolean) {
-    val light = Color.White.copy(alpha = if (raised) 0.45f else 0.3f)
-    val shade = Color.Black.copy(alpha = 0.35f)
-    val above = if (raised) light else shade
-    val below = if (raised) shade else light
-    drawRect(above, Offset(0f, 0f), Size(side - edge, edge))
-    drawRect(above, Offset(0f, edge), Size(edge, side - 2 * edge))
-    drawRect(below, Offset(edge, side - edge), Size(side - edge, edge))
-    drawRect(below, Offset(side - edge, edge), Size(edge, side - 2 * edge))
+private fun pixelIconForShaded(sprite: ShadedSprite): PixelIcon? = when (sprite) {
+    ShadedSprite.folder -> PixelIcon.folder
+    ShadedSprite.rooms -> PixelIcon.rooms
+    else -> PixelIcon.forShaded(sprite)
 }
 
 /** The hard shadow of a shaded picture: a step off the ground. */
@@ -111,6 +130,12 @@ fun ShadedSpriteView(
     cell: Double = 1.5,
     onDark: Boolean? = null,
 ) {
+    val flat = pixelIconForShaded(sprite)
+    if (flat != null) {
+        val tint = if (onDark == true) Color(0xFFECEAE4) else Theme.secondaryInk
+        PixelIconView(flat, modifier.alpha(strength), cellDp = cell, color = tint)
+        return
+    }
     val dark = onDark ?: Theme.isDark
     val density = LocalDensity.current.density
     val px = (ShadedSprite.cell(density.toDouble(), cell) * density).roundToInt().coerceAtLeast(1).toFloat()

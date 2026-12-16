@@ -66,18 +66,18 @@ class Palette(
     companion object {
         private fun rgb(value: Long) = Color(0xFF000000 or value)
 
-        // §7.3, dark / light; then the classic look's (§8).
+        // Pixel v2 lifted dark/light contrast (matches Mac & iOS Theme.swift); Classic untouched.
         val pixelDark = Palette(
             dark = true, signal = rgb(0xFF2E88), busy = rgb(0x2EE6FF), waiting = rgb(0xFFB000), done = rgb(0x9BE22D), failed = rgb(0xFF4A3D),
-            base = rgb(0x000000), ink = rgb(0xE9E6DF), inkDim = rgb(0x4D4B48), secondaryInk = rgb(0x8D8A84), line = rgb(0x262524),
+            base = rgb(0x000000), ink = rgb(0xECEAE4), inkDim = rgb(0x7E7B75), secondaryInk = rgb(0xACA9A2), line = rgb(0x262524),
             // The grounds a step apart, as the Mac's (§9.2, user #621, #644): page #000, card #121212, deck #141414, raised #1F1F1F.
             raised = rgb(0x1F1F1F), panel = rgb(0x121212), pixelShadow = rgb(0x2C2A28), deck = rgb(0x141414), top = rgb(0xA98BFF), topDeep = rgb(0x4B4FE0),
-            fill = rgb(0xE9E6DF), onFill = rgb(0x000000),
+            fill = rgb(0xECEAE4), onFill = rgb(0x000000),
         )
         val pixelLight = Palette(
             dark = false, signal = rgb(0xE0106E), busy = rgb(0x0086A8), waiting = rgb(0xC27400), done = rgb(0x3F8F00), failed = rgb(0xD7261B),
-            // Near white with a little warmth, the steps below it small (docs/ui-v0.md §9.3, 2026-11-27).
-            base = rgb(0xFAF9F6), ink = rgb(0x151413), inkDim = rgb(0xA29D93), secondaryInk = rgb(0x5F5B54), line = rgb(0xDCD8CF),
+            // Near white with a little warmth, lifted secondary/dim contrast for >= 4.5:1 legibility.
+            base = rgb(0xFAF9F6), ink = rgb(0x151413), inkDim = rgb(0x6E6960), secondaryInk = rgb(0x524E48), line = rgb(0xDCD8CF),
             raised = rgb(0xEAE7E0), panel = rgb(0xF3F1EC), pixelShadow = rgb(0xCFC9BC), deck = rgb(0xF2F0EB), top = rgb(0x7A3CF0), topDeep = rgb(0x3B3FD8),
             fill = rgb(0x151413), onFill = rgb(0xFAF9F6),
         )
