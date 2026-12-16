@@ -200,6 +200,10 @@ private struct ChromeGround: View {
 /// part moves the window and a double click zooms, as a title bar does. All of it changes with the page, at once.
 struct MainBar: View {
     @AppStorage("terminals.recordSide") private var recordSide = true
+    /// Where the items at the bar's start end and those at its end begin, in the bar: the title keeps between them.
+    @State private var startsEnd: CGFloat = 0
+    @State private var endsStart: CGFloat = 0
+    private nonisolated static let space = "mainBar"
     let state: MainWindowState
     let head: TerminalHead
     let actions: MainBarActions
@@ -226,9 +230,12 @@ struct MainBar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 4) {
-                ToolbarPixelButton(rows: PixelArt.toolbarList, help: state.page.hasList ? "List ⌘B" : "No List on This Page",
-                                   enabled: state.page.hasList, action: actions.toggleList)
-                NodeChoice(state: state, nodes: nodes, ownName: ownName, actions: actions)
+                HStack(spacing: 4) {
+                    ToolbarPixelButton(rows: PixelArt.toolbarList, help: state.page.hasList ? "List ⌘B" : "No List on This Page",
+                                       enabled: state.page.hasList, action: actions.toggleList)
+                    NodeChoice(state: state, nodes: nodes, ownName: ownName, actions: actions)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).maxX } action: { startsEnd = $0 }
                 Spacer(minLength: 0)
                 // The page's own actions, side by side in the classic look (ToolbarPixelButton).
                 HStack(spacing: look.isClassic ? 0 : 4) {
@@ -280,22 +287,50 @@ struct MainBar: View {
                         EmptyView()
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.space)).minX } action: { endsStart = $0 }
             }
             .padding(.leading, state.lightsEnd + 10)
             .padding(.trailing, look.isClassic ? 6 : 8)
-            switch state.page {
-            case .terminals:
-                TerminalTitle(name: head.name, git: head.git, status: head.status, help: head.help).allowsHitTesting(false)
-            case .dispatch:
-                DispatchTitleView(title: BarTitle("Dispatch · 调度台"))
-            case .browser:
-                DispatchTitleView(title: state.browserTitle)
-            case .clash:
-                DispatchTitleView(title: BarTitle("Clash Integration"))
-            case .rooms:
-                DispatchTitleView(title: BarTitle(state.roomsTitle.map { "# \($0)" } ?? "Channels"))
+            BarTitlePlace(start: startsEnd, end: endsStart) {
+                switch state.page {
+                case .terminals:
+                    TerminalTitle(name: head.name, git: head.git, status: head.status, help: head.help).allowsHitTesting(false)
+                case .dispatch:
+                    DispatchTitleView(title: BarTitle("Dispatch · 调度台"))
+                case .browser:
+                    DispatchTitleView(title: state.browserTitle)
+                case .clash:
+                    DispatchTitleView(title: BarTitle("Clash Integration"))
+                case .rooms:
+                    DispatchTitleView(title: BarTitle(state.roomsTitle.map { "# \($0)" } ?? "Channels"))
+                }
             }
         }
+        .coordinateSpace(.named(Self.space))
+    }
+}
+
+/// Where the bar's title goes (lead #3441, as on the phones): in the middle while that keeps it clear of the items at
+/// both ends; else moved toward the start, as far as the items there (the list's button, the node's name); narrower
+/// only when that is not room enough. `start` and `end`: where those items end and begin, in the bar; nothing yet
+/// (0) is the bar's own edges.
+private struct BarTitlePlace: Layout {
+    let start: CGFloat
+    let end: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let title = subviews.first else { return }
+        let low = bounds.minX + max(0, start)
+        let high = end > start ? bounds.minX + min(end, bounds.width) : bounds.maxX
+        let room = max(0, high - low)
+        // What it needs (at most its 460), not what it would take: offered more, its frame takes it all.
+        let width = min(title.sizeThatFits(.unspecified).width, room)
+        let x = max(low, min(bounds.midX - width / 2, high - width))
+        title.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height))
     }
 }
 
@@ -544,23 +579,34 @@ struct TerminalTitle: View {
     let help: String
 
     var body: some View {
-        HStack(spacing: 7) {
-            if !name.isEmpty {
-                switch status {
-                case "working": BrailleSpinner()
-                case "waiting": PixelSprite(rows: PixelArt.square, pixel: 2, color: .waiting)
-                case "exited": PixelSprite(rows: PixelArt.hollow, pixel: 2, color: .inkDim)
-                default: PixelSprite(rows: PixelArt.square, pixel: 2, color: .ok)
-                }
-                Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                if !git.isEmpty {
-                    Text(git).mono(11).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
+        // Short of room the git goes first, then the folder's name is cut in the middle (lead #3441); the mark stays.
+        ViewThatFits(in: .horizontal) {
+            line(git: true)
+            line(git: false)
         }
         .help(help)
         .padding(.horizontal, 12)
         .frame(maxWidth: 460)
+    }
+
+    private func line(git shown: Bool) -> some View {
+        HStack(spacing: 7) {
+            if !name.isEmpty {
+                Group {
+                    switch status {
+                    case "working": BrailleSpinner()
+                    case "waiting": PixelSprite(rows: PixelArt.square, pixel: 2, color: .waiting)
+                    case "exited": PixelSprite(rows: PixelArt.hollow, pixel: 2, color: .inkDim)
+                    default: PixelSprite(rows: PixelArt.square, pixel: 2, color: .ok)
+                    }
+                }
+                .fixedSize()
+                Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                if shown, !git.isEmpty {
+                    Text(git).mono(11).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }
+            }
+        }
     }
 }
 
