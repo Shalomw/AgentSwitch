@@ -25,9 +25,6 @@ final class TerminalPageModel {
     private(set) var permissions: [TerminalPermission] = []
     /// The terminal was closed (here or elsewhere): the page leaves.
     private(set) var removed = false
-    /// Closed here or removed on the Mac: its reply is no longer kept, and nothing this page does after writes it back
-    /// (as Android's, review #3284: a command still on its way, the words of the page as it goes).
-    @ObservationIgnored private var ended = false
     /// Drawn at least once (the placeholder goes).
     private(set) var drawn = false
     /// Screens drawn afresh from a snapshot (each comes in top down).
@@ -37,7 +34,15 @@ final class TerminalPageModel {
     var error: String?
     /// "1 secret sealed" after a reply the sealer changed; cleared by the next one.
     private(set) var sealedNote: String?
-    private(set) var sending = false
+    /// The reply being written: this terminal's, which every page of it shares (`ReplyDrafts`, review #3310), so a page
+    /// opened again has it and what a page left behind does after lands in it.
+    let draft: TerminalReply<DraftFile>
+    /// A reply is on its way, from this page or one left behind.
+    var sending: Bool { draft.sending }
+    /// Pictures and files given and still being read: no reply goes meanwhile.
+    var reading: Int { draft.reading }
+    /// Why no picture or file is taken now (a reply on its way, lead #3277).
+    var refusal: String? { draft.refusal }
     @ObservationIgnored let screen: TerminalScreenController
     @ObservationIgnored private var api: AgentSwitchAPI?
     @ObservationIgnored private var follow: Task<Void, Never>?
@@ -149,8 +154,8 @@ final class TerminalPageModel {
         choices = terminal.choices
         notices = terminal.notices
         activitySince = terminal.statusSince.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
-        // The pictures and files of the reply left here, as its words are (lead #3215).
-        draftFiles = ReplyDrafts.shared.files[terminal.id] ?? []
+        // The reply left here, its words and pictures (lead #3215).
+        draft = ReplyDrafts.shared.reply(terminal.id)
         screen = TerminalScreenController(fontSize: fontSize)
         screen.onSize = { [weak self] cols, rows in self?.sizeChanged(cols: cols, rows: rows) }
     }
@@ -457,20 +462,25 @@ final class TerminalPageModel {
 
     // MARK: sending
 
-    /// A reply, pasted in and entered: as typed, or sealed on the Mac first (credentials become ciphertext). Its files go
-    /// where their placeholders stand: sent to the Mac first, then the reply says where each goes.
     /// A row of the list on the agent's own screen, taken as the terminal would take it.
     func choose(_ pick: Int) async {
         guard let api, let choices, choices.options.indices.contains(pick) else { return }
         do { try await api.chooseOnTerminal(id, pick: pick, label: choices.options[pick].label) } catch { self.error = error.localizedDescription }
     }
 
-    func send(_ text: String, sealed: Bool) async -> Bool {
+    /// A reply, pasted in and entered: as typed, or sealed on the Mac first (credentials become ciphertext). Its files go
+    /// where their placeholders stand: sent to the Mac first, then the reply says where each goes.
+    /// Not while another is on its way or files are read for it, asked as it runs (lead #3277). From the reply box
+    /// (`fromBox`), what went leaves the box and what was typed on meanwhile stays; a command from a menu or an answer
+    /// picked leaves the box alone and takes no file.
+    func send(_ text: String, sealed: Bool, fromBox: Bool = false) async -> Bool {
         guard let api, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        sending = true
-        defer { sending = false }
+        return await draft.send(text, fromBox: fromBox) { files in await self.deliver(text, sealed: sealed, files: files, api: api) }
+    }
+
+    /// The reply and the files it takes, to the Mac: true when it went.
+    private func deliver(_ text: String, sealed: Bool, files: [DraftFile], api: AgentSwitchAPI) async -> Bool {
         userActed()
-        let files = draftFiles.filter { text.contains($0.token) }
         do {
             // The phone's own files are sent first; the Mac's are named by where they are (docs/files-v0.md §5).
             var refs: [TerminalAttachmentRef] = files.compactMap { f in f.macPath.map { TerminalAttachmentRef(token: f.token, path: $0) } }
@@ -480,9 +490,6 @@ final class TerminalPageModel {
                 refs += zip(sent, staged).map { TerminalAttachmentRef(token: $0.token, upload: $1.id) }
             }
             let result = try await api.sendTerminalInput(id, text: text, sealed: sealed, attachments: refs)
-            // Those that went, no more: one pasted meanwhile waits for the next; a command from the menu takes none.
-            let went = Set(files.map(\.id))
-            draftFiles.removeAll { went.contains($0.id) }
             var notes: [String] = []
             if result.sealed > 0 { notes.append(result.sealed == 1 ? "1 secret sealed" : "\(result.sealed) secrets sealed") }
             if let attached = result.attached, attached > 0 { notes.append(attached == 1 ? "1 file attached" : "\(attached) files attached") }
@@ -550,7 +557,7 @@ final class TerminalPageModel {
     /// A picture or file for the next reply (docs/terminal-v0.md §4): it stands in the reply box as its placeholder,
     /// where the user put it, and goes there when the reply is sent — as Claude Code shows `[Image #1]`. One from the
     /// phone is sent with the reply (`file`); one of the Mac's, picked in Files, is named by where it is (`macPath`).
-    struct DraftFile: Identifiable, Equatable {
+    struct DraftFile: Identifiable, Equatable, TerminalReplyItem {
         let id = UUID()
         let token: String
         let number: Int
@@ -564,60 +571,38 @@ final class TerminalPageModel {
         var sensitive = false
     }
 
-    /// The files of the reply being written, in the order they were added; kept with its words (`ReplyDrafts`), so the
-    /// page opened again has them (lead #3215).
-    private(set) var draftFiles: [DraftFile] = [] {
-        didSet {
-            guard !ended else { return }
-            ReplyDrafts.shared.files[id] = draftFiles.isEmpty ? nil : draftFiles
-        }
-    }
+    /// The files of the reply being written, in the order they were added; a placeholder deleted from its words takes
+    /// its file off (`TerminalReply`).
+    var draftFiles: [DraftFile] { draft.files }
 
     /// Pictures and files picked (made small and upright on the phone, no location leaves it): kept for the reply;
-    /// their placeholders, to put in the box.
+    /// their placeholders, for the box to put in where its caret is. None while a reply is on its way (`refusal`).
+    @discardableResult
     func addDraftFiles(_ files: [UploadFile]) -> [String] {
-        var tokens: [String] = []
-        for file in files {
-            guard let prepared = ImagePrep.prepare(file) else { continue }
+        draft.add(files) { file, number in
+            guard let prepared = ImagePrep.prepare(file) else { return nil }
             let image = ImagePrep.isImage(prepared)
-            let number = (draftFiles.map(\.number).max() ?? 0) + 1
-            let token = TerminalDraft.token(image: image, number: number)
             let thumbnail = image ? UIImage(data: prepared.data)?.preparingThumbnail(of: CGSize(width: 96, height: 96)) : nil
-            draftFiles.append(DraftFile(token: token, number: number, isImage: image, name: prepared.name, thumbnail: thumbnail, file: prepared))
-            tokens.append(token)
+            return DraftFile(token: TerminalDraft.token(image: image, number: number), number: number, isImage: image, name: prepared.name, thumbnail: thumbnail, file: prepared)
         }
-        return tokens
     }
 
     /// Files and folders of the Mac's, picked in Files (docs/files-v0.md §5): not copied, their paths go to the agent;
-    /// their placeholders, to put in the box. One already in the reply is not added twice.
+    /// their placeholders, for the box. One already in the reply is not added twice; none while a reply is on its way.
+    @discardableResult
     func addMacFiles(_ picks: [MacPick]) -> [String] {
-        var tokens: [String] = []
-        for pick in picks where !draftFiles.contains(where: { $0.macPath == pick.path }) {
-            let number = (draftFiles.map(\.number).max() ?? 0) + 1
-            let token = TerminalDraft.token(image: false, number: number)
-            draftFiles.append(DraftFile(token: token, number: number, isImage: false, name: pick.name, thumbnail: nil, macPath: pick.path, isFolder: pick.isFolder, sensitive: pick.sensitive))
-            tokens.append(token)
+        draft.add(picks) { pick, number in
+            guard !draft.files.contains(where: { $0.macPath == pick.path }) else { return nil }
+            return DraftFile(token: TerminalDraft.token(image: false, number: number), number: number, isImage: false, name: pick.name, thumbnail: nil,
+                             macPath: pick.path, isFolder: pick.isFolder, sensitive: pick.sensitive)
         }
-        return tokens
     }
 
-    func removeDraftFile(_ file: DraftFile) { draftFiles.removeAll { $0.id == file.id } }
+    func removeDraftFile(_ file: DraftFile) { draft.remove(file.id) }
 
-    /// The reply's words, kept for the page opened again; not once the terminal is gone.
-    func keep(reply: String) {
-        guard !ended else { return }
-        ReplyDrafts.shared.text[id] = reply.isEmpty ? nil : reply
-    }
-
-    /// The terminal is gone: what was kept of its reply goes, and stays gone.
-    func end() {
-        ended = true
-        ReplyDrafts.shared.forget(id)
-    }
-
-    /// A placeholder deleted from the box: its file goes too.
-    func keepDraftFiles(in text: String) { draftFiles.removeAll { !text.contains($0.token) } }
+    /// The terminal is gone (closed here, removed on the Mac): its reply is not kept; this page, and any other still
+    /// holding it, writes to one nobody opens again (review #3284, #3310).
+    func end() { ReplyDrafts.shared.forget(id) }
 
     /// Notches from a drag, sent together every 50 ms (at most 20 at a time) instead of one request each.
     func wheel(up: Bool, count: Int) {

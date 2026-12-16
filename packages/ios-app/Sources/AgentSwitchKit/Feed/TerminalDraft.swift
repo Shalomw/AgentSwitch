@@ -24,4 +24,12 @@ public enum TerminalDraft {
     public static func remove(_ token: String, from text: String) -> String {
         text.replacingOccurrences(of: token + " ", with: "").replacingOccurrences(of: token, with: "")
     }
+
+    /// The box once `sent` went with the files of `tokens` (lead #3277, as Android's review #3211): what was typed after
+    /// it while it was on its way stays and what went does not; a box changed within what went keeps its words, but not
+    /// the placeholders of the files that went, which stand for nothing now (the next reply would send them as words).
+    public static func afterSent(_ sent: String, now: String, tokens: [String]) -> String {
+        if now.hasPrefix(sent) { return String(now.dropFirst(sent.count).drop(while: \.isWhitespace)) }
+        return tokens.reduce(now) { remove($1, from: $0) }
+    }
 }

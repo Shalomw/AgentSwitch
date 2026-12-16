@@ -20,7 +20,6 @@ struct TerminalPage: View {
     @AppStorage("terminal.fontSize") private var fontSize: Double = 10
     @AppStorage(RecordTextSize.key) private var textStep = 0
     @State private var page: TerminalPageModel
-    @State private var reply = ""
     @State private var renaming = false
     @State private var choosingEffort = false
     @State private var newName = ""
@@ -36,8 +35,6 @@ struct TerminalPage: View {
     /// path tapped on the screen (its folder, and the file).
     /// One value, given to the sheet as its item: a flag and a place set together reached the sheet with the old place.
     @State private var browsing: MacBrowse?
-    /// Placeholders to put into the reply box where the caret is (the field puts them there: it knows the caret).
-    @State private var pendingTokens: [String] = []
     /// A direct reply that looks like it holds a secret, asked about before it goes.
     @State private var secretCheck: String?
     /// The reply box has the keyboard (UIKit's text view under it says so, and is told).
@@ -70,8 +67,13 @@ struct TerminalPage: View {
         let mode = TerminalViewMode.saved(for: terminal.id)
         _viewMode = State(initialValue: mode)
         _page = State(initialValue: TerminalPageModel(terminal: terminal, fontSize: CGFloat(size), showsScreen: mode == .terminal))
-        // The reply being written to this terminal when the page was last left (2026-10-08, user: 我切过去切回来聊天框内容就没了).
-        _reply = State(initialValue: ReplyDrafts.shared.text[terminal.id] ?? "")
+    }
+
+    /// The reply being written: this terminal's, as the page was last left (2026-10-08, user: 我切过去切回来聊天框内容就
+    /// 没了), and the same in every page of it (review #3310).
+    private var reply: String {
+        get { page.draft.text }
+        nonmutating set { page.draft.text = newValue }
     }
 
     private var simple: Bool { viewMode == .simple }
@@ -314,12 +316,12 @@ struct TerminalPage: View {
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
-            Task { addFiles(await PickedFiles.photos(items)) }
+            reading { addFiles(await PickedFiles.photos(items)) }
         }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
-                Task {
+                reading {
                     let (files, skipped) = await Task.detached(priority: .userInitiated) { PickedFiles.read(urls) }.value
                     if !skipped.isEmpty { page.error = "未发送：\(skipped.joined(separator: "、"))（超过 50 MB 或无法读取）" }
                     if !files.isEmpty { addFiles(files) }
@@ -346,8 +348,6 @@ struct TerminalPage: View {
         }
         // The reply box is for this phone: the size is its own.
         .onChange(of: replying) { if replying { page.userActed() } }
-        // A placeholder deleted from the box takes its file out.
-        .onChange(of: reply) { page.keepDraftFiles(in: reply) }
         // In the background the stream ends and the size goes back to the Mac; in front again and unlocked, it is this
         // phone's (review #2969: not under the lock).
         .onChange(of: Seen.of(scenePhase)) { _, seen in
@@ -361,7 +361,8 @@ struct TerminalPage: View {
         .onDisappear { if model.viewedTerminal == page.id { model.viewedTerminal = nil } }
         .onChange(of: page.removed) { if page.removed { TerminalViewMode.forget(page.id); model.terminals.remove(page.id); dismiss() } }
         .onChange(of: fontSize) { page.screen.setFontSize(CGFloat(fontSize)) }
-        .onChange(of: reply) { page.keep(reply: reply) }
+        // Files handed over from the Files tab while a reply was on its way: taken once it went.
+        .onChange(of: page.sending) { if !page.sending { takeHandoff() } }
     }
 
     /// Where the agent is now, from the list as last read (it follows a `cd`).
@@ -856,41 +857,55 @@ struct TerminalPage: View {
     }
 
     private var replyText: ReplyTextView {
-        var field = ReplyTextView(prompt: sealing ? "Message" : "回复", text: $reply, pending: $pendingTokens, focused: $replying, monospaced: sealing,
-                                  lines: sealing ? 2...6 : 1...5, onImages: sealing ? nil : { addFiles(PickedFiles.files(from: $0)) })
+        // The terminal's reply: its words, and the placeholders of files added for the box to put where its caret is.
+        let draft = Bindable(page.draft)
+        var field = ReplyTextView(prompt: sealing ? "Message" : "回复", text: draft.text, pending: draft.pending, focused: $replying, monospaced: sealing,
+                                  lines: sealing ? 2...6 : 1...5, onImages: sealing ? nil : { pasted($0) })
         #if DEBUG
         if UserDefaults.standard.string(forKey: "uiDemoScreen") == "simplepaste" { field.demoBoard = DemoData.pasteBoard }
         #endif
         return field
     }
 
+    /// `+` › Paste Image. While a reply is on its way no picture is taken (lead #3277), and the clipboard is not read.
     private func pasteImages() {
+        if let why = page.refusal { page.error = why; return }
         let images = PickedFiles.pastedImages()
         guard !images.isEmpty else { page.error = "剪贴板中无图片"; return }
         addFiles(images)
     }
 
-    /// The Mac's files and folders picked in Files: their placeholders put where the caret is; their paths go with the
-    /// reply.
-    private func addMacFiles(_ picks: [MacPick]) {
-        let tokens = page.addMacFiles(picks)
-        guard !tokens.isEmpty else { return }
-        pendingTokens += tokens
-        replying = true
+    /// Pictures from the box's own Paste (a long press, the keyboard's): not while a reply is on its way.
+    private func pasted(_ images: [UIImage]) {
+        if let why = page.refusal { page.error = why; return }
+        addFiles(PickedFiles.files(from: images))
     }
 
+    /// The Mac's files and folders picked in Files: their placeholders put where the caret is; their paths go with the
+    /// reply. Not while a reply is on its way.
+    private func addMacFiles(_ picks: [MacPick]) {
+        if let why = page.refusal { page.error = why; return }
+        if !page.addMacFiles(picks).isEmpty { replying = true }
+    }
+
+    /// Files handed over from the Files tab; while a reply is on its way they wait for it.
     private func takeHandoff() {
-        guard let handoff = model.files.handoff, handoff.terminal == page.id else { return }
+        guard let handoff = model.files.handoff, handoff.terminal == page.id, !page.sending else { return }
         model.files.handoff = nil
         addMacFiles(handoff.picks)
     }
 
-    /// Picked files: kept for the reply, their placeholders put where the caret is; nothing is sent yet.
+    /// Picked files: kept for the reply, their placeholders put where the caret is; nothing is sent yet. Not while a
+    /// reply is on its way: said instead (lead #3277).
     private func addFiles(_ files: [UploadFile]) {
-        let tokens = page.addDraftFiles(files)
-        guard !tokens.isEmpty else { return }
-        pendingTokens += tokens
-        replying = true
+        if let why = page.refusal { page.error = why; return }
+        if !page.addDraftFiles(files).isEmpty { replying = true }
+    }
+
+    /// Files given that take a while to read (Photos, the Files app): no reply goes from the pick until they are in,
+    /// and none is read while a reply is on its way (lead #3277).
+    private func reading(_ read: @escaping @MainActor () async -> Void) {
+        if page.draft.whileReading(read) == nil { page.error = page.refusal }
     }
 
     /// The reply's files above the box: the picture (or the file's name), its number as the placeholder says, × to take
@@ -1022,7 +1037,7 @@ struct TerminalPage: View {
     }
 
     private var canSend: Bool {
-        !page.sending && page.status != .exited && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !page.sending && page.reading == 0 && page.status != .exited && !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Typed straight in, unless it looks like a secret: then asked which way.
@@ -1032,11 +1047,10 @@ struct TerminalPage: View {
         await send(reply, sealed: false)
     }
 
+    /// What went leaves the box with its placeholders; what was typed on meanwhile stays (lead #3277).
     private func send(_ text: String, sealed: Bool) async {
-        if await page.send(text, sealed: sealed) {
-            if reply == text { reply = "" }
-            if sealed { toggleSealing() }
-        }
+        let went = await page.send(text, sealed: sealed, fromBox: true)
+        if went, sealed { toggleSealing() }
     }
 
     /// It wrote a session of its own that the Mac can delete (one continued in place stays: the Mac refuses).
@@ -1063,17 +1077,9 @@ private struct DarkBlock: ViewModifier {
 
 /// The reply being written to each terminal, kept while its page is closed (for as long as the app runs): its words,
 /// and the pictures and files standing in them (lead #3215, as Android's 3153069d), so the page opened again has them
-/// and numbers the next one on.
-@MainActor final class ReplyDrafts {
-    static let shared = ReplyDrafts()
-    var text: [String: String] = [:]
-    var files: [String: [TerminalPageModel.DraftFile]] = [:]
-
-    /// The terminal closed: nothing of its reply is kept.
-    func forget(_ id: String) {
-        text[id] = nil
-        files[id] = nil
-    }
+/// and numbers the next one on. One for each terminal, which every page of it shares (review #3310).
+@MainActor enum ReplyDrafts {
+    static let shared = TerminalReplies<TerminalPageModel.DraftFile>()
 }
 
 /// The conversation's text size on this iPhone (Settings › Appearance › Text Size): steps up or down from the size

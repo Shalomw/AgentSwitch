@@ -63,7 +63,7 @@ struct AgentSwitchApp: App {
             case "filesreply":
                 // As the Files tab hands them over, to a reply begun before (kept as a draft is).
                 model.tab = .terminals; model.openTerminalRequest = "a1b2c3d4"
-                ReplyDrafts.shared.text["a1b2c3d4"] = "对照一下 "
+                ReplyDrafts.shared.reply("a1b2c3d4").text = "对照一下 "
                 model.files.handoff = .init(terminal: "a1b2c3d4", picks: [MacPick(path: "\(DemoFiles.project)/src/app.ts", isFolder: false),
                                                                           MacPick(path: "\(DemoFiles.project)/.env", isFolder: false, sensitive: true)])
             // Chat Room (docs/chatroom-v0.md): the list, a room, its members, a member's card, a new room.
