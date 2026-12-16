@@ -361,7 +361,7 @@ struct TerminalPage: View {
         .onDisappear { if model.viewedTerminal == page.id { model.viewedTerminal = nil } }
         .onChange(of: page.removed) { if page.removed { TerminalViewMode.forget(page.id); model.terminals.remove(page.id); dismiss() } }
         .onChange(of: fontSize) { page.screen.setFontSize(CGFloat(fontSize)) }
-        .onChange(of: reply) { ReplyDrafts.shared.text[opened.id] = reply.isEmpty ? nil : reply }
+        .onChange(of: reply) { page.keep(reply: reply) }
     }
 
     /// Where the agent is now, from the list as last read (it follows a `cd`).
@@ -1061,10 +1061,19 @@ private struct DarkBlock: ViewModifier {
     }
 }
 
-/// The reply being written to each terminal, kept while its page is closed (for as long as the app runs).
+/// The reply being written to each terminal, kept while its page is closed (for as long as the app runs): its words,
+/// and the pictures and files standing in them (lead #3215, as Android's 3153069d), so the page opened again has them
+/// and numbers the next one on.
 @MainActor final class ReplyDrafts {
     static let shared = ReplyDrafts()
     var text: [String: String] = [:]
+    var files: [String: [TerminalPageModel.DraftFile]] = [:]
+
+    /// The terminal closed: nothing of its reply is kept.
+    func forget(_ id: String) {
+        text[id] = nil
+        files[id] = nil
+    }
 }
 
 /// The conversation's text size on this iPhone (Settings › Appearance › Text Size): steps up or down from the size

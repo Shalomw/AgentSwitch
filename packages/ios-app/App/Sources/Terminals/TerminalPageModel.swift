@@ -25,6 +25,9 @@ final class TerminalPageModel {
     private(set) var permissions: [TerminalPermission] = []
     /// The terminal was closed (here or elsewhere): the page leaves.
     private(set) var removed = false
+    /// Closed here or removed on the Mac: its reply is no longer kept, and nothing this page does after writes it back
+    /// (as Android's, review #3284: a command still on its way, the words of the page as it goes).
+    @ObservationIgnored private var ended = false
     /// Drawn at least once (the placeholder goes).
     private(set) var drawn = false
     /// Screens drawn afresh from a snapshot (each comes in top down).
@@ -146,6 +149,8 @@ final class TerminalPageModel {
         choices = terminal.choices
         notices = terminal.notices
         activitySince = terminal.statusSince.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+        // The pictures and files of the reply left here, as its words are (lead #3215).
+        draftFiles = ReplyDrafts.shared.files[terminal.id] ?? []
         screen = TerminalScreenController(fontSize: fontSize)
         screen.onSize = { [weak self] cols, rows in self?.sizeChanged(cols: cols, rows: rows) }
     }
@@ -387,6 +392,7 @@ final class TerminalPageModel {
             }
             screen.write("\r\n\u{1b}[2m[exited · code \(code.map(String.init) ?? "?")]\u{1b}[0m\r\n")
         case .removed:
+            end()
             removed = true
         }
     }
@@ -474,7 +480,9 @@ final class TerminalPageModel {
                 refs += zip(sent, staged).map { TerminalAttachmentRef(token: $0.token, upload: $1.id) }
             }
             let result = try await api.sendTerminalInput(id, text: text, sealed: sealed, attachments: refs)
-            draftFiles = []
+            // Those that went, no more: one pasted meanwhile waits for the next; a command from the menu takes none.
+            let went = Set(files.map(\.id))
+            draftFiles.removeAll { went.contains($0.id) }
             var notes: [String] = []
             if result.sealed > 0 { notes.append(result.sealed == 1 ? "1 secret sealed" : "\(result.sealed) secrets sealed") }
             if let attached = result.attached, attached > 0 { notes.append(attached == 1 ? "1 file attached" : "\(attached) files attached") }
@@ -556,8 +564,14 @@ final class TerminalPageModel {
         var sensitive = false
     }
 
-    /// The files of the reply being written, in the order they were added.
-    private(set) var draftFiles: [DraftFile] = []
+    /// The files of the reply being written, in the order they were added; kept with its words (`ReplyDrafts`), so the
+    /// page opened again has them (lead #3215).
+    private(set) var draftFiles: [DraftFile] = [] {
+        didSet {
+            guard !ended else { return }
+            ReplyDrafts.shared.files[id] = draftFiles.isEmpty ? nil : draftFiles
+        }
+    }
 
     /// Pictures and files picked (made small and upright on the phone, no location leaves it): kept for the reply;
     /// their placeholders, to put in the box.
@@ -589,6 +603,18 @@ final class TerminalPageModel {
     }
 
     func removeDraftFile(_ file: DraftFile) { draftFiles.removeAll { $0.id == file.id } }
+
+    /// The reply's words, kept for the page opened again; not once the terminal is gone.
+    func keep(reply: String) {
+        guard !ended else { return }
+        ReplyDrafts.shared.text[id] = reply.isEmpty ? nil : reply
+    }
+
+    /// The terminal is gone: what was kept of its reply goes, and stays gone.
+    func end() {
+        ended = true
+        ReplyDrafts.shared.forget(id)
+    }
 
     /// A placeholder deleted from the box: its file goes too.
     func keepDraftFiles(in text: String) { draftFiles.removeAll { !text.contains($0.token) } }
@@ -689,9 +715,11 @@ final class TerminalPageModel {
     }
 
     func close(deleteRecord: Bool = false) async -> Bool {
-        guard let api else { return true }
+        guard let api else { end(); return true }
         do {
             try await api.closeTerminal(id, deleteRecord: deleteRecord)
+            // Closed once the Mac says so: its reply is not kept (as Android's, review #3252); not closed, it stays.
+            end()
             return true
         } catch {
             self.error = error.localizedDescription
