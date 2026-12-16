@@ -273,6 +273,8 @@ struct TerminalPage: View {
         }
         .onAppear {
             page.start(model.api, style: model.terminals.style)
+            // Opened under the lock (a notification tapped): no size taken until it is seen.
+            if LockCover.shared.locked { page.suspend() }
             #if DEBUG
             switch UserDefaults.standard.string(forKey: "uiDemoScreen") {
             case "terminalsealed":
@@ -345,12 +347,13 @@ struct TerminalPage: View {
         .onChange(of: replying) { if replying { page.userActed() } }
         // A placeholder deleted from the box takes its file out.
         .onChange(of: reply) { page.keepDraftFiles(in: reply) }
-        // In the background the stream ends and the size goes back to the Mac; in front again, it is this phone's.
-        .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .background: page.suspend()
-            case .active: page.resume()
-            default: break
+        // In the background the stream ends and the size goes back to the Mac; in front again and unlocked, it is this
+        // phone's (review #2969: not under the lock).
+        .onChange(of: Seen.of(scenePhase)) { _, seen in
+            switch seen {
+            case .behind: page.suspend()
+            case .seen: page.resume()
+            case .between: break
             }
         }
         .onAppear { model.viewedTerminal = page.id; model.notifier.prepare() }

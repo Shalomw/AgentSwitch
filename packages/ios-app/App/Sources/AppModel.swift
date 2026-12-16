@@ -149,9 +149,10 @@ final class AppModel {
         live.tokens = { id, token in Task { @MainActor in push.received(activity: id, token: token) } }
         live.startToken = { token in Task { @MainActor in push.received(start: token) } }
         push.changed = { [weak self] in self?.registerPush() }
-        // Nothing pops up of the terminal or the room on screen: a push from the Mac about it included.
+        // Nothing pops up of the terminal or the room on screen: a push from the Mac about it included. Under the lock
+        // nothing is on screen (review #2969).
         notifier.onScreen = { [weak self] in
-            guard let self, self.inFront else { return (nil, nil) }
+            guard let self, self.inFront, !LockCover.shared.locked else { return (nil, nil) }
             return (self.viewedTerminal, self.viewedRoom)
         }
     }

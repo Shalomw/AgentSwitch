@@ -518,9 +518,10 @@ final class RoomPageModel {
         await refresh(api)
     }
 
-    /// While the room is on screen, what is in it is seen.
+    /// While the room is on screen, what is in it is seen — not under the lock (review #2969): asked as the answer is
+    /// in, so a read that went out before the app locked marks nothing either. The first reading after the unlock does.
     private func markRead(_ api: AgentSwitchAPI) async {
-        guard let room = detail?.room, room.lastSeq > room.readSeq, !marking else { return }
+        guard let room = detail?.room, room.lastSeq > room.readSeq, !marking, !LockCover.shared.locked else { return }
         marking = true
         defer { marking = false }
         _ = try? await api.markRoomRead(id, upTo: room.lastSeq)

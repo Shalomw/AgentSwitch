@@ -17,11 +17,14 @@ final class AppLock {
     private var checking = false
     /// The lock asked by itself once since it locked (a cancel does not ask again; the button is there).
     private var askedOnArrival = false
+    /// Each lock's number: a check begun before the app locked again opens nothing (review #2975).
+    private var times = 0
 
     init() {
         let on = UserDefaults.standard.bool(forKey: Self.key)
         enabled = on
         locked = on
+        LockCover.shared.follow(on)
     }
 
     /// "Face ID", "Touch ID" or the passcode, for labels.
@@ -37,11 +40,12 @@ final class AppLock {
     }
 
     func lockIfEnabled() {
-        if enabled { set(true); askedOnArrival = false }
+        if enabled { times += 1; set(true); askedOnArrival = false }
     }
 
     func unlock() async {
-        if await authenticate(reason: "解锁 AgentSwitch") { set(false) }
+        let times = times
+        if await authenticate(reason: "解锁 AgentSwitch"), times == self.times { set(false) }
     }
 
     private func set(_ on: Bool) {
@@ -57,7 +61,8 @@ final class AppLock {
     func unlockOnArrival() async {
         guard locked, !askedOnArrival, !checking else { return }
         askedOnArrival = true
-        if await authenticate(reason: "解锁 AgentSwitch", quiet: true) { set(false) }
+        let times = times
+        if await authenticate(reason: "解锁 AgentSwitch", quiet: true), times == self.times { set(false) }
     }
 
     /// Turning the lock on or off both need the owner, so a borrowed unlocked phone cannot switch it off.
@@ -109,22 +114,34 @@ final class AppLock {
 /// anew on unlock: a terminal's session went back to the list.
 /// Above PixelBox's `.alert` window (review #2860). The windows under it let go of the keyboard (no key types or sends
 /// into a draft while locked) and are hidden from VoiceOver.
+/// The pages under it go on, so what they do only for a user who sees them waits for the unlock (review #2969): marking
+/// a room or a topic read, an @ fading, a terminal's size or a browser tab taken for the phone, a notification held back
+/// as on screen (`locked`, `Seen`).
 @MainActor
+@Observable
 final class LockCover {
     static let shared = LockCover()
 
-    private weak var scene: UIWindowScene?
-    private weak var lock: AppLock?
-    private var window: UIWindow?
-    private weak var keyBefore: UIWindow?
-    private var watching: [NSObjectProtocol] = []
-    /// The cover is up: a box shown now stays out of VoiceOver's way (PixelBoxWindow).
-    private(set) var up = false
+    /// The app is locked: nothing in it is seen.
+    private(set) var locked = false
 
-    /// The scene the app's window is in, handed over by the root once it is on the screen.
+    @ObservationIgnored private weak var scene: UIWindowScene?
+    @ObservationIgnored private weak var lock: AppLock?
+    @ObservationIgnored private var window: UIWindow?
+    @ObservationIgnored private weak var keyBefore: UIWindow?
+    @ObservationIgnored private var watching: [NSObjectProtocol] = []
+    /// The cover is up: a box shown now stays out of VoiceOver's way (PixelBoxWindow).
+    @ObservationIgnored private(set) var up = false
+
+    /// The scene the app's window is in, handed over by the root once it is on the screen. Another scene (the system
+    /// let the last one go and made a new one): the old one's window goes, and the lock is put up anew in this one as
+    /// it stands now (review #2975).
     func attach(_ scene: UIWindowScene, lock: AppLock) {
         guard self.scene !== scene else { return }
         for watch in watching { NotificationCenter.default.removeObserver(watch) }
+        window?.isHidden = true
+        window?.rootViewController = nil
+        (window, keyBefore, up) = (nil, nil, false)
         (self.scene, self.lock) = (scene, lock)
         let center = NotificationCenter.default
         watching = [
@@ -148,6 +165,7 @@ final class LockCover {
 
     /// Up when locked, away when unlocked.
     func follow(_ locked: Bool) {
+        self.locked = locked
         guard let scene, let lock, locked != up else { return }
         up = locked
         if locked {
@@ -177,6 +195,21 @@ final class LockCover {
             for under in scene.windows where under !== cover { under.accessibilityElementsHidden = false }
             (keyBefore ?? scene.windows.first { $0.windowLevel == .normal })?.makeKey()
             UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+    }
+}
+
+/// Where the app stands for a page that streams, takes a size or marks things seen: behind (the scene in the
+/// background), seen (in front and unlocked), or neither (in front but locked, or the scene between the two). Under the
+/// lock nothing is seen (review #2969).
+enum Seen {
+    case behind, seen, between
+
+    @MainActor static func of(_ phase: ScenePhase) -> Seen {
+        switch phase {
+        case .background: return .behind
+        case .active: return LockCover.shared.locked ? .between : .seen
+        default: return .between
         }
     }
 }

@@ -53,6 +53,8 @@ struct BrowserPage: View {
             let known = model.browser.knownSpeed(on: model.connection.endpoint) ?? nil
             mbps = known
             page.start(model.browserAPI, options: streamOptions(mbps: known))
+            // Opened under the lock: the tab is not taken until it is seen.
+            if LockCover.shared.locked { page.stop() }
             measure()
             #if DEBUG
             switch UserDefaults.standard.string(forKey: "uiDemoScreen") {
@@ -75,11 +77,12 @@ struct BrowserPage: View {
             zooming = false
             page.stop()
         }
-        // In the background the stream ends and the tab goes back; in front again, the stream comes back.
-        .onChange(of: scenePhase) { _, phase in
-            switch phase {
-            case .background: page.stop()
-            case .active:
+        // In the background the stream ends and the tab goes back; in front again and unlocked, the stream comes back
+        // (review #2969: under the lock the tab is not taken for the phone).
+        .onChange(of: Seen.of(scenePhase)) { _, seen in
+            switch seen {
+            case .behind: page.stop()
+            case .seen:
                 if visible {
                     page.resume()
                     measure()

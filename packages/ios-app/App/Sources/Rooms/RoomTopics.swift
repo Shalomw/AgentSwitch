@@ -302,7 +302,10 @@ final class RoomTopicModel {
             thread = got.messages
             loaded = true
             read?(room, got.messages)
-            if let last = got.messages.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(got.head, in: room, seen: last) }
+            // Seen only unlocked (review #2969), asked as the answer is in: the next reading after the unlock marks it.
+            if let last = got.messages.last?.seq, last > (seen ?? 0), !LockCover.shared.locked {
+                _ = try? await api.markTopic(got.head, in: room, seen: last)
+            }
         } catch {
             guard ask == asked, at == around else { return }
             self.error = error.localizedDescription

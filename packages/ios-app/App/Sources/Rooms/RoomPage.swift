@@ -1404,7 +1404,8 @@ private struct SeenAfter: ViewModifier {
     @State private var inSight = false
 
     func body(content: Content) -> some View {
-        let going = on && inSight && phase == .active
+        // Seen: in front and unlocked (review #2969: under the lock the @ stays amber).
+        let going = on && inSight && Seen.of(phase) == .seen
         content
             .onGeometryChange(for: Bool.self) { g in
                 guard on, screen > 0 else { return false }
