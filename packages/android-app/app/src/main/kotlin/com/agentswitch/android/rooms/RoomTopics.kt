@@ -164,7 +164,11 @@ class RoomTopicModel(val room: RoomPageModel, val n: Int) : RoomWriting {
      * What is written in the topic's box, and the pictures and files waiting to go with it, as the room's (user #3113);
      * kept by the room's page, so they are still there when the topic is opened again (lead #3171).
      */
-    private val box = room.topicBox(n) { error = it }
+    private val sayHere: (String) -> Unit = { error = it }
+    private val box = room.topicBox(n, sayHere)
+
+    /** The page is gone: the box kept for the topic lets go of this model (review #3256). */
+    fun leave() = room.letGoOf(n, sayHere)
     override val writing: RoomDraft get() = box.writing
     var draft: String
         get() = writing.text
@@ -272,7 +276,8 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     val scope = rememberCoroutineScope()
     val topic = remember(model, n) { RoomTopicModel(model, n) }
     // A reply sent from here that the Mac took stands in its place at once (batch2-send.md).
-    androidx.compose.runtime.DisposableEffect(topic) { val stop = app.rooms.listen(model.id) { topic.took(it) }; onDispose { stop() } }
+    // Left, the box kept for the topic lets go of this page's model (review #3256).
+    androidx.compose.runtime.DisposableEffect(topic) { val stop = app.rooms.listen(model.id) { topic.took(it) }; onDispose { stop(); topic.leave() } }
     val detail = model.detail
     val info = topic.info
     val closed = info?.closed

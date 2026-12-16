@@ -622,9 +622,9 @@ fun rememberRoomPaste(model: RoomWriting): Modifier {
                 model.writing.whileReading {
                     val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
                     val read = withContext(Dispatchers.IO) {
-                        uris.take(room).mapIndexedNotNull { i, uri ->
-                            com.agentswitch.android.terminals.readPicture(context, uri, if (uris.size == 1) "pasted-$stamp" else "pasted-$stamp-${i + 1}")?.let { it.name to it.data }
-                        }
+                        com.agentswitch.android.terminals.givenPictures(context, uris.take(room), othersUnreadable = true) { i ->
+                            if (uris.size == 1) "pasted-$stamp" else "pasted-$stamp-${i + 1}"
+                        }.files.map { it.name to it.data }
                     }
                     model.error = null
                     model.writing.attach(read) { data -> ImagePrep.decode(data, 168) }

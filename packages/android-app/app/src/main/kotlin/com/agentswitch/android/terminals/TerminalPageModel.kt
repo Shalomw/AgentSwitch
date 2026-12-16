@@ -629,7 +629,10 @@ class TerminalPageModel(
                 refs += withFile.zip(staged).map { (f, s) -> TerminalAttachmentRef(token = f.token, upload = s.id) }
             }
             val result = api.sendTerminalInput(id, text = text, sealed = sealed, attachments = refs)
-            draftFiles = emptyList()
+            // Only the files it took leave the reply: a command sent from a menu (`/model`) takes none, and the reply
+            // being written keeps its own (review #3253).
+            val went = files.map { it.id }.toSet()
+            draftFiles = draftFiles.filter { it.id !in went }
             val notes = mutableListOf<String>()
             if (result.sealed > 0) notes.add(if (result.sealed == 1) "1 secret sealed" else "${result.sealed} secrets sealed")
             val attached = result.attached
@@ -945,10 +948,12 @@ class TerminalPageModel(
     }
 
     /** Closes the terminal (and, `deleteRecord`, the session it wrote): true when it is closed. */
+    /** The terminal ended and taken off the list: the reply kept for it goes too (review #3252); not when it failed. */
     suspend fun close(deleteRecord: Boolean = false): Boolean {
-        val api = api ?: return true
+        val api = api ?: return true.also { ReplyDrafts.forget(id) }
         return try {
             api.closeTerminal(id, deleteRecord = deleteRecord)
+            ReplyDrafts.forget(id)
             true
         } catch (e: CancellationException) {
             throw e

@@ -39,11 +39,17 @@ class TerminalSendFilesTest {
         val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val bodies: MutableList<String> = Collections.synchronizedList(mutableListOf())
         val gate = CompletableDeferred<Unit>()
+        /** `DELETE /terminals/t1` fails (the Mac says no). */
+        var closeFails = false
 
         override suspend fun send(request: HTTPRequest): Pair<ByteArray, HTTPResponse> {
             val path = request.url.substringAfter(":4713").substringBefore("?")
             if (path.endsWith("/commands")) return """{"commands":[]}""".toByteArray() to HTTPResponse(200, mapOf("Content-Type" to "application/json"))
             asked += request.method + " " + path
+            if (request.method == "DELETE") {
+                return if (closeFails) """{"error":"no"}""".toByteArray() to HTTPResponse(500, mapOf("Content-Type" to "application/json"))
+                else """{"ok":true}""".toByteArray() to HTTPResponse(200, mapOf("Content-Type" to "application/json"))
+            }
             bodies += request.body?.decodeToString() ?: ""
             gate.await()
             return """{"sealed":0,"attached":1}""".toByteArray() to HTTPResponse(200, mapOf("Content-Type" to "application/json"))
@@ -131,6 +137,38 @@ class TerminalSendFilesTest {
         // A read that fails stops counting.
         runCatching { page.whileReading { error("unreadable") } }
         assertEquals(0, page.reading)
+    }
+
+    /**
+     * Review #3253: a command sent from a menu (`/model`) takes no file, and the reply being written keeps its own, also
+     * when the page is opened again; the reply then goes with them.
+     */
+    @Test
+    fun aCommandLeavesTheReplysFiles() = withPage { mac, page ->
+        mac.gate.complete(Unit)
+        val first = page.addMacFiles(listOf(a)).single()
+        assertTrue(page.send("/model", sealed = false))
+        assertEquals(listOf("a.txt"), page.draftFiles.map { it.name })
+        assertEquals(listOf("a.txt"), ReplyDrafts.files[terminal.id].orEmpty().map { it.name })
+        assertTrue(page.send("看 $first", sealed = false))
+        assertTrue("/tmp/demo/a.txt" in mac.bodies[1], mac.bodies[1])
+        assertTrue(page.draftFiles.isEmpty())
+        assertNull(ReplyDrafts.files[terminal.id])
+    }
+
+    /** Review #3252: the terminal closed from its page, what was kept for its reply goes; not when closing failed. */
+    @Test
+    fun aClosedTerminalKeepsNoReply() = withPage { mac, page ->
+        page.addMacFiles(listOf(a))
+        ReplyDrafts.text[terminal.id] = "看 [File #1]"
+        mac.closeFails = true
+        assertFalse(page.close())
+        assertEquals(listOf("a.txt"), ReplyDrafts.files[terminal.id].orEmpty().map { it.name })
+        assertEquals("看 [File #1]", ReplyDrafts.text[terminal.id])
+        mac.closeFails = false
+        assertTrue(page.close())
+        assertNull(ReplyDrafts.files[terminal.id])
+        assertNull(ReplyDrafts.text[terminal.id])
     }
 
     /**

@@ -74,6 +74,9 @@ object ImagePrep {
         return upright
     }
 
+    /** What picture `data` is (`image/png`, `image/jpeg`, …); null when Android cannot read it as one. */
+    fun pictureType(data: ByteArray): String? = bounds(data)?.let { it.outMimeType ?: "image/jpeg" }
+
     private fun bounds(data: ByteArray): BitmapFactory.Options? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, options)

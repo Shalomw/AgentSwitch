@@ -1,5 +1,6 @@
 package com.agentswitch.android.rooms
 
+import com.agentswitch.kit.api.RoomFilePath
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -41,6 +42,25 @@ class RoomTopicKeptTest {
         again.writing.attach(picked(*Array(20) { "p$it.png" })) { null }
         assertNull(first.error)
         assertTrue(again.error.orEmpty().startsWith("一条消息最多带"), again.error)
+    }
+
+    @Test
+    fun aTopicLeftIsLetGoOf() {
+        val room = RoomPageModel("r")
+        val first = RoomTopicModel(room, 5)
+        first.leave()
+        // Nothing the box says reaches the page left (it no longer holds it), and the box is still the topic's.
+        first.writing.attach(picked(*Array(20) { "p$it.png" })) { null }
+        assertNull(first.error)
+        assertEquals(RoomFilePath.maxPerMessage, RoomTopicModel(room, 5).writing.attachments.size)
+
+        // A page left after another opened on the topic lets go of nothing of the new one's.
+        val second = RoomTopicModel(room, 5)
+        val third = RoomTopicModel(room, 5)
+        second.leave()
+        third.writing.attach(picked("q.png")) { null }
+        assertTrue(third.error.orEmpty().startsWith("一条消息最多带"), third.error)
+        assertNull(second.error)
     }
 
     @Test

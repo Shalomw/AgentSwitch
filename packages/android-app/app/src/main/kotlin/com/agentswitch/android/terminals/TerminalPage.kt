@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -127,6 +128,7 @@ import com.agentswitch.android.design.waitingBlink
 import com.agentswitch.android.demo.DemoData
 import com.agentswitch.android.demo.LocalDemo
 import com.agentswitch.android.demo.LocalDemoScreen
+import com.agentswitch.android.platform.ImagePrep
 import com.agentswitch.android.platform.PhoneScreen
 import com.agentswitch.kit.api.TerminalDaybreak
 import com.agentswitch.kit.api.TerminalInfo
@@ -144,6 +146,7 @@ import com.agentswitch.kit.feed.SlashCommand
 import com.agentswitch.kit.feed.TappedLink
 import com.agentswitch.kit.feed.TerminalDraft
 import com.agentswitch.kit.feed.TerminalTree
+import com.agentswitch.kit.files.GivenPictures
 import com.agentswitch.kit.files.PastedWords
 import com.agentswitch.kit.files.UploadFile
 import com.agentswitch.kit.live.ShadedSprite
@@ -361,13 +364,17 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
         return true
     }
 
-    /** Picked files: kept for the reply, their placeholders put where the caret is now; nothing is sent yet. */
-    fun addFiles(files: List<UploadFile>) {
-        if (refused()) return
+    /**
+     * Picked files: kept for the reply, their placeholders put where the caret is now; nothing is sent yet. How many
+     * went in; null when none is taken now, and the page has said why.
+     */
+    fun addFiles(files: List<UploadFile>): Int? {
+        if (refused()) return null
         val tokens = page.addDraftFiles(files)
-        if (tokens.isEmpty()) return
+        if (tokens.isEmpty()) return 0
         reply.putTokens(tokens, replying)
         focusReply()
+        return tokens.size
     }
 
     /**
@@ -420,17 +427,18 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
         }
     }
 
+    // What did not come is counted by what is in the box in the end, not by what was read (review #3255).
     fun pasteImages() = whileReading {
         val pasted = pastedImages(context)
-        pasted.said?.let { page.error = it }
-        if (pasted.files.isNotEmpty()) addFiles(pasted.files)
+        val added = if (pasted.files.isEmpty()) 0 else addFiles(pasted.files) ?: return@whileReading
+        PastedWords.clipboard(added, pasted.unreadable + pasted.files.size - added)?.let { page.error = it }
     }
 
     /** Pictures the keyboard offered (ReplyBox), read off the main thread; their placeholders where the caret is then. */
     fun takeOffered(uris: List<Uri>) = whileReading {
-        val files = withContext(Dispatchers.IO) { uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") } }
-        PastedWords.given(unreadable = uris.size - files.size)?.let { page.error = it }
-        if (files.isNotEmpty()) addFiles(files)
+        val read = withContext(Dispatchers.IO) { givenPictures(context, uris, othersUnreadable = true) { i -> if (uris.size == 1) "pasted" else "pasted-${i + 1}" } }
+        val added = if (read.files.isEmpty()) 0 else addFiles(read.files) ?: return@whileReading
+        PastedWords.given(unreadable = uris.size - added)?.let { page.error = it }
     }
 
     fun capture() {
@@ -1288,13 +1296,24 @@ internal suspend fun pastedImages(context: Context): PastedImages {
     // The clipboard is read where the user is (the main thread); the pictures off it (review #3153).
     val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return PastedImages(emptyList(), 0)
     val all = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
-    return withContext(Dispatchers.IO) {
-        // A picture, or what may be one: an address whose kind is not told is most often another app's own that this
-        // one may not open (lead #3171): tried, and said when it does not read, not taken for "no picture".
-        val uris = all.filter { uri -> runCatching { context.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") ?: true }
-        val files = uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") }
-        PastedImages(files, uris.size - files.size)
-    }
+    // A picture, or what may be one: an address whose kind is not told is most often another app's own that this one
+    // may not open (lead #3171): tried, and said when it does not read, not taken for "no picture".
+    val read = withContext(Dispatchers.IO) { givenPictures(context, all) { i -> if (all.size == 1) "pasted" else "pasted-${i + 1}" } }
+    return PastedImages(read.files, read.unreadable)
+}
+
+/**
+ * Pictures given by their addresses (the clipboard's, the keyboard's), read through this phone's content resolver
+ * (`GivenPictures`, review #3255): each kind asked once, nothing thrown let out, only what reads as a picture taken.
+ * Off the main thread.
+ */
+internal fun givenPictures(context: Context, uris: List<Uri>, othersUnreadable: Boolean = false, name: (Int) -> String): GivenPictures.Read {
+    val resolver = context.contentResolver
+    return GivenPictures.read(
+        uris, typeOf = { resolver.getType(it) }, bytesOf = { uri -> resolver.openInputStream(uri)?.use { it.readBytes() } },
+        pictureType = ImagePrep::pictureType, extension = { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) },
+        name = name, othersUnreadable = othersUnreadable,
+    )
 }
 
 /** `record.textStep` as a whole number, whichever way the Settings page keeps it. */

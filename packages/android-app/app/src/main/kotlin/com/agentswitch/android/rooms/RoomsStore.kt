@@ -508,6 +508,14 @@ class RoomPageModel(
     /** Topic `n`'s box (made the first time), what it says going to `said`. */
     fun topicBox(n: Int, said: (String) -> Unit): TopicBox = topicBoxes.getOrPut(n) { TopicBox() }.also { it.said = said }
 
+    /**
+     * The page that took topic `n`'s box with `said` is gone: the box says nothing more to it, nor holds it, its model
+     * and the messages it has (review #3256). A page opened on the topic since keeps the box.
+     */
+    fun letGoOf(n: Int, said: (String) -> Unit) {
+        topicBoxes[n]?.let { if (it.said === said) it.said = {} }
+    }
+
     private var replyingTo: Int? by mutableStateOf(null)
 
     /** The message being answered. */
