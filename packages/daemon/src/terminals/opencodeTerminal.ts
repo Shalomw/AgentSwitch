@@ -129,9 +129,11 @@ export class OpenCodeCompanion implements Companion {
   /** The model still to be set on the session gone on with, and the looks that found no models listed yet. */
   private wanted: { readonly model: string; readonly variant: string | null } | null;
   private modelLooks = 0;
-  /** Number of in-flight `say()` HTTP requests, and the outcome of the last attempt (`#2903`). */
+  /** Number of in-flight `say()` HTTP requests, the outcome of the last attempt (`#2903`), and the temporary target
+   *  session kept across non-404 retries when no `--session` or `lastActive` exists (`#2917`). */
   private saying = 0;
   private sayOutcome: "none" | "ok" | "failed" = "none";
+  private retrySession: string | null = null;
 
   constructor(private readonly o: OpenCodeCompanionOptions) {
     this.loc = `directory=${encodeURIComponent(o.cwd)}`;
@@ -299,7 +301,7 @@ export class OpenCodeCompanion implements Companion {
     // session up to its sender is known.
     const sender = running.map((id) => this.top(id)).find((id) => this.known.get(id)?.parent === null);
     const top = own[own.length - 1] ?? sender ?? null;
-    if (top) this.lastActive = top;
+    if (top) { this.lastActive = top; this.retrySession = null; }
     this.tell(running);
     const listed = new Set(requests.map((r) => r.id));
     for (const [id, ctl] of this.open) if (!listed.has(id)) { ctl.abort(); this.open.delete(id); }
@@ -435,6 +437,12 @@ export class OpenCodeCompanion implements Companion {
     return this.lastActive || this.pinnedSession() ? "ready" : "none";
   }
 
+  /** Clears the temporary retry target once delivery succeeded via another path (terminal typing fallback). */
+  resetSayRetry(): void {
+    this.retrySession = null;
+    if (this.sayOutcome === "failed") this.sayOutcome = "none";
+  }
+
   /** A message to the session the TUI is on (docs/chatroom-v0.md §12): the server starts a turn with it, or takes it
    *  after the one at work. False before the TUI has a session, or when the server refuses the prompt. */
   async say(text: string): Promise<boolean> {
@@ -442,20 +450,27 @@ export class OpenCodeCompanion implements Companion {
     this.saying += 1;
     let id: string | null = null;
     try {
-      id = await this.session();
+      id = this.pinnedSession() ?? this.lastActive ?? this.retrySession ?? (await this.session());
       if (!id) {
         this.sayOutcome = "none";
         return false;
       }
       await this.call("POST", `/api/session/${encodeURIComponent(id)}/prompt?${this.loc}`, { text });
+      this.retrySession = null;
       this.sayOutcome = "ok";
       return true;
     } catch (err) {
-      // Only when the server confirms the cached session does not exist (404), and it was NOT explicitly pinned via
-      // `--session`, drop `lastActive` so the next look() can re-query `/api/session` for this terminal's current
-      // main session (#2909, #2912). Never switch targets on 503/other errors or explicit `--session`.
-      if ((err as { status?: unknown })?.status === 404 && id && !this.pinnedSession() && this.lastActive === id) {
-        this.lastActive = null;
+      const status = (err as { status?: unknown })?.status;
+      if (status === 404 && id) {
+        // Confirmed missing session (404): drop cached target (unless explicitly pinned via `--session`) so the next
+        // look() re-queries `/api/session` for this terminal's current main session (#2909, #2912, #2914).
+        if (this.retrySession === id) this.retrySession = null;
+        if (!this.pinnedSession() && this.lastActive === id) this.lastActive = null;
+      } else if (id && !this.pinnedSession() && !this.lastActive) {
+        // Transient failure (e.g. 503) without `--session` or `lastActive`: keep retrying this same target so a newer
+        // session appearing in `/api/session` does not hijack the failed delivery (#2917). Released on success, 404,
+        // active-poll switch, or typing-fallback delivery.
+        this.retrySession = id;
       }
       this.sayOutcome = "failed";
       return false;

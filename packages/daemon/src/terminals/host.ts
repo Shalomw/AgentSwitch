@@ -276,6 +276,8 @@ export type Companion = {
   /** How `companion.say` stands right now: `"ready"` (known session, no failed delivery pending), `"sending"` (HTTP
    *  request in flight), `"failed"` (last `say` attempt failed), or `"none"` (stopped or no session yet). */
   sayState?(): "ready" | "sending" | "failed" | "none";
+  /** Clears any temporary retry target kept from a failed `companion.say` once delivery succeeded via typing. */
+  resetSayRetry?(): void;
   /** A text for the session the program is on, as a message to it, where the companion's server takes one
    *  (OpenCode's `prompt`: it starts a turn, or is taken after the one at work). False: it has no session yet. */
   say?(text: string): Promise<boolean>;
@@ -2376,6 +2378,7 @@ export class TerminalHost {
     // program is gone — ended by Claude Code, or lost while the service restarted (user #847: a member at rest across
     // an update was never woken, its messages said `idle: it gets the message now` and stayed `sent`).
     if (this.sessions.get(id) !== s || this.sayBlockReason(s, true) !== null) return false;
+    s.companion?.resetSayRetry?.();
     this.ownEnds(s);
     this.write(id, replyBytes(text, s.acp ? true : this.bracketedPaste(id), true));
     return true;
