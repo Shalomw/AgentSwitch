@@ -21,6 +21,7 @@ final class ReadsInOrderTests: XCTestCase {
         var body = ""
         var etag: String?
         var fails = false
+        var error: APIError?
     }
 
     private func api(_ script: [Scripted], coalesce: Bool = false) -> (AgentSwitchAPI, FakeTransport) {
@@ -28,6 +29,7 @@ final class ReadsInOrderTests: XCTestCase {
             let s = n < script.count ? script[n] : Scripted(body: "more")
             await uncancelledSleep(s.wait)
             if s.fails { throw APIError.transport("the network went") }
+            if let error = s.error { throw error }
             var fields = ["Content-Type": "application/json"]
             if let etag = s.etag { fields["ETag"] = etag }
             return (Data(s.body.utf8), HTTPURLResponse(url: req.url!, statusCode: s.status, httpVersion: "HTTP/1.1", headerFields: fields)!)
@@ -264,7 +266,8 @@ final class ReadsInOrderTests: XCTestCase {
     /// Review #2745: the same read on the network that went, slower, after one on the new network heard copy A holds —
     /// its failure or a 503 is not given, the 304 is; one that asked about another copy keeps what it came to.
     func testTroubleAfterA304ForTheSameCopyIsThat304() async throws {
-        for slow in [Scripted(wait: .milliseconds(140), fails: true), Scripted(wait: .milliseconds(140), status: 503, body: #"{"error":"busy"}"#)] {
+        for slow in [Scripted(wait: .milliseconds(140), fails: true), Scripted(wait: .milliseconds(140), error: .unreachable),
+                     Scripted(wait: .milliseconds(140), status: 503, body: #"{"error":"busy"}"#)] {
             let (api, _) = api([slow, Scripted(status: 304, etag: "\"A\"")])
             let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
             try await Task.sleep(for: .milliseconds(20))
@@ -284,6 +287,26 @@ final class ReadsInOrderTests: XCTestCase {
         XCTAssertEqual(own.1, 503, "answered before the 304 was heard: its own")
         _ = try await Self.read(other, ["rooms"], etag: "\"A\"")
         do { _ = try await failing.value; XCTFail("asked about Z: its own failure") } catch {}
+    }
+
+    /// Review #2794: after the same 304, trouble that is not the network's — a certificate not the paired one, the
+    /// device no longer let in — is the old read's own, never hidden behind the 304.
+    func testTroubleNotOfTheNetworkAfterA304IsItsOwn() async throws {
+        for trouble in [APIError.pinMismatch(seen: "ab12"), .unauthorized] {
+            let (api, _) = api([Scripted(wait: .milliseconds(140), error: trouble), Scripted(status: 304, etag: "\"A\"")])
+            let old = Task { try await Self.read(api, ["rooms"], etag: "\"A\"") }
+            try await Task.sleep(for: .milliseconds(20))
+            let new = try await Self.read(api, ["rooms"], etag: "\"A\"")
+            XCTAssertEqual(new.1, 304)
+            do {
+                let got = try await old.value
+                XCTFail("\(trouble): hidden behind the 304, given \(got.1)")
+            } catch {
+                XCTAssertEqual(error as? APIError, trouble)
+            }
+            let things = await api.order?.kept
+            XCTAssertEqual(things, 0)
+        }
     }
 
     /// Review #2725 (Android's #2652): a first reading of the rooms, read again as often as it may be and each time

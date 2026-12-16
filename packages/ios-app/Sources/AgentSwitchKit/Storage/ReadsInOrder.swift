@@ -106,11 +106,13 @@ public actor ReadsInOrder {
         return (200..<300).contains(status) || (400..<500).contains(status)
     }
 
-    /// No answer of the Mac's about the thing: a failure on the way, or a 5xx.
+    /// No answer of the Mac's about the thing: the network failed on the way, or a 5xx. Not a certificate that is not
+    /// the paired one, nor any other trouble that says something about the phone or the Mac (review #2794): that is
+    /// the read's own to give.
     private static func lost(_ result: Result<ReadCoalescer.Answer, Error>) -> Bool {
         switch result {
-        case .success(let answer): return answer.response.statusCode >= 500
-        case .failure: return true
+        case .success(let answer): return (500..<600).contains(answer.response.statusCode)
+        case .failure(let error): return (error as? APIError)?.isNetworkFailure == true
         }
     }
 
