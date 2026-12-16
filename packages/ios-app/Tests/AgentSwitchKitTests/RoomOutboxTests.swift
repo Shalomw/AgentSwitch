@@ -358,6 +358,135 @@ final class RoomOutboxTests: XCTestCase {
         XCTAssertGreaterThan(settled, 0)
     }
 
+    // MARK: - review #2980, #2981, #2984
+
+    /// Review #2980: A lost on a Mac that keeps numbers waits; another room's answer then comes with none. Back, A is
+    /// Not Sent (it may be there) and C after it goes; only a tap sends A again.
+    func testWhatMayBeThereIsAskedAgainBeforeItGoesAgain() async {
+        let mac = Mac()
+        let box = outbox(mac)
+        box.submit(RoomOutgoing(room: "r1", text: "seed"))
+        await until("seed taken") { box.items.isEmpty }
+        XCTAssertEqual(box.dedupes, true)
+        mac.script = [.fail(timeout)]
+        let a = RoomOutgoing(room: "r1", text: "a"), c = RoomOutgoing(room: "r1", text: "c")
+        box.submit(a)
+        box.submit(c)
+        await until("a tried") { mac.sent.count == 2 }
+        await settle()
+        XCTAssertEqual(box.items.map(\.state), [.sending, .sending], "kept: the Mac kept numbers then")
+        XCTAssertEqual(box.items.first?.mayBeThere, true)
+        mac.script = [.take(keeps: false), .take(keeps: false)]
+        box.submit(RoomOutgoing(room: "r2", text: "b"))
+        await until("b taken") { mac.sent.count == 3 && !box.items.contains { $0.room == "r2" } }
+        XCTAssertEqual(box.dedupes, false, "this Mac keeps none now")
+        box.connected()
+        await until("c sent") { !box.holds(c.cid) }
+        await settle()
+        XCTAssertEqual(mac.sent.map(\.text), ["seed", "a", "b", "c"], "a not sent again by itself")
+        XCTAssertEqual(box.items.map(\.cid), [a.cid])
+        XCTAssertEqual(box.items.first?.state, .notSent)
+        XCTAssertNil(box.items.first?.why, "the way failed: no reason of the Mac's")
+        XCTAssertEqual(box.dedupes, false)
+        // The user's choice: sent again on this Mac too.
+        box.retry(a.cid)
+        await until("a sent on the tap") { box.items.isEmpty }
+        XCTAssertEqual(mac.sent.map(\.text), ["seed", "a", "b", "c", "a"])
+    }
+
+    /// Review #2980: once it may be there, a later try that never left the phone does not make it safe to send again.
+    func testMayBeThereOutlivesATryThatNeverLeft() async {
+        let mac = Mac()
+        let box = outbox(mac)
+        box.submit(RoomOutgoing(room: "r1", text: "seed"))
+        await until("seed taken") { box.items.isEmpty }
+        mac.script = [.fail(timeout), .fail(APIError.offline)]
+        let a = RoomOutgoing(room: "r1", text: "a")
+        box.submit(a)
+        await until("a tried") { mac.sent.count == 2 }
+        await settle()
+        box.connected()
+        await until("a tried again") { mac.sent.count == 3 }
+        await settle()
+        XCTAssertEqual(box.items.first?.state, .sending, "never left this time, on a Mac that keeps numbers: kept")
+        XCTAssertEqual(box.items.first?.mayBeThere, true, "still: the first try may be there")
+        mac.script = [.take(keeps: false)]
+        box.submit(RoomOutgoing(room: "r2", text: "b"))
+        await until("b taken") { mac.sent.count == 4 && !box.items.contains { $0.room == "r2" } }
+        box.connected()
+        await until("not sent") { box.items.first?.state == .notSent }
+        await settle()
+        XCTAssertEqual(mac.sent.map(\.text), ["seed", "a", "a", "b"])
+    }
+
+    /// What never left the phone at all is sent again by itself on any Mac, as before.
+    func testWhatNeverLeftGoesAgainOnAMacThatKeepsNone() async {
+        let mac = Mac()
+        mac.script = [.take(keeps: false), .fail(APIError.offline)]
+        let box = outbox(mac)
+        box.submit(RoomOutgoing(room: "r1", text: "seed"))
+        await until("seed taken") { box.items.isEmpty }
+        XCTAssertEqual(box.dedupes, false)
+        box.submit(RoomOutgoing(room: "r1", text: "a"))
+        await until("a tried") { mac.sent.count == 2 }
+        await settle()
+        XCTAssertEqual(box.items.first?.mayBeThere, false)
+        box.connected()
+        await until("a sent") { box.items.isEmpty }
+        XCTAssertEqual(mac.sent.map(\.text), ["seed", "a", "a"])
+    }
+
+    /// Review #2981: a timer set in front, the app behind and in front again before it is due: it ends no wait — only
+    /// the connection checked in front (`connected`) does.
+    func testATimerSetBeforeTheAppWentBehindSendsNothing() async {
+        let mac = Mac()
+        mac.script = [.fail(APIError.unsent("refused"))]
+        let box = outbox(mac, sleep: { _ in try await Task.sleep(for: .milliseconds(150)) })
+        box.submit(RoomOutgoing(room: "r1", text: "a"))
+        await until("tried") { mac.sent.count == 1 }
+        try? await Task.sleep(for: .milliseconds(30))
+        box.leave()
+        box.front()
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(mac.sent.count, 1, "its timer was set before the app went behind")
+        box.connected()
+        await until("sent") { box.items.isEmpty }
+        XCTAssertEqual(mac.sent.count, 2)
+
+        // A wait begun behind has no timer: in front again, it waits for the check too.
+        let late = Mac()
+        late.script = [.fail(APIError.unsent("refused"))]
+        let behind = outbox(late, sleep: { _ in try await Task.sleep(for: .milliseconds(50)) })
+        behind.leave()
+        behind.submit(RoomOutgoing(room: "r1", text: "b"))
+        await until("tried") { late.sent.count == 1 }
+        behind.front()
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(late.sent.count, 1)
+        behind.connected()
+        await until("sent") { behind.items.isEmpty }
+    }
+
+    /// Review #2984: a read that holds it shows its message before the waiting row goes — said, as an answer would be —
+    /// so the topic it was sent to as well shows it while the topic's own read has not.
+    func testAReadThatHoldsItSaysItsMessage() async {
+        let mac = Mac()
+        mac.script = [.hold]
+        var shown: [(String, Int, String?)] = []
+        let box = outbox(mac, said: { outgoing, m in shown.append((outgoing.cid, m.seq, m.cid)) })
+        let a = RoomOutgoing(room: "r1", text: "a", topic: 5, alsoRoom: true)
+        box.submit(a)
+        await until("on its way") { mac.sent.count == 1 }
+        let read = RoomMessage(seq: 18, from: "you", text: "a", topic: 5, alsoRoom: true, cid: a.cid)
+        box.seen("r1", [Self.message(17, cid: nil), read])
+        XCTAssertTrue(box.items.isEmpty)
+        XCTAssertEqual(shown.map(\.0), [a.cid])
+        XCTAssertEqual(shown.first?.1, 18, "the message as the read has it")
+        mac.letGo()
+        await settle()
+        XCTAssertEqual(shown.count, 1, "its answer, after, says nothing more")
+    }
+
     /// Before a byte of the request went (batch2-ios.md §1) or maybe after: told apart by URL loading's own code.
     func testWhatNeverLeftThePhoneIsToldApart() {
         for code in [URLError.Code.cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet, .secureConnectionFailed,

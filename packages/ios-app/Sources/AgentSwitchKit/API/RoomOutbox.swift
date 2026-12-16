@@ -20,6 +20,9 @@ public struct RoomOutgoing: Sendable, Hashable, Identifiable {
     public internal(set) var state: State = .sending
     /// Why the Mac would not take it (Not Sent); nil: the way to it failed.
     public internal(set) var why: String?
+    /// A send of it may have reached the Mac (it left the phone and no answer came): sent again by itself only to a
+    /// Mac known to keep the numbers, until the Mac has it or the user taps Retry (review #2980).
+    public internal(set) var mayBeThere = false
 
     public var id: String { cid }
 
@@ -67,9 +70,11 @@ public struct RoomOutgoing: Sendable, Hashable, Identifiable {
 ///   connection not made) stays Sending on any Mac: the Mac cannot have it.
 /// - What may have reached the Mac (a wait run out, the line cut): on a Mac known to keep the numbers (its last answer
 ///   came with one) it stays Sending and goes again with the same number; on any other it is Not Sent, sent again
-///   only when tapped.
+///   only when tapped. Known so before each send, not only when it failed: the Mac's answers to other rooms meanwhile
+///   may say it keeps none now; and kept so through a later try that never left the phone (review #2980).
 /// - Sent again at once when the connection is back (`connected`); while connected but failing, at the retries' pace;
-///   behind (`leave`) not on a timer — the app's own `connected` after its check in front sends it.
+///   behind (`leave`) not on a timer, nor on one set before it went behind — the app's own `connected` after its
+///   check in front sends it (review #2981).
 /// - The Mac refused it (an error answer, `Refused`): Not Sent, with why.
 /// - Gone once the Mac has it: from its answer, or a read of the room that holds its number among the user's own
 ///   (`seen`) — at once, even on its way (that send is stopped, and the next goes).
@@ -100,6 +105,8 @@ public final class RoomOutbox {
 
     /// Behind: nothing is sent again on a timer.
     @ObservationIgnored private var behind = false
+    /// The times it went behind, counted: a timer set before the last one does not end its wait.
+    @ObservationIgnored private var leaves = 0
     /// Each room's line, going.
     @ObservationIgnored private var draining: [String: Task<Void, Never>] = [:]
     /// Each room's message on its way and its send: stopped when it leaves the line, so the next need not wait.
@@ -137,11 +144,13 @@ public final class RoomOutbox {
         drain(item.room)
     }
 
-    /// Tapped: sent again, with its number, after those waiting now.
+    /// Tapped: sent again, with its number, after those waiting now — the user's choice, whether or not the Mac may
+    /// have it already.
     public func retry(_ cid: String) {
         guard var item = items.first(where: { $0.cid == cid }) else { return }
         item.state = .sending
         item.why = nil
+        item.mayBeThere = false
         items.removeAll { $0.cid == cid }
         items.append(item)
         drain(item.room)
@@ -165,22 +174,33 @@ public final class RoomOutbox {
         for room in Set(items.filter { $0.state == .sending }.map(\.room)) { drain(room) }
     }
 
-    /// Behind: what waits is sent again only once the app is back and has checked the connection (`connected`).
-    public func leave() { behind = true }
+    /// Behind: what waits is sent again only once the app is back and has checked the connection (`connected`) — a
+    /// timer set before is no longer heard, however soon the app is in front again (review #2981).
+    public func leave() {
+        behind = true
+        leaves += 1
+    }
 
     /// In front again: the retries' pace again.
     public func front() { behind = false }
 
     /// A read of `room`: those whose number it holds among the user's own messages are there — off the line at once,
-    /// even one on its way, and the room's next goes.
+    /// even one on its way, and the room's next goes. Each one's message is `said` first, as an answer's is: read in
+    /// the room, a reply sent to a topic as well is shown in the topic too until the topic's own read has it, and the
+    /// other way round (review #2984).
     public func seen(_ room: String, _ messages: [RoomMessage]) {
         let numbers = RoomOutgoing.numbers(messages)
         guard !numbers.isEmpty else { return }
-        let there = items.filter { $0.room == room && numbers.contains($0.cid) }
+        let there = items.compactMap { item -> (RoomOutgoing, RoomMessage)? in
+            guard item.room == room, numbers.contains(item.cid),
+                  let message = messages.last(where: { $0.from == RoomSeat.you && $0.cid == item.cid }) else { return nil }
+            return (item, message)
+        }
         guard !there.isEmpty else { return }
-        let cids = Set(there.map(\.cid))
+        for (item, message) in there { said(item, message) }
+        let cids = Set(there.map(\.0.cid))
         items.removeAll { cids.contains($0.cid) }
-        for item in there { letGo(item) }
+        for (item, _) in there { letGo(item) }
     }
 
     /// Another Mac, or none: nothing of the last one's goes to it.
@@ -220,6 +240,12 @@ public final class RoomOutbox {
         var failures = 0
         while self.era == era, !Task.isCancelled {
             guard let next = items.first(where: { $0.room == room && $0.state == .sending }) else { return }
+            // It may be on the Mac already, and this Mac is not known to keep the numbers (any more: another room's
+            // answer may have said so while it waited): sent again it could be said twice. A tap (review #2980).
+            if next.mayBeThere, dedupes != true {
+                notSent(next.cid, why: nil)
+                continue
+            }
             let woken = wakings
             let send = self.send
             let way = OnItsWay(cid: next.cid, Task { @MainActor in try await send(next) })
@@ -242,7 +268,11 @@ public final class RoomOutbox {
                 // Off the line meanwhile (Delete, a read that holds it): how its send ended is nothing to it.
                 guard holds(next.cid) else { continue }
                 let api = error as? APIError
-                if api?.neverLeft == true || (api?.isNetworkFailure == true && dedupes == true) {
+                let way = api?.neverLeft == true || api?.isNetworkFailure == true
+                // It left the phone and no answer came: the Mac may have it, from now on (review #2980).
+                if way, api?.neverLeft != true, let i = items.firstIndex(where: { $0.cid == next.cid }) { items[i].mayBeThere = true }
+                let mayBeThere = items.first { $0.cid == next.cid }?.mayBeThere == true
+                if way, !mayBeThere || dedupes == true {
                     // Kept, and sent again with its number: once the connection is back where there is none; while
                     // there is one, at the retries' pace.
                     failures += 1
@@ -251,13 +281,15 @@ public final class RoomOutbox {
                     continue
                 }
                 // A Mac that may not know it again, and it may have it: sending it twice could say it twice. A tap.
-                let why: String? = api?.isNetworkFailure == true ? nil : error.localizedDescription
-                if let i = items.firstIndex(where: { $0.cid == next.cid }) {
-                    items[i].state = .notSent
-                    items[i].why = why
-                }
+                notSent(next.cid, why: way ? nil : error.localizedDescription)
             }
         }
+    }
+
+    private func notSent(_ cid: String, why: String?) {
+        guard let i = items.firstIndex(where: { $0.cid == cid }) else { return }
+        items[i].state = .notSent
+        items[i].why = why
     }
 
     /// No way to the Mac now (no network, no address, a certificate not the paired one): only the connection back helps.
@@ -269,18 +301,21 @@ public final class RoomOutbox {
     }
 
     /// `cid`, `room`'s first, waits: until the connection is back (`connected`) — or was since `woken` — or it leaves
-    /// the line, or `pace` has gone by in front.
+    /// the line, or `pace` has gone by in front, the app not behind since.
     private func wait(_ room: String, _ cid: String, pace: Duration?, woken: Int) async {
         guard wakings == woken, holds(cid) else { return }
         let wait = Wait(cid: cid)
         waits[room] = wait
         var timer: Task<Void, Never>?
-        if let pace {
+        // Behind now: no timer — it waits for the connection checked in front.
+        if let pace, !behind {
             let sleep = self.sleep
+            let leaves = leaves
             timer = Task { [weak self] in
                 try? await sleep(pace)
-                // Behind when it is due: it waits for the connection checked in front.
-                guard !Task.isCancelled, let self, !self.behind else { return }
+                // Behind when it is due, or since it was set (back in front before the connection's check, review
+                // #2981): it waits for that check.
+                guard !Task.isCancelled, let self, !self.behind, self.leaves == leaves else { return }
                 wait.end()
             }
         }

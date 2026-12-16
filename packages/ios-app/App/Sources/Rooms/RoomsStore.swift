@@ -212,6 +212,14 @@ final class RoomsStore {
         outbox.submit(outgoing)
     }
 
+    /// Not Sent, tapped: Sending again, the time behind asked for again as for a new one (review #2984: given back
+    /// once it was Not Sent, a Retry went on without it).
+    func retry(_ cid: String) {
+        guard outbox.items.contains(where: { $0.cid == cid && $0.state == .notSent }) else { return }
+        holdBehind()
+        outbox.retry(cid)
+    }
+
     /// One message to the Mac in use: its pictures put into the room's shared folder first (each one once), then the
     /// words with where they are and its number. Taken off the line meanwhile, nothing more of it goes.
     private func deliver(_ outgoing: RoomOutgoing) async throws -> RoomSaid {

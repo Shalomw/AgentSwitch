@@ -688,7 +688,7 @@ struct RoomPage: View {
                                        topicOf: { topicRoot(of: $0, detail: detail) },
                                        viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $1, in: $0), into: $viewing) },
                                        seen: { withAnimation(.easeOut(duration: 0.8)) { _ = seenForMe.insert(m.seq) } },
-                                       outgoing: waitingOne, outbox: app.rooms.outbox)
+                                       outgoing: waitingOne, rooms: app.rooms)
                             .opacity(flight?.row.id == row.id ? 0 : 1)
                             .background {
                                 if flight?.row.id == row.id {
@@ -950,7 +950,7 @@ struct RoomMessageRow: View {
     var seen: (() -> Void)? = nil
     /// Sent and not said back by the Mac yet (batch2-send.md): its foot says how it goes; Retry and Delete.
     var outgoing: RoomOutgoing? = nil
-    var outbox: RoomOutbox? = nil
+    var rooms: RoomsStore? = nil
     @Environment(\.interfaceLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
@@ -991,7 +991,7 @@ struct RoomMessageRow: View {
                     if row.continues, inRoom { roomTag }
                     if let n = m.replyTo, n != threadRoot { quote(n) }
                     said(m, own: m.from == RoomSeat.you)
-                    if let outgoing { RoomOutgoingFoot(outgoing: outgoing, outbox: outbox) } else { readers(m) }
+                    if let outgoing { RoomOutgoingFoot(outgoing: outgoing, rooms: rooms) } else { readers(m) }
                     if let topic, let openTopic { RoomTopicFoot(info: topic, detail: detail) { openTopic(m.seq) } }
                 }
             }
@@ -1023,8 +1023,8 @@ struct RoomMessageRow: View {
                 if let outgoing {
                     // Not on the Mac yet: its words, sent again, or taken off the phone.
                     Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
-                    if outgoing.state == .notSent { Button("Retry", systemImage: "arrow.clockwise") { outbox?.retry(outgoing.cid) } }
-                    Button("Delete", systemImage: "trash", role: .destructive) { outbox?.remove(outgoing.cid) }
+                    if outgoing.state == .notSent { Button("Retry", systemImage: "arrow.clockwise") { rooms?.retry(outgoing.cid) } }
+                    Button("Delete", systemImage: "trash", role: .destructive) { rooms?.outbox.remove(outgoing.cid) }
                 } else {
                 if !m.deleted, let reply { Button("Reply", systemImage: "arrowshape.turn.up.left") { reply() } }
                 // Its talk on a page of its own (the Mac's #568): the topic it is in, or one hanging from it.
@@ -1464,7 +1464,8 @@ struct RoomMentionPicker: View {
 /// `Not Sent · Tap to Retry` in amber, a tap giving Retry and Delete, and the Mac's reason under it when it gave one.
 struct RoomOutgoingFoot: View {
     let outgoing: RoomOutgoing
-    let outbox: RoomOutbox?
+    /// Retry goes through the store: the time behind is asked for again.
+    let rooms: RoomsStore?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
@@ -1476,8 +1477,8 @@ struct RoomOutgoingFoot: View {
                     Text("Sending…").mono(11).foregroundStyle(Theme.inkDim)
                 case .notSent:
                     Menu {
-                        Button("Retry", systemImage: "arrow.clockwise") { outbox?.retry(outgoing.cid) }
-                        Button("Delete", systemImage: "trash", role: .destructive) { outbox?.remove(outgoing.cid) }
+                        Button("Retry", systemImage: "arrow.clockwise") { rooms?.retry(outgoing.cid) }
+                        Button("Delete", systemImage: "trash", role: .destructive) { rooms?.outbox.remove(outgoing.cid) }
                     } label: {
                         Text("Not Sent · Tap to Retry").mono(11).foregroundStyle(Theme.waiting)
                             .padding(.vertical, 2).contentShape(Rectangle())

@@ -580,7 +580,7 @@ struct RoomTopicPage: View {
                        // An answer said in the room, or a reply sent there as well (user #725).
                        inRoom: row.message.seq != model.topic && (row.message.topic == nil || row.message.alsoRoom),
                        viewPicture: { openRoomPictures(RoomPictureSet.of(room.roomMessages, tapped: $1, in: $0), into: $viewing) },
-                       outgoing: outgoing, outbox: app.rooms.outbox)
+                       outgoing: outgoing, rooms: app.rooms)
     }
 
     /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.
