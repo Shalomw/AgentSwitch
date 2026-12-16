@@ -355,6 +355,49 @@ describe("a Grok terminal", () => {
     expect(await host.say(info.id, "after grok bg")).toBe(true);
   });
 
+  it("restores main working or idle status after Grok subagentType permission_prompt ends on PostToolUse or PermissionDenied (review #2869, #2870)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "grok", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown>) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+
+    // 1. Main working: subagentType permission_prompt -> PostToolUse restores working; PermissionDenied restores working.
+    await hook("UserPromptSubmit", { session_id: PARENT, prompt: "work" });
+    await hook("PreToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "rm x" }, tool_use_id: "gp-1" });
+    await hook("Notification", { session_id: CHILD, subagentType: "general-purpose", notification_type: "permission_prompt" });
+    expect(now().status).toBe("waiting");
+    await hook("PostToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "rm x" }, tool_use_id: "gp-1" });
+    expect(now().status).toBe("working");
+
+    await hook("PreToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "rm y" }, tool_use_id: "gp-2" });
+    await hook("Notification", { session_id: CHILD, subagentType: "general-purpose", notification_type: "permission_prompt" });
+    expect(now().status).toBe("waiting");
+    await hook("PermissionDenied", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_use_id: "gp-2" });
+    expect(now().status).toBe("working");
+
+    // 2. Main idle: subagentType permission_prompt -> PostToolUse and PermissionDenied each restore idle and unblock host.say.
+    await hook("Stop", { session_id: PARENT, reason: "end_turn", last_assistant_message: "done" });
+    expect(now().status).toBe("idle");
+    await hook("PreToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "rm z" }, tool_use_id: "gp-3" });
+    await hook("Notification", { session_id: CHILD, subagentType: "general-purpose", notification_type: "permission_prompt" });
+    expect(now().status).toBe("waiting");
+    await hook("PostToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "rm z" }, tool_use_id: "gp-3" });
+    expect(now().status).toBe("idle");
+
+    await hook("PreToolUse", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_input: { command: "rm w" }, tool_use_id: "gp-4" });
+    await hook("Notification", { session_id: CHILD, subagentType: "general-purpose", notification_type: "permission_prompt" });
+    expect(now().status).toBe("waiting");
+    await hook("PermissionDenied", { session_id: CHILD, subagentType: "general-purpose", tool_name: "run_terminal_command", tool_use_id: "gp-4" });
+    await hook("SubagentStop", { session_id: CHILD, subagentId: CHILD, subagentType: "general-purpose" });
+    expect(now()).toMatchObject({ status: "idle", subagents: [] });
+    expect(await host.say(info.id, "after grok prompt")).toBe(true);
+  });
+
   it("is named by its session's title alone, and waits for as long as its title says its screen does (the answer given there is in no hook)", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
     closers.push(() => host.closeAll());

@@ -1349,4 +1349,76 @@ describe("TerminalHost automatic one-shot retry", () => {
     expect(failedCalls).toEqual([info.id, info.id, info.id]);
     expect(liveSnapshot(host, Date.now()).ended.some((e) => e.id === info.id)).toBe(true);
   });
+
+  it("does not let a background sub-agent PermissionRequest claim main's awaiting-start retry ticket or clear its start timer (review #2870)", async () => {
+    const failedCalls: string[] = [];
+    const host = new TerminalHost({
+      launcher: fakeLauncher(),
+      choiceLookMs: 20,
+      autoRetryDelayMs: 40,
+      autoRetryStartMs: 200,
+      failed: (id) => failedCalls.push(id),
+    });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = hookTokenOf(host, info.id);
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+    const retries = () => (outText(events).match(new RegExp(`got: ${AUTO_RETRY_TEXT}`, "g")) ?? []).length;
+
+    // 1. Main 503 -> auto-retry sent (awaiting-start, main never starts) -> sub-agent PreToolUse -> PermissionRequest ->
+    //    allow -> PostToolUse -> SubagentStop: must keep awaiting-start, keep host.say blocked until start timeout,
+    //    and settle start-timeout once with failed=1 and retrying cleared.
+    await hook("UserPromptSubmit", { prompt: "m1" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 1);
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+
+    await hook("PreToolUse", { agent_id: "bg1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "b1" });
+    const ask1 = hook("PermissionRequest", { agent_id: "bg1", tool_name: "Bash", tool_input: { command: "ls" } });
+    await until(() => now().permissions.length === 1);
+    host.decide(info.id, now().permissions[0]!.id, "allow");
+    await ask1;
+    await hook("PostToolUse", { agent_id: "bg1", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "b1" });
+    await hook("SubagentStop", { agent_id: "bg1", agent_type: "Explore" });
+    // Before 200ms start timeout: main returned to idle visually, but retry ticket is still awaiting-start so say stays blocked!
+    expect(now().status).toBe("idle");
+    expect(host.lastTurn(info.id)?.retrying).toBe(true);
+    expect(failedCalls).toEqual([]);
+    expect(await host.say(info.id, "too-early")).toBe(false);
+
+    // Wait past autoRetryStartMs (200ms): start timer fires and settles once!
+    await until(() => failedCalls.length === 1, 1000);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    expect(failedCalls).toEqual([info.id]);
+    expect(liveSnapshot(host, Date.now()).ended.some((e) => e.id === info.id)).toBe(true);
+    host.write(info.id, "\x15setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    expect(await host.say(info.id, "after-timeout")).toBe(true);
+
+    // 2. If autoRetryStartMs expires WHILE the sub-agent PermissionRequest is STILL waiting, opts.failed must still fire once!
+    host.write(info.id, "\x15setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("UserPromptSubmit", { prompt: "reset" });
+    await hook("Stop", { last_assistant_message: "ok" });
+    await hook("UserPromptSubmit", { prompt: "m2" });
+    await hook("StopFailure", { last_assistant_message: "API Error: 503 Service Unavailable" });
+    await until(() => retries() === 2);
+    await hook("PreToolUse", { agent_id: "bg2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "b2" });
+    const ask2 = hook("PermissionRequest", { agent_id: "bg2", tool_name: "Bash", tool_input: { command: "pwd" } });
+    await until(() => now().permissions.length === 1);
+    expect(now().status).toBe("waiting");
+    await until(() => failedCalls.length === 2, 1000);
+    expect(host.lastTurn(info.id)?.retrying).toBeUndefined();
+    host.decide(info.id, now().permissions[0]!.id, "allow");
+    await ask2;
+    await hook("SubagentStop", { agent_id: "bg2", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+    expect(failedCalls).toEqual([info.id, info.id]);
+  });
 });

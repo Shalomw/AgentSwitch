@@ -343,6 +343,125 @@ describe("terminal host", () => {
     await hook("SubagentStop", { agent_id: "bg3", agent_type: "Explore" });
   });
 
+  it("tracks sub-agent permission_prompt ownership and restores main's actual status without clearing main or sibling waits (review #2869)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true), permissionTimeoutMs: 40 });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+
+    // 1. Main Stop -> Sub PreToolUse -> Sub Notification(permission_prompt) -> Sub PostToolUse -> SubagentStop:
+    //    must return to idle and allow host.say.
+    await hook("UserPromptSubmit", { prompt: "m1" });
+    await hook("Stop", { last_assistant_message: "done" });
+    await hook("PreToolUse", { agent_id: "s1", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c1" });
+    await hook("Notification", { agent_id: "s1", notification_type: "permission_prompt" });
+    expect(now().status).toBe("waiting");
+    await hook("PostToolUse", { agent_id: "s1", tool_name: "Bash", tool_input: { command: "ls" }, tool_use_id: "c1" });
+    await hook("SubagentStop", { agent_id: "s1", agent_type: "Explore" });
+    expect(now()).toMatchObject({ status: "idle", permissions: [], subagents: [] });
+    expect(await host.say(info.id, "case 1")).toBe(true);
+
+    // 2. Sub PermissionRequest answered -> LATE Notification(permission_prompt) -> PostToolUse -> SubagentStop:
+    //    must still recover to idle.
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("PreToolUse", { agent_id: "s2", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "c2" });
+    const req2 = hook("PermissionRequest", { agent_id: "s2", tool_name: "Bash", tool_input: { command: "pwd" } });
+    await until(() => now().permissions.length === 1);
+    host.decide(info.id, now().permissions[0]!.id, "allow");
+    await req2;
+    expect(now().status).toBe("idle");
+    await hook("Notification", { agent_id: "s2", notification_type: "permission_prompt" });
+    expect(now().status).toBe("waiting");
+    await hook("PostToolUse", { agent_id: "s2", tool_name: "Bash", tool_input: { command: "pwd" }, tool_use_id: "c2" });
+    await hook("SubagentStop", { agent_id: "s2", agent_type: "Explore" });
+    expect(now()).toMatchObject({ status: "idle", permissions: [], subagents: [] });
+    expect(await host.say(info.id, "case 2")).toBe(true);
+
+    // 3. Sub PermissionRequest + Notification -> request times out to terminal -> user answers -> PostToolUse:
+    //    must recover to idle even with empty pending map.
+    host.write(info.id, "setup-done\r");
+    await until(() => host.screen(info.id).rows.some((r) => r.includes("❯")));
+    await hook("PreToolUse", { agent_id: "s3", agent_type: "Explore", tool_name: "Bash", tool_input: { command: "id" }, tool_use_id: "c3" });
+    const req3 = hook("PermissionRequest", { agent_id: "s3", tool_name: "Bash", tool_input: { command: "id" } });
+    await hook("Notification", { agent_id: "s3", notification_type: "permission_prompt" });
+    expect(await req3).toBeNull();   // timed out after 40ms
+    expect(now()).toMatchObject({ status: "waiting", permissions: [] });
+    await hook("PostToolUse", { agent_id: "s3", tool_name: "Bash", tool_input: { command: "id" }, tool_use_id: "c3" });
+    await hook("SubagentStop", { agent_id: "s3", agent_type: "Explore" });
+    expect(now()).toMatchObject({ status: "idle", permissions: [], subagents: [] });
+    expect(await host.say(info.id, "case 3")).toBe(true);
+
+    // 4. Interleaving: main prompt + sub-agent prompt -> sub-agent ending keeps main waiting; two sub-agents while
+    //    main is idle -> first ending keeps waiting until second also ends.
+    await hook("UserPromptSubmit", { prompt: "m2" });
+    await hook("Notification", { notification_type: "permission_prompt" });
+    await hook("Notification", { agent_id: "s4", notification_type: "permission_prompt" });
+    await hook("PostToolUse", { agent_id: "s4", tool_name: "Bash", tool_input: {} });
+    await hook("SubagentStop", { agent_id: "s4", agent_type: "Explore" });
+    expect(now().status).toBe("waiting");
+    await hook("PostToolUse", { tool_name: "Bash", tool_input: {} });
+    expect(now().status).toBe("working");
+    await hook("Stop", { last_assistant_message: "m2 done" });
+    expect(now().status).toBe("idle");
+
+    await hook("Notification", { agent_id: "sib1", notification_type: "permission_prompt" });
+    await hook("Notification", { agent_id: "sib2", notification_type: "permission_prompt" });
+    await hook("PostToolUse", { agent_id: "sib1", tool_name: "Read", tool_input: {} });
+    expect(now().status).toBe("waiting");
+    await hook("SubagentStop", { agent_id: "sib2", agent_type: "Explore" });
+    expect(now().status).toBe("idle");
+  });
+
+  it("scopes calls and pending permission requests by owner (main vs agentId) so identical tool/input never cross-settles (review #2871)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "claude-code", cwd: tmpdir() });
+    await until(() => host.get(info.id)!.title === "fake agent");
+    const token = (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(info.id)!.hookToken;
+    const hook = (event: string, payload: Record<string, unknown> = {}) => host.hook(info.id, token, { event, payload });
+    const now = () => host.get(info.id)!;
+
+    // 1. Exact #2871 repro: main PreToolUse(Read, /tmp/X, id=main) -> sub PreToolUse(Read, /tmp/X, id=bg1) ->
+    //    main PermissionRequest (no tool_use_id) -> sub PostToolUse(bg1): main's card MUST remain pending (1)!
+    await hook("UserPromptSubmit", { prompt: "read" });
+    await hook("PreToolUse", { tool_name: "Read", tool_input: { file_path: "/tmp/X" }, tool_use_id: "main" });
+    await hook("PreToolUse", { agent_id: "bg1", agent_type: "Explore", tool_name: "Read", tool_input: { file_path: "/tmp/X" }, tool_use_id: "bg1" });
+    const mainReq = hook("PermissionRequest", { tool_name: "Read", tool_input: { file_path: "/tmp/X" } });
+    await until(() => now().permissions.length === 1);
+    await hook("PostToolUse", { agent_id: "bg1", tool_name: "Read", tool_input: { file_path: "/tmp/X" }, tool_use_id: "bg1" });
+    expect(now().permissions).toHaveLength(1);
+    expect(now().status).toBe("waiting");
+    // Only main's own PostToolUse(main) settles main's card.
+    await hook("PostToolUse", { tool_name: "Read", tool_input: { file_path: "/tmp/X" }, tool_use_id: "main" });
+    expect(now().permissions).toHaveLength(0);
+    expect(await mainReq).toBeNull();
+    expect(now().status).toBe("working");
+
+    // 2. No-id fallback also stays within the same owner: sub PostToolUse without tool_use_id cannot settle main's card,
+    //    and main PostToolUse without tool_use_id cannot settle a sub-agent's card.
+    const mainPlain = hook("PermissionRequest", { tool_name: "Edit", tool_input: { file_path: "/tmp/Y" } });
+    await until(() => now().permissions.length === 1);
+    await hook("PostToolUse", { agent_id: "bg1", tool_name: "Edit", tool_input: { file_path: "/tmp/Y" } });
+    expect(now().permissions).toHaveLength(1);
+    await hook("PostToolUse", { tool_name: "Edit", tool_input: { file_path: "/tmp/Y" } });
+    expect(now().permissions).toHaveLength(0);
+    expect(await mainPlain).toBeNull();
+
+    const subPlain = hook("PermissionRequest", { agent_id: "bg1", tool_name: "Edit", tool_input: { file_path: "/tmp/Z" } });
+    await until(() => now().permissions.length === 1);
+    await hook("PostToolUse", { tool_name: "Edit", tool_input: { file_path: "/tmp/Z" } });
+    expect(now().permissions).toHaveLength(1);
+    await hook("PostToolUse", { agent_id: "bg1", tool_name: "Edit", tool_input: { file_path: "/tmp/Z" } });
+    expect(now().permissions).toHaveLength(0);
+    expect(await subPlain).toBeNull();
+  });
+
   it("a screen that (re)connects gets every request waiting, whole: one answered while it was away is gone", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", true) });
     closers.push(() => host.closeAll());
