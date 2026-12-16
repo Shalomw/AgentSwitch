@@ -135,6 +135,27 @@ final class RoomDraftFilesTests: XCTestCase {
         XCTAssertEqual(files.add([], unread: 2).why, "有 3 个文件读不出来或超过 25 MB，没有加上。")
     }
 
+    /// Some not read and some over ten, in lots read together (review #3274): both said, whichever comes in first.
+    func testBothReasonsAreSaidTogether() {
+        let over = "一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。"
+        let unread = "有 1 个文件读不出来或超过 25 MB，没有加上。"
+        for overFirst in [true, false] {
+            var files = RoomDraftFiles<File>()
+            files.startReading()
+            _ = files.add(pictures(9))
+            files.startReading()
+            files.startReading()
+            if overFirst {
+                XCTAssertEqual(files.add(pictures(2, from: 10)).why, over)
+                XCTAssertEqual(files.add([], unread: 1).why, unread + over)
+            } else {
+                XCTAssertEqual(files.add([], unread: 1).why, unread)
+                XCTAssertEqual(files.add(pictures(2, from: 10)).why, unread + over)
+            }
+            XCTAssertEqual(files.items.count, RoomMessage.maxFiles)
+        }
+    }
+
     /// A lot that comes to nothing lets go all the same: none picked after all says nothing, none read says so.
     @MainActor
     func testALotThatComesToNothingLetsGoAndSaysWhy() async {

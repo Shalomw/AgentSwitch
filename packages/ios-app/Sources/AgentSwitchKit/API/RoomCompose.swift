@@ -117,9 +117,11 @@ public struct RoomDraftFiles<Item: RoomDraftItem> {
             unread = unreadTogether
             over = overTogether
         }
-        let why: String? = unread > 0 ? "有 \(unread) 个文件读不出来或超过 25 MB，没有加上。"
-            : over ? "一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。" : nil
-        return (added, why)
+        // Both, when both (review #3274): some not read, and some over what a message takes.
+        var said: [String] = []
+        if unread > 0 { said.append("有 \(unread) 个文件读不出来或超过 25 MB，没有加上。") }
+        if over { said.append("一条消息最多带 \(RoomMessage.maxFiles) 个文件，多出的没有加上。") }
+        return (added, said.isEmpty ? nil : said.joined())
     }
 
     /// One taken off: its token, to be cut from the box.
