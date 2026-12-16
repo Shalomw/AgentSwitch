@@ -40,7 +40,7 @@ public final class ReleaseUpdates {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
-    /// `Update…` started this download: it asks to install once the package is verified.
+    /// `Update…` started this download: the first answer taken that says it ended asks to install, once (`settle`).
     @ObservationIgnored private var askWhenReady: String?
     /// The calls sent, numbered; the last whose answer was taken, and the last such of a check, a download or an
     /// install (`call`).
@@ -126,7 +126,10 @@ public final class ReleaseUpdates {
     /// off on the way, it stops where it is (review #3545).
     public func update() {
         guard let version = offer, !busy else { return }
-        if readyToInstall { return askToInstall(version) }
+        if readyToInstall {
+            askWhenReady = nil
+            return askToInstall(version)
+        }
         busy = true
         problem = nil
         Task {
@@ -145,12 +148,14 @@ public final class ReleaseUpdates {
             // Skipped or turned off meanwhile, or a newer one found (the strip offers that one now): nothing more.
             guard offer == version, let looked = state else { return false }
             if looked.phase == "ready", looked.staged == version { return true }
+            // Before the download is asked for: an answer that it ended asks, whichever call it comes with.
+            askWhenReady = version
             if looked.phase != "downloading" {
                 _ = try await call("prepare", version: version, reports: true)
             }
-            askWhenReady = version
         } catch {
-            // `call` said what went wrong.
+            // `call` said what went wrong; nothing is downloading for `Update…`.
+            askWhenReady = nil
         }
         return false
     }
@@ -201,6 +206,7 @@ public final class ReleaseUpdates {
             }
             taken = max(taken, number)
             state = answer
+            settle()
             followIfDownloading()
             return answer
         } catch {
@@ -229,11 +235,16 @@ public final class ReleaseUpdates {
         if acting == 0 { _ = try? await call(nil) }
         guard let now = state, now.phase != "downloading" else { return true }
         following = nil
-        let asked = askWhenReady
-        askWhenReady = nil
-        // Asked while it is still offered (not skipped, not turned off meanwhile) and the app is in front; else the
-        // strip says it is ready and `Install…` asks.
-        if let asked, now.phase == "ready", now.staged == asked, offer == asked, inFront() { askToInstall(asked) }
         return false
+    }
+
+    /// The download `Update…` started has ended, said by whichever answer is taken first (the follow-up's, Settings',
+    /// a look's): asked once, while it is still offered (not skipped, not turned off meanwhile) and the app is in
+    /// front; else, or cancelled, the strip says it is ready and `Install…` asks (review #3558: Settings read `ready`
+    /// first, `Install…` was cancelled, and the follow-up asked again).
+    private func settle() {
+        guard let asked = askWhenReady, let now = state, now.phase != "downloading" else { return }
+        askWhenReady = nil
+        if now.phase == "ready", now.staged == asked, offer == asked, inFront() { askToInstall(asked) }
     }
 }

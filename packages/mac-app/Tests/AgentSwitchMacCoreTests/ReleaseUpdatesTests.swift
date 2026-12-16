@@ -200,6 +200,40 @@ final class ReleaseUpdatesTests: XCTestCase {
         }
     }
 
+    /// Review #3558: the download `Update…` started is seen ending first by Settings' read; it asks once, and the
+    /// follow-up's read of the same does not ask again (nor `Update…`, now `Install…`, while it asks).
+    func testADownloadSeenEndedTwiceAsksOnce() async {
+        let calls = HeldCalls()
+        let asked = Asked()
+        let updates = await offering(calls, asked: asked)
+        updates.update()
+        _ = await calls.sent(2)
+        await calls.answer(2, state("checked"))
+        _ = await calls.sent(3)
+        await calls.answer(3, state("downloading"))
+        _ = await until { !updates.busy }
+        XCTAssertEqual(asked.versions, [])
+        // Settings opened before the follow-up's read.
+        let opened = Task { await updates.refresh() }
+        _ = await calls.sent(4)
+        await calls.answer(4, state("ready", staged: true))
+        await opened.value
+        XCTAssertEqual(asked.versions, ["1.5.24"])
+        XCTAssertTrue(updates.readyToInstall)
+        // The follow-up's read, two seconds on.
+        var polled = false
+        for _ in 0..<100 where !polled {
+            polled = await calls.sent(5, tries: 1)
+            if !polled { try? await Task.sleep(for: .milliseconds(50)) }
+        }
+        XCTAssertTrue(polled)
+        await calls.answer(5, state("ready", staged: true))
+        _ = await until { false }
+        XCTAssertEqual(asked.versions, ["1.5.24"], "asked once")
+        let lines = await calls.lines
+        XCTAssertFalse(lines.contains("POST /update/release/install"), "cancelled: nothing installed")
+    }
+
     func testUpdateDownloadsAfterLookingAgain() async {
         let calls = HeldCalls()
         let updates = await offering(calls, asked: Asked())
