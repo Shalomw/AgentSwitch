@@ -182,8 +182,8 @@ final class SettingsWindowController {
                                       backing: .buffered, defer: false)
         window.appearance = appearance
         let classic = InterfaceLook.current.isClassic
-        let controller = NSHostingController(rootView: root)
-        controller.sceneBridgingOptions = classic ? [.title, .toolbars] : [.title]
+        let controller = SettingsHosting(rootView: root)
+        controller.bridge(classic: classic)
         if classic {
             window.toolbar = NSToolbar(identifier: "settings")
             window.toolbarStyle = .unified
@@ -292,10 +292,9 @@ struct SettingsView: View {
 
     private var pixelBody: some View {
         HStack(spacing: 0) {
-            PixelSettingsSidebar(selected: navigation.tab, agentUpdates: model.agentUpdateCount) { tab in
-                pixelBar.refreshAction = nil
-                navigation.select(tab)
-            }
+            // The page's refresh is its own to take away as it goes (review #2815): cleared here on every click, a click
+            // on the page already shown took it away for good.
+            PixelSettingsSidebar(selected: navigation.tab, agentUpdates: model.agentUpdateCount) { navigation.select($0) }
             HairRule(color: Look.line, vertical: true)
             VStack(spacing: 0) {
                 ZStack {
@@ -450,6 +449,21 @@ private struct PixelSettingsRefreshButton: View {
     }
 }
 
+/// The settings window's content: the classic look's toolbar is SwiftUI's, bridged into the window's; the pixel look
+/// draws its own bar and bridges the title only. Set again as the look changes under an open window (review #2816: made
+/// in the pixel look, the classic look's toolbar then stayed empty — its Refresh and Check Again gone).
+@MainActor
+private protocol SettingsBridging: AnyObject {
+    func bridge(classic: Bool)
+}
+
+private final class SettingsHosting<Content: View>: NSHostingController<Content>, SettingsBridging {
+    func bridge(classic: Bool) {
+        let options: NSHostingSceneBridgingOptions = classic ? [.title, .toolbars] : [.title]
+        if sceneBridgingOptions != options { sceneBridgingOptions = options }
+    }
+}
+
 /// The page title in the toolbar, as System Settings does, and live chrome switch when toggling Pixel <-> Classic.
 private struct WindowTitle: NSViewRepresentable {
     let title: String
@@ -463,6 +477,7 @@ private struct WindowTitle: NSViewRepresentable {
         DispatchQueue.main.async {
             guard let window = view.window else { return }
             window.title = title
+            (window.contentViewController as? SettingsBridging)?.bridge(classic: classic)
             if classic {
                 if window.toolbar == nil {
                     window.toolbar = NSToolbar(identifier: "settings")

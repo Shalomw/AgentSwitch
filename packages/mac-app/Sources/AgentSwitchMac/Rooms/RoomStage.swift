@@ -18,6 +18,9 @@ struct RoomStagePanel: View {
     @Bindable var model: RoomsModel
     let room: Room
     @Environment(\.interfaceLook) private var look
+    /// The strip's width and where its tabs lie in it, for the edges that fade where tabs run on past them.
+    @State private var stripWidth: CGFloat = 0
+    @State private var tabsFrame: CGRect = .zero
 
     private var shown: StageItem? {
         room.stage.first { $0.id == model.stageSelected } ?? room.stage.last
@@ -54,30 +57,70 @@ struct RoomStagePanel: View {
         .background(Look.panel)
     }
 
+    /// The things on the stage, one tab each; more than the strip holds scroll, the edge they run past fading out rather
+    /// than cutting one through (lead #2812: the last cut through its icon), the one shown kept in sight.
     private var strip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                Text("Stage").mono(12, weight: .semibold).foregroundStyle(Look.ink).padding(.trailing, 6)
-                ForEach(room.stage) { item in
-                    let on = item.id == shown?.id
-                    HStack(spacing: 5) {
-                        LookGlyph(icon: Self.pixelIcon(item.kind), symbol: Self.symbol(item.kind), size: 11)
-                        Text(item.title).font(.system(size: 12, weight: on ? .semibold : .regular)).lineLimit(1).frame(maxWidth: 160)
-                        Button { model.stageRemove(item.id) } label: { LookGlyph(icon: .close, symbol: "xmark", size: 10) }
-                            .buttonStyle(.plain).foregroundStyle(Look.faint).help("从台上撤下")
-                    }
-                    .foregroundStyle(on ? Look.ink : Look.ink2)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0, style: .continuous).fill(on ? Look.raised : Color.clear))
-                    .overlay { if !look.isClassic && on { Rectangle().strokeBorder(Look.line, lineWidth: 1) } }
-                    .contentShape(Rectangle())
-                    .onTapGesture { model.stageSelected = item.id }
-                    .help("\(item.title) · \(item.whoPut)")
-                }
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                tabs
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.stripSpace)) } action: { tabsFrame = $0 }
             }
-            .padding(.horizontal, 10)
+            .coordinateSpace(.named(Self.stripSpace))
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
+            .mask { fade }
+            // Centred, as far as the strip goes: clear of the fading edges.
+            .onChange(of: shown?.id) { _, id in if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) } } }
+            .onAppear { if let id = shown?.id { proxy.scrollTo(id, anchor: .center) } }
         }
         .frame(height: 40)
+    }
+
+    private static let stripSpace = "stageStrip"
+
+    /// Opaque where the strip shows its tabs whole; at an edge with more past it, a fade: smooth in the classic look,
+    /// in steps in the pixel one.
+    private var fade: some View {
+        HStack(spacing: 0) {
+            edge(fading: tabsFrame.minX < -1, toward: .leading)
+            Rectangle()
+            edge(fading: tabsFrame.maxX > stripWidth + 1, toward: .trailing)
+        }
+    }
+
+    @ViewBuilder
+    private func edge(fading: Bool, toward side: HorizontalEdge) -> some View {
+        let steps: [Double] = side == .leading ? [0.12, 0.4, 0.7, 1] : [1, 0.7, 0.4, 0.12]
+        if !fading {
+            Rectangle().frame(width: 28)
+        } else if look.isClassic {
+            LinearGradient(colors: side == .leading ? [.clear, .black] : [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 28)
+        } else {
+            HStack(spacing: 0) { ForEach(steps.indices, id: \.self) { Rectangle().opacity(steps[$0]).frame(width: 7) } }
+        }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 4) {
+            Text("Stage").mono(12, weight: .semibold).foregroundStyle(Look.ink).padding(.trailing, 6)
+            ForEach(room.stage) { item in
+                let on = item.id == shown?.id
+                HStack(spacing: 5) {
+                    LookGlyph(icon: Self.pixelIcon(item.kind), symbol: Self.symbol(item.kind), size: 11)
+                    Text(item.title).font(.system(size: 12, weight: on ? .semibold : .regular)).lineLimit(1).frame(maxWidth: 160)
+                    Button { model.stageRemove(item.id) } label: { LookGlyph(icon: .close, symbol: "xmark", size: 10) }
+                        .buttonStyle(.plain).foregroundStyle(Look.faint).help("从台上撤下")
+                }
+                .foregroundStyle(on ? Look.ink : Look.ink2)
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0, style: .continuous).fill(on ? Look.raised : Color.clear))
+                .overlay { if !look.isClassic && on { Rectangle().strokeBorder(Look.line, lineWidth: 1) } }
+                .contentShape(Rectangle())
+                .onTapGesture { model.stageSelected = item.id }
+                .help("\(item.title) · \(item.whoPut)")
+                .id(item.id)
+            }
+        }
+        .padding(.horizontal, 10)
     }
 
     static func symbol(_ kind: StageItem.Kind) -> String {

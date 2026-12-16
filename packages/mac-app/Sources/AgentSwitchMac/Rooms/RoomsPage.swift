@@ -665,7 +665,7 @@ private struct RoomView: View {
         GeometryReader { geo in
             // The stage takes up to half of the room's width, never so much that the talk is narrower than 460 points.
             let stage = !room.stage.isEmpty && model.stageShown ? min(max(geo.size.width * 0.5, 340), max(geo.size.width - 460, 340)) : 0
-            HStack(spacing: 0) {
+            RoomTalkAndStage(stage: stage) {
                 // A topic open at the side (user #568), over the talk's right edge, not beside it: the talk keeps its
                 // width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡).
                 talk.frame(maxWidth: .infinity)
@@ -673,7 +673,6 @@ private struct RoomView: View {
                 if stage > 0 {
                     Rectangle().fill(Look.line).frame(width: 1)
                     RoomStagePanel(model: model, room: room)
-                        .frame(width: stage)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
@@ -967,24 +966,29 @@ private struct RoomView: View {
         // No tasks any more (user #837): the drawer of them is gone; the channel's topics are at its side (话题).
         let task: RoomTask? = nil
         return HStack(spacing: 10) {
-            if look.isClassic {
-                Text("# " + room.room.name)
-                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
-                    .fixedSize()
-            } else {
-                HStack(spacing: 6) {
-                    PixelIconView(icon: .hash, color: Look.ink2)
-                    Text(room.room.name)
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Look.ink).lineLimit(1)
+            RoomNameThenTopic {
+                Group {
+                    if look.isClassic {
+                        Text("# " + room.room.name)
+                            .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
+                    } else {
+                        HStack(spacing: 6) {
+                            PixelIconView(icon: .hash, color: Look.ink2)
+                            Text(room.room.name)
+                                .font(.system(size: 13, weight: .semibold, design: .monospaced)).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
+                        }
+                    }
                 }
-                .fixedSize()
-            }
-            if let task {
-                Text(["@" + (task.owner ?? "—"), RoomTaskLabel.stateWord(task.state)].joined(separator: " · ")).mono(12).foregroundStyle(Look.ink2).lineLimit(1)
-                if task.state == .blocked, let note = task.note { Text(note).font(.system(size: 12)).foregroundStyle(Color.waiting).lineLimit(1).truncationMode(.tail) }
-            } else if room.room.desk != true {
-                // 调度台 says nothing under its name (user #227): what it is goes without saying there.
-                Text(room.room.topic).font(.system(size: 12.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
+                .help(room.room.name)
+                if let task {
+                    HStack(spacing: 10) {
+                        Text(["@" + (task.owner ?? "—"), RoomTaskLabel.stateWord(task.state)].joined(separator: " · ")).mono(12).foregroundStyle(Look.ink2).lineLimit(1)
+                        if task.state == .blocked, let note = task.note { Text(note).font(.system(size: 12)).foregroundStyle(Color.waiting).lineLimit(1).truncationMode(.tail) }
+                    }
+                } else if room.room.desk != true {
+                    // 调度台 says nothing under its name (user #227): what it is goes without saying there.
+                    Text(room.room.topic).font(.system(size: 12.5)).foregroundStyle(Look.ink2).lineLimit(1).truncationMode(.tail)
+                }
             }
             // Its lifetime (user #252): how long before it is dissolved by itself, counted down by the minute.
             if task == nil, room.room.endsAt != nil {
@@ -1496,6 +1500,59 @@ private struct RoomWriter: View {
 
     private var names: some View {
         RoomNamesList(room: room, names: model.offered, index: model.offeredIndex) { model.take($0) }
+    }
+}
+
+/// The talk and beside it the stage, `stage` wide — less when the talk can be no narrower than it is (a wide table in
+/// it, its cards with their buttons): the stage takes what the talk leaves, and is never laid on past the room's edge,
+/// under the members beside it (lead #2812: the stage's last tab cut through its icon there, and its file's lines).
+private struct RoomTalkAndStage: Layout {
+    let stage: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let talk = subviews.first else { return }
+        let side = subviews.count == 3 ? Array(subviews.dropFirst()) : []
+        let least = side.isEmpty ? 0 : talk.sizeThatFits(ProposedViewSize(width: 0, height: bounds.height)).width
+        let stageWidth = side.isEmpty ? 0 : max(0, min(stage, bounds.width - 1 - least))
+        let talkWidth = bounds.width - (side.isEmpty ? 0 : stageWidth + 1)
+        talk.place(at: bounds.origin, proposal: ProposedViewSize(width: talkWidth, height: bounds.height))
+        guard side.count == 2 else { return }
+        side[0].place(at: CGPoint(x: bounds.minX + talkWidth, y: bounds.minY), proposal: ProposedViewSize(width: 1, height: bounds.height))
+        side[1].place(at: CGPoint(x: bounds.minX + talkWidth + 1, y: bounds.minY), proposal: ProposedViewSize(width: stageWidth, height: bounds.height))
+    }
+}
+
+/// A room's name in its bar and what follows it (its topic): the name as wide as it is, cut short only when the bar has
+/// not room for it whole; what follows in the room left, or not at all when that is too little to say anything — a
+/// lone `…` (review #2817: the name held at its whole width pushed 话题, search and ⋯ off the bar).
+private struct RoomNameThenTopic: Layout {
+    var spacing: CGFloat = 10
+    /// Less room than this left after the name: what follows is not shown.
+    var least: CGFloat = 56
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let whole = ideal.map(\.width).reduce(0, +) + spacing * CGFloat(max(0, ideal.count - 1))
+        let height = ideal.map(\.height).max() ?? 0
+        guard let width = proposal.width, width.isFinite else { return CGSize(width: whole, height: height) }
+        return CGSize(width: min(width, whole), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let name = subviews.first else { return }
+        let nameWidth = min(name.sizeThatFits(.unspecified).width, bounds.width)
+        name.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: nameWidth, height: bounds.height))
+        var x = bounds.minX + nameWidth + spacing
+        for rest in subviews.dropFirst() {
+            let left = bounds.maxX - x
+            let width = left >= least ? min(rest.sizeThatFits(.unspecified).width, left) : 0
+            rest.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width + spacing
+        }
     }
 }
 

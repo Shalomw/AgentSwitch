@@ -9,6 +9,9 @@ import SwiftUI
 @Observable
 final class SettingsPixelBar {
     struct Action {
+        /// The page that put it here: only that one takes it away as it goes (review #2815: Nodes and Profiles both
+        /// say Refresh, and the page left took away the one come, matched by its words).
+        let owner: UUID
         let help: String
         let disabled: Bool
         let run: @MainActor () -> Void
@@ -38,6 +41,7 @@ private struct PixelSettingsRefreshModifier: ViewModifier {
     let action: @MainActor () -> Void
     @Environment(\.settingsPixelBar) private var bar
     @Environment(\.interfaceLook) private var look
+    @State private var owner = UUID()
 
     func body(content: Content) -> some View {
         content
@@ -45,13 +49,13 @@ private struct PixelSettingsRefreshModifier: ViewModifier {
             .onChange(of: disabled) { sync() }
             .onChange(of: look) { sync() }
             .onDisappear {
-                if bar?.refreshAction?.help == help { bar?.refreshAction = nil }
+                if bar?.refreshAction?.owner == owner { bar?.refreshAction = nil }
             }
     }
 
     private func sync() {
         guard !look.isClassic else { return }
-        bar?.refreshAction = .init(help: help, disabled: disabled, run: action)
+        bar?.refreshAction = .init(owner: owner, help: help, disabled: disabled, run: action)
     }
 }
 
@@ -263,13 +267,21 @@ struct PixelSegmentedSwitch<Selection: Hashable>: View {
     }
 }
 
-/// Pixel-stepped rectangular tick slider for `Text Size` in Pixel Settings.
+/// Pixel-stepped rectangular tick slider for `Text Size` in Pixel Settings. Dragged, or ← → (↓ ↑) while it has the
+/// focus, the thumb lit then; to VoiceOver a slider like any (review #2818: it took a drag only).
 struct PixelTickSlider: View {
     let range: ClosedRange<Int>
     @Binding var value: Int
     var width: CGFloat = 112
+    var label = "Text Size"
+    @FocusState private var focused: Bool
 
     private var steps: Int { max(1, range.upperBound - range.lowerBound) }
+
+    private func step(_ by: Int) {
+        let next = min(max(value + by, range.lowerBound), range.upperBound)
+        if next != value { value = next }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -290,7 +302,7 @@ struct PixelTickSlider: View {
                         .offset(x: x - 0.5)
                 }
                 Rectangle()
-                    .fill(Look.ink)
+                    .fill(focused ? Color.signal : Look.ink)
                     .frame(width: thumbW, height: 16)
                     .offset(x: trackW * frac)
             }
@@ -307,8 +319,15 @@ struct PixelTickSlider: View {
             )
         }
         .frame(width: width, height: 18)
-        .accessibilityLabel("Text Size")
-        .accessibilityValue("\(value)")
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.leftArrow, .downArrow]) { _ in step(-1); return .handled }
+        .onKeyPress(keys: [.rightArrow, .upArrow]) { _ in step(1); return .handled }
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { Double(value) }, set: { step(Int($0.rounded()) - value) }),
+                   in: Double(range.lowerBound)...Double(range.upperBound), step: 1) { Text(label) }
+        }
     }
 }
 
@@ -406,7 +425,8 @@ struct PixelRadioGroup<Selection: Hashable>: View {
                     if !on { selection = option.value }
                 } label: {
                     HStack(spacing: 8) {
-                        LookChoice(on: on)
+                        // Said by the trait below, not read out as `< x >` (review #2818).
+                        LookChoice(on: on).accessibilityHidden(true)
                         Text(option.title)
                             .font(.system(size: 11.5, design: .monospaced))
                             .foregroundStyle(on ? Look.ink : Look.ink2)
@@ -415,8 +435,10 @@ struct PixelRadioGroup<Selection: Hashable>: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .accessibilityElement(children: .contain)
         .opacity(enabled ? 1 : 0.45)
     }
 }
@@ -429,7 +451,7 @@ struct PixelStepper: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            stepButton(icon: .minus, disabled: value <= range.lowerBound) {
+            stepButton(icon: .minus, name: "Decrease", disabled: value <= range.lowerBound) {
                 value = max(range.lowerBound, value - 1)
             }
             Text("\(value)")
@@ -437,14 +459,15 @@ struct PixelStepper: View {
                 .monospacedDigit()
                 .foregroundStyle(Look.ink)
                 .frame(minWidth: 24, alignment: .center)
-            stepButton(icon: .plus, disabled: value >= range.upperBound) {
+            stepButton(icon: .plus, name: "Increase", disabled: value >= range.upperBound) {
                 value = min(range.upperBound, value + 1)
             }
         }
         .opacity(enabled ? 1 : 0.45)
     }
 
-    private func stepButton(icon: PixelIcon, disabled: Bool, action: @escaping () -> Void) -> some View {
+    /// Its only content an icon, hidden from VoiceOver: named here (review #2818).
+    private func stepButton(icon: PixelIcon, name: String, disabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             PixelIconView(icon: icon, color: disabled ? Look.faint : Look.ink)
                 .frame(width: 22, height: 22)
@@ -454,5 +477,7 @@ struct PixelStepper: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
+        .accessibilityLabel(name)
+        .help(name)
     }
 }

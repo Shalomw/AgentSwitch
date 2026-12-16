@@ -518,10 +518,10 @@ private struct TerminalRow: View {
                 Text(ListLook.marked(terminal.name, query: model.query, classic: look.isClassic))
                     .font(look.isClassic ? .system(size: 13, weight: selected || terminal.status == "waiting" ? .medium : .regular)
                                          : .system(size: 12.5, weight: selected || terminal.status == "waiting" ? .bold : .regular, design: .monospaced))
+                    // An ended terminal's name in the second ink, whole: dithered, as it was in the pixel look, it could
+                    // hardly be read (lead #2812); its hollow mark and Exit say it ended.
                     .foregroundStyle(terminal.running ? Look.ink : look.isClassic ? Look.faint : Look.ink2)
                     .truncationMode(.tail)
-                    // An ended terminal's name is dithered in the pixel look.
-                    .mask { if terminal.running || look.isClassic { Rectangle() } else { Checker(color: .black) } }
             }
         } meta: {
             HStack(spacing: look.isClassic ? 6 : 8) {

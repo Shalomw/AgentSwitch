@@ -1,6 +1,7 @@
 #if DEBUG
 import AgentSwitchMacCore
 import AppKit
+import SwiftTerm
 import SwiftUI
 
 /// `-designPreview <dir>` (debug builds, docs/ui-v0.md §5): loads DemoData, draws the menu panel, every settings page
@@ -586,6 +587,7 @@ enum DesignPreview {
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw PreviewError("no bitmap for \(file.lastPathComponent)") }
         view.cacheDisplay(in: view.bounds, to: rep)
+        groundScreens(of: view, in: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { throw PreviewError("no PNG for \(file.lastPathComponent)") }
         try png.write(to: file)
     }
@@ -601,8 +603,30 @@ enum DesignPreview {
         else { throw PreviewError("no bitmap for \(file.lastPathComponent)") }
         rep.size = bounds.size
         view.cacheDisplay(in: bounds, to: rep)
+        groundScreens(of: view, in: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { throw PreviewError("no PNG for \(file.lastPathComponent)") }
         try png.write(to: file)
+    }
+}
+
+extension DesignPreview {
+    /// A terminal's screen paints its ground as its layer's colour, which `cacheDisplay` leaves out: the screen came out
+    /// clear, its light words over nothing — white in a viewer (lead #2812: taken for a white pane whose words could
+    /// hardly be read). Each screen's ground is put in behind the picture where the screen stands, as on screen.
+    static func groundScreens(of view: NSView, in rep: NSBitmapImageRep) {
+        func screens(_ v: NSView) -> [TerminalView] { (v as? TerminalView).map { [$0] } ?? v.subviews.flatMap(screens) }
+        let found = screens(view).filter { !$0.isHiddenOrHasHiddenAncestor }
+        guard !found.isEmpty, let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        for screen in found {
+            var rect = screen.convert(screen.visibleRect, to: view)
+            rect.origin.x -= view.bounds.minX
+            rect.origin.y = view.isFlipped ? view.bounds.maxY - rect.maxY : rect.minY - view.bounds.minY
+            screen.nativeBackgroundColor.setFill()
+            rect.fill(using: .destinationOver)
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
 
