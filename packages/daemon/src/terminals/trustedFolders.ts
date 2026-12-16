@@ -224,7 +224,7 @@ function claudeTrusted(text: string, keys: readonly string[]): string[] {
 function codexTrusted(text: string, key: string): boolean {
   const lines = text.split("\n");
   const read = projectsIn(lines);
-  return read !== null && levelOf(read, lines, key)?.trusted === true;
+  return read !== null && levelOf(read, key)?.trusted === true;
 }
 
 /** Claude Code's own file of settings and per-folder records for this environment (its `getGlobalClaudeFile`). */
@@ -387,15 +387,55 @@ function tomlKeyAt(text: string, at: number): { readonly parts: string[]; readon
  *  null: something about `projects` this cannot read (a header it cannot take apart, `[[projects]]`), so it is left
  *  alone. Lines inside a multi-line string are passed over. (User #3444, 2026-12-16: a folder Codex already had in a
  *  form the old line match missed got a second `[projects."…"]`, and Codex — and ChatGPT's app — would not start.) */
-type ProjectsLine = { readonly line: number; readonly path: readonly string[]; readonly table: readonly string[]; readonly header: boolean };
+type ProjectsLine = { readonly line: number; readonly path: readonly string[]; readonly table: readonly string[]; readonly header: boolean; readonly value?: string };
+
+/** For each line, whether it starts inside a multi-line string (`"""…"""`, `\'\'\'…\'\'\'`), as TOML reads them: strings on one line,
+ *  escapes and comments taken into account (a `"""` in a comment opens nothing). null: one is still open at the end of
+ *  the file, which is then not read at all. */
+function insideStrings(lines: readonly string[]): boolean[] | null {
+  const inside: boolean[] = [];
+  let open: '"""' | "\'\'\'" | null = null;
+  for (const line of lines) {
+    inside.push(open !== null);
+    for (let i = 0; i < line.length;) {
+      if (open) {
+        if (open === '"""' && line[i] === "\\") { i += 2; continue; }
+        if (line.startsWith(open, i)) {
+          // Up to two more quotes right before the end are the string's own.
+          let q = 3;
+          while (q < 5 && line[i + q] === open[0]) q++;
+          i += q;
+          open = null;
+          continue;
+        }
+        i++;
+        continue;
+      }
+      const c = line[i]!;
+      if (c === "#") break;
+      if (line.startsWith('"""', i) || line.startsWith("\'\'\'", i)) { open = line.startsWith('"""', i) ? '"""' : "\'\'\'"; i += 3; continue; }
+      if (c === '"' || c === "'") {
+        let j = i + 1;
+        while (j < line.length && line[j] !== c) j += c === '"' && line[j] === "\\" ? 2 : 1;
+        i = j + 1;
+        continue;
+      }
+      i++;
+    }
+  }
+  return open ? null : inside;
+}
 
 function projectsIn(lines: readonly string[]): ProjectsLine[] | null {
+  const inside = insideStrings(lines);
+  if (!inside) return null;
   const found: ProjectsLine[] = [];
   let table: readonly string[] = [];
-  let open: string | null = null;
   for (let n = 0; n < lines.length; n++) {
-    const text = lines[n]!.replace(/\r$/, "");
-    if (open) { if (text.split(open).length % 2 === 0) open = null; continue; }
+    if (inside[n]) continue;
+    // A byte-order mark before the first line is not part of its key (the file is written back as it was).
+    const raw = lines[n]!.replace(/\r$/, "");
+    const text = n === 0 ? raw.replace(/^\uFEFF/, "") : raw;
     const head = /^[ \t]*\[/.exec(text);
     if (head) {
       const many = text[head[0].length] === "[";
@@ -412,20 +452,19 @@ function projectsIn(lines: readonly string[]): ProjectsLine[] | null {
       continue;
     }
     const key = tomlKeyAt(text, 0);
-    if (!key || !/^[ \t]*=/.test(text.slice(key.end))) continue;
-    const value = text.slice(key.end).replace(/^[ \t]*=[ \t]*/, "");
-    const quotes = value.match(/^("""|\'\'\')/);
-    if (quotes && value.split(quotes[1]!).length % 2 === 0) open = quotes[1]!;
+    const value = key ? /^[ \t]*=[ \t]*(.*)$/.exec(text.slice(key.end)) : null;
+    if (!key || !value) continue;
     const path = [...table, ...key.parts];
-    if (path[0] === "projects") found.push({ line: n, path, table, header: false });
+    if (path[0] === "projects") found.push({ line: n, path, table, header: false, value: value[1]! });
   }
   return found;
 }
 
-/** The folder's `trust_level` in what `projectsIn` read, however it was written: whether it says trusted; null: none. */
-function levelOf(read: readonly ProjectsLine[], lines: readonly string[], key: string): { readonly trusted: boolean } | null {
+/** The folder's `trust_level` in what `projectsIn` read, however its key was written: whether it says trusted; null: none. */
+function levelOf(read: readonly ProjectsLine[], key: string): { readonly trusted: boolean } | null {
   const at = read.find((e) => !e.header && e.path.length === 3 && e.path[1] === key && e.path[2] === "trust_level");
-  return at ? { trusted: /=[ \t]*["']trusted["'][ \t]*(?:#.*)?\r?$/.test(lines[at.line]!) } : null;
+  // The value itself, right after its `=`: a `= "trusted"` in a comment behind another value is not it (review #3469).
+  return at ? { trusted: /^(["'])trusted\1[ \t]*(?:#.*)?$/.test(at.value ?? "") } : null;
 }
 
 export function trustInCodex(path: string, keys: readonly string[]): Change {
@@ -442,7 +481,7 @@ export function trustInCodex(path: string, keys: readonly string[]): Change {
       // Projects kept some other way (`projects = { … }`): a second definition of the same table would make the whole
       // file unreadable to Codex.
       if (read.some((e) => !e.header && e.path.length === 1)) return { outcome: "skipped", note: `${path} keeps projects inline; left alone` };
-      const level = levelOf(read, lines, key);
+      const level = levelOf(read, key);
       if (level) {
         if (level.trusted) continue;
         // The user said no to this very folder in Codex: that stays.

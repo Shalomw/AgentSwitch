@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -184,11 +184,43 @@ describe("trusted folders", () => {
     trustInCodex(file, [key]);
     expect(readFileSync(file, "utf8")).toBe(`note = """\n[projects."${key}"]\n"""\n\n[projects.${JSON.stringify(key)}]\ntrust_level = "trusted"\n`);
     same(`[[projects]]\nx = 1\n`, "skipped");
+    // A byte-order mark before the first header (review #3467); a `"""` in a comment opens no string, one in a string on
+    // one line neither, and a file whose string never closes is not touched.
+    same(`\uFEFF["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`\uFEFFprojects."${key}".trust_level = "trusted"\n`, "already");
+    same(`developer_instructions = """ok""" # """\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`a = "say \\"\\"\\" here" # '\'\'\nb = 'x"""'\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`a = """\nfirst\\"""\n"""\n["projects"."${key}"]\ntrust_level = "trusted"\n`, "already");
+    same(`a = """\n[projects."${key}"]\n`, "skipped");
+    // Neither taken for the folder's trust nor added to: a `= "trusted"` in a comment, a table in a string of an array
+    // (review #3469, #3471). What another agent's trust is read from is not believed either.
+    const notTrust = [
+      `["projects"."${key}"]\ntrust_level = "untrusted" # old = "trusted"\n`,
+      `project_doc_fallback_filenames = ["""\n["projects"."${key}"]\ntrust_level = "trusted"\n"""]\n`,
+      `x = ['\'\'\n[projects."${key}"]\n\'\'\']\n`,
+    ];
+    for (const text of notTrust) {
+      writeFileSync(file, text);
+      const outcome = trustInCodex(file, [key]).outcome;
+      if (outcome !== "skipped") expect(readFileSync(file, "utf8")).toBe(`${text}\n[projects.${JSON.stringify(key)}]\ntrust_level = "trusted"\n`);
+      else expect(readFileSync(file, "utf8")).toBe(text);
+    }
     // Read the same way when another agent's trust is looked up.
     const work = join(root, "work");
     mkdirSync(work);
     writeFileSync(file, `["projects".${JSON.stringify(work)}]\ntrust_level = "trusted"\n`);
     expect(trustedElsewhere("codex", work, [file])).toContain(work);
+    for (const text of [
+      `["projects".${JSON.stringify(work)}]\ntrust_level = "untrusted" # old = "trusted"\n`,
+      `some_strings = ["""\n["projects".${JSON.stringify(work)}]\ntrust_level = "trusted"\n"""]\n`,
+    ]) {
+      writeFileSync(file, text);
+      expect(trustedElsewhere("codex", work, [file])).toEqual([]);
+      // Shared from that file alone, nothing is written into a fresh config.
+      const fresh = join(root, `fresh-${text.length}`);
+      expect(pretrust("codex", work, { CODEX_HOME: fresh }, { folders: [], only: [], shared: () => ({ codex: [file] }) }, () => undefined)).toBeNull();
+      expect(existsSync(join(fresh, "config.toml"))).toBe(false);
+    }
   });
 
   it("Codex: a profile's config.toml linked to the user's own is changed there, the link kept", () => {
