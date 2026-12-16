@@ -17,6 +17,9 @@ struct RoomStagePanel: View {
     #endif
     @Bindable var model: RoomsModel
     let room: Room
+    /// Laid over the talk, the room too narrow for it beside it (lead #2926): the switch that puts it away, under it
+    /// otherwise, is at the strip's end.
+    var over = false
     @Environment(\.interfaceLook) private var look
     /// The strip's width and where its tabs lie in it, for the edges that fade where tabs run on past them.
     @State private var stripWidth: CGFloat = 0
@@ -60,6 +63,26 @@ struct RoomStagePanel: View {
     /// The things on the stage, one tab each; more than the strip holds scroll, the edge they run past fading out rather
     /// than cutting one through (lead #2812: the last cut through its icon), the one shown kept in sight.
     private var strip: some View {
+        HStack(spacing: 0) {
+            tabStrip
+            if over {
+                // The room's own switch for it (`RoomView.head`), lit as it is while the stage is out.
+                Button { model.stageShown = false } label: {
+                    Group {
+                        if look.isClassic { Image(systemName: "rectangle.righthalf.inset.filled").font(.system(size: 14)) } else { PixelIconView(icon: .side) }
+                    }
+                    .foregroundStyle(Color.signal)
+                    .frame(width: 28, height: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("收起舞台").accessibilityLabel("收起舞台")
+                .padding(.trailing, 8)
+            }
+        }
+        .frame(height: 40)
+    }
+
+    private var tabStrip: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 tabs
@@ -72,10 +95,10 @@ struct RoomStagePanel: View {
             .onChange(of: shown?.id) { _, id in if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) } } }
             .onAppear { if let id = shown?.id { proxy.scrollTo(id, anchor: .center) } }
         }
-        .frame(height: 40)
     }
 
-    private static let stripSpace = "stageStrip"
+    /// Read in `onGeometryChange`'s measure, which runs off the main actor.
+    private nonisolated static let stripSpace = "stageStrip"
 
     /// Opaque where the strip shows its tabs whole; at an edge with more past it, a fade: smooth in the classic look,
     /// in steps in the pixel one.

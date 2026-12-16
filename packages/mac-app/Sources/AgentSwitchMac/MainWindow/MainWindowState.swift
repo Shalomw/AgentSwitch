@@ -49,6 +49,11 @@ final class MainWindowState {
     var roomsMembers: Bool = UserDefaults.standard.object(forKey: "roomsMembersShown") as? Bool ?? true {
         didSet { UserDefaults.standard.set(roomsMembers, forKey: "roomsMembersShown") }
     }
+    /// The members' list has no room beside the room on screen (the window too narrow, lead #2926): put away, whatever
+    /// `roomsMembers` says, back when the window is wide again; the bar's button lays it over the room instead.
+    var roomsMembersCrowded = false
+    /// The members' list laid over the room while there is no room for it beside it.
+    var roomsMembersOver = false
     /// The bar's `New Room` was pressed: the page opens its sheet when this changes.
     private(set) var newRoomRequests = 0
     func askNewRoom() { newRoomRequests += 1 }

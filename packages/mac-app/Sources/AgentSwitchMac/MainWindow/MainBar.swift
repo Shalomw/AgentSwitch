@@ -268,7 +268,10 @@ struct MainBar: View {
                         ToolbarPixelButton(rows: PixelArt.toolbarNew, help: "New Tab ⌘T", action: actions.newTab)
                     case .rooms:
                         ToolbarPixelButton(rows: PixelArt.toolbarNew, help: "New Channel") { state.askNewRoom() }
-                        ToolbarPixelButton(rows: PixelArt.toolbarPeople, help: "Members", lit: state.roomsMembers) { state.roomsMembers.toggle() }
+                        // With no room for the list beside the room it is laid over it, the kept choice left as it is.
+                        ToolbarPixelButton(rows: PixelArt.toolbarPeople, help: "Members", lit: state.roomsMembersCrowded ? state.roomsMembersOver : state.roomsMembers) {
+                            if state.roomsMembersCrowded { state.roomsMembersOver.toggle() } else { state.roomsMembers.toggle() }
+                        }
                     case .dispatch, .clash:
                         EmptyView()
                     }

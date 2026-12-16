@@ -1683,6 +1683,9 @@ final class RoomsModel {
     var stageShown = true
     /// The item on the stage shown; nil: the latest.
     var stageSelected: String?
+    /// How narrow the room on screen can be with its stage out beside the talk (the talk alone, the stage away), as its
+    /// layout measures it: the members' column is put away while it would leave the room narrower (lead #2926).
+    var roomLeast: CGFloat = 0
 
     /// Something put up by the user: a member's tab or terminal, or a file of the shared folder.
     func stagePut(_ kind: StageItem.Kind, handle: String? = nil, path: String? = nil) {

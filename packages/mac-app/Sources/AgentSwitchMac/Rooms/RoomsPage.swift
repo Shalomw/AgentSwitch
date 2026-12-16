@@ -266,6 +266,18 @@ private struct RoomsColumns: View {
     @Environment(\.interfaceLook) private var look
     /// The list's width, dragged at its right edge and kept (user #468: 侧边栏应该也做成可拉伸的).
     @AppStorage("rooms.listWidth") private var listWidth = Double(RoomsListEdge.width)
+    /// The columns' width, for whether the members' list fits beside the room.
+    @State private var width: CGFloat = 0
+    private static let membersWidth = 232 + 2 * Look.panelGap
+
+    /// The members' list fits beside the room at its narrowest, its stage out beside its talk (lead #2926: at 980 points
+    /// the stage was given a sliver, at 850 nothing, and the talk's Send, Retry and ⋯ lay under the members): when not,
+    /// the list is put away first, and the stage then goes over the talk only if it still does not fit.
+    private var membersFit: Bool {
+        guard width > 0, !model.topicsPage, model.room != nil else { return true }
+        let room = width - (list ? RoomsListEdge.clamped(listWidth) + Look.panelGap : 0) - Self.membersWidth
+        return room - (look.isClassic ? (list ? 2 : 1) : 0) >= model.roomLeast
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -276,10 +288,19 @@ private struct RoomsColumns: View {
                 if look.isClassic { HairRule(color: .clear, vertical: true) }
             }
             center.frame(maxWidth: .infinity, maxHeight: .infinity)
-            if state.roomsMembers, !model.topicsPage, let room = model.room {
+                .overlay(alignment: .trailing) { membersOver }
+                .animation(.easeOut(duration: 0.2), value: state.roomsMembersOver)
+            if state.roomsMembers, membersFit, !model.topicsPage, let room = model.room {
                 if look.isClassic { HairRule(color: .clear, vertical: true) }
-                RoomMembers(model: model, room: room).frame(width: 232 + 2 * Look.panelGap)
+                RoomMembers(model: model, room: room).frame(width: Self.membersWidth)
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // The bar's Members button is the Chat Room page's (the Dispatch page has none).
+        .onChange(of: membersFit, initial: true) { _, fit in
+            guard list else { return }
+            state.roomsMembersCrowded = !fit
+            if fit { state.roomsMembersOver = false }
         }
         .overlay { if model.sheet != nil { sheet } }
         .confirmationDialog("删除 #\(model.deletingMessage?.seq ?? 0)？", isPresented: Binding(get: { model.deletingMessage != nil }, set: { if !$0 { model.deletingMessage = nil } }), presenting: model.deletingMessage) { message in
@@ -302,6 +323,18 @@ private struct RoomsColumns: View {
             Button("Dissolve", role: .destructive) { model.delete() }
         } message: {
             Text("房间、里面的消息和共享文件夹一并删除（文件夹进废纸篓）。为这个房间新开的会话一起结束，对话记录留着可以恢复；原本就在跑的会话不受影响。" + (model.dissolvingFolder.map { "\n\n" + $0 } ?? ""))
+        }
+    }
+
+    /// The members' list over the room's right while there is no room for it beside it, asked for with the bar's button.
+    @ViewBuilder
+    private var membersOver: some View {
+        if list, !membersFit, state.roomsMembersOver, !model.topicsPage, let room = model.room {
+            HStack(spacing: 0) {
+                RoomScrim(help: "收起成员列表") { state.roomsMembersOver = false }
+                RoomMembers(model: model, room: room).frame(width: Self.membersWidth).background { RoomScrim.lift }
+            }
+            .transition(.opacity)
         }
     }
 
@@ -660,23 +693,33 @@ private struct RoomView: View {
     @State private var writerHeight: CGFloat = 0
     @State private var typingRowsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The room's width, and as wide as it has to be for the stage to lie beside the talk: narrower, the stage is over it.
+    @State private var width: CGFloat = 0
+    @State private var least: CGFloat = 0
+
+    /// The stage is out: something is on it, and it is not put away.
+    private var stageOut: Bool { !room.stage.isEmpty && model.stageShown }
 
     var body: some View {
-        GeometryReader { geo in
-            // The stage takes up to half of the room's width, never so much that the talk is narrower than 460 points.
-            let stage = !room.stage.isEmpty && model.stageShown ? min(max(geo.size.width * 0.5, 340), max(geo.size.width - 460, 340)) : 0
-            RoomTalkAndStage(stage: stage) {
-                // A topic open at the side (user #568), over the talk's right edge, not beside it: the talk keeps its
-                // width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡).
-                talk.frame(maxWidth: .infinity)
-                // The stage beside the talk (user #368), when something is on it and it is out.
-                if stage > 0 {
-                    Rectangle().fill(Look.line).frame(width: 1)
-                    RoomStagePanel(model: model, room: room)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
+        RoomTalkAndStage {
+            // A topic open at the side (user #568), over the talk's right edge, not beside it: the talk keeps its
+            // width, so opening one lays out none of its messages again (user #695: 出来话题页面的时候很卡).
+            talk.frame(maxWidth: .infinity)
+            // As wide as the room has to be for the stage to lie beside the talk, laid so by the layout.
+            Color.clear.allowsHitTesting(false).accessibilityHidden(true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { least = $0; model.roomLeast = $0 }
+            // The stage beside the talk (user #368), when something is on it and it is out; over it when the room is
+            // too narrow for both (lead #2926), the rest of the talk dimmed under what puts it away.
+            if stageOut {
+                let over = width > 0 && width < least
+                RoomScrim(help: "收起舞台") { model.stageShown = false }.transition(.opacity)
+                Rectangle().fill(Look.line).frame(width: 1)
+                RoomStagePanel(model: model, room: room, over: over)
+                    .background { if over { RoomScrim.lift } }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .animation(.easeOut(duration: 0.2), value: model.stageShown)
         .onChange(of: room.stage.count) { was, now in if now > was { model.stageShown = true; model.stageSelected = nil } }
         .onChange(of: topicOrderWord) { model.relayout() }
@@ -1503,26 +1546,72 @@ private struct RoomWriter: View {
     }
 }
 
-/// The talk and beside it the stage, `stage` wide — less when the talk can be no narrower than it is (a wide table in
-/// it, its cards with their buttons): the stage takes what the talk leaves, and is never laid on past the room's edge,
-/// under the members beside it (lead #2812: the stage's last tab cut through its icon there, and its file's lines).
+/// The talk and beside it the stage, up to half the room wide and never so wide the talk is narrower than 460 points —
+/// less when the talk can be no narrower than it is (a wide table in it, its cards with their buttons): the stage takes
+/// what the talk leaves, and is never laid on past the room's edge, under the members beside it (lead #2812: the stage's
+/// last tab cut through its icon there, and its file's lines). When the talk leaves the stage less than `stageLeast`, or
+/// less than it can be, the stage is laid over the talk's right instead, as wide as it would be beside it (lead #2926:
+/// beside it, it was given a sliver, an empty strip at 980 points).
+///
+/// Its subviews: the talk; a gauge, laid as wide as the room has to be for the stage to lie beside the talk (the talk's
+/// least alone while the stage is away); and while the stage is out, what dims the talk under it (nothing while it is
+/// beside it), the rule at its edge and the stage.
 private struct RoomTalkAndStage: Layout {
-    let stage: CGFloat
+    /// The stage beside the talk is never narrower: a file, a screen, a page still read in it.
+    static let stageLeast: CGFloat = 340
+    static func stage(in width: CGFloat) -> CGFloat { min(max(width * 0.5, stageLeast), max(width - 460, stageLeast)) }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         proposal.replacingUnspecifiedDimensions()
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let talk = subviews.first else { return }
-        let side = subviews.count == 3 ? Array(subviews.dropFirst()) : []
-        let least = side.isEmpty ? 0 : talk.sizeThatFits(ProposedViewSize(width: 0, height: bounds.height)).width
-        let stageWidth = side.isEmpty ? 0 : max(0, min(stage, bounds.width - 1 - least))
-        let talkWidth = bounds.width - (side.isEmpty ? 0 : stageWidth + 1)
-        talk.place(at: bounds.origin, proposal: ProposedViewSize(width: talkWidth, height: bounds.height))
-        guard side.count == 2 else { return }
-        side[0].place(at: CGPoint(x: bounds.minX + talkWidth, y: bounds.minY), proposal: ProposedViewSize(width: 1, height: bounds.height))
-        side[1].place(at: CGPoint(x: bounds.minX + talkWidth + 1, y: bounds.minY), proposal: ProposedViewSize(width: stageWidth, height: bounds.height))
+        guard subviews.count >= 2 else { return }
+        let talk = subviews[0], gauge = subviews[1], side = Array(subviews.dropFirst(2))
+        let height = bounds.height
+        let talkLeast = talk.sizeThatFits(ProposedViewSize(width: 0, height: height)).width
+        guard side.count == 3 else {
+            talk.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: height))
+            gauge.place(at: bounds.origin, proposal: ProposedViewSize(width: talkLeast, height: 0))
+            return
+        }
+        let (dim, rule, stage) = (side[0], side[1], side[2])
+        let stageLeast = max(Self.stageLeast, stage.sizeThatFits(ProposedViewSize(width: 0, height: height)).width)
+        let least = talkLeast + 1 + stageLeast
+        gauge.place(at: bounds.origin, proposal: ProposedViewSize(width: least, height: 0))
+        let beside = bounds.width >= least
+        let stageWidth = beside ? min(Self.stage(in: bounds.width), bounds.width - 1 - talkLeast)
+                                : max(0, min(bounds.width - 1, max(stageLeast, Self.stage(in: bounds.width))))
+        let edge = bounds.maxX - stageWidth - 1
+        talk.place(at: bounds.origin, proposal: ProposedViewSize(width: beside ? edge - bounds.minX : bounds.width, height: height))
+        dim.place(at: bounds.origin, proposal: beside ? .zero : ProposedViewSize(width: edge - bounds.minX, height: height))
+        rule.place(at: CGPoint(x: edge, y: bounds.minY), proposal: ProposedViewSize(width: 1, height: height))
+        stage.place(at: CGPoint(x: edge + 1, y: bounds.minY), proposal: ProposedViewSize(width: stageWidth, height: height))
+    }
+}
+
+/// What lies under a page laid over the room while there is no room for it beside it (the stage, the members' list):
+/// the room dimmed; a click on it puts the page away (lead #2926).
+private struct RoomScrim: View {
+    let help: String
+    let close: () -> Void
+
+    var body: some View {
+        // As dim as under a sheet (`RoomsColumns.sheet`).
+        Color.black.opacity(0.45).contentShape(Rectangle()).onTapGesture(perform: close).help(help).accessibilityHidden(true)
+    }
+
+    /// Under the page laid over the room: its ground, standing off the room as a topic's panel does (`topicPanel`) —
+    /// the shadow cast by the ground alone, not by what changes on the page.
+    static var lift: some View { LookLift() }
+
+    private struct LookLift: View {
+        @Environment(\.interfaceLook) private var look
+
+        var body: some View {
+            Rectangle().fill(Look.ground)
+                .shadow(color: .black.opacity(look.isClassic ? 0.12 : 0.25), radius: look.isClassic ? 16 : 8, x: -2)
+        }
     }
 }
 
