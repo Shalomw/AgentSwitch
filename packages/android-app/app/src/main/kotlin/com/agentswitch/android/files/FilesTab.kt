@@ -75,8 +75,12 @@ fun FilesSheet(onClose: () -> Unit) {
     val settings = LocalSettings.current
     val scope = rememberCoroutineScope()
     val demoScreen = if (LocalDemo.current) LocalDemoScreen.current else null
-    val session = remember { FilesSession(FilesSession.Mode.Tab, null) }
-    var started by remember { mutableStateOf(false) }
+    // Each Mac its own: another Mac starts from nothing of the last one's — not its folder pages, what they read and
+    // their versions, nor what was open or picked — and is shown once its place is known (review #3029: two Macs at
+    // their homes both had the first page's "root:", so the second was asked for the first one's folder).
+    val mac = model.profile?.fingerprint
+    val session = remember(mac) { FilesSession(FilesSession.Mode.Tab, null) }
+    var started by remember(mac) { mutableStateOf(false) }
 
     /** The demo screens' pages, as taps would open them (the Swift's `FilesTab.demo`). */
     fun demo() {
@@ -142,21 +146,12 @@ fun FilesSheet(onClose: () -> Unit) {
             return
         }
         if (started) return
-        session.root = model.files.lastPlace(model.profile?.fingerprint)
+        // Where the tab was on this Mac.
+        session.root = model.files.lastPlace(mac)
         started = true
     }
 
-    LaunchedEffect(model.openFilesRequest) { start() }
-    // Another Mac: where the tab was on that one.
-    var seen by remember { mutableStateOf(model.profile?.fingerprint) }
-    LaunchedEffect(model.profile?.fingerprint) {
-        val now = model.profile?.fingerprint
-        if (now == seen) return@LaunchedEffect
-        seen = now
-        session.endSelecting()
-        session.root = model.files.lastPlace(now)
-        session.stack = emptyList()
-    }
+    LaunchedEffect(model.openFilesRequest, mac) { start() }
 
     Column(Modifier.fillMaxSize().background(Theme.base)) {
         // A swipe down on the sheet's top edge sends it back, as its `Done` does.
@@ -172,7 +167,7 @@ fun FilesSheet(onClose: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) { Box(Modifier.size(width = 36.dp, height = 4.dp).background(Theme.inkDim, RoundedCornerShape(2.dp))) }
         Box(Modifier.weight(1f).fillMaxWidth().consumeWindowInsets(WindowInsets.statusBars)) {
-            if (started) FilesBrowser(session, onPick = { }, onClose = onClose)
+            if (started) androidx.compose.runtime.key(mac) { FilesBrowser(session, onPick = { }, onClose = onClose) }
         }
     }
 }
