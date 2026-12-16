@@ -33,13 +33,17 @@ struct TerminalWindowRoot: View {
 /// The bar: the title in its middle, the rest of it moves the window (a double click zooms, as a title bar's).
 private struct TerminalWindowBar: View {
     let model: TerminalWindowModel
+    /// Where the title is, in the bar: its help is given there (`WindowDragArea`'s `tip`).
+    @State private var titleFrame: CGRect = .zero
 
     var body: some View {
         ZStack {
-            WindowDragArea()
-            TerminalTitle(name: model.folder, git: model.gitWords, status: model.info?.status, help: model.help)
+            WindowDragArea(tip: BarTip(rect: titleFrame, text: model.help))
+            TerminalTitle(name: model.folder, git: model.gitWords, status: model.info?.status)
                 .allowsHitTesting(false)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("terminalWindowBar")) } action: { titleFrame = $0 }
         }
+        .coordinateSpace(.named("terminalWindowBar"))
     }
 }
 

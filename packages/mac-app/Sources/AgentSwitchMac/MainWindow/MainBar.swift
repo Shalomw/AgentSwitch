@@ -203,6 +203,8 @@ struct MainBar: View {
     /// Where the items at the bar's start end and those at its end begin, in the bar: the title keeps between them.
     @State private var startsEnd: CGFloat = 0
     @State private var endsStart: CGFloat = 0
+    /// Where the Terminals title is, in the bar: its help is given there.
+    @State private var titleFrame: CGRect = .zero
     private nonisolated static let space = "mainBar"
     let state: MainWindowState
     let head: TerminalHead
@@ -217,7 +219,7 @@ struct MainBar: View {
         ZStack {
             // The bar's empty part; on Terminals its menu puts the terminal on screen in a window of its own
             // (docs/dispatch-v0.md §1 单独的窗口; the list's menu has it too).
-            WindowDragArea()
+            WindowDragArea(tip: state.page == .terminals ? BarTip(rect: titleFrame, text: head.help) : nil)
                 .contextMenu {
                     // A terminal of another node stays in this window: its own windows are this Mac's terminals'.
                     if state.page == .terminals, !head.name.isEmpty, state.node == nil {
@@ -294,7 +296,8 @@ struct MainBar: View {
             BarTitlePlace(start: startsEnd, end: endsStart) {
                 switch state.page {
                 case .terminals:
-                    TerminalTitle(name: head.name, git: head.git, status: head.status, help: head.help).allowsHitTesting(false)
+                    TerminalTitle(name: head.name, git: head.git, status: head.status).allowsHitTesting(false)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { titleFrame = $0 }
                 case .dispatch:
                     DispatchTitleView(title: BarTitle("Dispatch · 调度台"))
                 case .browser:
@@ -572,11 +575,11 @@ private struct BarTitleMark: View {
 /// it (2026-10-01, user: 应该和当前 agent 的工作目录保持一致，并显示 git 状态), with the status mark (the spinner while
 /// busy, amber while it waits, hollow once ended).
 struct TerminalTitle: View {
-    /// The folder the agent works in, its git, the terminal's status; its own name and the path under the pointer.
+    /// The folder the agent works in, its git, the terminal's status. Its own name and the path under the pointer are
+    /// the bar's (`WindowDragArea`'s `tip`): the title lets clicks through to move the window.
     let name: String
     let git: String
     let status: String?
-    let help: String
 
     var body: some View {
         // Short of room the git goes first, then the folder's name is cut in the middle (lead #3441); the mark stays.
@@ -584,7 +587,6 @@ struct TerminalTitle: View {
             line(git: true)
             line(git: false)
         }
-        .help(help)
         .padding(.horizontal, 12)
         .frame(maxWidth: 460)
     }
@@ -768,11 +770,32 @@ struct PixelKeySeat: View {
 /// The bar's empty part: it moves the window, and a double click does what the system's title bars do (zoom, minimise
 /// or nothing, System Settings › Desktop & Dock).
 struct WindowDragArea: NSViewRepresentable {
+    /// What shows under the pointer over a part of it. A title over it lets clicks through to it, to move the window,
+    /// and so gets no hover of its own: its help is given here, over its place (lead #3441, #3451: the whole name, when
+    /// the title is cut short).
+    var tip: BarTip?
+
     func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: NSView, context: Context) { (view as? DragView)?.tip = tip?.text.isEmpty == false ? tip : nil }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? { proposal.replacingUnspecifiedDimensions() }
 
-    final class DragView: NSView {
+    final class DragView: NSView, NSViewToolTipOwner {
+        /// From the top, as SwiftUI's frames are: the tip's place is a frame in the bar.
+        override var isFlipped: Bool { true }
+
+        var tip: BarTip? {
+            didSet {
+                guard tip != oldValue else { return }
+                removeAllToolTips()
+                // The view says the words itself: AppKit does not keep a tip's owner.
+                if let tip, !tip.rect.isEmpty { addToolTip(tip.rect, owner: self, userData: nil) }
+            }
+        }
+
+        func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+            tip?.text ?? ""
+        }
+
         override func mouseDown(with event: NSEvent) {
             guard event.clickCount == 2 else { window?.performDrag(with: event); return }
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
@@ -782,6 +805,12 @@ struct WindowDragArea: NSViewRepresentable {
             }
         }
     }
+}
+
+/// A help on a bar's part: where (in the bar, from its top left) and what it says.
+struct BarTip: Equatable {
+    var rect: CGRect
+    var text: String
 }
 
 /// The page container as it is (the window keeps it; SwiftUI only places it).
