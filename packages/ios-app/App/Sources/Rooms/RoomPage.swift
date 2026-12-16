@@ -31,8 +31,9 @@ struct RoomPage: View {
     @State private var ownAvatar = false
     @State private var adding = false
     @State private var editing = false
-    /// The page's width, of which the room's menu's button takes what the bar's buttons leave (lead #3321).
-    @State private var pageWidth: CGFloat = 0
+    /// The window's width and what its controls take of its top leading corner (iPadOS 26), of which the room's
+    /// menu's button takes what the bar's buttons leave (lead #3321, #3379).
+    @State private var bar = TitleBar()
     @State private var confirmDelete = false
     /// The message the user asked to delete, while its confirmation is open (user #278).
     @State private var deletingMessage: RoomMessage?
@@ -122,7 +123,7 @@ struct RoomPage: View {
     var body: some View {
         let detail = model.detail
         page(detail)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .background { Color.clear.ignoresSafeArea().onGeometryChange(for: TitleBar.self) { TitleBar($0) } action: { bar = $0 } }
         .toolbar {
             // Two looks of the bar, Settings › Topics (user #971): either way the name is seen whole.
             let titleMenu = RoomHeaderStyle.load(headerStyle) == .titleMenu
@@ -517,17 +518,18 @@ struct RoomPage: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// The widest the room's menu's button may be, centred between the back button and the topics one (lead #3321):
-    /// a menu's label is laid out as wide as it would be, not as wide as the bar lets it, so it is told. Nil until the
-    /// page is measured.
+    /// The widest the room's menu's button may be, between the back button and the topics one (lead #3321): a menu's
+    /// label is laid out as wide as it would be, not as wide as the bar lets it, so it is told. The back button ends
+    /// 60pt in, further where the window's controls are in the corner (an iPad, #3379); the topics button takes up to
+    /// 84pt and 9pt a digit of its count (the largest text, measured on an SE); 8pt apart from each. Nil until measured.
     private func titleMenuWidth(_ detail: RoomDetail?) -> CGFloat? {
-        guard pageWidth > 0 else { return nil }
-        var side: CGFloat = 64
+        guard bar.width > 0 else { return nil }
+        var trailing: CGFloat = 68
         if RoomTopicEntry.load(topicEntry).bar, let detail {
             let open = RoomTopicList.badge(detail).open
-            side = max(side, 88 + (open > 0 ? 8 * CGFloat(String(open).count) : 0))
+            trailing = 92 + (open > 0 ? 9 * CGFloat(String(open).count) : 0)
         }
-        return max(pageWidth - 2 * side, 0)
+        return max(bar.width - (68 + bar.corner) - trailing, 0)
     }
 
     /// Under the name: as much as the bar has room for, never without the pause nor the time (lead #3321).
@@ -1343,6 +1345,19 @@ private struct RoomWriter: View {
                 .buttonStyle(.plain).accessibilityLabel("Close")
         }
         .foregroundStyle(.secondary)
+    }
+}
+
+/// The window as the room's bar has it: how wide, and how far its controls reach into its top leading corner.
+private struct TitleBar: Equatable {
+    var width: CGFloat = 0
+    var corner: CGFloat = 0
+
+    init() {}
+
+    init(_ window: GeometryProxy) {
+        width = window.size.width
+        if #available(iOS 26.0, *) { corner = window.containerCornerInsets.topLeading.width }
     }
 }
 
