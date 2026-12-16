@@ -57,16 +57,24 @@ public final class ResponseCache: Sendable {
 /// Reads asked for again while the same one is on its way share its answer (user #804: 同一请求合并).
 public actor ReadCoalescer {
     private var running: [String: Task<Answer, Error>] = [:]
+    /// Told the key of each read that shares one on its way, as it does: a test waits for that, not on a clock
+    /// (lead #3088).
+    private let joined: (@Sendable (String) -> Void)?
 
     public struct Answer: @unchecked Sendable {
         let data: Data
         let response: HTTPURLResponse
     }
 
-    public init() {}
+    public init() { joined = nil }
+
+    init(joined: @escaping @Sendable (String) -> Void) { self.joined = joined }
 
     func run(_ key: String, _ body: @escaping @Sendable () async throws -> Answer) async throws -> Answer {
-        if let task = running[key] { return try await task.value }
+        if let task = running[key] {
+            joined?(key)
+            return try await task.value
+        }
         let task = Task { try await body() }
         running[key] = task
         defer { running[key] = nil }

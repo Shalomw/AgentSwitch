@@ -21,20 +21,23 @@ final class ReadsInOrderTests: XCTestCase {
         private let lock = NSLock()
         private var sent: Set<Int> = []
         private var opened: Set<Int> = []
-        private var sentWaiters: [Int: [CheckedContinuation<Void, Never>]] = [:]
+        private var allOpen = false
+        private var ended = false
+        private var waits = 0
+        private var sentWaiters: [Int: [(id: Int, go: CheckedContinuation<Void, Never>)]] = [:]
         private var openWaiters: [Int: [CheckedContinuation<Void, Never>]] = [:]
 
         /// Request `n` is out (the transport has it); `held`: its answer waits for `open(n)`.
         func pass(_ n: Int, held: Bool) async {
             let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
                 sent.insert(n)
-                return sentWaiters.removeValue(forKey: n) ?? []
+                return (sentWaiters.removeValue(forKey: n) ?? []).map(\.go)
             }
             ready.forEach { $0.resume() }
             guard held else { return }
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
                 let go = lock.withLock { () -> Bool in
-                    if opened.contains(n) { return true }
+                    if allOpen || opened.contains(n) { return true }
                     openWaiters[n, default: []].append(c)
                     return false
                 }
@@ -42,16 +45,44 @@ final class ReadsInOrderTests: XCTestCase {
             }
         }
 
-        /// Until request `n` is out.
-        func out(_ n: Int) async {
+        /// Until request `n` is out, and whether it is: not if the reads are over first (`end()`), or, a fault, nothing
+        /// went for `limit` — so a wrong count fails the test and does not hang it (lead #3088).
+        @discardableResult
+        func out(_ n: Int, within limit: Duration = .seconds(10)) async -> Bool {
+            var timer: Task<Void, Never>?
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                let go = lock.withLock { () -> Bool in
-                    if sent.contains(n) { return true }
-                    sentWaiters[n, default: []].append(c)
-                    return false
+                let id = lock.withLock { () -> Int? in
+                    if sent.contains(n) || ended { return nil }
+                    waits += 1
+                    sentWaiters[n, default: []].append((waits, c))
+                    return waits
                 }
-                if go { c.resume() }
+                guard let id else { return c.resume() }
+                timer = Task {
+                    try? await Task.sleep(for: limit)
+                    self.stopWaiting(n, id)
+                }
             }
+            timer?.cancel()
+            return lock.withLock { sent.contains(n) }
+        }
+
+        private func stopWaiting(_ n: Int, _ id: Int) {
+            let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                guard let i = sentWaiters[n]?.firstIndex(where: { $0.id == id }) else { return nil }
+                return sentWaiters[n]?.remove(at: i).go
+            }
+            waiter?.resume()
+        }
+
+        /// The reads are over: nothing more goes out, so no one waits for it.
+        func end() {
+            let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                ended = true
+                defer { sentWaiters = [:] }
+                return sentWaiters.values.flatMap { $0.map(\.go) }
+            }
+            ready.forEach { $0.resume() }
         }
 
         /// Request `n`'s answer goes.
@@ -59,6 +90,16 @@ final class ReadsInOrderTests: XCTestCase {
             let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
                 opened.insert(n)
                 return openWaiters.removeValue(forKey: n) ?? []
+            }
+            ready.forEach { $0.resume() }
+        }
+
+        /// Every answer goes, those held now and any after.
+        func openAll() {
+            let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                allOpen = true
+                defer { openWaiters = [:] }
+                return openWaiters.values.flatMap { $0 }
             }
             ready.forEach { $0.resume() }
         }
@@ -75,7 +116,7 @@ final class ReadsInOrderTests: XCTestCase {
         var error: APIError?
     }
 
-    private func api(_ script: [Scripted], coalesce: Bool = false, endpoints: EndpointProviding? = nil) -> (AgentSwitchAPI, FakeTransport, Gates) {
+    private func api(_ script: [Scripted], coalescer: ReadCoalescer? = nil, endpoints: EndpointProviding? = nil) -> (AgentSwitchAPI, FakeTransport, Gates) {
         let gates = Gates()
         let transport = FakeTransport { req, n in
             let s = n < script.count ? script[n] : Scripted(body: "more")
@@ -88,7 +129,7 @@ final class ReadsInOrderTests: XCTestCase {
         }
         var api = AgentSwitchAPI(endpoints: endpoints ?? RotatingEndpoints([lan]), transport: transport, token: "t")
         api.cache = ResponseCache(folder: folder)
-        api.coalescer = coalesce ? ReadCoalescer() : nil
+        api.coalescer = coalescer
         return (api, transport, gates)
     }
 
@@ -265,17 +306,16 @@ final class ReadsInOrderTests: XCTestCase {
 
     /// Review #2622 ①: numbered where the read goes out; one shared takes what it comes to.
     func testThoseSharingAReadTakeWhatItComesTo() async throws {
-        let endpoints = CountingEndpoints(lan)
+        let shares = expectation(description: "the third read shares the first, on its way")
         let (api, transport, gates) = api([Scripted(held: true, body: "v0", etag: "\"0\""), Scripted(body: "v1", etag: "\"1\"")],
-                                          coalesce: true, endpoints: endpoints)
+                                          coalescer: ReadCoalescer(joined: { _ in shares.fulfill() }))
         let first = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
         await gates.out(0)
         let whole = try await ReadsInOrderTests.read(api, ["rooms"])
         let joined = Task { try await ReadsInOrderTests.read(api, ["rooms"], etag: "\"A\"") }
-        // Asked for its address; what is left before it shares the read on its way waits on no clock: given every
-        // turn to get there.
-        await endpoints.handedOut(3)
-        for _ in 0..<1_000 { await Task.yield() }
+        // The first's answer goes once the third has joined it, as the coalescer says (lead #3088); the time limit is
+        // only for a fault, where it never joins.
+        await fulfillment(of: [shares], timeout: 10)
         gates.open(0)
         let one = try await first.value
         let three = try await joined.value
@@ -324,37 +364,6 @@ final class ReadsInOrderTests: XCTestCase {
             return endpoint
         }
         func reportFailure(_ endpoint: APIEndpoint) async {}
-    }
-
-    /// One address, the times it was asked for counted: the test waits until a read has asked.
-    final class CountingEndpoints: EndpointProviding, @unchecked Sendable {
-        private let address: APIEndpoint
-        private let lock = NSLock()
-        private var asked = 0
-        private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
-        init(_ endpoint: APIEndpoint) { address = endpoint }
-        func endpoint() async throws -> APIEndpoint {
-            let ready = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-                asked += 1
-                let go = waiters.filter { $0.0 <= asked }.map(\.1)
-                waiters.removeAll { $0.0 <= asked }
-                return go
-            }
-            ready.forEach { $0.resume() }
-            return address
-        }
-        func reportFailure(_ endpoint: APIEndpoint) async {}
-        /// Until it was asked for `n` times.
-        func handedOut(_ n: Int) async {
-            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                let go = lock.withLock { () -> Bool in
-                    if asked >= n { return true }
-                    waiters.append((n, c))
-                    return false
-                }
-                if go { c.resume() }
-            }
-        }
     }
 
     func testAnErrorOfTheMacMomentIsNoAnswerToGiveAnother() async throws {
@@ -437,15 +446,22 @@ final class ReadsInOrderTests: XCTestCase {
             var built = AgentSwitchAPI(endpoints: RotatingEndpoints([lan]), transport: transport, token: "t")
             built.cache = ResponseCache(folder: folder.appendingPathComponent("\(status)", isDirectory: true))
             let api = built
-            let old = Task { try await api.rooms(etag: nil) }
-            // A page with copy A reads on, answered while each of the old one's readings is out.
+            let old = Task {
+                defer { gates.end() }
+                return try await api.rooms(etag: nil)
+            }
+            // A page with copy A reads on, answered while each of the old one's readings is out. Fewer readings than
+            // that (a fault): the wait for the next ends with the old one, and the count says so (lead #3088).
             for k in 0..<3 {
-                await gates.out(k)
+                guard await gates.out(k) else {
+                    XCTFail("\(status): read whole \(wholes.value) times, not 3")
+                    break
+                }
                 _ = try? await api.rooms(etag: "\"A\"")
                 gates.open(k)
             }
-            // One reading more than it may (a fault): answered at once, so the count says so and nothing hangs.
-            for k in 3..<10 { gates.open(k) }
+            // Readings more than it may (a fault): answered at once, so the count says so and nothing hangs.
+            gates.openAll()
             let got: (list: RoomList, etag: String?)?
             do { got = try await old.value } catch {
                 return XCTFail("\(status): an old answer given as \(error)")

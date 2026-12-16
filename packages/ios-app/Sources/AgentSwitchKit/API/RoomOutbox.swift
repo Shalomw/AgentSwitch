@@ -136,8 +136,10 @@ public final class RoomOutbox {
     }
 
     /// The wait before sending again, a function and not a closure written as `sleep`'s default: built by Xcode 26.6
-    /// (Swift 6.3.3) and run on iOS and macOS 26, awaiting such a default closure that sleeps aborted with "freed
-    /// pointer was not the last allocation" (ConnectionManager's `pause`, fdddb2b7, lead #3042, #3073).
+    /// (Swift 6.3.3) and run on macOS 26 (GitHub's `swift test`), awaiting such a default closure that sleeps aborted
+    /// with "freed pointer was not the last allocation" (ConnectionManager's `pause`, fdddb2b7, lead #3042, #3073).
+    /// Not seen on an iOS 26 phone, but the app's queue waits with this default, so it is kept clear of the same risk
+    /// (review #3098).
     nonisolated private static func pause(_ delay: Duration) async throws {
         try await Task.sleep(for: delay)
     }
