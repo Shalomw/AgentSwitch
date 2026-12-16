@@ -149,6 +149,9 @@ final class MainWindowState {
     @ObservationIgnored private var pointerOnRail = false
     @ObservationIgnored private var railTimer: Task<Void, Never>?
 
+    /// The app's own window, not one opened for a node: it alone offers a newer release (UpdateStrip).
+    @ObservationIgnored var offersUpdates = false
+
     init(page: MainPage, railHidden: Bool = false) {
         self.page = page
         self.railHidden = railHidden

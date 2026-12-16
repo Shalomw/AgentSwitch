@@ -85,6 +85,8 @@ final class AppModel {
     /// The rooms' settings of the node Settings › Channels shows (lead #2493), kept past the page: a change on its way
     /// is still known when the page is made anew.
     let roomSettings = RoomSettingsHolder()
+    /// The newest release, looked for every six hours and offered in the window and the menu (lead #3512).
+    let releases = ReleaseUpdates(defaults: .standard)
     /// The device list has been read at least once; until then the checklist and the first-run wizard do not know
     /// whether a phone is paired.
     private(set) var devicesKnown = false
@@ -150,6 +152,8 @@ final class AppModel {
         daemon = ProcessSupervisor(name: "daemon", preflight: { await RuntimePreflight.daemon(box.get()) },
                                    observer: { [weak self] s in Task { @MainActor in self?.daemonChanged(s) } })
         bonjour.onStatus = { [weak self] line in self?.bonjourStatus = line }
+        releases.client = { [weak self] in self?.client }
+        releases.ready = { [weak self] in self?.daemonReady ?? false }
     }
 
     var client: DaemonClient {
@@ -192,6 +196,7 @@ final class AppModel {
             sweepAgentStore()
             await daemon.start()
             startPolling()
+            releases.start()
             detectEnvironment()
             watchAgentUpdates()
             shareAgents()
@@ -651,6 +656,8 @@ final class AppModel {
         tailscale = fresh ? DemoData.tailscaleStopped : DemoData.tailscale
         bonjourStatus = StatusLine("Published · Port 4713", .ok)
         stagedUpdate = fresh ? nil : DemoData.stagedBuild
+        // Settings shows the made-up release; the window and the menu keep their usual look.
+        releases.offers = false
         quota = DemoData.quota(now: now, fresh: fresh)
     }
     #endif

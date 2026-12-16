@@ -427,3 +427,17 @@ Mac 图标栏与侧边导航（rail）的每个图标都是 `ShadedSprite` 明�
 - **Window**：系统的。**Help**：只留系统的搜索（应用没有帮助文档，默认那一项只会说“没有帮助”）。
 - **快捷键由谁接**：仍由原来的地方先接，包括主窗口的 `MainShortcut`、Terminals 页的 `TerminalsPageKey`、设置窗口和单独终端窗口各自的按键处理。它们在事件到达菜单之前就把键拿走了，所以同一个键不会被处理两次。只有没有窗口接的时候（比如设置窗口在前）才落到菜单上，做的还是同一件事。
 - **验证**：`-designPreview <目录> -designPreviewOnly menus` 把 AppKit 实际拿到的菜单逐项写进 `menus.txt`（标题、快捷键、是否变灰），用来检查菜单内容。没有截到真实打开着的菜单的图：在预览模式里弹出菜单没显示出来，那个办法已经撤掉。
+
+
+## 12. 新版本提示（2026-12-17，lead #3512，用户 #3508、#3522）
+
+设置 › General › App Updates 早就能检查、下载、校验、确认后安装 GitHub 上的新正式版，但要用户自己点进去按 `Check for Updates`，所以有新版也不知道。现在 Mac 自己查，查到就在主窗口和菜单栏里说。手机这次不动。
+
+- **什么时候查**：App 启动后等本机服务答应了查一次，之后每 6 小时一次；没查成（服务还没起来、GitHub 不答）30 分钟后再试。查的就是设置里那个按钮调的 `POST /update/release/check`，只看版本号，不下载。本机服务说这台 Mac 装不了（不是从 App 运行的，`supported` 为假）就不提示。
+- **主窗口**：栏下面一条（`MainWindow/UpdateStrip.swift`，和“正在使用另一个节点”那条同一个样子），只在 App 自己开的那个窗口里有，为某个节点单开的窗口里没有。写 `AgentSwitch 1.5.x 可以更新`，三个按钮：
+  - `Update…`：先再查一次（服务重启过就不认得之前查到的版本），再让服务下载、校验，条上转圈写“正在下载并校验”；校验好了 App 在前台就弹出和设置里一样的确认（`Install & Restart` / `Cancel`），不在前台就等用户回来，条上改写“已下载并校验，可以安装”，按钮变成 `Install…`。下载失败条上变红写原因，`Update…` 可以再试。确认后走设置里原有的安装。
+  - `Skip This Version`：这个版本不再提示，更新的版本出来再提示（记在 `updates.skipped`）。
+  - `Don't Remind Me`：以后都不提示，就是把设置里的 `Check for Updates Automatically` 关掉（`updates.autoCheck`，默认开），想要时在那里再打开，打开时马上查一次。
+- **菜单栏**：在“New Build”那行下面一行，同样的话和同样三个选择；字放不下时 `Update…` 换到下一行。
+- **设置**：App Updates 一节的状态和主窗口、菜单栏是同一份（`ReleaseUpdates`，AppModel 里一个），在哪里点都一样；这一节末尾加了开关 `Check for Updates Automatically`。
+- **验证**：临时探针（没有提交）对着一个只答 `/update/release` 的假服务，用鼠标事件真点主窗口条上、菜单栏那一行和设置里的开关，两种外观各一遍：启动后查到 9.9.9、`Update…` 第一次下载失败、再点校验好弹确认点 Cancel、`Install…` 确认后假服务收到 install（什么也没装）、`Skip This Version` 后再查不提示、出 9.9.10 又提示、`Don't Remind Me` 后都不见、设置里打开又查到。App 在前台时自动弹确认这一步是把“在前台”换成真来测的，没有真的把 App 切到前台。
