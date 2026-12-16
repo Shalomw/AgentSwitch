@@ -127,7 +127,7 @@ public enum LinkOpening {
         case .http(status: 404, message: let message)?:
             if case .web = link { return .noBrowser }
             return .refused(message.isEmpty ? "文件不存在。" : message)
-        case .unreachable?, .offline?, .transport?:
+        case .unreachable?, .offline?, .transport?, .unsent?:
             return .notConnected
         default:
             return .refused(error.localizedDescription)

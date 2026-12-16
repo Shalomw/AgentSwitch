@@ -14,7 +14,7 @@ extension AgentSwitchAPI: MacFileSource {
         let query = Self.pathQuery(path) + (hidden ? [URLQueryItem(name: "hidden", value: "1")] : [])
         do {
             return try await versioned(["files"], query: query, etag: etag)
-        } catch APIError.transport {
+        } catch let error as APIError where error.isTransport {
             return try await versioned(["files"], query: query, etag: etag)
         }
     }

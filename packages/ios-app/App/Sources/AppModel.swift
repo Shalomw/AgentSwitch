@@ -143,6 +143,8 @@ final class AppModel {
         self.vault = vault
         loadSaved()
         rooms.newAttention = { [weak self] items in self?.tellAttention(items) }
+        // The outbox sends with the API of the Mac in use when each message goes.
+        rooms.apiNow = { [weak self] in self?.api }
         let push = push
         live.tokens = { id, token in Task { @MainActor in push.received(activity: id, token: token) } }
         live.startToken = { token in Task { @MainActor in push.received(start: token) } }
@@ -363,6 +365,8 @@ final class AppModel {
     private func connect(token: String, transport: PinnedSessionTransport) {
         guard let profile else { return }
         stopConnection()
+        // A connection of its own: the first address it finds wakes what waits.
+        outboxWakes.reset()
         // The network followed from the start: nothing asks the Mac before its first reading is in (review #2557).
         let manager = ConnectionManager(book: profile, token: token, discovery: BonjourDiscovery(),
                                         prober: HTTPEndpointProber(transport: transport), paths: NetworkPathMonitor())
@@ -405,6 +409,8 @@ final class AppModel {
         heard = state
         let wasConnected = connection.endpoint != nil
         connection = state
+        // An address where there was none, or another — the same Wi-Fi back too (review #2689): what waits goes.
+        if outboxWakes.connection(state.endpoint) { rooms.outbox.connected() }
         connectionProgress = connectionProgress.after(state)
         if state != .selecting, let manager { Task { self.routeReport = await manager.lastReport } }
         if state.endpoint != nil && !wasConnected {
@@ -465,6 +471,7 @@ final class AppModel {
         // The current Mac asked again: whether it pushes may have changed while the phone slept (review #1613); with
         // no Mac left, the permits put aside still tried with their relays (review #1629).
         registerPush(again: profile?.fingerprint)
+        rooms.outbox.front()
         guard let manager, connection != .unauthorized else { return }
         let before = connection.endpoint
         fronts += 1
@@ -474,12 +481,16 @@ final class AppModel {
             // Still in front from this same return, on the same Mac's connection (review #2638): a check that ends
             // after the app went behind again, or came forward anew, reads nothing.
             guard front == fronts, !wentBehind, manager === self.manager else { return }
+            // Checked in front: what waited behind goes now (batch2-ios.md §4).
+            if state.endpoint != nil { rooms.outbox.connected() }
             if let endpoint = state.endpoint, endpoint == before { await refreshAddresses() }
         }
     }
 
     /// Returns to the front, and goes behind: a check begun on one return sees by it whether it is still that one.
     @ObservationIgnored private var fronts = 0
+    /// The connection's address as the outbox last heard it: one where there was none, or another, wakes it.
+    @ObservationIgnored private var outboxWakes = OutboxWakes()
     /// Each Mac's reads in the order they went out (ReadsInOrder), kept across its connections.
     @ObservationIgnored private var readOrders: [String: ReadsInOrder] = [:]
 
@@ -491,6 +502,8 @@ final class AppModel {
     /// The app went behind: no timed retries till it is in front again (`resume` checks then, the count from one).
     func wentBackground() {
         fronts += 1
+        // Behind, nothing goes again on a timer; what is on its way goes on in the time asked for (RoomsStore).
+        rooms.outbox.leave()
         guard let manager else { return }
         Task { await manager.background() }
     }

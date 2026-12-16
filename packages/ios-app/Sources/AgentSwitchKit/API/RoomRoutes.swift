@@ -274,9 +274,12 @@ extension AgentSwitchAPI {
     /// The user speaks; who it is for is read from the `@names` in the text. `files`: what it comes with, by where
     /// each is on the Mac (`RoomMessage.maxFiles` at most).
     @discardableResult
-    public func say(_ text: String, in room: String, replyTo: Int? = nil, files: [String] = [], task: Int? = nil, topic: Int? = nil, alsoRoom: Bool = false) async throws -> RoomSaid {
-        try await post(["rooms", room, "messages"], body: SayBody(text: text, replyTo: replyTo, files: files.isEmpty ? nil : files, task: task,
-                                                                   topic: topic, alsoRoom: topic != nil && alsoRoom ? true : nil))
+    /// `cid`: the app's own number for it (`Idempotency-Key`), the same each time it is sent again — a Mac that knows it
+    /// gives back the message it has instead of a second one (lead #2490).
+    public func say(_ text: String, in room: String, replyTo: Int? = nil, files: [String] = [], task: Int? = nil, topic: Int? = nil, alsoRoom: Bool = false,
+                    cid: String? = nil) async throws -> RoomSaid {
+        let body = SayBody(text: text, replyTo: replyTo, files: files.isEmpty ? nil : files, task: task, topic: topic, alsoRoom: topic != nil && alsoRoom ? true : nil)
+        return try await send("POST", ["rooms", room, "messages"], body: body, headers: cid.map { ["Idempotency-Key": $0] } ?? [:])
     }
 
     /// A topic whole (the Mac's #568): the message it hangs from first, then its replies.

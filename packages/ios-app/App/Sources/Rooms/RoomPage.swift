@@ -147,6 +147,8 @@ struct RoomPage: View {
             if let exported { ActivitySheet(items: [exported]) { endExport() } }
         }
         .task(id: app.connection.endpoint) {
+            // What the room's reads hold of the user's is off the outbox.
+            model.read = { [weak rooms = app.rooms] room, messages in rooms?.outbox.seen(room, messages) }
             while !Task.isCancelled {
                 // Read only from the Mac the room is on: another one shown has no such room (and its answer is not
                 // this one's).
@@ -159,6 +161,10 @@ struct RoomPage: View {
         .onChange(of: model.confirmedAt) {
             guard let at = model.confirmedAt, let seats = model.detail?.seats else { return }
             app.rooms.retries.settle(mac: model.mac, seats: seats, askedAt: at)
+        }
+        // The Mac said a message of the user's back: the room read again whole, the message shown meanwhile.
+        .onChange(of: app.rooms.said[model.id]?.last?.seq) { _, seq in
+            if seq != nil, app.profile?.fingerprint == model.mac { Task { await model.readAgain(app.api) } }
         }
         // Asked to open somewhere (等你处理): once the room is there.
         .onChange(of: model.detail != nil, initial: true) { _, here in if here { openAsked() } }
@@ -274,7 +280,7 @@ struct RoomPage: View {
         .background { ZStack { Theme.base; if !look.isClassic { Scanlines() } }.ignoresSafeArea() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let detail {
-                RoomWriter(model: model, seats: detail.seats, writing: $writing) { Task { await model.send(app.api) } }
+                RoomWriter(model: model, seats: detail.seats, writing: $writing) { model.send(into: app.rooms, api: app.api) }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { writerHeight = $0 }
             }
         }
@@ -390,6 +396,12 @@ struct RoomPage: View {
                 model.demoSend("第一条。")
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { model.demoSend("第二条，紧跟着。") }
             }
+        // Sent and not on the Mac yet (batch2-send.md): one Sending, one Not Sent with the Mac's reason.
+        case "roomsending":
+            app.rooms.outbox.demo([
+                RoomOutgoing(room: model.id, text: "好，我先把 PROCESS-NAME 的规则去掉，再拉一次配置。", at: Date().addingTimeInterval(-30), state: .notSent, why: "文件超过 25 MB，没有发出"),
+                RoomOutgoing(room: model.id, text: "拉好了告诉我。", at: Date()),
+            ])
         case "roomadd": adding = true
         case "roomnotes": notes = true
         case "roomboard": board = true
@@ -611,12 +623,16 @@ struct RoomPage: View {
     }
 
     private func timeline(_ detail: RoomDetail) -> some View {
-        let messages = model.shown
+        let messages = model.shown(with: app.rooms.said[model.id] ?? [])
+        // What the user sent that the Mac has not said back yet: at the end, as the user's own (batch2-send.md) —
+        // for the Mac in use only.
+        let waiting = app.profile?.fingerprint == model.mac ? app.rooms.outbox.items.filter { $0.room == model.id && $0.inRoom } : []
+        let outgoing = Dictionary(waiting.map { ($0.shownSeq, $0) }, uniquingKeysWith: { a, _ in a })
         // A topic's foot, or its closed line, keeps the next message from running on under it.
         let topics = detail.topics.filter { $0.value.shows }
         // A topic's replies and the answers said in the room, one foot under the message (user #724).
         let threads = RoomThread.of(messages, topics: topics, readSeq: model.seenAtOpen ?? detail.room.readSeq)
-        let all = RoomRow.rows(messages, apart: Set(topics.keys).union(threads.keys))
+        let all = RoomRow.rows(messages + waiting.map(\.standIn), apart: Set(topics.keys).union(threads.keys))
         // The last rows only (user #617: 点开群聊要等 1 到 2 秒): laying out the 200 the Mac sends held the push up.
         let rows = Array(all.suffix(drawnRows))
         let hidden = all.count - rows.count
@@ -654,12 +670,13 @@ struct RoomPage: View {
                             }
                             .id(row.id)
                         } else {
+                        let waitingOne = outgoing[row.id]
                         RoomMessageRow(row: row, detail: detail, handles: handles,
                                        quoted: row.message.replyTo.flatMap { model.message($0) },
                                        forMe: row.message.to.contains(RoomSeat.you) && row.message.seq > (model.seenAtOpen ?? .max) && !seenForMe.contains(m.seq),
                                        flashing: flash == row.id,
                                        openCard: { openCard($0) },
-                                       reply: { model.replyTo = row.message.seq; writing = true },
+                                       reply: waitingOne != nil ? nil : { model.replyTo = row.message.seq; writing = true },
                                        mention: { mention($0) },
                                        openFile: { showFile($0) },
                                        jump: { seq in Task { if let said = await model.reveal(seq, api: app.api) { app.banner = said } } },
@@ -670,7 +687,8 @@ struct RoomPage: View {
                                        openTopic: { openTopic = $0 },
                                        topicOf: { topicRoot(of: $0, detail: detail) },
                                        viewPicture: { openRoomPictures(RoomPictureSet.of(model.roomMessages, tapped: $1, in: $0), into: $viewing) },
-                                       seen: { withAnimation(.easeOut(duration: 0.8)) { _ = seenForMe.insert(m.seq) } })
+                                       seen: { withAnimation(.easeOut(duration: 0.8)) { _ = seenForMe.insert(m.seq) } },
+                                       outgoing: waitingOne, outbox: app.rooms.outbox)
                             .opacity(flight?.row.id == row.id ? 0 : 1)
                             .background {
                                 if flight?.row.id == row.id {
@@ -700,8 +718,9 @@ struct RoomPage: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: messages.last?.seq) {
-                if atEnd || messages.last?.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
+            // A message at the end — the user's own waiting row too: in view.
+            .onChange(of: all.last?.id) {
+                if atEnd || all.last?.message.from == RoomSeat.you { withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) } } else { unseen = true }
                 land(rows)
             }
             // The Mac's answer after the room had it, or with another's message after it (review #1078): by its seq.
@@ -929,6 +948,9 @@ struct RoomMessageRow: View {
     var viewPicture: ((_ message: RoomMessage, _ path: String) -> Void)? = nil
     /// Marked `forMe` and on the screen two seconds: seen, its amber fades (user #991).
     var seen: (() -> Void)? = nil
+    /// Sent and not said back by the Mac yet (batch2-send.md): its foot says how it goes; Retry and Delete.
+    var outgoing: RoomOutgoing? = nil
+    var outbox: RoomOutbox? = nil
     @Environment(\.interfaceLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A long message opened whole (user #280: 发送的消息太长的话可以折叠).
@@ -969,7 +991,7 @@ struct RoomMessageRow: View {
                     if row.continues, inRoom { roomTag }
                     if let n = m.replyTo, n != threadRoot { quote(n) }
                     said(m, own: m.from == RoomSeat.you)
-                    readers(m)
+                    if let outgoing { RoomOutgoingFoot(outgoing: outgoing, outbox: outbox) } else { readers(m) }
                     if let topic, let openTopic { RoomTopicFoot(info: topic, detail: detail) { openTopic(m.seq) } }
                 }
             }
@@ -998,6 +1020,12 @@ struct RoomMessageRow: View {
             .modifier(SeenAfter(on: forMe && seen != nil, seconds: 2) { seen?() })
             .contentShape(Rectangle())
             .contextMenu {
+                if let outgoing {
+                    // Not on the Mac yet: its words, sent again, or taken off the phone.
+                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
+                    if outgoing.state == .notSent { Button("Retry", systemImage: "arrow.clockwise") { outbox?.retry(outgoing.cid) } }
+                    Button("Delete", systemImage: "trash", role: .destructive) { outbox?.remove(outgoing.cid) }
+                } else {
                 if !m.deleted, let reply { Button("Reply", systemImage: "arrowshape.turn.up.left") { reply() } }
                 // Its talk on a page of its own (the Mac's #568): the topic it is in, or one hanging from it.
                 if !m.deleted, let openTopic { Button("在话题里回复", systemImage: "bubble.left.and.text.bubble.right") { openTopic(topicOf?(m) ?? m.topic ?? m.seq) } }
@@ -1008,6 +1036,7 @@ struct RoomMessageRow: View {
                         Divider()
                         Button("删除消息…", systemImage: "trash", role: .destructive) { delete(m) }
                     }
+                }
                 }
             }
         }
@@ -1244,7 +1273,7 @@ private struct RoomWriter: View {
                         .foregroundStyle(Theme.secondaryInk).frame(width: 34, height: 34).contentShape(Rectangle())
                 }
                 .tint(Theme.ink)
-                .disabled(model.sending || model.preparing || model.attachmentRoom == 0)
+                .disabled(model.preparing || model.attachmentRoom == 0)
                 .opacity(model.attachmentRoom == 0 ? 0.4 : 1)
                 .accessibilityLabel("attach")
                 // UIKit's text view, as the terminal's reply box has: its Paste takes a picture off the clipboard, which
@@ -1253,15 +1282,13 @@ private struct RoomWriter: View {
                               onImages: model.attachmentRoom == 0 ? nil : { images in Task { await model.attach(PickedFiles.files(from: images)) } })
                     .padding(.vertical, 7)
                 Button(action: send) {
-                    if model.sending {
-                        BrailleSpinner(color: Theme.base)
-                    } else if look.isClassic {
+                    if look.isClassic {
                         Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold))
                     } else {
                         Text("→").font(.system(size: 16, weight: .bold, design: .monospaced))
                     }
                 }
-                .buttonStyle(SquareIconButtonStyle(active: model.canSend || model.sending, side: 34))
+                .buttonStyle(SquareIconButtonStyle(active: model.canSend, side: 34))
                 .disabled(!model.canSend)
                 .accessibilityLabel("Send")
             }
@@ -1429,5 +1456,39 @@ struct RoomMentionPicker: View {
         }
         .grounded(Theme.panel, radius: Theme.Radius.card)
         .framed(look.isClassic ? Theme.line : Theme.ink, radius: Theme.Radius.card)
+    }
+}
+
+/// A message the Mac has not said back yet, under it (batch2-send.md): `Sending…` while it goes or waits to go again;
+/// `Not Sent · Tap to Retry` in amber, a tap giving Retry and Delete, and the Mac's reason under it when it gave one.
+struct RoomOutgoingFoot: View {
+    let outgoing: RoomOutgoing
+    let outbox: RoomOutbox?
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                switch outgoing.state {
+                case .sending:
+                    BrailleSpinner(color: Theme.inkDim)
+                    Text("Sending…").mono(11).foregroundStyle(Theme.inkDim)
+                case .notSent:
+                    Menu {
+                        Button("Retry", systemImage: "arrow.clockwise") { outbox?.retry(outgoing.cid) }
+                        Button("Delete", systemImage: "trash", role: .destructive) { outbox?.remove(outgoing.cid) }
+                    } label: {
+                        Text("Not Sent · Tap to Retry").mono(11).foregroundStyle(Theme.waiting)
+                            .padding(.vertical, 2).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("没有发出，点按重试或删除")
+                }
+            }
+            if outgoing.state == .notSent, let why = outgoing.why {
+                Text(why).font(.system(size: 12)).foregroundStyle(Theme.failed).multilineTextAlignment(.trailing)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
     }
 }

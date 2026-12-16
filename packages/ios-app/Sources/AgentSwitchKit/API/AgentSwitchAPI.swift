@@ -95,7 +95,7 @@ public struct AgentSwitchAPI: Sendable {
     func get<T: Decodable>(_ path: [String], query: [URLQueryItem] = [], alone: Bool = false) async throws -> T {
         do {
             return try await perform("GET", path, query: query, body: nil, alone: alone)
-        } catch APIError.transport {
+        } catch let error as APIError where error.isTransport {
             return try await perform("GET", path, query: query, body: nil, alone: alone)
         }
     }
@@ -105,10 +105,11 @@ public struct AgentSwitchAPI: Sendable {
     }
 
     /// A JSON write, sent once.
-    func send<T: Decodable, B: Encodable>(_ method: String, _ path: [String], body: B, timeout: TimeInterval? = nil) async throws -> T {
+    func send<T: Decodable, B: Encodable>(_ method: String, _ path: [String], body: B, timeout: TimeInterval? = nil, headers: [String: String] = [:]) async throws -> T {
         let data: Data
         do { data = try JSONEncoder().encode(body) } catch { throw APIError.decoding("request body: \(error)") }
-        return try await perform(method, path, query: [], body: data, timeout: timeout)
+        if headers.isEmpty { return try await perform(method, path, query: [], body: data, timeout: timeout) }
+        return try Self.decode(try await exchange(method, path, query: [], body: data, headers: headers, timeout: timeout))
     }
 
     func request(_ method: String, _ endpoint: APIEndpoint, _ path: [String], query: [URLQueryItem], body: Data?,

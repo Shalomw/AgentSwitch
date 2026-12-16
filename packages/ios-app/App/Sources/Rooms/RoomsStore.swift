@@ -28,6 +28,33 @@ final class RoomsStore {
     /// does not send `continue` twice; by Mac, so kept across a switch.
     var retries = RetryLedger()
 
+    /// The API of the Mac in use now (AppModel's): what the outbox sends with.
+    @ObservationIgnored var apiNow: @MainActor () -> AgentSwitchAPI? = { nil }
+    /// What the user sent and the Mac has not said back yet, for the Mac in use (batch2-send.md, batch2-ios.md): one
+    /// line per room, the room's page's and its topics' together.
+    @ObservationIgnored private(set) lazy var outbox: RoomOutbox = {
+        let box = RoomOutbox(send: { [weak self] outgoing in
+            guard let self else { throw CancellationError() }
+            return try await self.deliver(outgoing)
+        }, said: { [weak self] outgoing, message in
+            self?.outgoingFiles[outgoing.cid] = nil
+            self?.saidBack(message, in: outgoing.room)
+        }, gone: { [weak self] outgoing in
+            self?.outgoingFiles[outgoing.cid] = nil
+        })
+        box.settled = { [weak self] in self?.letGoBehind() }
+        return box
+    }()
+    /// The pictures and files of what waits in the outbox, by its number: put on the Mac one by one, each one's path
+    /// kept so a message sent again does not put it there twice.
+    @ObservationIgnored private var outgoingFiles: [String: [RoomAttachment]] = [:]
+    /// The messages the Mac said back to the outbox, by room: a page shows them until its own read has them, so there
+    /// is no moment with neither the waiting row nor the message.
+    private(set) var said: [String: [RoomMessage]] = [:]
+    /// The time asked of the system while something is Sending (batch2-ios.md §4): the message just sent can go on
+    /// behind; let go once nothing is.
+    @ObservationIgnored private var behindTask: UIBackgroundTaskIdentifier = .invalid
+
     static let pollInterval: Duration = .seconds(3)
     static let backgroundInterval: Duration = .seconds(20)
     static let unsupportedInterval: Duration = .seconds(60)
@@ -159,6 +186,11 @@ final class RoomsStore {
 
     func reset() {
         turn.next()
+        // Nothing of the Mac before's goes to the next (review #2690 on Android).
+        outbox.reset()
+        outgoingFiles = [:]
+        said = [:]
+        letGoBehind()
         mac = nil
         topics = []
         topicsEtag = nil
@@ -171,6 +203,58 @@ final class RoomsStore {
         attentionSeen = nil
         unsupported = false
         error = nil
+    }
+
+    /// The user's message, in the room at once: put in the outbox with what it comes with, the time behind asked for.
+    func submit(_ outgoing: RoomOutgoing, files: [RoomAttachment]) {
+        if !files.isEmpty { outgoingFiles[outgoing.cid] = files }
+        holdBehind()
+        outbox.submit(outgoing)
+    }
+
+    /// One message to the Mac in use: its pictures put into the room's shared folder first (each one once), then the
+    /// words with where they are and its number. Taken off the line meanwhile, nothing more of it goes.
+    private func deliver(_ outgoing: RoomOutgoing) async throws -> RoomSaid {
+        guard let api = apiNow() else { throw APIError.unreachable }
+        var paths: [String] = []
+        for item in outgoingFiles[outgoing.cid] ?? [] {
+            if let path = item.path { paths.append(path); continue }
+            guard outbox.holds(outgoing.cid) else { throw CancellationError() }
+            let put: MacUploaded
+            do {
+                put = try await api.putRoomFile(outgoing.room, name: item.name, data: item.data)
+            } catch APIError.http(let status, _) where status == 413 {
+                throw RoomOutbox.Refused("文件超过 25 MB，没有发出")
+            }
+            if let i = outgoingFiles[outgoing.cid]?.firstIndex(where: { $0.id == item.id }) { outgoingFiles[outgoing.cid]?[i].path = put.path }
+            paths.append(put.path)
+        }
+        guard outbox.holds(outgoing.cid) else { throw CancellationError() }
+        do {
+            return try await api.say(outgoing.text, in: outgoing.room, replyTo: outgoing.replyTo, files: paths, topic: outgoing.topic,
+                                     alsoRoom: outgoing.alsoRoom, cid: outgoing.cid)
+        } catch APIError.http(let status, _) where status == 413 {
+            throw RoomOutbox.Refused("文件超过 25 MB，没有发出")
+        }
+    }
+
+    /// The Mac has it: kept for the pages until their reads have it (the last few of each room).
+    private func saidBack(_ message: RoomMessage, in room: String) {
+        var kept = said[room] ?? []
+        guard !kept.contains(where: { $0.seq == message.seq }) else { return }
+        kept.append(message)
+        said[room] = Array(kept.suffix(20))
+    }
+
+    private func holdBehind() {
+        guard behindTask == .invalid else { return }
+        behindTask = UIApplication.shared.beginBackgroundTask(withName: "room outbox") { [weak self] in self?.letGoBehind() }
+    }
+
+    private func letGoBehind() {
+        guard behindTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(behindTask)
+        behindTask = .invalid
     }
 
     #if DEBUG
@@ -207,13 +291,12 @@ final class RoomPageModel {
     private(set) var older: [RoomMessage] = []
     /// A message to bring into view and mark for a moment (a search's hit, a quote tapped, 等你处理).
     var focus: Int?
-    private(set) var sending = false
     /// The pictures and files picked here to go with the next message (`RoomMessage.maxFiles` at most).
     private(set) var attachments: [RoomAttachment] = []
     /// Picked pictures are being read and shrunk.
     private(set) var preparing = false
-    /// Which of the pictures is being put into the room's shared folder, counted from 1.
-    private(set) var uploading: Int?
+    /// A read of the room: the outbox takes off what it holds (`RoomOutbox.seen`).
+    @ObservationIgnored var read: (@MainActor (String, [RoomMessage]) -> Void)?
     /// Why the last message, or a picture for it, did not go: said above the box until the next try (the page's own
     /// error is cleared by the next good read of the room).
     var sendError: String?
@@ -244,7 +327,7 @@ final class RoomPageModel {
     }
 
     /// Words, or pictures alone.
-    var canSend: Bool { !sending && !preparing && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) }
+    var canSend: Bool { !preparing && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) }
     /// How many more pictures the next message may take.
     var attachmentRoom: Int { max(0, RoomMessage.maxFiles - attachments.count) }
 
@@ -277,14 +360,12 @@ final class RoomPageModel {
     }
 
     func removeAttachment(_ id: UUID) {
-        guard !sending else { return }
         attachments.removeAll { $0.id == id }
         if let token = attachTokens.forget(id.uuidString) { draft = RoomAttachTokens.removing(token, from: draft) }
     }
 
     /// A token deleted from the box takes its picture off (not while they are going).
     private func tokensChanged() {
-        guard !sending else { return }
         if draft.isEmpty && attachments.isEmpty { attachTokens.clear(); return }
         let gone = Set(attachTokens.gone(in: draft))
         if !gone.isEmpty { attachments.removeAll { gone.contains($0.id.uuidString) } }
@@ -332,6 +413,15 @@ final class RoomPageModel {
             guard order.take(mine) else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    /// The timeline's messages with those the Mac said back to the outbox that this page's read has not yet: in the
+    /// room's own talk, after what it has.
+    func shown(with said: [RoomMessage]) -> [RoomMessage] {
+        let messages = shown
+        let last = detail?.messages.last?.seq ?? 0
+        let more = said.filter { $0.seq > last && ($0.topic == nil || $0.alsoRoom) }
+        return more.isEmpty ? messages : messages + more.sorted { $0.seq < $1.seq }
     }
 
     /// The messages the timeline shows: the room's, with what was read above them.
@@ -418,6 +508,14 @@ final class RoomPageModel {
         if seenAtOpen == nil { seenAtOpen = fresh.room.readSeq }
         noteYourName(fresh, kept: kept)
         detail = fresh
+        // What the Mac has of the user's: off the outbox (a copy kept on the phone says only what was).
+        if !kept { read?(id, fresh.messages) }
+    }
+
+    /// Read again whole now: the Mac said a message of the user's back.
+    func readAgain(_ api: AgentSwitchAPI?) async {
+        etag = nil
+        await refresh(api)
     }
 
     /// While the room is on screen, what is in it is seen.
@@ -428,10 +526,7 @@ final class RoomPageModel {
         _ = try? await api.markRoomRead(id, upTo: room.lastSeq)
     }
 
-    /// The user's words go — the pictures picked first, each put into the room's shared folder, and the message then
-    /// comes with where they are. The box is emptied once the Mac has it, and the room is read again at once; when
-    /// something fails the words and the pictures stay, and one already on the Mac is not put there again.
-    /// The message the user just sent: it flies from the box to its row once the room has it (user #995).
+    /// The message the user just sent: it flies from the box to its row (user #995) — the row waiting in the outbox.
     var sent: Int?
 
     #if DEBUG
@@ -448,39 +543,20 @@ final class RoomPageModel {
     private(set) var demoSaid: [RoomMessage] = []
     #endif
 
-    func send(_ api: AgentSwitchAPI?) async {
-        guard let api, canSend else { return }
+    /// The user's words go (batch2-send.md): the box emptied at once and the message in the room as the user's own,
+    /// Sending until the Mac has it — its pictures put into the room's shared folder first, by the outbox.
+    func send(into rooms: RoomsStore, api: AgentSwitchAPI?) {
+        guard api != nil, canSend else { return }
         let words = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = words.isEmpty ? Self.wordsForFiles(attachments) : words
-        sending = true
+        let outgoing = RoomOutgoing(room: id, text: text, replyTo: replyTo, files: attachments.count)
+        rooms.submit(outgoing, files: attachments)
+        sent = outgoing.shownSeq
         sendError = nil
-        defer { sending = false; uploading = nil }
-        do {
-            var paths: [String] = []
-            for (n, item) in attachments.enumerated() {
-                if let path = item.path { paths.append(path); continue }
-                uploading = n + 1
-                let put = try await api.putRoomFile(id, name: item.name, data: item.data)
-                if let i = attachments.firstIndex(where: { $0.id == item.id }) { attachments[i].path = put.path }
-                paths.append(put.path)
-            }
-            uploading = nil
-            let said = try await api.say(text, in: id, replyTo: replyTo, files: paths)
-            sent = said.message.seq
-            draft = ""
-            attachments = []
-            attachTokens.clear()
-            replyTo = nil
-            etag = nil
-            await refresh(api)
-        } catch {
-            sendError = Self.sendSentence(error)
-        }
-    }
-
-    private static func sendSentence(_ error: Error) -> String {
-        if case APIError.http(let status, _) = error, status == 413 { return "文件超过 25 MB，没有发出。" }
-        return "没有发出：\(error.localizedDescription)"
+        draft = ""
+        attachments = []
+        attachTokens.clear()
+        replyTo = nil
     }
 
     /// Something done to the room or one of its seats, then the room read again; false and why when the Mac refuses.

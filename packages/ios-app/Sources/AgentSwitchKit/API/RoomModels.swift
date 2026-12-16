@@ -307,6 +307,9 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
     /// An answer in a chain of them (user #1493, lead #1504): the number of the message the chain begins with — b
     /// answers a and c answers b, both a's; nil from a service before it (the chain then found up `replyTo`).
     public let thread: Int?
+    /// The app's own number the user sent it with (`Idempotency-Key`, lead #2490): a phone knows its message by it.
+    /// Nil from a Mac before it, or sent without one.
+    public let cid: String?
 
     public var id: Int { seq }
     public var date: Date { Date(timeIntervalSince1970: TimeInterval(at) / 1000) }
@@ -325,9 +328,10 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         ["png", "jpg", "jpeg", "gif", "heic", "webp"].contains((fileName(path) as NSString).pathExtension.lowercased())
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, expects, deleted, aside, rewound, relayed, topic, alsoRoom, thread }
+    private enum CodingKeys: String, CodingKey { case seq, from, to, replyTo, text, at, files, task, expects, deleted, aside, rewound, relayed, topic, alsoRoom, thread, cid }
 
-    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, expects: String? = nil, deleted: Bool = false, aside: Bool = false, rewound: Bool = false, relayed: Bool = false, topic: Int? = nil, alsoRoom: Bool = false, thread: Int? = nil) {
+    public init(seq: Int, from: String, to: [String] = [], replyTo: Int? = nil, text: String, at: Int64 = 0, files: [String] = [], task: Int? = nil, expects: String? = nil, deleted: Bool = false, aside: Bool = false, rewound: Bool = false, relayed: Bool = false, topic: Int? = nil, alsoRoom: Bool = false, thread: Int? = nil, cid: String? = nil) {
+        self.cid = cid
         self.thread = thread == seq ? nil : thread
         self.topic = topic
         self.alsoRoom = alsoRoom
@@ -365,6 +369,7 @@ public struct RoomMessage: Decodable, Sendable, Hashable, Identifiable {
         alsoRoom = (try? c.decodeIfPresent(Bool.self, forKey: .alsoRoom)) == true
         let thread = (try? c.decodeIfPresent(Int.self, forKey: .thread)).flatMap { $0 }
         self.thread = thread == seq ? nil : thread
+        cid = (try? c.decodeIfPresent(String.self, forKey: .cid)).flatMap { $0 }
     }
 
     /// Who may be taken back by recalling it (the Mac's rule): its sender if a member, or the members it was for.

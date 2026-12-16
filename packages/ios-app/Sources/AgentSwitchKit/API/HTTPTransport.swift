@@ -11,6 +11,9 @@ public enum APIError: Error, Equatable, LocalizedError {
     case offline
     case http(status: Int, message: String)
     case transport(String)
+    /// The way to the Mac failed before the request left the phone (refused, no such host, no network, the secure
+    /// connection not made): the Mac cannot have it, so sending it again says nothing twice (batch2-ios.md §1).
+    case unsent(String)
     case decoding(String)
 
     public var errorDescription: String? {
@@ -20,15 +23,44 @@ public enum APIError: Error, Equatable, LocalizedError {
         case .unreachable: return "无法连接 Mac（局域网与 Tailscale 地址均无响应）"
         case .offline: return "手机没有网络"
         case .http(let status, let message): return message.isEmpty ? "请求失败（HTTP \(status)）" : message
-        case .transport(let message): return "网络错误：\(message)"
+        case .transport(let message), .unsent(let message): return "网络错误：\(message)"
         case .decoding(let message): return "无法解析服务器回复：\(message)"
         }
     }
 
     /// Worth re-selecting the endpoint and retrying: the network, not the server, failed.
     public var isNetworkFailure: Bool {
-        if case .transport = self { return true }
-        return self == .unreachable || self == .offline
+        isTransport || self == .unreachable || self == .offline
+    }
+
+    /// The way failed, the request sent or not (`transport`, `unsent`): what a read tries once more.
+    public var isTransport: Bool {
+        switch self {
+        case .transport, .unsent: return true
+        default: return false
+        }
+    }
+
+    /// The request never left the phone: no network, no address, refused, no such host, the secure connection not
+    /// made, a certificate not the paired one. Anything else may have reached the Mac.
+    public var neverLeft: Bool {
+        switch self {
+        case .unsent, .offline, .unreachable, .pinMismatch: return true
+        default: return false
+        }
+    }
+
+    /// URL loading's failures that come before a byte of the request is sent.
+    static let beforeSending: Set<URLError.Code> = [
+        .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet, .internationalRoamingOff,
+        .callIsActive, .dataNotAllowed, .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+        .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot, .clientCertificateRejected,
+        .clientCertificateRequired, .appTransportSecurityRequiresSecureConnection, .badURL, .unsupportedURL,
+    ]
+
+    /// A URL loading failure as the app says it: one before anything was sent is `unsent`.
+    public static func of(_ error: URLError) -> APIError {
+        beforeSending.contains(error.code) ? .unsent(error.localizedDescription) : .transport(error.localizedDescription)
     }
 }
 
@@ -151,7 +183,8 @@ public final class PinnedSessionTransport: HTTPTransport {
         return (response, body)
     }
 
-    /// A cancelled handshake after a pin mismatch becomes `.pinMismatch`; other URL errors become `.transport`.
+    /// A cancelled handshake after a pin mismatch becomes `.pinMismatch`; other URL errors become `.unsent` when nothing
+    /// was sent yet, else `.transport`.
     private func mapped(_ error: Error, request: URLRequest) -> Error {
         if error is APIError || error is CancellationError { return error }
         if let host = request.url?.host(percentEncoded: false), let seen = delegate.takeMismatch(host: host) {
@@ -159,7 +192,7 @@ public final class PinnedSessionTransport: HTTPTransport {
         }
         if let urlError = error as? URLError {
             if urlError.code == .cancelled, Task.isCancelled { return CancellationError() }
-            return APIError.transport(urlError.localizedDescription)
+            return APIError.of(urlError)
         }
         return APIError.transport(error.localizedDescription)
     }

@@ -442,8 +442,6 @@ struct RoomAttachmentStrip: View {
             }
             if model.preparing {
                 HStack(spacing: 6) { BrailleSpinner(color: .secondary); Text("Preparing").mono(11.5).foregroundStyle(.secondary) }
-            } else if let n = model.uploading {
-                HStack(spacing: 6) { BrailleSpinner(color: .secondary); Text("Uploading \(n)/\(model.attachments.count)").mono(11.5).foregroundStyle(.secondary) }
             }
         }
     }
@@ -465,24 +463,18 @@ struct RoomAttachmentStrip: View {
         .frame(width: Self.side, height: Self.side)
         .background(Theme.raised)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay {
-            // Still to go while the others are being put on the Mac.
-            if model.sending, item.path == nil { ZStack { Color.black.opacity(0.35); BrailleSpinner(color: .white) }.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }
-        }
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
         .overlay(alignment: .topTrailing) {
-            if !model.sending {
-                Button { model.removeAttachment(item.id) } label: {
-                    LookGlyph(glyph: "×", symbol: "xmark", size: 11).fontWeight(.bold).foregroundStyle(.white)
-                        .frame(width: 20, height: 20)
-                        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: look.isClassic ? 10 : 0))
-                        .frame(width: 32, height: 32, alignment: .topTrailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .offset(x: 6, y: -6)
-                .accessibilityLabel("Remove \(item.name)")
+            Button { model.removeAttachment(item.id) } label: {
+                LookGlyph(glyph: "×", symbol: "xmark", size: 11).fontWeight(.bold).foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+                    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: look.isClassic ? 10 : 0))
+                    .frame(width: 32, height: 32, alignment: .topTrailing)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .offset(x: 6, y: -6)
+            .accessibilityLabel("Remove \(item.name)")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.name)

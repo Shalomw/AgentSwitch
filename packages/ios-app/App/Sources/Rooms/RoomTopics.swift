@@ -240,8 +240,9 @@ final class RoomTopicModel {
     var draft = ""
     /// The reply goes to the room's own talk as well (「同时发送到群」; user #573: 默认不勾).
     var alsoRoom = false
-    private(set) var sending = false
     var error: String?
+    /// A read of the talk: the outbox takes off what it holds (`RoomOutbox.seen`).
+    @ObservationIgnored var read: (@MainActor (String, [RoomMessage]) -> Void)?
 
     /// Read around this message, not the latest of the talk (a `#n` followed into a long one, review #1695): the
     /// page with it in, until something is said here.
@@ -262,7 +263,16 @@ final class RoomTopicModel {
     /// says a root for it too (review #1836).
     var writable: Bool { loaded && !thread.isEmpty }
 
-    var canSend: Bool { writable && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSend: Bool { writable && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The talk with those of its messages the Mac said back to the outbox that this page's read has not yet — after
+    /// what it has, when it is the talk's latest page (not one read around an older message).
+    func shown(with said: [RoomMessage]) -> [RoomMessage] {
+        guard around == nil else { return thread }
+        let last = thread.last?.seq ?? 0
+        let more = said.filter { $0.seq > last && $0.topic == topic }
+        return more.isEmpty ? thread : thread + more.sorted { $0.seq < $1.seq }
+    }
 
     /// Read again; what the user has now seen of it marked so.
     func load(_ api: AgentSwitchAPI?, seen: Int?) async {
@@ -291,6 +301,7 @@ final class RoomTopicModel {
             head = got.head
             thread = got.messages
             loaded = true
+            read?(room, got.messages)
             if let last = got.messages.last?.seq, last > (seen ?? 0) { _ = try? await api.markTopic(got.head, in: room, seen: last) }
         } catch {
             guard ask == asked, at == around else { return }
@@ -317,30 +328,24 @@ final class RoomTopicModel {
         return true
     }
 
-    /// The reply goes; the box is emptied once the Mac has it.
-    func send(_ api: AgentSwitchAPI?) async {
+    /// The reply goes (batch2-send.md): the box emptied at once and the reply at the talk's end as the user's own,
+    /// Sending until the Mac has it, in its room's line of the outbox.
+    func send(into rooms: RoomsStore, api: AgentSwitchAPI?) {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
-        sending = true
-        defer { sending = false }
-        guard let api else {
+        guard api != nil else {
             #if DEBUG
             thread.append(RoomMessage(seq: (thread.last?.seq ?? n) + 1, from: RoomSeat.you, text: text, at: Int64(Date().timeIntervalSince1970 * 1000), topic: topic, alsoRoom: alsoRoom))
             draft = ""
             #endif
             return
         }
-        do {
-            _ = try await api.say(text, in: room, topic: topic, alsoRoom: alsoRoom)
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text { draft = "" }
-            error = nil
-            // What was said is at the talk's end: its latest read again — what was asked before let go of.
-            around = nil
-            asked += 1
-        } catch {
-            self.error = error.localizedDescription
-        }
-        await load(api, seen: nil)
+        rooms.submit(RoomOutgoing(room: room, text: text, topic: topic, alsoRoom: alsoRoom), files: [])
+        draft = ""
+        error = nil
+        // Said at the talk's end: its latest read — what was asked before let go of.
+        around = nil
+        asked += 1
     }
 
     /// Closed with what it came to (`""`: opened again), followed or not.
@@ -490,6 +495,7 @@ struct RoomTopicPage: View {
             Text("写一句结论。结束后群里只留一行结论，点开还能看原话。")
         }
         .task(id: app.connection.endpoint) {
+            model.read = { [weak rooms = app.rooms] room, messages in rooms?.outbox.seen(room, messages) }
             while !Task.isCancelled {
                 await model.load(app.api, seen: info?.seen)
                 try? await Task.sleep(for: RoomPageModel.pollInterval)
@@ -499,18 +505,23 @@ struct RoomTopicPage: View {
 
     private func thread(_ detail: RoomDetail) -> some View {
         let handles = RoomText.handles(of: detail.seats)
-        let rows = RoomRow.rows(model.thread)
+        // What the user sent here that the Mac has not said back yet: at the talk's end (batch2-send.md).
+        let waiting = app.profile?.fingerprint == room.mac ? app.rooms.outbox.items.filter { $0.room == model.room && $0.topic == model.topic } : []
+        let outgoing = Dictionary(waiting.map { ($0.shownSeq, $0) }, uniquingKeysWith: { a, _ in a })
+        let shown = model.shown(with: app.rooms.said[model.room] ?? [])
+        let after = model.around == nil ? waiting : []
+        let rows = RoomRow.rows(shown + after.map(\.standIn))
         return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let first = rows.first {
-                        row(first, detail: detail, handles: handles).id(first.id)
+                        row(first, detail: detail, handles: handles, outgoing: outgoing[first.id]).id(first.id)
                         HStack(spacing: 8) {
-                            Text(RoomTopicWords.replies(rows.count - 1)).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.inkDim).fixedSize()
+                            Text(RoomTopicWords.replies(rows.count - 1 - after.count)).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.inkDim).fixedSize()
                             Rectangle().fill(Theme.line).frame(height: 1)
                         }
                         .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 2)
-                        ForEach(rows.dropFirst()) { row($0, detail: detail, handles: handles).id($0.id) }
+                        ForEach(rows.dropFirst()) { row($0, detail: detail, handles: handles, outgoing: outgoing[$0.id]).id($0.id) }
                     } else if !model.loaded {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                     }
@@ -522,10 +533,14 @@ struct RoomTopicPage: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.thread.last?.seq) {
+            .onChange(of: rows.last?.id) {
                 // Not over the message asked for, once it is there.
                 guard focus == nil else { return }
                 withAnimation(nil) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            // The Mac said a reply of the user's back: the talk read again, the reply shown meanwhile.
+            .onChange(of: app.rooms.said[model.room]?.last?.seq) { _, seq in
+                if seq != nil, app.profile?.fingerprint == room.mac { Task { await model.load(app.api, seen: nil); await room.refresh(app.api) } }
             }
             // The message asked for, once the topic has it: brought into view, standing out a moment.
             .onChange(of: FocusAt(seq: focus, loaded: model.thread.contains { $0.seq == focus }), initial: true) { _, now in
@@ -547,7 +562,7 @@ struct RoomTopicPage: View {
         let loaded: Bool
     }
 
-    private func row(_ row: RoomRow, detail: RoomDetail, handles: Set<String>) -> some View {
+    private func row(_ row: RoomRow, detail: RoomDetail, handles: Set<String>, outgoing: RoomOutgoing? = nil) -> some View {
         RoomMessageRow(row: row, detail: detail, handles: handles,
                        quoted: row.message.replyTo.flatMap { n in model.thread.first { $0.seq == n } ?? room.message(n) },
                        forMe: false, flashing: flash == row.id,
@@ -561,7 +576,8 @@ struct RoomTopicPage: View {
                        threadRoot: model.topic,
                        // An answer said in the room, or a reply sent there as well (user #725).
                        inRoom: row.message.seq != model.topic && (row.message.topic == nil || row.message.alsoRoom),
-                       viewPicture: { openRoomPictures(RoomPictureSet.of(room.roomMessages, tapped: $1, in: $0), into: $viewing) })
+                       viewPicture: { openRoomPictures(RoomPictureSet.of(room.roomMessages, tapped: $1, in: $0), into: $viewing) },
+                       outgoing: outgoing, outbox: app.rooms.outbox)
     }
 
     /// Closed: what it came to, and the way to open it again; then the box, and whether the room hears it too.
@@ -593,9 +609,11 @@ struct RoomTopicPage: View {
                         if look.isClassic { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.panel) }
                         else { Rectangle().fill(Theme.panel).overlay(Rectangle().strokeBorder(Theme.line, lineWidth: 1)) }
                     }
-                Button { Task { await model.send(app.api); if app.api != nil { await room.refresh(app.api) } } } label: {
-                    if model.sending { ProgressView().controlSize(.small).frame(width: 30, height: 30) }
-                    else { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(model.canSend ? Theme.signal : Theme.inkDim) }
+                Button {
+                    model.send(into: app.rooms, api: app.api)
+                    Task { await model.load(app.api, seen: nil) }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)).foregroundStyle(model.canSend ? Theme.signal : Theme.inkDim)
                 }
                 .buttonStyle(.plain)
                 .disabled(!model.canSend)
