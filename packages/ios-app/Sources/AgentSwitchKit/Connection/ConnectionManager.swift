@@ -125,7 +125,7 @@ public actor ConnectionManager: EndpointProviding {
                 paths: (any PathMonitoring)? = nil,
                 discoveryTimeout: Duration = .milliseconds(1500), settleDelay: Duration = .milliseconds(500),
                 retry: RetrySchedule = .standard, random: @escaping @Sendable () -> Double = { Double.random(in: 0...1) },
-                wait: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+                wait: (@Sendable (Duration) async -> Void)? = nil) {
         self.paths = paths
         self.firstReading = paths.map { p in Task { await p.current() } }
         self.book = book
@@ -136,7 +136,14 @@ public actor ConnectionManager: EndpointProviding {
         self.settleDelay = settleDelay
         self.retry = retry
         self.random = random
-        self.wait = wait
+        self.wait = wait ?? Self.pause
+    }
+
+    /// The retry's own wait, a function and not a closure written as `wait`'s default: built by Xcode 26.6 (Swift 6.3.3)
+    /// and run on macOS 26, a retry awaiting that default closure aborted with "freed pointer was not the last
+    /// allocation", stopped or not, while the same closure handed in from outside ran (ci-probe-ios, lead #3042).
+    private static func pause(_ delay: Duration) async {
+        try? await Task.sleep(for: delay)
     }
 
     public var current: ConnectionState { state }
