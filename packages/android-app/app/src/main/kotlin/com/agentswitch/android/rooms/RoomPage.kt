@@ -141,6 +141,9 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
     val classic = LocalLook.current.isClassic
     // A sample screen's room (no Mac) opens with what the demo holds for it.
     val model = remember(id) { RoomPageModel(id, app.rooms.demoDetails[id], app.rooms.demoFiles[id], app.rooms.demoBytes, app.rooms.outbox) }
+    // Seen while its lifecycle is started (in front, not locked): only then is the room marked read (review #3028).
+    val pageLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.SideEffect { model.seen = { pageLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) } }
     // A message sent from here that the Mac took stands in its place at once (batch2-send.md).
     androidx.compose.runtime.DisposableEffect(model) { val stop = app.rooms.listen(id) { model.took(it) }; onDispose { stop() } }
     val scope = rememberCoroutineScope()
@@ -532,12 +535,22 @@ private fun Timeline(
         val seq = model.jumpTo ?: return@LaunchedEffect
         val at = rows.indexOfFirst { it.message.seq == seq }
         if (at < 0) return@LaunchedEffect
-        model.jumpTo = null
         atEnd = false
         state.scrollToItem(at + 1, -120)
         lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
         model.lit = seq
-        delay(1800)
+        // Taken only now that it is done: the key changing ends this effect (review #3030).
+        model.jumpTo = null
+    }
+    // The light goes after a moment of it seen: locked or behind meanwhile, the moment starts again once it is seen
+    // (review #3030).
+    LaunchedEffect(model.lit) {
+        val seq = model.lit ?: return@LaunchedEffect
+        while (true) {
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
+            val hidden = kotlinx.coroutines.withTimeoutOrNull(1800) { lifecycle.currentStateFlow.first { !it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) } }
+            if (hidden == null) break
+        }
         if (model.lit == seq) model.lit = null
     }
     Box(Modifier.fillMaxSize()) {

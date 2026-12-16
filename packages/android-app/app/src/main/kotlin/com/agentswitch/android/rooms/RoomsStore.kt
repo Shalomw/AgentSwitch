@@ -476,6 +476,13 @@ class RoomPageModel(
     private val reads = RoomReads()
     private var marking = false
 
+    /**
+     * Whether its page is seen now — in front and not locked (RoomPage: its lifecycle, platform/AppLock.kt
+     * `UnderTheLock`). Only then is what is in the room marked read: an action's answer that comes under the lock reads
+     * the room again but marks nothing; the page's own read once it is seen again does (review #3028).
+     */
+    var seen: () -> Boolean = { true }
+
     /** The room's shared folder, by where it is on the Mac; empty while it is not known. */
     val folder: String get() = detail?.folder?.ifEmpty { null } ?: files?.folder ?: ""
 
@@ -607,7 +614,7 @@ class RoomPageModel(
     /** While the room is on screen, what is in it is seen. */
     private suspend fun markRead(api: AgentSwitchAPI) {
         val room = detail?.room ?: return
-        if (room.lastSeq <= room.readSeq || marking) return
+        if (room.lastSeq <= room.readSeq || marking || !seen()) return
         marking = true
         try { api.markRoomRead(id, room.lastSeq) } catch (e: CancellationException) { throw e } catch (_: Exception) { } finally { marking = false }
     }
