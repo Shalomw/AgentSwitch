@@ -110,6 +110,7 @@ import com.agentswitch.kit.api.RoomMessage
 import com.agentswitch.kit.api.RoomReaders
 import com.agentswitch.kit.api.RoomRow
 import com.agentswitch.kit.api.RoomSeat
+import com.agentswitch.kit.api.RoomMentions
 import com.agentswitch.kit.api.strip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.agentswitch.kit.api.RoomText
@@ -193,9 +194,7 @@ fun RoomPage(id: String, openSeq: Int? = null, openCard: String? = null, desk: B
 
     /** `@name` put at the end of what is being written. */
     fun mention(handle: String) {
-        if (handle == RoomSeat.you) return
-        val draft = model.draft
-        model.draft = draft + (if (draft.isEmpty() || draft.endsWith(" ") || draft.endsWith("\n")) "" else " ") + "@$handle "
+        model.draft = RoomMentions.added(model.draft, handle) ?: return
         runCatching { focus.requestFocus() }
     }
 
@@ -722,7 +721,11 @@ internal fun MessageRow(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (row.continues) Spacer(Modifier.size(faceSide, 1.dp))
-                    else RoomAvatarView(seat, handle = m.from, modifier = Modifier.padding(top = 2.dp).clickable(role = Role.Button) { openCard(m.from) }, you = m.from == RoomSeat.you, side = faceSide)
+                    // Named as the one who said it (review #3305: a button without a name on the topic's page too).
+                    else RoomAvatarView(
+                        seat, handle = m.from, you = m.from == RoomSeat.you, side = faceSide,
+                        modifier = Modifier.padding(top = 2.dp).semantics { contentDescription = RoomWords.who(m.from) }.clickable(role = Role.Button) { openCard(m.from) },
+                    )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         // Who and when, nothing more (2026-11-22, user: 聊天中的信息展示能不能精简一些): the agent is the picture
                         // beside the name; the model, the folder and the mode are on the card.

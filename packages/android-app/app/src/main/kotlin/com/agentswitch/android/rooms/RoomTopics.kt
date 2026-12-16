@@ -24,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -64,6 +66,7 @@ import com.agentswitch.kit.api.RoomMessage
 import com.agentswitch.kit.api.RoomOutgoing
 import com.agentswitch.kit.api.RoomRow
 import com.agentswitch.kit.api.RoomSeat
+import com.agentswitch.kit.api.RoomMentions
 import com.agentswitch.kit.api.RoomText
 import com.agentswitch.kit.api.RoomTopicInfo
 import com.agentswitch.kit.api.RoomTopicWords
@@ -289,6 +292,29 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
     val closed = info?.closed
     var menu by remember { mutableStateOf<PixelBox?>(null) }
     val demo = app.rooms.demoTopics[model.id]?.get(n)
+    val focus = remember { FocusRequester() }
+
+    /** `Mention` on a card: the member named at the end of the topic's box (the iPhone's; review #3305). */
+    fun mention(handle: String) {
+        val named = RoomMentions.added(topic.draft, handle) ?: return
+        topic.draft = named
+        runCatching { focus.requestFocus() }
+    }
+
+    /**
+     * A face or a name tapped, as on the room's page (review #3305): the member's card, among the members; the user's
+     * own, the avatar to choose.
+     */
+    fun openCard(handle: String) {
+        if (handle == RoomSeat.you) nav.present("roomavatar:${model.id}:you") { RoomAvatarSheet(model, RoomSeat.you) }
+        else nav.present("roommembers:${model.id}") {
+            RoomMembersSheet(model, handle, add = {
+                nav.present("roomadd:${model.id}") {
+                    RoomSessionsSheet(RoomSessionsPurpose.Add(model.id, model.detail?.sessions?.mapNotNull { it.terminal }?.toSet() ?: emptySet()), onDone = { scope.launch { model.refresh(app.api) } })
+                }
+            }, mention = ::mention)
+        }
+    }
 
     WhileStarted(app.connection.endpoint) {
         while (true) {
@@ -339,7 +365,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                 Text("正在读取话题…", Modifier.padding(16.dp), color = Theme.secondaryInk, style = plain(14))
             } else LazyColumn(Modifier.fillMaxSize(), state = state) {
                 items(rows.take(1), key = { it.message.seq }) { row ->
-                    MessageRow(row, detail, model, handles, showTask = true, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true, threadRoot = n)
+                    MessageRow(row, detail, model, handles, showTask = true, forMe = false, openCard = ::openCard, reply = {}, mention = ::mention, showMenu = { menu = it }, jump = {}, inTopic = true, threadRoot = n)
                 }
                 item("count") {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -350,7 +376,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                 items(rows.drop(1), key = { it.message.seq }) { row ->
                     // An answer said in the room, or a reply sent there as well: 群里 (user #725).
                     val m = row.message
-                    MessageRow(row, detail, model, handles, showTask = false, forMe = false, openCard = {}, reply = {}, mention = {}, showMenu = { menu = it }, jump = {}, inTopic = true, threadRoot = n, inRoom = m.topic == null || m.alsoRoom)
+                    MessageRow(row, detail, model, handles, showTask = false, forMe = false, openCard = ::openCard, reply = {}, mention = ::mention, showMenu = { menu = it }, jump = {}, inTopic = true, threadRoot = n, inRoom = m.topic == null || m.alsoRoom)
                 }
                 items(pending, key = { "out:" + it.cid }) { PendingRow(it, detail, handles) { menu = it } }
                 item("end") { Spacer(Modifier.size(10.dp)) }
@@ -378,7 +404,7 @@ fun RoomTopicPage(model: RoomPageModel, n: Int) {
                 RoomPlusButton(topic, roomFilesStart(detail?.seats.orEmpty()))
                 RoomWritingField(
                     topic,
-                    Modifier.weight(1f).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp),
+                    Modifier.weight(1f).focusRequester(focus).heightIn(min = 40.dp, max = 160.dp).grounded(Theme.panel, if (classic) 18.dp else 0.dp).framed(Theme.line, if (classic) 18.dp else 0.dp).padding(horizontal = 12.dp, vertical = 9.dp),
                     placeholder = "回复话题…",
                 )
                 if (classic) {
