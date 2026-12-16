@@ -34,18 +34,22 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
+import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
+import okio.BufferedSink
 
 class CertificatePinTests {
     /** `shasum -a 256 Fixtures/leaf.der` */
@@ -96,6 +100,28 @@ class PinnedTransportTLSTests {
     private val longLine = "x".repeat(10_000)
     private val streamBody = "event: a\ndata: 1\n\n$longLine\nlast"
 
+    /** What the Mac's next write under `/endless` met once the client closed the connection. */
+    private val endlessClosed = CompletableDeferred<IOException>()
+
+    /** An event stream that does not end of itself: an event, then a comment every 20 ms until the connection is closed (20 s at most). */
+    private val endless = object : MockResponseBody {
+        override val contentLength = 1_000_000L
+
+        override fun writeTo(sink: BufferedSink) {
+            try {
+                sink.writeUtf8("event: a\ndata: 1\n\n").flush()
+                val until = System.nanoTime() + 20_000_000_000L
+                while (System.nanoTime() < until) {
+                    Thread.sleep(20)
+                    sink.writeUtf8(": ping\n").flush()
+                }
+            } catch (e: IOException) {
+                endlessClosed.complete(e)
+                throw e
+            }
+        }
+    }
+
     /** Starts the server; returns its endpoint and the certificate fingerprint. */
     private fun startServer(): Pair<APIEndpoint, String> {
         val held = HeldCertificate.Builder().commonName("AgentSwitch").ecdsa256().duration(1, TimeUnit.DAYS).build()
@@ -111,6 +137,7 @@ class PinnedTransportTLSTests {
                     MockResponse.Builder().code(401).body("""{"error":"unauthorized"}""").build()
                 }
                 "/events" -> MockResponse.Builder().code(200).addHeader("Content-Type", "text/event-stream").body(streamBody).build()
+                "/endless" -> MockResponse.Builder().code(200).addHeader("Content-Type", "text/event-stream").body(endless).build()
                 "/slow" -> MockResponse.Builder().code(200).headersDelay(10, TimeUnit.SECONDS).body("late").build()
                 "/upload" -> {
                     bodySizes.add(request.bodySize)
@@ -249,8 +276,10 @@ class PinnedTransportTLSTests {
 
     /**
      * However a stream's block ends, its response is closed (audit #1069): refusals one after another looked at by their
-     * status alone, a body read in part, a block that throws, one cancelled while it waits. Each gives its connection back, so all of
-     * them, and a request after, go over the one connection.
+     * status alone, a block that throws, one cancelled while it waits. Each gives its connection back, so all of them,
+     * and a request after, go over the one connection. The waiting block is cancelled once it is there, not by a timer:
+     * a timer that ran out before the head was in cancelled the call, and a cancelled call's connection is closed, not
+     * given back (#3058: it failed so on CI). A body read in part is the next test's.
      */
     @Test
     fun aStreamsResponseIsClosedHoweverItsBlockEnds() = runBlocking {
@@ -259,14 +288,33 @@ class PinnedTransportTLSTests {
         val transport = PinnedSessionTransport(fingerprint = fp)
         // Refusals one after another, looked at by their status alone: the body never collected.
         repeat(2) { assertEquals(404, transport.stream(get(endpoint, "missing")) { head, _ -> head.statusCode }) }
-        assertEquals("event: a\n", transport.stream(get(endpoint, "events")) { _, body -> body.first().decodeToString() })
         assertFailsWith<IllegalStateException> { transport.stream(get(endpoint, "missing")) { _, _ -> error("given up") } }
-        assertNull(withTimeoutOrNull(300.milliseconds) { transport.stream(get(endpoint, "events")) { _, _ -> awaitCancellation() } })
+        val waiting = CompletableDeferred<Unit>()
+        val waiter = launch { transport.stream(get(endpoint, "events")) { _, _ -> waiting.complete(Unit); awaitCancellation() } }
+        withTimeout(5.seconds) { waiting.await() }
+        waiter.cancelAndJoin()
         assertEquals(200, transport.send(get(endpoint, "healthz")).second.statusCode)
-        val seen = List(6) { assertNotNull(server!!.takeRequest(5, TimeUnit.SECONDS), "request ${it + 1} arrived") }
+        val seen = List(5) { assertNotNull(server!!.takeRequest(5, TimeUnit.SECONDS), "request ${it + 1} arrived") }
         assertEquals(listOf("HTTP/1.1"), seen.map { it.version }.distinct())
-        assertEquals(listOf(0), seen.map { it.connectionIndex }.distinct(), "one connection")
-        assertEquals(listOf(0, 1, 2, 3, 4, 5), seen.map { it.exchangeIndex })
+        assertEquals(List(5) { 0 }, seen.map { it.connectionIndex }, "one connection: ${seen.map { "${it.target}@${it.connectionIndex}" }}")
+        assertEquals(listOf(0, 1, 2, 3, 4), seen.map { it.exchangeIndex })
+    }
+
+    /**
+     * A body read in part: the reader stopping cancels the flow, and that ends the call (an event stream does not end of
+     * itself), so the connection is closed rather than given back. When the body was all there it was given back if the
+     * reader had got to its end before the cancel came, else closed, a race (#3058; it was part of the test above). So the
+     * Mac's stream here never ends, and what is looked at is that the connection is closed at all: a response left open
+     * keeps it, and the Mac's writes go on (audit #1069).
+     */
+    @Test
+    fun aStreamReadInPartClosesItsConnection() = runBlocking {
+        val (endpoint, fp) = startServer()
+        server!!.protocols = listOf(okhttp3.Protocol.HTTP_1_1)
+        val transport = PinnedSessionTransport(fingerprint = fp)
+        assertEquals("event: a\n", transport.stream(get(endpoint, "endless")) { _, body -> body.first().decodeToString() })
+        assertNotNull(withTimeoutOrNull(5.seconds) { endlessClosed.await() }, "the connection closed")
+        assertEquals(200, transport.send(get(endpoint, "healthz")).second.statusCode)
     }
 
     @Test
