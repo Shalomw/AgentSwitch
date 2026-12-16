@@ -43,38 +43,55 @@ public struct LiveAvatar: View {
 
     public var body: some View {
         let color = LiveLook.faceColor(avatar.color)
-        let content = Group {
-            if let picture = LiveAvatar.picture(avatar.pic) {
-                // The member as the app drew it, as the rooms do (user #432, #944); the face where it is not there.
-                picture.resizable().interpolation(classic ? .high : .none).scaledToFill().background(Rectangle().fill(Color.white.opacity(0.1)))
-            } else if avatar.bits != nil {
-                Canvas { context, size in
-                    let cell = (size.width * 0.62 / 5).rounded(.down)
-                    let origin = CGPoint(x: ((size.width - 5 * cell) / 2).rounded(), y: ((size.height - 5 * cell) / 2).rounded())
-                    for y in 0..<5 { for x in 0..<5 where avatar.lit(x, y) {
-                        context.fill(Path(CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell, height: cell)), with: .color(color))
-                    } }
-                }
-                .background(Rectangle().fill(color.opacity(0.2)))
-            } else {
-                Text(avatar.initial).font(LiveLook.mono(side * 0.5, .bold, classic: classic)).foregroundStyle(.black.opacity(0.75))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Rectangle().fill(color))
-            }
-        }
-        .frame(width: side, height: side)
-
         Group {
             if classic {
-                content.clipShape(Circle())
-            } else {
-                content
-                    .clipShape(Rectangle())
-                    .overlay {
-                        if bordered {
-                            Rectangle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                Group {
+                    if let picture = LiveAvatar.picture(avatar.pic) {
+                        // The member as the app drew it, as the rooms do (user #432, #944); the face where it is not there.
+                        picture.resizable().interpolation(.high).scaledToFill().background(Color.white.opacity(0.1))
+                    } else if avatar.bits != nil {
+                        Canvas { context, size in
+                            let cell = (size.width * 0.62 / 5).rounded(.down)
+                            let origin = CGPoint(x: ((size.width - 5 * cell) / 2).rounded(), y: ((size.height - 5 * cell) / 2).rounded())
+                            for y in 0..<5 { for x in 0..<5 where avatar.lit(x, y) {
+                                context.fill(Path(CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell, height: cell)), with: .color(color))
+                            } }
                         }
+                        .background(color.opacity(0.2))
+                    } else {
+                        Text(avatar.initial).font(.system(size: side * 0.5, weight: .bold)).foregroundStyle(.black.opacity(0.75))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(color)
                     }
+                }
+                .frame(width: side, height: side)
+                .clipShape(Circle())
+            } else {
+                Group {
+                    if let picture = LiveAvatar.picture(avatar.pic) {
+                        picture.resizable().interpolation(.none).scaledToFill().background(Rectangle().fill(Color.white.opacity(0.1)))
+                    } else if avatar.bits != nil {
+                        Canvas { context, size in
+                            let cell = (size.width * 0.62 / 5).rounded(.down)
+                            let origin = CGPoint(x: ((size.width - 5 * cell) / 2).rounded(), y: ((size.height - 5 * cell) / 2).rounded())
+                            for y in 0..<5 { for x in 0..<5 where avatar.lit(x, y) {
+                                context.fill(Path(CGRect(x: origin.x + CGFloat(x) * cell, y: origin.y + CGFloat(y) * cell, width: cell, height: cell)), with: .color(color))
+                            } }
+                        }
+                        .background(Rectangle().fill(color.opacity(0.2)))
+                    } else {
+                        Text(avatar.initial).font(LiveLook.mono(side * 0.5, .bold, classic: false)).foregroundStyle(.black.opacity(0.75))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Rectangle().fill(color))
+                    }
+                }
+                .frame(width: side, height: side)
+                .clipShape(Rectangle())
+                .overlay {
+                    if bordered {
+                        Rectangle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                    }
+                }
             }
         }
         .accessibilityLabel(LiveLook.who(avatar.handle))
@@ -167,18 +184,13 @@ struct TallyMark: View {
     let symbol: String
     let color: Color
     var count: Int?
-    @Environment(\.liveClassic) private var classic
 
     static let waiting = "hand.raised.fill"
     static let unread = "bubble.left.fill"
 
     var body: some View {
-        HStack(spacing: classic ? 2 : 3) {
-            if classic {
-                Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(color)
-            } else {
-                PixelIconView(icon: symbol == Self.waiting ? .handRaised : .rooms, tier: .micro, color: color)
-            }
+        HStack(spacing: 2) {
+            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(color)
             if let count { Text(count > 99 ? "99+" : "\(count)") }
         }
     }
@@ -317,16 +329,9 @@ struct EndGlyph: View {
     @Environment(\.liveClassic) private var classic
 
     var body: some View {
-        let tint = LiveLook.ended(end, classic: classic)
-        Group {
-            if classic {
-                Image(systemName: end.ok ? "checkmark" : "exclamationmark")
-                    .font(.system(size: 13, weight: .heavy)).foregroundStyle(tint)
-            } else {
-                PixelIconView(icon: end.ok ? .check : .warning, tier: .micro, color: tint)
-            }
-        }
-        .accessibilityLabel(end.ok ? "Done" : "Incomplete")
+        Image(systemName: end.ok ? "checkmark" : "exclamationmark")
+            .font(.system(size: 13, weight: .heavy)).foregroundStyle(LiveLook.ended(end, classic: classic))
+            .accessibilityLabel(end.ok ? "Done" : "Incomplete")
     }
 }
 

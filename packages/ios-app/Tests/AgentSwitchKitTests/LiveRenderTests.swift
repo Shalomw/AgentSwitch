@@ -115,12 +115,16 @@ final class LiveRenderTests: XCTestCase {
         return URL(fileURLWithPath: dir)
     }
 
-    private func write<V: View>(_ view: V, _ name: String, to dir: URL) throws {
+    private func png<V: View>(_ view: V) throws -> Data {
         let renderer = ImageRenderer(content: view.environment(\.colorScheme, .dark))
         renderer.scale = 3
-        let image = try XCTUnwrap(renderer.nsImage, name)
+        let image = try XCTUnwrap(renderer.nsImage)
         let rep = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
-        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: dir.appendingPathComponent("\(name).png"))
+        return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+    }
+
+    private func write<V: View>(_ view: V, _ name: String, to dir: URL) throws {
+        try png(view).write(to: dir.appendingPathComponent("\(name).png"))
     }
 
     /// The status word and the count in Apple's title case (ui-v0 §7.2.7), as in the app; no rendering needed.
@@ -228,6 +232,63 @@ final class LiveRenderTests: XCTestCase {
         XCTAssertEqual(spoken("roomsQuiet", false), "Rooms")
         XCTAssertEqual([spoken("running3", false), spoken("running3", true)], ["Busy", "Working"])
         XCTAssertEqual(spoken("result", false), "Incomplete")
+    }
+
+    /// Right of the camera in the compact island must keep the approved solid #3148 marks (lead #3198, review #3200):
+    /// `marks`/`spoken` alone cannot catch a glyph swap, so compare the rendered trailing view pixels directly across
+    /// every state and both looks.
+    @MainActor func testCompactIslandTrailingDrawsApprovedMarks() throws {
+        func expectedTrailing(_ state: LiveState) -> some View {
+            let classic = state.isClassic
+            return HStack(spacing: 6) {
+                ForEach(IslandCompactTrailing.marks(state), id: \.self) { mark in
+                    switch mark {
+                    case .end(let end):
+                        Image(systemName: end.ok ? "checkmark" : "exclamationmark")
+                            .font(.system(size: 13, weight: .heavy))
+                            .foregroundStyle(LiveLook.ended(end, classic: classic))
+                    case .hand:
+                        HStack(spacing: 2) {
+                            Image(systemName: "hand.raised.fill").font(.system(size: 11)).foregroundStyle(LiveLook.waiting(in: classic))
+                        }
+                    case .unread:
+                        HStack(spacing: 2) {
+                            Image(systemName: "bubble.left.fill").font(.system(size: 11)).foregroundStyle(LiveLook.unreadRed)
+                        }
+                    case .rooms:
+                        HStack(spacing: 2) {
+                            Image(systemName: "bubble.left.fill").font(.system(size: 11)).foregroundStyle(LiveLook.faint)
+                        }
+                    case .terminal:
+                        if classic {
+                            Image(systemName: "terminal.fill").font(.system(size: 11)).foregroundStyle(LiveLook.faint)
+                        } else {
+                            let rows = LiveArt.terminal
+                            let cell: CGFloat = 4.0 / 3.0
+                            Canvas { context, _ in
+                                for (y, row) in rows.enumerated() {
+                                    for (x, ch) in row.enumerated() where ch == "#" {
+                                        context.fill(Path(CGRect(x: CGFloat(x) * cell, y: CGFloat(y) * cell, width: cell, height: cell)), with: .foreground)
+                                    }
+                                }
+                            }
+                            .frame(width: CGFloat(rows.map(\.count).max() ?? 0) * cell, height: CGFloat(rows.count) * cell)
+                            .foregroundStyle(LiveLook.faint)
+                        }
+                    }
+                }
+            }
+            .fixedSize()
+            .padding(.trailing, 4)
+        }
+
+        for (name, base) in Self.states {
+            for (tag, state) in [(name, base), ("\(name)-classic", base.looking(classic: true))] {
+                let actual = try png(IslandCompactTrailing(state: state).frame(width: 80, height: 37, alignment: .trailing).background(.black))
+                let expected = try png(expectedTrailing(state).frame(width: 80, height: 37, alignment: .trailing).background(.black))
+                XCTAssertEqual(actual, expected, "\(tag): compact island trailing glyph changed")
+            }
+        }
     }
 
     /// The lock screen gives a Live Activity about 160 pt; what is taller is cut at its top, the title line first
