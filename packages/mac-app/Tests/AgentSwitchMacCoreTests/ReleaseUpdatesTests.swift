@@ -15,8 +15,8 @@ private actor HeldCalls {
     }
 
     /// Call `number` (from 1) has been sent.
-    func sent(_ number: Int) async -> Bool {
-        for _ in 0..<100_000 {
+    func sent(_ number: Int, tries: Int = 100_000) async -> Bool {
+        for _ in 0..<tries {
             if held[number] != nil { return true }
             await Task.yield()
         }
@@ -56,6 +56,14 @@ final class ReleaseUpdatesTests: XCTestCase {
         return condition()
     }
 
+    /// Settings opened while call 2 is held: a read it sends (it should not) is answered at once with what the
+    /// service had before, as a GET is.
+    private func openSettings(_ updates: ReleaseUpdates, _ calls: HeldCalls) async {
+        let opened = Task { await updates.refresh() }
+        if await calls.sent(3, tries: 2_000) { await calls.answer(3, state("checked", "1.5.24")) }
+        await opened.value
+    }
+
     /// A model whose service offered 1.5.24 (call 1), asking with `asked`.
     private func offering(_ calls: HeldCalls, asked: Asked, inFront: Bool = true) async -> ReleaseUpdates {
         let updates = ReleaseUpdates(defaults: nil)
@@ -74,20 +82,64 @@ final class ReleaseUpdatesTests: XCTestCase {
         return updates
     }
 
-    func testAnAnswerOvertakenByALaterCallsIsNotTaken() async {
+    func testAReadSentBeforeACheckDoesNotPutTheOlderVersionBack() async {
+        for checkFirst in [true, false] {
+            let calls = HeldCalls()
+            let updates = await offering(calls, asked: Asked())
+            // Settings opens (GET, held), then Check for Updates.
+            let opened = Task { await updates.refresh() }
+            _ = await calls.sent(2)
+            updates.check()
+            _ = await calls.sent(3)
+            if checkFirst {
+                await calls.answer(3, state("checked", "1.5.25"))
+                _ = await until { !updates.busy }
+                await calls.answer(2, state("checked", "1.5.24"))
+            } else {
+                // The read comes back while the check still waits on GitHub.
+                await calls.answer(2, state("checked", "1.5.24"))
+                await opened.value
+                await calls.answer(3, state("checked", "1.5.25"))
+                _ = await until { !updates.busy }
+            }
+            await opened.value
+            XCTAssertEqual(updates.offer, "1.5.25", "check first: \(checkFirst)")
+        }
+    }
+
+    /// Review #3554: Settings opened while a check waits on GitHub reads nothing; the check's answer is the one shown.
+    func testSettingsOpenedWhileACheckWaitsShowsWhatTheCheckFound() async {
+        for status in [200, 502] {
+            let calls = HeldCalls()
+            let updates = await offering(calls, asked: Asked())
+            updates.check()
+            _ = await calls.sent(2)
+            await openSettings(updates, calls)
+            await calls.answer(2, status: status, status == 200 ? state("checked", "1.5.25") : #"{"error":"GitHub down"}"#)
+            _ = await until { !updates.busy }
+            let lines = await calls.lines
+            XCTAssertEqual(lines, ["GET /update/release", "POST /update/release/check"], "no read while the check waits")
+            if status == 200 {
+                XCTAssertEqual(updates.offer, "1.5.25")
+            } else {
+                XCTAssertNotNil(updates.problem, "the check's refusal is shown")
+            }
+        }
+    }
+
+    func testSettingsOpenedWhileUpdateLooksLetsItSeeTheNewerVersion() async {
         let calls = HeldCalls()
-        let updates = await offering(calls, asked: Asked())
-        // Settings opens (GET, slow), then Check for Updates; the check's answer comes first.
-        let opened = Task { await updates.refresh() }
+        let asked = Asked()
+        let updates = await offering(calls, asked: asked)
+        updates.update()
         _ = await calls.sent(2)
-        updates.check()
-        _ = await calls.sent(3)
-        await calls.answer(3, state("checked", "1.5.25"))
+        await openSettings(updates, calls)
+        await calls.answer(2, state("checked", "1.5.25"))
         _ = await until { !updates.busy }
-        await calls.answer(2, state("checked", "1.5.24"))
-        await opened.value
-        XCTAssertEqual(updates.offer, "1.5.25", "the older answer does not put 1.5.24 back")
-        XCTAssertEqual(updates.state?.available, "1.5.25")
+        let lines = await calls.lines
+        XCTAssertEqual(lines, ["GET /update/release", "POST /update/release/check"], "1.5.24 is not asked for")
+        XCTAssertEqual(updates.offer, "1.5.25")
+        XCTAssertEqual(asked.versions, [])
     }
 
     func testALaterAnswerClearsAnEarlierRefusal() async {

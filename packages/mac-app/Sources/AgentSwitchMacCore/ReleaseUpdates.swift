@@ -42,9 +42,13 @@ public final class ReleaseUpdates {
     @ObservationIgnored private var following: Task<Void, Never>?
     /// `Update…` started this download: it asks to install once the package is verified.
     @ObservationIgnored private var askWhenReady: String?
-    /// The calls sent, and the last one whose answer was taken (`call`).
+    /// The calls sent, numbered; the last whose answer was taken, and the last such of a check, a download or an
+    /// install (`call`).
     @ObservationIgnored private var sent = 0
     @ObservationIgnored private var taken = 0
+    @ObservationIgnored private var takenAction = 0
+    /// Checks, downloads and installs on their way (the looks too).
+    @ObservationIgnored private var acting = 0
     /// The call `problem` is of.
     @ObservationIgnored private var problemOf = 0
 
@@ -102,6 +106,8 @@ public final class ReleaseUpdates {
     // MARK: the user's
 
     public func refresh() async {
+        // A check, a download or an install on its way says what the service has when it comes back (review #3554).
+        guard acting == 0 else { return }
         // The service is not up yet: the buttons say what they can.
         _ = try? await call(nil)
         // The service started anew and has not looked since (`idle`): it looks now, for the strip not to go with it.
@@ -170,25 +176,35 @@ public final class ReleaseUpdates {
         }
     }
 
-    /// One call to the service. Its answer is taken unless one of a call sent after it was taken first: nil then (review
-    /// #3546: a slow `GET` that came back after a check put the older state back). A taken answer clears a problem a
-    /// call sent before it left. `reports`: the call's refusal is the user's to see in `problem`, unless an answer of a
-    /// later call is in already.
+    /// One call to the service; nil: its answer was not taken. A check, a download or an install (`action`) changes
+    /// what the service has and waits on it (a check on GitHub): its answer is taken unless one of such a call sent
+    /// after it was taken first. `GET` only reads what the service has: its answer is taken only while no such call is
+    /// on its way and none sent after it was answered (review #3546: a slow `GET` back after a check put the older
+    /// version back; #3554: a `GET` sent while a check waited on GitHub came back first, and the check's newer answer
+    /// was dropped for it). A check's, download's or install's answer clears a problem a call sent before it left.
+    /// `reports`: the call's refusal is the user's to see in `problem`, unless an answer of a later one is in already.
     private func call(_ action: String?, version: String? = nil, reports: Bool = false) async throws -> NodeReleaseUpdate? {
         sent += 1
         let number = sent
+        if action != nil { acting += 1 }
+        defer { if action != nil { acting -= 1 } }
         do {
             guard let client = client() else { throw DaemonError.unreachable("服务还没有启动") }
             let answer = try await client.nodeReleaseUpdate(action, version: version)
-            guard number > taken else { return nil }
-            taken = number
+            if action == nil {
+                guard number > taken, acting == 0 else { return nil }
+            } else {
+                guard number > takenAction else { return nil }
+                takenAction = number
+                if number > problemOf { problem = nil }
+                if action == "check" { checkedAt = Date() }
+            }
+            taken = max(taken, number)
             state = answer
-            if action == "check" { checkedAt = Date() }
-            if number > problemOf { problem = nil }
             followIfDownloading()
             return answer
         } catch {
-            if reports, number > taken {
+            if reports, number > takenAction {
                 problem = (error as? DaemonError)?.reason ?? error.localizedDescription
                 problemOf = number
             }
@@ -209,7 +225,8 @@ public final class ReleaseUpdates {
 
     /// True: still downloading.
     private func followed() async -> Bool {
-        _ = try? await call(nil)
+        // A check, a download or an install on its way says it when it comes back.
+        if acting == 0 { _ = try? await call(nil) }
         guard let now = state, now.phase != "downloading" else { return true }
         following = nil
         let asked = askWhenReady
