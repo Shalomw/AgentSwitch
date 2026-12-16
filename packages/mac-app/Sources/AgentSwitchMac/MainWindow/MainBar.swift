@@ -245,8 +245,12 @@ struct MainBar: View {
                         // the other view, the two splits — and New Terminal.
                         // The two views side by side, the one shown lit (user #583: used often enough to be in sight,
                         // not in the menu).
-                        if !head.name.isEmpty { ViewSwitch(simple: head.simple, toggle: actions.toggleView).padding(.trailing, 6) }
-                        if head.simple { ToolbarPixelButton(rows: PixelArt.toolbarSide, help: head.split ? "Side Pane" : recordSide ? "Hide Side Pane" : "Show Side Pane", enabled: !head.split, lit: recordSide && !head.split) { recordSide.toggle() } }
+                        // Each keeps its place whatever is on screen (user #3427, lead #3429: the switch jumped as the
+                        // side pane's button came and went with the simple view): the switch dimmed with no terminal,
+                        // the side pane's button dimmed outside the simple view and beside split panes.
+                        ViewSwitch(simple: head.simple, enabled: !head.name.isEmpty, toggle: actions.toggleView).padding(.trailing, 6)
+                        ToolbarPixelButton(rows: PixelArt.toolbarSide, help: !head.simple ? "Side Pane in Simple View Only" : head.split ? "Side Pane" : recordSide ? "Hide Side Pane" : "Show Side Pane",
+                                           enabled: head.simple && !head.split, lit: head.simple && recordSide && !head.split) { recordSide.toggle() }
                         Menu {
                             if !head.name.isEmpty {
                                 Button("Open in \(CodeEditor.load(.standard).short)", action: actions.openInEditor)
@@ -569,6 +573,8 @@ struct TerminalTitle: View {
 /// a two-part control on a soft ground; pixel: `[Simple|Terminal]`, the one shown in reverse.
 struct ViewSwitch: View {
     let simple: Bool
+    /// There is a terminal on screen; with none the switch is dimmed in its place, neither half lit.
+    var enabled = true
     let toggle: () -> Void
     @Environment(\.interfaceLook) private var look
 
@@ -577,17 +583,19 @@ struct ViewSwitch: View {
 
     var body: some View {
         HStack(spacing: look.isClassic ? 2 : 0) {
-            part("Simple", symbol: "text.alignleft", on: simple)
+            part("Simple", symbol: "text.alignleft", on: enabled && simple)
             if !look.isClassic {
                 Rectangle().fill(Look.line).frame(width: 1, height: 20)
             }
-            part("Terminal", symbol: "terminal", on: !simple)
+            part("Terminal", symbol: "terminal", on: enabled && !simple)
         }
         .padding(look.isClassic ? 2 : 0)
         .background(RoundedRectangle(cornerRadius: look.isClassic ? Look.controlRadius : 0, style: .continuous).fill(look.isClassic ? Look.hover : Look.ground))
         .clipped()
         .overlay(Rectangle().strokeBorder(look.isClassic ? Color.clear : Look.line, lineWidth: 1))
         .fixedSize()
+        .opacity(enabled ? 1 : 0.4)
+        .disabled(!enabled)
     }
 
     private func part(_ word: String, symbol: String, on: Bool) -> some View {
@@ -596,7 +604,9 @@ struct ViewSwitch: View {
                 if look.isClassic {
                     HStack(spacing: 4) {
                         Image(systemName: symbol).font(.system(size: 11, weight: .medium))
-                        Text(word).font(.system(size: 12, weight: on ? .semibold : .regular))
+                        // As wide plain as bold, so neither half grows or shrinks as the other is chosen (lead #3429).
+                        Text(word).font(.system(size: 12, weight: .semibold)).hidden()
+                            .overlay { Text(word).font(.system(size: 12, weight: on ? .semibold : .regular)) }
                     }
                     .foregroundStyle(on ? Look.ink : Look.ink2)
                     .padding(.horizontal, 8).frame(height: 20)
