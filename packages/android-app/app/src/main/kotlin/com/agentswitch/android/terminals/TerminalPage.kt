@@ -943,7 +943,7 @@ private fun Controls(
         if (simple) TasksRow(record.plan)
         if (!simple || showKeys) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Theme.Space.l, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (replying) KeyCapBox(onHideKeyboard) { color -> KeyboardGlyph(color) }
+                if (replying) KeyCapBox(onHideKeyboard, label = "收起键盘") { color -> KeyboardGlyph(color) }
                 for ((key, label) in keys) KeyCap(label, { onKey(key) }, solid = key == TerminalKey.Enter, enabled = page.status != TerminalStatus.Exited)
             }
         } else {

@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -310,11 +312,13 @@ fun KeyCap(word: String, onClick: () -> Unit, modifier: Modifier = Modifier, sol
 
 /** A key cap with a picture or any content on it (`content` is given the colour to draw in). */
 @Composable
-internal fun KeyCapBox(onClick: () -> Unit, modifier: Modifier = Modifier, solid: Boolean = false, compact: Boolean = false, enabled: Boolean = true, content: @Composable (Color) -> Unit) {
+internal fun KeyCapBox(onClick: () -> Unit, modifier: Modifier = Modifier, solid: Boolean = false, compact: Boolean = false, enabled: Boolean = true, label: String? = null, content: @Composable (Color) -> Unit) {
     val source = remember { MutableInteractionSource() }
     val pressed = source.collectIsPressedAsState().value && enabled
     val min = if (compact) (if (solid) 36.dp else 26.dp) else (if (solid) 46.dp else 34.dp)
-    val click = Modifier.clickable(source, null, enabled, role = Role.Button, onClick = onClick)
+    val click = Modifier
+        .clickable(source, null, enabled, onClickLabel = label, role = Role.Button, onClick = onClick)
+        .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
     if (LocalLook.current.isClassic) {
         val ink = if (solid) Theme.onFill else Theme.ink
         Box(
