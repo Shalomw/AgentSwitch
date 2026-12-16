@@ -15,6 +15,9 @@ import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,11 +27,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import com.agentswitch.android.design.Theme
+import com.agentswitch.android.design.become
 import com.agentswitch.android.design.code
 import com.agentswitch.android.design.plain
 import com.agentswitch.kit.feed.TerminalDraft
@@ -36,22 +37,22 @@ import com.agentswitch.kit.files.UploadFile
 
 // The reply box's text (docs/simple-view-v0.md §5.1, docs/terminal-v0.md §4). The iPhone put UIKit's text view under
 // it for one thing SwiftUI's field cannot do: take a picture from the system's Paste (2026-10-07, user: 手机上要可以直接用
-// ios的粘贴来粘贴图片). Here the field tells the page its text and its selection (a `TextFieldValue`: a placeholder goes in
-// where the caret is), grows from `minLines` to `maxLines` and then scrolls, and takes a picture that the keyboard offers
-// through rich content (Gboard's clipboard and stickers, a screenshot's suggestion) — `Modifier.contentReceiver`; the
-// picture becomes one of the reply's files, never its text. The `+` menu's `Paste Image` (the page's) reads the clipboard
-// itself, for a keyboard that offers none.
+// ios的粘贴来粘贴图片). Here the field is the page's [TextFieldState] (the text, the caret: a placeholder goes in where
+// the caret is, and what the keyboard is composing), grows from `minLines` to `maxLines` and then scrolls, and takes a
+// picture that the keyboard offers through rich content (Gboard's clipboard and stickers, a long press's Paste, a
+// screenshot's suggestion) — `Modifier.contentReceiver`, which only a field over a state is offered (lead #3144: the
+// value-based field told the keyboard it takes text only); the picture becomes one of the reply's files, never its
+// text. The `+` menu's `Paste Image` (the page's) reads the clipboard itself, for a keyboard that offers none.
 
 /**
- * The reply's text field. `value` carries the caret (`TextFieldValue.selection`); `onImages` is given the pictures the
- * keyboard offered (null: pictures are not taken here, a sealed reply is text); `onFocus` says when it gains or loses
- * the keyboard.
+ * The reply's text field over `state`; `onImages` is given the addresses of the pictures the keyboard offered, for the
+ * page to read off the main thread (null: pictures are not taken here, a sealed reply is text); `onFocus` says when it
+ * gains or loses the keyboard.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ReplyBox(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
+    state: TextFieldState,
     prompt: String,
     modifier: Modifier = Modifier,
     monospaced: Boolean = false,
@@ -59,9 +60,8 @@ fun ReplyBox(
     maxLines: Int = 5,
     focus: FocusRequester = FocusRequester(),
     onFocus: (Boolean) -> Unit = {},
-    onImages: ((List<UploadFile>) -> Unit)? = null,
+    onImages: ((List<Uri>) -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val style = (if (monospaced) code(14) else plain(17)).copy(color = Theme.ink)
     val images by rememberUpdatedState(onImages)
     val receiver = if (onImages == null) Modifier else Modifier.contentReceiver(object : ReceiveContentListener {
@@ -73,24 +73,21 @@ fun ReplyBox(
                 if (uri != null) uris.add(uri)
                 uri != null
             }
-            val files = uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") }
-            if (files.isNotEmpty()) images?.invoke(files)
+            if (uris.isNotEmpty()) images?.invoke(uris)
             return rest
         }
     })
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
+        state = state,
         modifier = modifier.then(receiver).focusRequester(focus).onFocusChanged { onFocus(it.isFocused) },
         textStyle = style,
         cursorBrush = SolidColor(Theme.signal),
-        minLines = minLines,
-        maxLines = maxLines,
+        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = minLines, maxHeightInLines = maxLines),
         // No correcting, no capital letters: a reply to an agent is often a command (the iPhone's text view says the same).
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-        decorationBox = { inner ->
+        decorator = TextFieldDecorator { inner ->
             Box {
-                if (value.text.isEmpty()) Text(prompt, color = Theme.inkDim, style = style, maxLines = 1)
+                if (state.text.isEmpty()) Text(prompt, color = Theme.inkDim, style = style, maxLines = 1)
                 inner()
             }
         },
@@ -98,9 +95,9 @@ fun ReplyBox(
 }
 
 /** `tokens` put into the reply where the caret is (at the end when the box has no focus), the caret after them. */
-fun TextFieldValue.withTokens(tokens: List<String>, focused: Boolean): TextFieldValue {
-    val result = TerminalDraft.insert(tokens, text, if (focused) selection.end else null)
-    return TextFieldValue(result.text, TextRange(result.caret))
+fun TextFieldState.putTokens(tokens: List<String>, focused: Boolean) {
+    val result = TerminalDraft.insert(tokens, text.toString(), if (focused) selection.end else null)
+    become(result.text, result.caret)
 }
 
 /** A picture the keyboard (or the clipboard) offers by address, as the file it is sent as; null when it cannot be read. */

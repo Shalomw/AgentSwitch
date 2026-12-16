@@ -50,6 +50,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -80,6 +81,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.text.input.TextFieldState
+import com.agentswitch.android.design.become
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -143,6 +146,7 @@ import com.agentswitch.kit.feed.TerminalDraft
 import com.agentswitch.kit.feed.TerminalTree
 import com.agentswitch.kit.files.UploadFile
 import com.agentswitch.kit.live.ShadedSprite
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -242,7 +246,11 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     val id = opened.id
     val simple = mode == TerminalViewMode.Simple
 
-    var reply by remember { mutableStateOf(ReplyDrafts.text[id].orEmpty().let { TextFieldValue(it, TextRange(it.length)) }) }
+    // The reply's field (lead #3144: a field over a state, so the keyboard offers it pictures), the caret at the end.
+    val reply = remember { TextFieldState(ReplyDrafts.text[id].orEmpty()) }
+    // Pictures and files being read for the reply, from when they are given until their placeholders are in the box:
+    // nothing is sent meanwhile, or the words would go without them (as the rooms' boxes, review #3135, #3145).
+    var reading by remember { mutableIntStateOf(0) }
     var replying by remember { mutableStateOf(false) }
     var sealing by remember { mutableStateOf(false) }
     var showKeys by remember { mutableStateOf(false) }
@@ -316,9 +324,11 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     // The reply box is for this phone: the size is its own.
     LaunchedEffect(replying) { if (replying) page.userActed() }
     // A placeholder deleted from the box takes its file out; the reply is kept while the page is closed.
-    LaunchedEffect(reply.text) {
-        page.keepDraftFiles(reply.text)
-        if (reply.text.isEmpty()) ReplyDrafts.text.remove(id) else ReplyDrafts.text[id] = reply.text
+    LaunchedEffect(reply) {
+        snapshotFlow { reply.text.toString() }.collect { text ->
+            page.keepDraftFiles(text)
+            if (text.isEmpty()) ReplyDrafts.text.remove(id) else ReplyDrafts.text[id] = text
+        }
     }
     LaunchedEffect(said) {
         if (said == null) return@LaunchedEffect
@@ -342,12 +352,20 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
 
     // MARK: files in the reply
 
-    /** Picked files: kept for the reply, their placeholders put where the caret is; nothing is sent yet. */
+    /** Picked files: kept for the reply, their placeholders put where the caret is now; nothing is sent yet. */
     fun addFiles(files: List<UploadFile>) {
         val tokens = page.addDraftFiles(files)
         if (tokens.isEmpty()) return
-        reply = reply.withTokens(tokens, replying)
+        reply.putTokens(tokens, replying)
         focusReply()
+    }
+
+    /** Files being read for the reply: counted from now, before any reading, until `work` ends, however it ends. */
+    fun whileReading(work: suspend () -> Unit) {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            reading += 1
+            try { work() } finally { reading -= 1 }
+        }
     }
 
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap: Bitmap? ->
@@ -360,7 +378,7 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     }
     val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(5)) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
+        whileReading {
             val files = withContext(Dispatchers.IO) {
                 uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, "photo-${i + 1}") }
             }
@@ -369,7 +387,7 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     }
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
+        whileReading {
             val (files, skipped) = withContext(Dispatchers.IO) { readFiles(context, uris) }
             if (skipped.isNotEmpty()) page.error = "未发送：${skipped.joinToString("、")}（超过 50 MB 或无法读取）"
             if (files.isNotEmpty()) addFiles(files)
@@ -380,7 +398,7 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
     fun takeMacFiles(picks: List<MacPick>) {
         val tokens = page.addMacFiles(picks)
         if (tokens.isEmpty()) return
-        reply = reply.withTokens(tokens, replying)
+        reply.putTokens(tokens, replying)
         focusReply()
     }
 
@@ -391,10 +409,16 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
         }
     }
 
-    fun pasteImages() {
+    fun pasteImages() = whileReading {
         val images = pastedImages(context)
-        if (images.isEmpty()) { page.error = "剪贴板中无图片"; return }
-        addFiles(images)
+        if (images.isEmpty()) page.error = "剪贴板中无图片" else addFiles(images)
+    }
+
+    /** Pictures the keyboard offered (ReplyBox), read off the main thread; their placeholders where the caret is then. */
+    fun takeOffered(uris: List<Uri>) = whileReading {
+        val files = withContext(Dispatchers.IO) { uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") } }
+        if (files.size < uris.size) page.error = "有 ${uris.size - files.size} 张图片无法读取，没有添加。"
+        if (files.isNotEmpty()) addFiles(files)
     }
 
     fun capture() {
@@ -404,12 +428,12 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
 
     // MARK: sending
 
-    val canSend = !page.sending && page.status != TerminalStatus.Exited && reply.text.isNotBlank()
+    val canSend = reading == 0 && !page.sending && page.status != TerminalStatus.Exited && reply.text.isNotBlank()
     val stops = simple && page.status == TerminalStatus.Working && page.permissions.isEmpty() && reply.text.isBlank() && !page.sending
 
     suspend fun send(text: String, sealed: Boolean) {
         if (page.send(text, sealed)) {
-            if (reply.text == text) reply = TextFieldValue("")
+            if (reply.text.toString() == text) reply.become("")
             if (sealed) sealing = false
         }
     }
@@ -651,12 +675,12 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
         when (demoScreen) {
             "filessheet" -> { delay(1500); presentMacFiles() }
             "terminalsealed" -> {
-                reply = TextFieldValue("my password is hunter2", TextRange(22))
+                reply.become("my password is hunter2", 22)
                 // After the page has come in, as a tap on the lock would: the box glitches open.
                 delay(3000)
                 sealing = true
             }
-            "terminalslash" -> reply = TextFieldValue("/co", TextRange(3))
+            "terminalslash" -> reply.become("/co", 3)
             "terminalkeyboard" -> { delay(2000); focusReply() }
             "terminalclose" -> { delay(2000); confirmClose = true }
             // A link held, as a long press on the address in the demo's screen would open its menu.
@@ -707,14 +731,14 @@ private fun PageContent(opened: TerminalInfo, page: TerminalPageModel, record: S
             }
         }
         Controls(
-            page = page, record = record, simple = simple, ground = if (simple) Theme.base else page.ground, reply = reply, onReply = { reply = it },
+            page = page, record = record, simple = simple, ground = if (simple) Theme.base else page.ground, reply = reply,
             sealing = sealing, onCloseSealing = { sealing = false }, replying = replying, onFocus = { replying = it }, focus = focus, canSend = canSend, stops = stops,
             showKeys = showKeys || prompting, prompting = prompting,
             onHideKeyboard = { hideKeyboard() }, onKey = { key -> scope.launch { page.press(key) } },
-            onSend = { scope.launch { if (stops) page.press(TerminalKey.Esc) else if (canSend) send(reply.text, sealed = false) } },
-            onSendSealed = { scope.launch { send(reply.text, sealed = true) } },
-            onPlus = { openPlusMenu(it) }, onImages = if (sealing) null else ({ files -> addFiles(files) }),
-            onSuggest = { text -> reply = TextFieldValue(text, TextRange(text.length)); focusReply() },
+            onSend = { scope.launch { if (stops) page.press(TerminalKey.Esc) else if (canSend) send(reply.text.toString(), sealed = false) } },
+            onSendSealed = { scope.launch { if (canSend) send(reply.text.toString(), sealed = true) } },
+            onPlus = { openPlusMenu(it) }, onImages = if (sealing) null else ({ uris -> takeOffered(uris) }),
+            onSuggest = { text -> reply.become(text, text.length); focusReply() },
             modelLabel = listOfNotNull(currentModel?.let(ModelName::display) ?: "Model", if (slidesEffort) null else currentEffort?.let(EffortDisplay::name)).joinToString(" · "),
             mode = RecordDisplay.mode(record.mode) ?: RecordDisplay.mode(listed.mode) ?: listed.mode.replaceFirstChar { it.uppercase() },
             onModelMenu = { openModelMenu(it) },
@@ -852,14 +876,14 @@ private class EffortLine(
 @Composable
 private fun Controls(
     page: TerminalPageModel, record: SessionRecordModel, simple: Boolean, ground: Color,
-    reply: TextFieldValue, onReply: (TextFieldValue) -> Unit, sealing: Boolean, onCloseSealing: () -> Unit,
+    reply: TextFieldState, sealing: Boolean, onCloseSealing: () -> Unit,
     replying: Boolean, onFocus: (Boolean) -> Unit, focus: FocusRequester, canSend: Boolean, stops: Boolean,
     showKeys: Boolean, prompting: Boolean, onHideKeyboard: () -> Unit, onKey: (TerminalKey) -> Unit,
-    onSend: () -> Unit, onSendSealed: () -> Unit, onPlus: (Rect) -> Unit, onImages: ((List<UploadFile>) -> Unit)?,
+    onSend: () -> Unit, onSendSealed: () -> Unit, onPlus: (Rect) -> Unit, onImages: ((List<Uri>) -> Unit)?,
     onSuggest: (String) -> Unit, modelLabel: String, mode: String, onModelMenu: (Rect) -> Unit, effort: EffortLine?,
     daybreakLabel: String?, onDaybreakMenu: (Rect) -> Unit, daybreakClash: String?, usage: com.agentswitch.kit.feed.UsageLine, hasDaybreak: Boolean, suggestion: String?,
 ) {
-    val suggestions = if (sealing) emptyList() else SlashCommand.matching(reply.text, page.commands)
+    val suggestions = if (sealing) emptyList() else SlashCommand.matching(reply.text.toString(), page.commands)
     val commandsMissing = !sealing && page.commandsUnavailable && reply.text.startsWith("/") && reply.text.none { it.isWhitespace() }
     Column(Modifier.fillMaxWidth().background(ground).navigationBarsPadding()) {
         if (suggestions.isNotEmpty()) SuggestionList(suggestions) { c -> onSuggest("/${c.name} ") }
@@ -886,7 +910,7 @@ private fun Controls(
         } else {
             Spacer(Modifier.height(8.dp))
         }
-        Composer(page, sealing, onCloseSealing, reply, onReply, focus, onFocus, canSend, stops, onSend, onSendSealed, onPlus, onImages)
+        Composer(page, sealing, onCloseSealing, reply, focus, onFocus, canSend, stops, onSend, onSendSealed, onPlus, onImages)
         page.sealedNote?.let { note ->
             Text(note, Modifier.fillMaxWidth().padding(horizontal = Theme.Space.l).padding(bottom = 6.dp), color = Theme.secondaryInk, style = mono(11))
         }
@@ -908,17 +932,17 @@ private fun Controls(
  */
 @Composable
 private fun Composer(
-    page: TerminalPageModel, sealing: Boolean, onCloseSealing: () -> Unit, reply: TextFieldValue, onReply: (TextFieldValue) -> Unit,
+    page: TerminalPageModel, sealing: Boolean, onCloseSealing: () -> Unit, reply: TextFieldState,
     focus: FocusRequester, onFocus: (Boolean) -> Unit, canSend: Boolean, stops: Boolean, onSend: () -> Unit, onSendSealed: () -> Unit,
-    onPlus: (Rect) -> Unit, onImages: ((List<UploadFile>) -> Unit)?,
+    onPlus: (Rect) -> Unit, onImages: ((List<Uri>) -> Unit)?,
 ) {
     val classic = LocalLook.current.isClassic
     val radius = Theme.Radius.bubble
     var plus by remember { mutableStateOf(Rect.Zero) }
     Column {
         if (page.draftFiles.isNotEmpty()) DraftStrip(page) { d ->
-            val text = TerminalDraft.remove(d.token, reply.text)
-            onReply(TextFieldValue(text, TextRange(minOf(reply.selection.end, text.length))))
+            val text = TerminalDraft.remove(d.token, reply.text.toString())
+            reply.become(text, minOf(reply.selection.end, text.length))
             page.removeDraftFile(d)
         }
         Box(
@@ -966,7 +990,7 @@ private fun Composer(
                             .padding(horizontal = if (classic && !sealing) 14.dp else 12.dp, vertical = 9.dp),
                     ) {
                         ReplyBox(
-                            value = reply, onValueChange = onReply, prompt = if (sealing) "Message" else "回复", monospaced = sealing,
+                            state = reply, prompt = if (sealing) "Message" else "回复", monospaced = sealing,
                             minLines = if (sealing) 2 else 1, maxLines = if (sealing) 6 else 5, focus = focus, onFocus = onFocus, onImages = onImages,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -1229,10 +1253,14 @@ internal fun readFiles(context: Context, uris: List<Uri>): Pair<List<UploadFile>
 }
 
 /** Images on the clipboard, as the files they are sent as (the `+` menu's `Paste Image`; the keyboard's own offer goes through `ReplyBox`). */
-internal fun pastedImages(context: Context): List<UploadFile> {
+internal suspend fun pastedImages(context: Context): List<UploadFile> {
+    // The clipboard is read where the user is (the main thread); the pictures off it (review #3153).
     val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return emptyList()
-    val uris = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }.filter { context.contentResolver.getType(it)?.startsWith("image/") == true }
-    return uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") }
+    val all = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+    return withContext(Dispatchers.IO) {
+        val uris = all.filter { context.contentResolver.getType(it)?.startsWith("image/") == true }
+        uris.mapIndexedNotNull { i, uri -> readPicture(context, uri, if (uris.size == 1) "pasted" else "pasted-${i + 1}") }
+    }
 }
 
 /** `record.textStep` as a whole number, whichever way the Settings page keeps it. */

@@ -1,6 +1,7 @@
 package com.agentswitch.android.rooms
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -40,6 +41,7 @@ import com.agentswitch.kit.api.roomMessages
 import com.agentswitch.kit.api.roomFiles
 import com.agentswitch.kit.api.rooms
 import com.agentswitch.kit.api.say
+import com.agentswitch.android.design.become
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -355,10 +357,19 @@ class RoomAttachment(val id: Long, val name: String, val data: ByteArray, val th
  */
 @Stable
 class RoomDraft(private val said: (String) -> Unit) {
-    private var typed: String by mutableStateOf("")
+    /**
+     * What the box's field holds: what is written, the caret, what the keyboard is composing (lead #3144: only a field
+     * over a state takes the keyboard's pictures). Typed into by the user; what the app writes (tokens, an `@` picked,
+     * the box emptied) changes only what differs, so nothing typed meanwhile is lost. The page says when the user
+     * changed it ([typedInto]).
+     */
+    val input = TextFieldState()
     var text: String
-        get() = typed
-        set(value) { if (value != typed) { typed = value; tokensChanged() } }
+        get() = input.text.toString()
+        set(value) { if (value != text) { input.become(value); tokensChanged() } }
+
+    /** The user changed the field: a token deleted takes its file off. */
+    fun typedInto() = tokensChanged()
 
     /** The pictures and files picked for the next message, in the order they were picked. */
     var attachments: List<RoomAttachment> by mutableStateOf(emptyList())
@@ -387,7 +398,7 @@ class RoomDraft(private val said: (String) -> Unit) {
         }
     }
 
-    val canSend: Boolean get() = reading == 0 && (typed.isNotBlank() || attachments.isNotEmpty())
+    val canSend: Boolean get() = reading == 0 && (input.text.isNotBlank() || attachments.isNotEmpty())
 
     /** How many more the next message can take. */
     val room: Int get() = RoomFilePath.maxPerMessage - attachments.size
@@ -419,6 +430,7 @@ class RoomDraft(private val said: (String) -> Unit) {
 
     /** A token deleted from the box takes its file off. */
     private fun tokensChanged() {
+        val typed = text
         if (typed.isEmpty() && attachments.isEmpty()) { tokens.clear(); return }
         val gone = tokens.gone(typed).toSet()
         if (gone.isNotEmpty()) attachments = attachments.filter { it.id.toString() !in gone }
@@ -429,13 +441,15 @@ class RoomDraft(private val said: (String) -> Unit) {
      * a word saying what they are. Null: nothing to send.
      */
     fun take(): Pair<String, List<RoomAttachment>>? {
+        // What the field holds now: a token deleted just before Send takes its file off first.
+        tokensChanged()
         if (!canSend) return null
         val going = attachments
         val pictures = going.all { it.thumbnail != null }
-        val words = typed.trim().ifEmpty {
+        val words = text.trim().ifEmpty {
             if (pictures) { if (going.size == 1) "（图片）" else "（${going.size} 张图片）" } else if (going.size == 1) "（文件）" else "（${going.size} 个文件）"
         }
-        typed = ""
+        input.become("")
         attachments = emptyList()
         tokens.clear()
         return words to going

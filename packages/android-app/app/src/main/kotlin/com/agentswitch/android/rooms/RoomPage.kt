@@ -77,7 +77,6 @@ import com.agentswitch.android.design.NavBar
 import com.agentswitch.android.design.PixelBox
 import com.agentswitch.android.design.PixelBoxEffect
 import com.agentswitch.android.design.PixelSprite
-import com.agentswitch.android.design.PlainField
 import com.agentswitch.android.design.Scanlines
 import com.agentswitch.android.design.SquareButton
 import com.agentswitch.android.design.SquareIconButton
@@ -909,10 +908,10 @@ private fun RoomWriter(model: RoomPageModel, detail: RoomDetail, focus: FocusReq
             ) {
                 RoomPlusButton(model, roomFilesStart(seats))
                 Box(Modifier.weight(1f).padding(vertical = 9.dp)) {
-                    PlainField(
-                        model.draft, { model.draft = it }, Modifier.fillMaxWidth().heightIn(max = 140.dp).then(rememberRoomPaste(model)).focusRequester(focus),
+                    RoomWritingField(
+                        model, Modifier.fillMaxWidth().heightIn(max = 140.dp).focusRequester(focus),
                         // The dispatch desk: what the user says is for the dispatch, no `@` needed.
-                        placeholder = if (detail.room.desk) "跟调度说要做什么…" else "发消息到 $where…", singleLine = false,
+                        placeholder = if (detail.room.desk) "跟调度说要做什么…" else "发消息到 $where…",
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                     )
                 }

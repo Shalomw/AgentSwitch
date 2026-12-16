@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -57,6 +59,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,6 +77,7 @@ import com.agentswitch.android.design.ClassicIcon
 import com.agentswitch.android.design.ClassicIconKind
 import com.agentswitch.android.design.LocalLook
 import com.agentswitch.android.design.NavBar
+import com.agentswitch.android.design.PlainField
 import com.agentswitch.android.design.PixelSprite
 import com.agentswitch.android.design.SquareButton
 import com.agentswitch.android.design.Theme
@@ -580,9 +584,24 @@ fun RoomPlusButton(model: RoomWriting, start: String?) {
 }
 
 /**
- * The room's writer takes a picture the keyboard offers (Gboard's clipboard, a screenshot's suggestion) as the terminal's
- * reply box does (`ReplyBox`): one of the message's files, never its text. Read off the main thread, as the Photos
- * button's are.
+ * The box of a page that writes to a room (the room's, a topic's): the draft's own field ([RoomDraft.input]), so the
+ * keyboard offers its pictures ([rememberRoomPaste]); what the user types there is told to the draft, which takes off
+ * the file of a token deleted.
+ */
+@Composable
+fun RoomWritingField(
+    model: RoomWriting, modifier: Modifier = Modifier, placeholder: String = "", style: TextStyle = plain(16),
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+) {
+    val writing = model.writing
+    LaunchedEffect(writing) { snapshotFlow { writing.input.text.toString() }.collect { writing.typedInto() } }
+    PlainField(writing.input, modifier.then(rememberRoomPaste(model)), placeholder = placeholder, style = style, singleLine = false, keyboardOptions = keyboardOptions)
+}
+
+/**
+ * The room's writer takes a picture the keyboard offers (Gboard's clipboard, a long press's Paste, a screenshot's
+ * suggestion) as the terminal's reply box does (`ReplyBox`): one of the message's files, never its text. Read off the
+ * main thread, as the Photos button's are. Only a field over a state takes one ([RoomWritingField]).
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
