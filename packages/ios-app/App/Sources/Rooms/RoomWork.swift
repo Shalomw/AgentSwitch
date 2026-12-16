@@ -116,7 +116,7 @@ struct RoomBoardSheet: View {
                 .fixedSize()
             }
             Button { Task { await add() } } label: {
-                if adding { PixelSpinner(color: Theme.signal) } else { Text("Add").font(.system(size: 14.5, weight: .semibold, design: look.isClassic ? .default : .monospaced)) }
+                if adding { PixelSpinner(color: Theme.signal, classicSmall: true) } else { Text("Add").font(.system(size: 14.5, weight: .semibold, design: look.isClassic ? .default : .monospaced)) }
             }
             .buttonStyle(.plain)
             .foregroundStyle(empty ? Theme.inkDim : Theme.signal)

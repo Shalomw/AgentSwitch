@@ -179,6 +179,7 @@ struct TerminalPage: View {
                 Button("Rename", systemImage: "pencil") { newName = page.name; renaming = true }
                 Button("Close", systemImage: "xmark", role: .destructive) { if page.status == .exited && !canDeleteRecord { Task { await close() } } else { confirmClose = true } }
             } label: { LookGlyph.more }
+            .accessibilityLabel("More")
             .tint(look.isClassic ? Theme.signal : Theme.ink)
         }
     }
@@ -508,6 +509,7 @@ struct TerminalPage: View {
                     Text(error).font(.footnote).foregroundStyle(Theme.failed).lineLimit(2)
                     Spacer()
                     Button { page.error = nil } label: { LookGlyph(glyph: "×", symbol: "xmark", size: 15) }.buttonStyle(.plain).foregroundStyle(.secondary)
+                        .accessibilityLabel("close")
                 }
                 .padding(.horizontal, Theme.Space.l).padding(.top, 6)
                 .glitch(on: error, onAppear: true)

@@ -653,8 +653,12 @@ private struct ClashAllNodesScreen: View {
                             ForEach(subscriptions) { Text($0.name).tag(String?.some($0.id)) }
                         }
                     } label: {
-                        LookGlyph(icon: .filter, symbol: only == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill", size: 15, weight: .regular, tier: .bar)
-                            .foregroundStyle(only == nil ? Theme.ink : Theme.signal)
+                        if look.isClassic {
+                            Image(systemName: only == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        } else {
+                            LookGlyph(icon: .filter, symbol: only == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill", size: 15, weight: .regular, tier: .bar)
+                                .foregroundStyle(only == nil ? Theme.ink : Theme.signal)
+                        }
                     }
                     .accessibilityLabel("Subscription")
                 }

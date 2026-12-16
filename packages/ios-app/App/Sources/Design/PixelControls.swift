@@ -171,14 +171,19 @@ struct PixelBadge: View {
     }
 }
 
-/// `BrailleSpinner` in Pixel mode; native `ProgressView()` in Classic mode.
+/// `BrailleSpinner` in Pixel mode; native `ProgressView()` in Classic mode (keeping the caller's original size).
 struct PixelSpinner: View {
     var color: Color = Theme.busy
+    var classicSmall: Bool = false
     @Environment(\.interfaceLook) private var look
 
     var body: some View {
         if look.isClassic {
-            ProgressView().controlSize(.small)
+            if classicSmall {
+                ProgressView().controlSize(.small)
+            } else {
+                ProgressView()
+            }
         } else {
             BrailleSpinner(color: color)
         }

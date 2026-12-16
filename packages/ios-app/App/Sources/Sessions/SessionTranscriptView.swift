@@ -95,6 +95,7 @@ struct SessionTranscriptView: View {
                 Menu {
                     Button("Show in Files", systemImage: "folder") { showingFiles = true }
                 } label: { LookGlyph.more }
+                .accessibilityLabel("More")
                 .tint(look.isClassic ? Theme.signal : Theme.ink)
                 .disabled(shown.cwd.isEmpty)
             }

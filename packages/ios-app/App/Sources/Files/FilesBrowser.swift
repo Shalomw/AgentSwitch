@@ -224,6 +224,7 @@ struct FolderPage: View {
                 Divider()
                 Button("Home", systemImage: "house") { session.root = nil; session.stack = [] }
             } label: { LookGlyph.more }
+            .accessibilityLabel("More")
             .tint(look.isClassic ? Theme.signal : Theme.ink)
         }
     }

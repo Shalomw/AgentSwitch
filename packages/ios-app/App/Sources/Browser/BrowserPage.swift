@@ -195,6 +195,7 @@ struct BrowserPage: View {
                 if page.tab.owner.isAgent { confirmClose = true } else { Task { await close() } }
             }
         } label: { LookGlyph.more }
+        .accessibilityLabel("More")
         .tint(Theme.ink)
     }
 

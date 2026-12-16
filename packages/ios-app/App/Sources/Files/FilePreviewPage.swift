@@ -60,6 +60,7 @@ struct FilePreviewPage: View {
                             Section { Button("Rename…", systemImage: "pencil") { session.naming = FilesSession.Naming(kind: .rename(path), taken: [], value: details.name) } }
                             Section { Button("Move to Trash", systemImage: "trash", role: .destructive) { session.trashing = FilesSession.Trashing(paths: [path]) } }
                         } label: { LookGlyph.more }
+                        .accessibilityLabel("More")
                         .tint(look.isClassic ? Theme.signal : Theme.ink)
                     }
                 }
