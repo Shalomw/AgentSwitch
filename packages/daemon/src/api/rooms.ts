@@ -119,7 +119,7 @@ export function sessionOf(info: TerminalInfo): SeatSession | null {
 /** A terminal as the rooms follow it (rooms/follow.ts). */
 export function runningOf(info: TerminalInfo): Running {
   const session = sessionOf(info);
-  return { id: info.id, exited: info.status === "exited", session: info.agentSessionId, resumedFrom: info.resumedFrom, forked: info.forked, cwd: info.cwd, was: wasOf(info), ...(session?.mode ? { mode: session.mode } : {}), ...(session?.model ? { model: session.model } : {}), ...(session?.effort ? { effort: session.effort } : {}), ...(session?.profile ? { profile: session.profile } : {}) };
+  return { id: info.id, exited: info.status === "exited", session: info.agentSessionId, resumedFrom: info.resumedFrom, forked: info.forked, ...(info.attachedBg ? { attachedBg: true } : {}), cwd: info.cwd, was: wasOf(info), ...(session?.mode ? { mode: session.mode } : {}), ...(session?.model ? { model: session.model } : {}), ...(session?.effort ? { effort: session.effort } : {}), ...(session?.profile ? { profile: session.profile } : {}) };
 }
 
 /** Why an idle terminal cannot take a room message right now; null when it can (or is not idle). Never contains
@@ -284,6 +284,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
     const info = host()?.get(terminal);
     if (!info) throw new RoomError(404, "这个节点上没有这个会话");
     if (info.status === "exited") throw new RoomError(409, "这个会话已经结束，恢复之后再拉进来");
+    if (info.attachedBg) throw new RoomError(409, "Claude 后台查看终端不能加入群聊");
     return rooms.seat(roomId, { terminal, was: wasOf(info), ...(canAdd === undefined ? {} : { canAdd }) });
   };
 
@@ -659,6 +660,7 @@ export function mountRooms(app: Hono, deps: ApiDeps): void {
       const info = host()?.get(body.data.terminal);
       if (!info) throw new RoomError(404, "这个节点上没有这个会话");
       if (info.status === "exited") throw new RoomError(409, "这个会话已经结束，恢复之后再拉进来");
+      if (info.attachedBg) throw new RoomError(409, "Claude 后台查看终端不能接手群席位");
       const taken = rooms.rebind(id, handle, info.id, wasOf(info));
       deps.roomsChanged?.(id);
       return c.json({ seat: seatView(taken, host(), hasKit, undefined, 0, waiterOf(taken.terminal)) });

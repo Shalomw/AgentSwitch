@@ -89,7 +89,9 @@ import type { SessionHarness } from "./sessions/types.js";
 import { KeptPictures } from "./sessions/pictures.js";
 import { openCodeDeleter, type OpenCodeDelete } from "./sessions/opencode.js";
 import { TerminalAudit } from "./terminals/audit.js";
-import { TerminalHost, type KeptTerminal, type Launcher, type TerminalHarness } from "./terminals/host.js";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { CLAUDE_BG_ID, TerminalHost, type KeptTerminal, type Launcher, type TerminalHarness } from "./terminals/host.js";
 import { AcpAgents } from "./terminals/acp.js";
 import { ACP_DRIVER, agentLauncher, hookCommandOf, HOOK_SCRIPT, PERMISSION_HOOK_TIMEOUT_S, QUICK_HOOK_TIMEOUT_S, restoreCompanion, ROOM_KIT_SCRIPT } from "./terminals/launch.js";
 import { loadTrustList, sharedTrust } from "./terminals/trustedFolders.js";
@@ -646,6 +648,15 @@ export function buildDaemon(cfg: DaemonConfig, overrides: BuildOverrides = {}): 
     elsewhere: overrides.terminalElsewhere ?? (overrides.terminalLauncher ? async () => null : elsewhereCheck()),
     // Its seats in the rooms go with it (user #498).
     reidentified: (harness: string, from: string, to: string) => { sessionTitles.reidentified(harness, from, to); rooms.reidentified(harness, from, to); },
+    ...(agentBinaries["claude-code"] ? { stopClaudeBg: async (bgId: string, opts: { readonly cwd: string; readonly configHome?: string }) => {
+      if (!CLAUDE_BG_ID.test(bgId)) return { ok: false, error: "invalid background session id" };
+      try {
+        await promisify(execFile)(agentBinaries["claude-code"]!, ["stop", bgId], { cwd: opts.cwd, env: { ...process.env, ...(opts.configHome ? { CLAUDE_CONFIG_DIR: opts.configHome } : {}) }, timeout: 10_000 });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: (err as Error).message };
+      }
+    } } : {}),
     ...(agentBinaries.codex ? { prepare: async (harness: string, home?: string) => { if (harness === "codex") await withTimeout(codexTrust(home)!.ensure({ fresh: true }), 8000); } } : {}),
     ...(overrides.modelOffers ? { offers: () => overrides.modelOffers!.current(), variants: () => overrides.modelOffers!.variants(), daybreakTurned: (on: boolean) => overrides.modelOffers!.noteCodexDaybreak(on) } : {}),
   } : undefined;

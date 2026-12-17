@@ -4,9 +4,11 @@
 
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import { execFile } from "node:child_process";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { diskSpelling, keptDiskSpelling } from "../core/paths.js";
 import { z } from "zod";
 import { remoteCaller } from "../core/caller.js";
@@ -15,7 +17,8 @@ import type { TerminalAudit } from "../terminals/audit.js";
 import { attachable } from "../files/browse.js";
 import { viewerFor } from "./browse.js";
 import type { ElsewhereCheck } from "../terminals/elsewhere.js";
-import { checkPicks, goesOnWith, MAX_OTHER, PERMISSION_MODES, TERMINAL_HARNESSES, TerminalError, type QuestionPick, type TerminalEvent, type TerminalHarness, type TerminalHost, CLAUDE_MODES, isAgentCommand } from "../terminals/host.js";
+import { BG_RUNNING_ACTIONS, BG_RUNNING_NOTICE, checkPicks, CLAUDE_BG_ID, goesOnWith, MAX_OTHER, PERMISSION_MODES, TERMINAL_HARNESSES, TerminalError, type QuestionPick, type TerminalEvent, type TerminalHarness, type TerminalHost, CLAUDE_MODES, isAgentCommand } from "../terminals/host.js";
+import { sessionOf as seatSessionOf, wasOf as seatWasOf } from "./rooms.js";
 import type { TerminalStyle } from "../terminals/style.js";
 import { LEFTOVER_GRACE_MS, type Leftovers } from "../terminals/leftovers.js";
 import type { ModelOffer, Offers } from "../models/modelOffers.js";
@@ -70,7 +73,23 @@ export type Terminals = {
   readonly git?: GitStatus;
   /** Whether `harness` is signed in, in the folder a profile gives it (signIn.ts); null or absent: not known. */
   readonly signedIn?: (harness: TerminalHarness, configHome: string, isolated?: boolean) => Promise<boolean | null>;
+  /** Stops a Claude Code background session (`claude stop <bgId>`) via argv array (never shell, lead #2939). */
+  readonly stopClaudeBg?: (bgId: string, opts: { readonly cwd: string; readonly configHome?: string }) => Promise<{ readonly ok: boolean; readonly error?: string }>;
 };
+
+const execFileAsync = promisify(execFile);
+const BG_STOP_TIMEOUT_MS = 10_000;
+
+async function defaultStopClaudeBg(binary: string, bgId: string, opts: { readonly cwd: string; readonly configHome?: string }): Promise<{ readonly ok: boolean; readonly error?: string }> {
+  if (!CLAUDE_BG_ID.test(bgId)) return { ok: false, error: "invalid background session id" };
+  try {
+    const env: NodeJS.ProcessEnv = { ...process.env, ...(opts.configHome ? { CLAUDE_CONFIG_DIR: opts.configHome } : {}) };
+    await execFileAsync(binary, ["stop", bgId], { cwd: opts.cwd, env, timeout: BG_STOP_TIMEOUT_MS });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
 
 /** A terminal as the screens list it: each sub-agent with what it is doing in words (`doing`, as the Live Activity). */
 /** A terminal as the list gives it: its folders spelled as the disk spells them (one opened as `~/x/pi` is in the same
@@ -545,6 +564,120 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
   };
   app.post("/terminals", (c) => start(c, false));
   app.post("/terminals/resume", (c) => start(c, true));
+
+  // Execute an actionable ScreenNotice button (e.g. Claude Code background-running recovery: attach / stop-resume / fork, #2939).
+  const NoticeActionBody = z.object({
+    noticeId: z.string().min(1).max(64),
+    action: z.string().min(1).max(64),
+    cols: Size.cols.optional(),
+    rows: Size.rows.optional(),
+  }).strict();
+  const acting = new Set<string>();
+  app.post("/terminals/:id/notice-action", async (c) => {
+    const id = c.req.param("id");
+    const body = await parseBody(c, NoticeActionBody);
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    const old = host.get(id);
+    if (!old) return c.json({ error: "not found" }, 404);
+    const { noticeId, action } = body.data;
+    if (noticeId !== BG_RUNNING_NOTICE || (action !== "attach" && action !== "stop-resume" && action !== "fork")) {
+      return c.json({ error: "不支持的提示操作" }, 400);
+    }
+    const bg = host.bgRunningOf(id);
+    if (!bg || !CLAUDE_BG_ID.test(bg.bgId)) return c.json({ error: "该终端当前没有可恢复的后台会话提示" }, 409);
+    if (acting.has(id)) return c.json({ error: "操作正在进行中，请稍后重试" }, 409);
+    const sessionKey = action !== "attach" ? `claude-code:${bg.sessionId}` : null;
+    if (sessionKey && starting.has(sessionKey)) return c.json({ error: "此会话正在恢复或切换配置，请稍后重试" }, 409);
+    acting.add(id);
+    if (sessionKey) starting.add(sessionKey);
+    const noteFail = (msg: string) => {
+      host.setNotice(id, { id: BG_RUNNING_NOTICE, text: msg, at: Date.now(), actions: BG_RUNNING_ACTIONS });
+    };
+    try {
+      const wanted = old.profile?.id ?? DEFAULT_PROFILE;
+      const profileHome = deps.profiles?.homeOf("claude-code", wanted) ?? null;
+      const target = deps.profiles?.all()["claude-code"].profiles.find((p) => p.id === wanted);
+      if (wanted !== DEFAULT_PROFILE && !target) {
+        noteFail("原配置已不存在，旧终端已保留");
+        return c.json({ error: "no such profile" }, 400);
+      }
+      const paid = wanted === DEFAULT_PROFILE ? null : deps.profiles?.apiOf("claude-code", wanted) ?? null;
+      if (wanted !== DEFAULT_PROFILE && !profileHome && !paid) {
+        noteFail("原配置已不存在，旧终端已保留");
+        return c.json({ error: "no such profile" }, 400);
+      }
+      const color = wanted !== DEFAULT_PROFILE ? deps.profiles!.colorOf("claude-code", wanted) : null;
+      const quiet = wanted !== DEFAULT_PROFILE && deps.profiles!.telemetryOff("claude-code", wanted);
+      let profile: { id: string; name: string; home?: string; isolated?: true; proxy?: string; exit?: { ip: string; place: string | null }; browserKey?: string; color?: string; api?: { baseUrl?: string; model?: string; models?: readonly string[] }; telemetryOff?: true } | null =
+        wanted !== DEFAULT_PROFILE ? { id: wanted, name: deps.profiles!.nameOf("claude-code", wanted) ?? wanted, ...(target?.isolated ? { isolated: true as const } : {}), ...(profileHome ? { home: profileHome } : {}), ...(color ? { color } : {}), ...(quiet ? { telemetryOff: true as const } : {}),
+          ...(paid ? { api: { ...(paid.baseUrl ? { baseUrl: paid.baseUrl } : {}), ...(paid.model ? { model: paid.model } : {}), ...(paid.models?.length ? { models: paid.models } : {}) } } : {}) } : null;
+      if (!profile && (profileHome || deps.profiles?.proxyOf("claude-code", wanted) || deps.profiles?.sessionKeyOf("claude-code", wanted))) {
+        profile = { id: wanted, name: "Default", ...(profileHome ? { home: profileHome } : {}) };
+      }
+      if (profile) {
+        const way = await exitFor(deps, "claude-code", wanted, profile.name);
+        if ("refused" in way) {
+          noteFail("原配置的代理出口不可用，旧终端已保留，可重试或改选其他方式");
+          return c.json({ error: way.refused }, way.status);
+        }
+        profile = { ...profile, ...way };
+        if (!profile.home && wanted !== DEFAULT_PROFILE) delete profile.browserKey;
+      }
+      if (action === "stop-resume") {
+        const already = host.list().find((x) => x.status !== "exited" && x.harness === "claude-code" && x.agentSessionId === bg.sessionId);
+        if (already) return c.json({ terminal: already, existing: true });
+        const stopFn = t.stopClaudeBg ?? ((bgId: string, opts: { readonly cwd: string; readonly configHome?: string }) => defaultStopClaudeBg("claude", bgId, opts));
+        const stopped = await stopFn(bg.bgId, { cwd: old.cwd, ...(profileHome ? { configHome: profileHome } : {}) });
+        if (!stopped.ok) {
+          noteFail("停掉后台会话失败，旧终端已保留，可重试或改选其他方式");
+          return c.json({ error: "停掉后台会话失败，旧终端已保留，可重试或改选其他方式" }, 502);
+        }
+      }
+      const cols = body.data.cols ?? old.cols;
+      const rows = body.data.rows ?? old.rows;
+      let info: TerminalInfo;
+      try {
+        info = action === "attach"
+          ? await host.spawn({ harness: "claude-code", cwd: old.cwd, ...(profile ? { profile } : {}), attachedBg: bg.bgId, ...(old.customName ? { name: old.name } : {}), cols, rows })
+          : await host.spawn({
+              harness: "claude-code",
+              cwd: old.cwd,
+              ...(profile ? { profile } : {}),
+              ...(old.model ? { model: old.model } : {}),
+              ...(old.effort ? { effort: old.effort } : {}),
+              resume: bg.sessionId,
+              ...(action === "fork" ? { fork: true } : {}),
+              ...(old.customName ? { name: old.name } : {}),
+              mode: old.mode,
+              allowBypass: true,
+              cols,
+              rows,
+            });
+      } catch (err) {
+        noteFail("操作失败，旧终端已保留，可重试或改选其他方式");
+        return failed(c, err);
+      }
+      // Explicitly rebind every active room seat of the exited terminal for `stop-resume` and `fork` (never `attach`,
+      // and without relaxing normal `follow.ts` exclusion of forked terminals; lead #2939, review #2940).
+      if (action !== "attach" && deps.rooms) {
+        const was = seatWasOf(info);
+        const ses = seatSessionOf(info);
+        for (const { room, seat } of deps.rooms.roomsOf(old.id)) {
+          try {
+            deps.rooms.rebind(room.id, seat.handle, info.id, was);
+            if (ses) deps.rooms.note(room.id, seat.handle, ses);
+            deps.roomsChanged?.(room.id);
+          } catch { /* taken meanwhile */ }
+        }
+      }
+      audit.record({ terminal: info.id, action: action === "attach" ? "attach" : "resume", via: via(c), detail: { from: old.id, noticeId, noticeAction: action } });
+      host.remove(old.id);
+      return c.json({ terminal: info, ...(action === "attach" ? { openTerminalView: true } : {}) }, 201);
+    } finally {
+      acting.delete(id);
+      if (sessionKey) starting.delete(sessionKey);
+    }
+  });
 
   app.get("/terminals/:id", (c) => {
     const info = host.get(c.req.param("id"));

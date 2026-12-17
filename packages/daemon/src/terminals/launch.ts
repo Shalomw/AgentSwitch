@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { CODEX_FILE_STORE } from "./signIn.js";
 import { protectedDeny } from "../core/opencodeDeny.js";
 import { rootSpellings, type ProtectedPaths } from "../core/protected.js";
-import type { Companion, LaunchPlan, LaunchRequest, Launcher, TerminalHarness } from "./host.js";
+import { CLAUDE_BG_ID, type Companion, type LaunchPlan, type LaunchRequest, type Launcher, type TerminalHarness } from "./host.js";
 import type { Holding } from "./held.js";
 
 /** The hook command's script next to this module: hookClient.js in dist/, hookClient.ts under tsx (node strips its types). */
@@ -380,6 +380,14 @@ export function agentLauncher(opts: LauncherOptions): Launcher {
       case "claude-code": {
         // A profile other than the Mac's own: its sign-in and its identifiers are in a folder of its own.
         if (req.configHome) env.CLAUDE_CONFIG_DIR = req.configHome;
+        // `claude attach <bgId>`: open an already-running Claude background session directly in terminal view, with no
+        // hooks, no MCP kit, no --settings, and no --resume (lead #2939). Passed via argv array, never a shell.
+        if (req.attachedBg) {
+          if (!CLAUDE_BG_ID.test(req.attachedBg)) throw new Error("invalid Claude background session id");
+          const quiet = { DISABLE_AUTOUPDATER: "1", ...(req.telemetryOff ? { DISABLE_TELEMETRY: "1" } : {}), ...(req.configHome ? { DISABLE_ERROR_REPORTING: "1" } : {}) };
+          Object.assign(env, quiet);
+          return { file, args: ["attach", req.attachedBg], env, hooks: false };
+        }
         if (opts.trustedFolders) pretrust("claude-code", req.cwd, env, opts.trustedFolders());
         const settings = join(dir, "settings.json");
         // In the settings laid over the user's too: an `env` of the user's own settings would win over the process's.

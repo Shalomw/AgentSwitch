@@ -14,6 +14,8 @@ export type Running = {
   /** The session it was continued from; with `forked` it is a new session, not that one. */
   readonly resumedFrom: string | null;
   readonly forked: boolean;
+  /** Opened via `claude attach <bgId>`: never follows or takes a room seat (lead #2939, review #2940). */
+  readonly attachedBg?: boolean;
   /** The folder it was started in. */
   readonly cwd: string;
   readonly mode?: string;
@@ -30,7 +32,7 @@ const sessionOf = (t: Running): SeatSession | null =>
  *  is moved to the terminal its session runs in now, if there is one. The rooms whose seats moved. */
 export function follow(store: RoomStore, running: readonly Running[]): string[] {
   const byId = new Map(running.map((t) => [t.id, t]));
-  const alive = running.filter((t) => !t.exited);
+  const alive = running.filter((t) => !t.exited && !t.attachedBg);
   const moved: string[] = [];
   for (const room of store.list()) {
     const taken = new Set(room.seats.flatMap((s) => (s.left === undefined && s.terminal ? [s.terminal] : [])));

@@ -1,0 +1,334 @@
+/** Claude Code background-running recovery notices & actions (#2939, #2940):
+ *  - Detects Claude Code's "That session is running in the background (<id>)" exit message on non-forked resume,
+ *    strictly validating `<id>` as hex or UUID and attaching fixed `bg-running` notice + 3 actions.
+ *  - `POST /terminals/:id/notice-action` supports `attach` (plain `claude attach <bgId>`, no hooks, `openTerminalView`,
+ *    simple-view notice, never joins/follows room seats), `stop-resume` (`claude stop <bgId>` via argv array then
+ *    resume, keeping old terminal + error notice on failure), and `fork` (`--resume --fork-session`).
+ *  - Room seats belonging to the exited terminal are explicitly rebound across all rooms on `stop-resume` and `fork`,
+ *    without relaxing normal `follow()` exclusion of forked terminals; `attach` is excluded from both `follow()` and
+ *    manual room add/rebind endpoints. */
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp } from "../src/api/app.js";
+import { runningOf } from "../src/api/rooms.js";
+import { defaultCwdRules } from "../src/api/cwdPolicy.js";
+import { loadTargets } from "../src/models/targets.js";
+import { follow } from "../src/rooms/follow.js";
+import { RoomStore } from "../src/rooms/store.js";
+import { TerminalAudit } from "../src/terminals/audit.js";
+import {
+  BG_ATTACH_NOTICE,
+  BG_ATTACH_TEXT,
+  BG_RUNNING_ACTIONS,
+  BG_RUNNING_NOTICE,
+  BG_RUNNING_TEXT,
+  CLAUDE_BG_ID,
+  TerminalHost,
+  claudeBgRunningId,
+  type LaunchRequest,
+  type Launcher,
+} from "../src/terminals/host.js";
+import { agentLauncher } from "../src/terminals/launch.js";
+import { DEFAULT_STYLE } from "../src/terminals/style.js";
+import { Uploads } from "../src/files/uploads.js";
+
+const FAKE = join(import.meta.dirname, "fixtures", "fakeTerminalAgent.mjs");
+const SLEEP_MS = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await SLEEP_MS(15);
+  }
+};
+
+function hookTokenOf(host: TerminalHost, id: string): string {
+  return (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(id)!.hookToken;
+}
+
+describe("Claude Code background-running recovery (#2939, #2940)", () => {
+  const closers: (() => void)[] = [];
+  afterEach(() => { for (const c of closers.splice(0)) c(); });
+
+  it("strictly validates bgId (hex/UUID only) and rejects malformed or injected output", () => {
+    const ansiMsg = "\x1b[31mThat session is running in the background (6b39acd7). Run `claude attach 6b39acd7` to open it, or `claude stop 6b39acd7` first to resume it here. Add --fork-session to branch off a copy instead.\x1b[0m\r\n";
+    expect(claudeBgRunningId(ansiMsg)).toBe("6b39acd7");
+
+    const uuid = "6b39acd7-1111-4222-8333-abcdef012345";
+    expect(claudeBgRunningId(`That session is running in the background (${uuid}). Run \`claude attach ${uuid}\` to open it, or \`claude stop ${uuid}\` first to resume it here. Add --fork-session to branch off a copy instead.`)).toBe(uuid);
+
+    // Reject shell injection / non-hex / mismatched ids / missing --fork-session.
+    expect(claudeBgRunningId("That session is running in the background (6b39acd7;id). Run `claude attach 6b39acd7;id` or `claude stop 6b39acd7;id`. Add --fork-session")).toBeNull();
+    expect(claudeBgRunningId("That session is running in the background (6b39acd7). Run `claude attach 11111111` or `claude stop 6b39acd7`. Add --fork-session")).toBeNull();
+    expect(claudeBgRunningId("That session is running in the background (6b39acd7). Run `claude attach 6b39acd7` or `claude stop 6b39acd7`.")).toBeNull();
+    expect(CLAUDE_BG_ID.test("6b39acd7")).toBe(true);
+    expect(CLAUDE_BG_ID.test("--help")).toBe(false);
+    expect(CLAUDE_BG_ID.test("6b39acd7; rm -rf /")).toBe(false);
+  });
+
+  it("agentLauncher builds plain argv `claude attach <bgId>` with hooks=false and no --settings/--resume", () => {
+    const dir = mkdtempSync(join(tmpdir(), "as-bg-launch-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const launcher = agentLauncher({
+      binaries: { "claude-code": "/usr/local/bin/claude" },
+      hookUrl: () => "http://127.0.0.1:4711",
+      stateDir: dir,
+    });
+    const plan = launcher({
+      id: "t1",
+      harness: "claude-code",
+      cwd: dir,
+      mode: "manual",
+      attachedBg: "6b39acd7",
+      configHome: join(dir, "claude-profile"),
+      hookToken: "tok",
+    });
+    expect(plan.file).toBe("/usr/local/bin/claude");
+    expect(plan.args).toEqual(["attach", "6b39acd7"]);
+    expect(plan.hooks).toBe(false);
+    expect(plan.env.CLAUDE_CONFIG_DIR).toBe(join(dir, "claude-profile"));
+
+    expect(() => launcher({
+      id: "t2",
+      harness: "claude-code",
+      cwd: dir,
+      mode: "manual",
+      attachedBg: "6b39acd7;echo",
+      hookToken: "tok",
+    })).toThrow(/invalid Claude background session id/);
+  });
+
+  function makeEnv(opts: {
+    failResumeBg?: boolean;
+    stopResult?: { ok: boolean; error?: string };
+    onSpawn?: (req: LaunchRequest) => void;
+    failNextSpawn?: () => boolean;
+  } = {}) {
+    const dir = mkdtempSync(join(tmpdir(), "as-bg-recover-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const stopped: { bgId: string; cwd: string; configHome?: string }[] = [];
+    const requests: LaunchRequest[] = [];
+    const launcher: Launcher = (req) => {
+      requests.push(req);
+      opts.onSpawn?.(req);
+      if (opts.failNextSpawn?.()) throw new Error("spawn failed");
+      if (req.harness === "claude-code" && req.resume && !req.fork && opts.failResumeBg) {
+        // Print exact Claude Code background-running error and exit 1.
+        const script = `process.stdout.write("\\x1b[31mThat session is running in the background (6b39acd7). Run \`claude attach 6b39acd7\` to open it, or \`claude stop 6b39acd7\` first to resume it here. Add --fork-session to branch off a copy instead.\\x1b[0m\\r\\n"); setTimeout(() => process.exit(1), 20);`;
+        return { file: process.execPath, args: ["-e", script], env: { ...(process.env as Record<string, string>) }, hooks: true };
+      }
+      if (req.attachedBg) {
+        return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: false };
+      }
+      return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: true };
+    };
+    const host = new TerminalHost({ launcher, choiceLookMs: 20 });
+    closers.push(() => host.closeAll());
+    const rooms = new RoomStore(dir);
+    const app = createApp({
+      targets: loadTargets(join(import.meta.dirname, "..", "config", "targets.yaml")),
+      uploads: new Uploads(join(dir, "uploads")),
+      version: "0.0.0-test",
+      cwdRules: defaultCwdRules({}, dir),
+      rooms,
+      terminals: {
+        host,
+        audit: new TerminalAudit(join(dir, "audit.jsonl")),
+        agents: ["claude-code"],
+        style: () => DEFAULT_STYLE,
+        elsewhere: async () => null,
+        stopClaudeBg: async (bgId, o) => {
+          stopped.push({ bgId, ...o });
+          return opts.stopResult ?? { ok: true };
+        },
+      },
+    });
+    return { dir, host, rooms, app, stopped, requests };
+  }
+
+  it("attaches bg-running notice with 3 buttons on exited resume, handles stop-resume failure & success, and rebinds seats across two rooms (#2939, #2940)", async () => {
+    let failResumeBg = true;
+    const stopState = { ok: false };
+    const env = makeEnv({
+      failResumeBg: true,
+      stopResult: stopState,
+      onSpawn: () => {},
+    });
+    // Allow second resume (after stop) to stay alive by toggling launcher behavior via closure:
+    // Re-create with controllable launcher:
+    const dir = mkdtempSync(join(tmpdir(), "as-bg-stop-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const stopped: { bgId: string; cwd: string }[] = [];
+    const requests: LaunchRequest[] = [];
+    const launcher: Launcher = (req) => {
+      requests.push(req);
+      if (req.harness === "claude-code" && req.resume && !req.fork && failResumeBg) {
+        const script = `process.stdout.write("\\x1b[31mThat session is running in the background (6b39acd7). Run \`claude attach 6b39acd7\` to open it, or \`claude stop 6b39acd7\` first to resume it here. Add --fork-session to branch off a copy instead.\\x1b[0m\\r\\n"); setTimeout(() => process.exit(1), 20);`;
+        return { file: process.execPath, args: ["-e", script], env: { ...(process.env as Record<string, string>) }, hooks: true };
+      }
+      return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: !req.attachedBg };
+    };
+    const host = new TerminalHost({ launcher, choiceLookMs: 20 });
+    closers.push(() => host.closeAll());
+    const rooms = new RoomStore(dir);
+    const app = createApp({
+      targets: loadTargets(join(import.meta.dirname, "..", "config", "targets.yaml")),
+      uploads: new Uploads(join(dir, "uploads")),
+      version: "0.0.0-test",
+      cwdRules: defaultCwdRules({}, dir),
+      rooms,
+      terminals: {
+        host,
+        audit: new TerminalAudit(join(dir, "audit.jsonl")),
+        agents: ["claude-code"],
+        style: () => DEFAULT_STYLE,
+        elsewhere: async () => null,
+        stopClaudeBg: async (bgId, o) => {
+          stopped.push({ bgId, cwd: o.cwd });
+          return { ok: stopState.ok };
+        },
+      },
+    });
+    void env;
+
+    const sessionId = "6b39acd7-1111-4222-8333-abcdef012345";
+    const old = await host.spawn({ harness: "claude-code", cwd: dir, resume: sessionId, mode: "auto", name: "lead" });
+    await until(() => host.get(old.id)?.status === "exited");
+
+    const exitedInfo = host.get(old.id)!;
+    const notice = exitedInfo.notices.find((n) => n.id === BG_RUNNING_NOTICE);
+    expect(notice).toBeDefined();
+    expect(notice?.text).toBe(BG_RUNNING_TEXT);
+    expect(notice?.text).not.toContain("6b39acd7");
+    expect(notice?.actions).toEqual(BG_RUNNING_ACTIONS);
+    expect(notice?.actions?.find((a) => a.id === "stop-resume")?.confirm).toBe("会停掉它手上正在干的活，对话保留");
+
+    // Seat the exited terminal in TWO rooms (room1 with session id, room2 WITHOUT session id).
+    const r1 = rooms.create({ name: "群一" });
+    const r2 = rooms.create({ name: "群二" });
+    const s1 = rooms.seat(r1.id, { terminal: old.id, was: { agent: "claude-code", name: "lead", cwd: dir, model: null, profile: null } });
+    rooms.note(r1.id, s1.handle, { id: sessionId, cwd: dir });
+    const s2 = rooms.seat(r2.id, { terminal: old.id, was: { agent: "claude-code", name: "lead", cwd: dir, model: null, profile: null } });
+
+    // 1. Failure path: stopClaudeBg fails -> 502, old terminal KEPT with failure notice + 3 buttons.
+    const failRes = await app.request(`/terminals/${old.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume" }),
+    });
+    expect(failRes.status).toBe(502);
+    expect(stopped).toEqual([{ bgId: "6b39acd7", cwd: dir }]);
+    expect(host.get(old.id)).not.toBeNull();
+    expect(host.get(old.id)!.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("失败");
+    expect(host.get(old.id)!.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.actions).toEqual(BG_RUNNING_ACTIONS);
+
+    // 2. Success path: stopClaudeBg succeeds -> resumes, rebinds BOTH rooms' seats, removes old terminal.
+    stopState.ok = true;
+    failResumeBg = false;
+    const okRes = await app.request(`/terminals/${old.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume" }),
+    });
+    expect(okRes.status).toBe(201);
+    const body = (await okRes.json()) as { terminal: { id: string; resumedFrom: string; forked: boolean }; openTerminalView?: boolean };
+    expect(body.openTerminalView).toBeUndefined();
+    expect(body.terminal.resumedFrom).toBe(sessionId);
+    expect(body.terminal.forked).toBe(false);
+    expect(host.get(old.id)).toBeNull();
+
+    // Both rooms rebound to the new terminal.
+    expect(rooms.get(r1.id).seats.find((s) => s.handle === s1.handle)?.terminal).toBe(body.terminal.id);
+    expect(rooms.get(r2.id).seats.find((s) => s.handle === s2.handle)?.terminal).toBe(body.terminal.id);
+  });
+
+  it("attach opens terminal view with fixed notice, no hooks, never follows/joins rooms; fork rebinds two rooms and notes new session (#2939, #2940)", async () => {
+    const { dir, host, rooms, app } = makeEnv({ failResumeBg: true });
+    const sessionId = "6b39acd7-2222-4333-8444-abcdef012345";
+
+    // Spawn exited resumed terminal seated in two rooms (one without session id, same name "lead").
+    const oldAttach = await host.spawn({ harness: "claude-code", cwd: dir, resume: sessionId, name: "lead" });
+    await until(() => host.get(oldAttach.id)?.status === "exited");
+    const r1 = rooms.create({ name: "群A" });
+    const r2 = rooms.create({ name: "群B" });
+    const a1 = rooms.seat(r1.id, { terminal: oldAttach.id, was: { agent: "claude-code", name: "lead", cwd: dir, model: null, profile: null } });
+    const a2 = rooms.seat(r2.id, { terminal: oldAttach.id, was: { agent: "claude-code", name: "lead", cwd: dir, model: null, profile: null } });
+
+    // Action: attach
+    const attachRes = await app.request(`/terminals/${oldAttach.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "attach" }),
+    });
+    expect(attachRes.status).toBe(201);
+    const attached = (await attachRes.json()) as { terminal: { id: string; hooks: boolean; attachedBg?: boolean; notices: { id: string; text: string }[] }; openTerminalView?: boolean };
+    expect(attached.openTerminalView).toBe(true);
+    expect(attached.terminal.hooks).toBe(false);
+    expect(attached.terminal.attachedBg).toBe(true);
+    expect(attached.terminal.notices).toEqual([expect.objectContaining({ id: BG_ATTACH_NOTICE, text: BG_ATTACH_TEXT })]);
+    expect(host.get(oldAttach.id)).toBeNull();
+
+    // Neither room followed the attach terminal, even after follow() runs with matching name "lead" and no session id!
+    follow(rooms, host.list().map(runningOf));
+    expect(rooms.get(r1.id).seats.find((s) => s.handle === a1.handle)?.terminal).toBe(oldAttach.id);
+    expect(rooms.get(r2.id).seats.find((s) => s.handle === a2.handle)?.terminal).toBe(oldAttach.id);
+
+    // Manual add and manual rebind both reject the attach terminal with 409.
+    const addRes = await app.request(`/rooms/${r1.id}/seats`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ terminal: attached.terminal.id }),
+    });
+    expect(addRes.status).toBe(409);
+    const takeRes = await app.request(`/rooms/${r1.id}/seats/${a1.handle}/terminal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ terminal: attached.terminal.id }),
+    });
+    expect(takeRes.status).toBe(409);
+
+    // Now test `fork` on a fresh exited terminal seated in two rooms (one without session id):
+    const oldFork = await host.spawn({ harness: "claude-code", cwd: dir, resume: sessionId, name: "worker" });
+    await until(() => host.get(oldFork.id)?.status === "exited");
+    const f1 = rooms.seat(r1.id, { terminal: oldFork.id, was: { agent: "claude-code", name: "worker", cwd: dir, model: null, profile: null } });
+    rooms.note(r1.id, f1.handle, { id: sessionId, cwd: dir });
+    const f2 = rooms.seat(r2.id, { terminal: oldFork.id, was: { agent: "claude-code", name: "worker", cwd: dir, model: null, profile: null } });
+
+    const forkRes = await app.request(`/terminals/${oldFork.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "fork" }),
+    });
+    expect(forkRes.status).toBe(201);
+    const forked = (await forkRes.json()) as { terminal: { id: string; forked: boolean; resumedFrom: string } };
+    expect(forked.terminal.forked).toBe(true);
+    expect(forked.terminal.resumedFrom).toBe(sessionId);
+    expect(host.get(oldFork.id)).toBeNull();
+
+    // Both rooms rebound to the forked terminal immediately.
+    expect(rooms.get(r1.id).seats.find((s) => s.handle === f1.handle)?.terminal).toBe(forked.terminal.id);
+    expect(rooms.get(r2.id).seats.find((s) => s.handle === f2.handle)?.terminal).toBe(forked.terminal.id);
+
+    // Once the forked terminal reports its new session id via hook, follow() notes the new session on both seats.
+    const newSessionId = "99999999-aaaa-4bbb-8ccc-1234567890ab";
+    await host.hook(forked.terminal.id, hookTokenOf(host, forked.terminal.id), {
+      event: "SessionStart",
+      payload: { session_id: newSessionId },
+    });
+    follow(rooms, host.list().map(runningOf));
+    expect(rooms.get(r1.id).seats.find((s) => s.handle === f1.handle)?.session?.id).toBe(newSessionId);
+    expect(rooms.get(r2.id).seats.find((s) => s.handle === f2.handle)?.session?.id).toBe(newSessionId);
+
+    // Normal forked terminal (not via notice-action) still does NOT steal an ended seat via follow().
+    const normalFork = await host.spawn({ harness: "claude-code", cwd: dir, resume: sessionId, fork: true, name: "normal-fork" });
+    const endedRoom = rooms.create({ name: "群C" });
+    const endedSeat = rooms.seat(endedRoom.id, { terminal: "dead9999", was: { agent: "claude-code", name: "orig", cwd: dir, model: null, profile: null } });
+    rooms.note(endedRoom.id, endedSeat.handle, { id: sessionId, cwd: dir });
+    follow(rooms, host.list().map(runningOf));
+    expect(rooms.get(endedRoom.id).seats.find((s) => s.handle === endedSeat.handle)?.terminal).toBe("dead9999");
+    void normalFork;
+  });
+});
