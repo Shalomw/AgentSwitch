@@ -569,9 +569,11 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
   const NoticeActionBody = z.object({
     noticeId: z.string().min(1).max(64),
     action: z.string().min(1).max(64),
+    confirmed: z.boolean().optional(),
     cols: Size.cols.optional(),
     rows: Size.rows.optional(),
   }).strict();
+  const BG_STOP_CONFIRM = "会停掉它手上正在干的活，对话保留";
   const acting = new Set<string>();
   app.post("/terminals/:id/notice-action", async (c) => {
     const id = c.req.param("id");
@@ -579,12 +581,15 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     if (!body.ok) return c.json({ error: body.error }, 400);
     const old = host.get(id);
     if (!old) return c.json({ error: "not found" }, 404);
-    const { noticeId, action } = body.data;
+    const { noticeId, action, confirmed } = body.data;
     if (noticeId !== BG_RUNNING_NOTICE || (action !== "attach" && action !== "stop-resume" && action !== "fork")) {
       return c.json({ error: "不支持的提示操作" }, 400);
     }
     const bg = host.bgRunningOf(id);
     if (!bg || !CLAUDE_BG_ID.test(bg.bgId)) return c.json({ error: "该终端当前没有可恢复的后台会话提示" }, 409);
+    if (action === "stop-resume" && confirmed !== true) {
+      return c.json({ error: BG_STOP_CONFIRM, confirmRequired: true }, 400);
+    }
     if (acting.has(id)) return c.json({ error: "操作正在进行中，请稍后重试" }, 409);
     const sessionKey = action !== "attach" ? `claude-code:${bg.sessionId}` : null;
     if (sessionKey && starting.has(sessionKey)) return c.json({ error: "此会话正在恢复或切换配置，请稍后重试" }, 409);
@@ -638,7 +643,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       let info: TerminalInfo;
       try {
         info = action === "attach"
-          ? await host.spawn({ harness: "claude-code", cwd: old.cwd, ...(profile ? { profile } : {}), attachedBg: bg.bgId, ...(old.customName ? { name: old.name } : {}), cols, rows })
+          ? await host.spawn({ harness: "claude-code", cwd: old.cwd, ...(profile ? { profile } : {}), attachedBg: bg.bgId, startingRecover: true, ...(old.customName ? { name: old.name } : {}), cols, rows })
           : await host.spawn({
               harness: "claude-code",
               cwd: old.cwd,
@@ -647,6 +652,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
               ...(old.effort ? { effort: old.effort } : {}),
               resume: bg.sessionId,
               ...(action === "fork" ? { fork: true } : {}),
+              startingRecover: true,
               ...(old.customName ? { name: old.name } : {}),
               mode: old.mode,
               allowBypass: true,
@@ -657,22 +663,51 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         noteFail("操作失败，旧终端已保留，可重试或改选其他方式");
         return failed(c, err);
       }
+      // Confirm the new CLI actually stays up before removing the old exited terminal or rebinding room seats
+      // (review #3682): an immediate exit-1 must keep the original terminal, its notice, and its room seats intact.
+      const alive = await new Promise<boolean>((resolve) => {
+        const now = host.get(info.id);
+        if (!now || now.status === "exited") { resolve(false); return; }
+        let done = false;
+        let unsub: (() => void) | null = null;
+        let timer: NodeJS.Timeout | null = null;
+        const finish = (ok: boolean) => {
+          if (done) return;
+          done = true;
+          if (timer) clearTimeout(timer);
+          unsub?.();
+          resolve(ok);
+        };
+        unsub = host.subscribe(info.id, null, (ev) => {
+          if (ev.type === "exit" || ev.type === "removed") finish(false);
+        });
+        if (host.get(info.id)?.status === "exited") { finish(false); return; }
+        timer = setTimeout(() => finish(host.get(info.id) !== null && host.get(info.id)?.status !== "exited"), 250);
+        timer.unref();
+      });
+      if (!alive) {
+        host.remove(info.id);
+        noteFail("启动失败，旧终端已保留，可重试或改选其他方式");
+        return c.json({ error: "启动失败，旧终端已保留，可重试或改选其他方式" }, 502);
+      }
+      host.confirmRecover(info.id);
+      const confirmed = host.get(info.id) ?? info;
       // Explicitly rebind every active room seat of the exited terminal for `stop-resume` and `fork` (never `attach`,
       // and without relaxing normal `follow.ts` exclusion of forked terminals; lead #2939, review #2940).
       if (action !== "attach" && deps.rooms) {
-        const was = seatWasOf(info);
-        const ses = seatSessionOf(info);
+        const was = seatWasOf(confirmed);
+        const ses = seatSessionOf(confirmed);
         for (const { room, seat } of deps.rooms.roomsOf(old.id)) {
           try {
-            deps.rooms.rebind(room.id, seat.handle, info.id, was);
+            deps.rooms.rebind(room.id, seat.handle, confirmed.id, was);
             if (ses) deps.rooms.note(room.id, seat.handle, ses);
             deps.roomsChanged?.(room.id);
           } catch { /* taken meanwhile */ }
         }
       }
-      audit.record({ terminal: info.id, action: action === "attach" ? "attach" : "resume", via: via(c), detail: { from: old.id, noticeId, noticeAction: action } });
+      audit.record({ terminal: confirmed.id, action: action === "attach" ? "attach" : "resume", via: via(c), detail: { from: old.id, noticeId, noticeAction: action } });
       host.remove(old.id);
-      return c.json({ terminal: info, ...(action === "attach" ? { openTerminalView: true } : {}) }, 201);
+      return c.json({ terminal: confirmed, ...(action === "attach" ? { openTerminalView: true } : {}) }, 201);
     } finally {
       acting.delete(id);
       if (sessionKey) starting.delete(sessionKey);

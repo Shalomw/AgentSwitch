@@ -54,7 +54,7 @@ export function roomOrg(ask: Ask, policy?: RoomPolicy): KitOrg {
     async sessions(limit) {
       const [terminals, sessions] = await Promise.all([ask("GET", "/terminals"), ask("GET", `/sessions?limit=${Math.min(Math.max(limit, 1), 500)}`)]);
       return {
-        running: list(obj(terminals.body).terminals).filter((t) => str(t.status) !== "exited").map((t) => ({
+        running: list(obj(terminals.body).terminals).filter((t) => str(t.status) !== "exited" && t.attachedBg !== true).map((t) => ({
           terminal: str(t.id), agent: str(t.harness), name: str(t.name), cwd: str(t.workdir) || str(t.cwd), state: STATES[str(t.status)] ?? str(t.status), profile: str(obj(t.profile).name) || null,
         })),
         resumable: list(obj(sessions.body).sessions).filter((s) => s.active !== true).map((s) => ({

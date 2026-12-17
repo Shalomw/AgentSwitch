@@ -32,6 +32,8 @@ export type SeatLive = {
   readonly sayBlocked?: string;
   /** True when `sayBlocked` does not prevent a live waiting hook program (`WaiterState = "live"`) from delivering. */
   readonly sayBlockedTypingOnly?: boolean;
+  /** Opened via `claude attach <bgId>`: never joins or takes a room seat (#2939, review #3682). */
+  readonly attachedBg?: true;
 };
 
 /** The session behind a terminal now; null: there is no such terminal any more. */

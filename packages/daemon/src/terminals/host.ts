@@ -111,6 +111,8 @@ export type TerminalInfo = {
   readonly forked: boolean;
   /** Opened via `claude attach <bgId>` to view a Claude Code background session: no hooks, never joins room seats (#2939). */
   readonly attachedBg?: true;
+  /** Waiting for initial startup confirmation in `POST /terminals/:id/notice-action`: excluded from `follow()` until confirmed (#3682). */
+  readonly startingRecover?: true;
   /** Status and permissions come from the agent's hooks or its companion (else status is guessed from output). */
   readonly hooks: boolean;
   /** The agent is spoken to over ACP by AgentSwitch's driver: the terminal shows the conversation as plain text, not
@@ -850,11 +852,12 @@ export const CLAUDE_BG_ID = /^(?:[0-9a-f]{8,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]
  *  <id>` ... --fork-session" exit message and returns the strictly validated `<id>`, or null. */
 export function claudeBgRunningId(raw: string): string | null {
   const plain = raw.slice(-16_384).replace(/\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[\s\S])/gu, "");
-  const bg = /running in the background\s*\(([0-9a-f-]+)\)/i.exec(plain)?.[1];
-  const attach = /claude\s+attach\s+([0-9a-f-]+)/i.exec(plain)?.[1];
-  const stop = /claude\s+stop\s+([0-9a-f-]+)/i.exec(plain)?.[1];
+  // Capture complete argument tokens in all three places before validating hex/UUID (review #3683).
+  const bg = /running in the background\s*\(([^)\s]+)\)/i.exec(plain)?.[1];
+  const attach = /claude\s+attach\s+([^\s`'".,;)]+)/i.exec(plain)?.[1];
+  const stop = /claude\s+stop\s+([^\s`'".,;)]+)/i.exec(plain)?.[1];
   if (!bg || !attach || !stop || !/--fork-session/i.test(plain)) return null;
-  if (!CLAUDE_BG_ID.test(bg)) return null;
+  if (!CLAUDE_BG_ID.test(bg) || !CLAUDE_BG_ID.test(attach) || !CLAUDE_BG_ID.test(stop)) return null;
   if (bg.toLowerCase() !== attach.toLowerCase() || bg.toLowerCase() !== stop.toLowerCase()) return null;
   return bg;
 }
@@ -1213,6 +1216,7 @@ class Session {
   resumedFrom: string | null = null;
   forked = false;
   attachedBg = false;
+  startingRecover = false;
   /** Validated Claude background session id when a resumed Claude Code exited with "running in the background". */
   bgRunningId: string | null = null;
   /** The continued session's title, the name until the agent sets a title of its own. */
@@ -1368,7 +1372,7 @@ export class TerminalHost {
 
   /** Starts an agent. The terminal is listed from the moment it is made (a second resume of the same session finds it),
    *  while a companion starts; the program follows. */
-  async spawn(req: { harness: TerminalHarness; cwd: string; model?: string; effort?: string; resume?: string; fork?: boolean; attachedBg?: string; name?: string; mode?: PermissionMode; allowBypass?: boolean; cols?: number; rows?: number; profile?: { id: string; name: string; /** Absent: it runs in the Mac's own folder. */ home?: string; isolated?: true; proxy?: string; exit?: { ip: string; place: string | null }; browserKey?: string; color?: string; api?: { baseUrl?: string; model?: string }; telemetryOff?: true }; signIn?: true;
+  async spawn(req: { harness: TerminalHarness; cwd: string; model?: string; effort?: string; resume?: string; fork?: boolean; attachedBg?: string; startingRecover?: boolean; name?: string; mode?: PermissionMode; allowBypass?: boolean; cols?: number; rows?: number; profile?: { id: string; name: string; /** Absent: it runs in the Mac's own folder. */ home?: string; isolated?: true; proxy?: string; exit?: { ip: string; place: string | null }; browserKey?: string; color?: string; api?: { baseUrl?: string; model?: string }; telemetryOff?: true }; signIn?: true;
     /** Codex: the thread it goes on with last ran under a profile that pays by a key, and this one pays by none. */ ownProvider?: true }): Promise<TerminalInfo> {
     if (!this.helperChecked) { ensureSpawnHelper(); this.helperChecked = true; }
     const id = randomUUID().slice(0, 8);
@@ -1399,6 +1403,7 @@ export class TerminalHost {
     s.resumedFrom = req.resume ?? null;
     s.forked = Boolean(req.resume && req.fork && req.harness !== "opencode");
     s.attachedBg = Boolean(req.attachedBg);
+    s.startingRecover = Boolean(req.startingRecover);
     if (s.attachedBg) {
       s.notices = [{ id: BG_ATTACH_NOTICE, text: BG_ATTACH_TEXT, at: this.o.now() }];
     }
@@ -2729,7 +2734,8 @@ export class TerminalHost {
     s.exitCode = code;
     // Ending on an error by itself is a failed turn; one the service ended (close, quit) is not.
     if (code !== 0 && !s.killTimer) {
-      const bgId = s.harness === "claude-code" && !s.acp && s.resumedFrom && !s.forked && !s.attachedBg
+      // Only detect Claude's background-running error during resume startup (before SessionStart or any turn, #3683).
+      const bgId = s.harness === "claude-code" && !s.acp && s.resumedFrom && !s.forked && !s.attachedBg && !s.sessionByHook && s.turnSeq === 0
         ? claudeBgRunningId(s.chunks.map((c) => c.data).join(""))
         : null;
       if (bgId) {
@@ -3867,6 +3873,12 @@ export class TerminalHost {
     return { bgId: s.bgRunningId, sessionId: s.resumedFrom };
   }
 
+  /** Marks a recovery-spawned terminal as confirmed alive so room `follow()` can observe it (#3682). */
+  confirmRecover(id: string): void {
+    const s = this.sessions.get(id);
+    if (s) s.startingRecover = false;
+  }
+
   /** Replaces or appends a notice by id on terminal `id` and emits the updated notices list. */
   setNotice(id: string, notice: ScreenNotice): void {
     const s = this.sessions.get(id);
@@ -3885,7 +3897,7 @@ export class TerminalHost {
       id: s.id, harness: s.harness, cwd: s.cwd, workdir: s.agentCwd ?? s.cwd, model: s.model, modelNow: s.modelNow, modelBeforeFallback: s.modelBefore, modeNow: s.modeNow, suggestion: s.suggestion, meter: s.meter, sets: s.acp || DIRECT.has(s.harness) || !!s.companion?.setModel, daybreak: s.daybreak, effort: s.effort, mode: s.mode, name: this.nameOf(s), customName: s.customName !== null, title: s.title,
       status: s.status, pid: s.proc?.pid ?? null,
       cols: s.cols, rows: s.rows, createdAt: s.createdAt, lastOutputAt: s.lastOutputAt, exitCode: s.exitCode,
-      agentSessionId: s.agentSessionId, resumedFrom: s.resumedFrom, forked: s.forked, ...(s.attachedBg ? { attachedBg: true as const } : {}), hooks: s.hooks, ...(s.acp ? { acp: true } : {}), permissions: [...s.pending.values()].map((p) => p.ask),
+      agentSessionId: s.agentSessionId, resumedFrom: s.resumedFrom, forked: s.forked, ...(s.attachedBg ? { attachedBg: true as const } : {}), ...(s.startingRecover ? { startingRecover: true as const } : {}), hooks: s.hooks, ...(s.acp ? { acp: true } : {}), permissions: [...s.pending.values()].map((p) => p.ask),
       activity: s.activity, progress: s.progress, retry: s.retry, subagents: [...s.subagents.values()].map((a) => ({ ...a })), statusSince: s.statusSince, device: s.device, sent: [...s.sent], choices: s.choices, notices: [...s.notices], profile: s.profile, sayBlocked: s.status === "idle" || s.agyRatingWait ? this.sayBlockReason(s) : null, seq: s.seq,
     };
   }

@@ -119,7 +119,7 @@ export function sessionOf(info: TerminalInfo): SeatSession | null {
 /** A terminal as the rooms follow it (rooms/follow.ts). */
 export function runningOf(info: TerminalInfo): Running {
   const session = sessionOf(info);
-  return { id: info.id, exited: info.status === "exited", session: info.agentSessionId, resumedFrom: info.resumedFrom, forked: info.forked, ...(info.attachedBg ? { attachedBg: true } : {}), cwd: info.cwd, was: wasOf(info), ...(session?.mode ? { mode: session.mode } : {}), ...(session?.model ? { model: session.model } : {}), ...(session?.effort ? { effort: session.effort } : {}), ...(session?.profile ? { profile: session.profile } : {}) };
+  return { id: info.id, exited: info.status === "exited", session: info.agentSessionId, resumedFrom: info.resumedFrom, forked: info.forked, ...(info.attachedBg || info.startingRecover ? { attachedBg: true } : {}), cwd: info.cwd, was: wasOf(info), ...(session?.mode ? { mode: session.mode } : {}), ...(session?.model ? { model: session.model } : {}), ...(session?.effort ? { effort: session.effort } : {}), ...(session?.profile ? { profile: session.profile } : {}) };
 }
 
 /** Why an idle terminal cannot take a room message right now; null when it can (or is not idle). Never contains
@@ -149,6 +149,7 @@ export function seatLive(info: TerminalInfo | null, waiter: WaiterState = "none"
     card: { ...wasOf(info), mode: info.modeNow ?? info.mode, node: null },
     ...(sayBlocked ? { sayBlocked } : {}),
     ...(sayBlocked && (sayBlocked === WAITER_RECONNECTING || isTypingOnlySayBlock(sayBlocked)) ? { sayBlockedTypingOnly: true } : {}),
+    ...(info.attachedBg ? { attachedBg: true as const } : {}),
   };
 }
 

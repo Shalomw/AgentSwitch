@@ -632,8 +632,8 @@ export function agentLauncher(opts: LauncherOptions): Launcher {
     const own = plans(req);
     const made = minted ? { ...own, browser: minted } : own;
     // Over ACP where the agent's switch is on (docs/acp-v0.md): the same environment, AgentSwitch's driver as the
-    // program. A fork and a sign-in are the agent's own screen's: ACP has neither.
-    const acp = req.fork || req.signIn ? null : opts.acp?.(req.harness) ?? null;
+    // program. A fork, a sign-in, and `claude attach` are the agent's own screen's: ACP has none of them (review #3682).
+    const acp = req.fork || req.signIn || req.attachedBg ? null : opts.acp?.(req.harness) ?? null;
     if (!acp) return made;
     return acpPlan(req, made, acp, { node, driver: opts.acpDriver ?? ACP_DRIVER, hookScript: script, roomKitScript: opts.roomKitScript ?? ROOM_KIT_SCRIPT, binaries: opts.binaries, dir: join(opts.stateDir, req.id) });
   };

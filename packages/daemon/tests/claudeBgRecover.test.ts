@@ -13,10 +13,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/api/app.js";
-import { runningOf } from "../src/api/rooms.js";
+import { runningOf, seatLive } from "../src/api/rooms.js";
+import { roomOrg } from "../src/api/roomOrg.js";
 import { defaultCwdRules } from "../src/api/cwdPolicy.js";
 import { loadTargets } from "../src/models/targets.js";
+import { RoomDelivery } from "../src/rooms/delivery.js";
 import { follow } from "../src/rooms/follow.js";
+import { RoomKit } from "../src/rooms/kit.js";
 import { RoomStore } from "../src/rooms/store.js";
 import { TerminalAudit } from "../src/terminals/audit.js";
 import {
@@ -60,8 +63,9 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     const uuid = "6b39acd7-1111-4222-8333-abcdef012345";
     expect(claudeBgRunningId(`That session is running in the background (${uuid}). Run \`claude attach ${uuid}\` to open it, or \`claude stop ${uuid}\` first to resume it here. Add --fork-session to branch off a copy instead.`)).toBe(uuid);
 
-    // Reject shell injection / non-hex / mismatched ids / missing --fork-session.
+    // Reject shell injection / non-hex / trailing junk / mismatched ids / missing --fork-session.
     expect(claudeBgRunningId("That session is running in the background (6b39acd7;id). Run `claude attach 6b39acd7;id` or `claude stop 6b39acd7;id`. Add --fork-session")).toBeNull();
+    expect(claudeBgRunningId("That session is running in the background (6b39acd7). Run `claude attach 6b39acd7XYZ` to open it, or `claude stop 6b39acd7` first to resume it here. Add --fork-session to branch off a copy instead.")).toBeNull();
     expect(claudeBgRunningId("That session is running in the background (6b39acd7). Run `claude attach 11111111` or `claude stop 6b39acd7`. Add --fork-session")).toBeNull();
     expect(claudeBgRunningId("That session is running in the background (6b39acd7). Run `claude attach 6b39acd7` or `claude stop 6b39acd7`.")).toBeNull();
     expect(CLAUDE_BG_ID.test("6b39acd7")).toBe(true);
@@ -103,11 +107,12 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
 
   function makeEnv(opts: {
     failResumeBg?: boolean;
+    fastFail?: boolean;
     stopResult?: { ok: boolean; error?: string };
     onSpawn?: (req: LaunchRequest) => void;
     failNextSpawn?: () => boolean;
   } = {}) {
-    const dir = mkdtempSync(join(tmpdir(), "as-bg-recover-"));
+    const dir = mkdtempSync(join(tmpdir(), opts.fastFail ? "review-fastfail-" : "as-bg-recover-"));
     closers.push(() => rmSync(dir, { recursive: true, force: true }));
     const stopped: { bgId: string; cwd: string; configHome?: string }[] = [];
     const requests: LaunchRequest[] = [];
@@ -119,6 +124,9 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
         // Print exact Claude Code background-running error and exit 1.
         const script = `process.stdout.write("\\x1b[31mThat session is running in the background (6b39acd7). Run \`claude attach 6b39acd7\` to open it, or \`claude stop 6b39acd7\` first to resume it here. Add --fork-session to branch off a copy instead.\\x1b[0m\\r\\n"); setTimeout(() => process.exit(1), 20);`;
         return { file: process.execPath, args: ["-e", script], env: { ...(process.env as Record<string, string>) }, hooks: true };
+      }
+      if (opts.fastFail && requests.length > 1) {
+        return { file: process.execPath, args: ["-e", "process.exit(1)"], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
       }
       if (req.attachedBg) {
         return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: false };
@@ -217,7 +225,7 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     const failRes = await app.request(`/terminals/${old.id}/notice-action`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume" }),
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume", confirmed: true }),
     });
     expect(failRes.status).toBe(502);
     expect(stopped).toEqual([{ bgId: "6b39acd7", cwd: dir }]);
@@ -231,7 +239,7 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     const okRes = await app.request(`/terminals/${old.id}/notice-action`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume" }),
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume", confirmed: true }),
     });
     expect(okRes.status).toBe(201);
     const body = (await okRes.json()) as { terminal: { id: string; resumedFrom: string; forked: boolean }; openTerminalView?: boolean };
@@ -330,5 +338,104 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     follow(rooms, host.list().map(runningOf));
     expect(rooms.get(endedRoom.id).seats.find((s) => s.handle === endedSeat.handle)?.terminal).toBe("dead9999");
     void normalFork;
+  });
+
+  it("attach remains plain terminal even when ACP is enabled, and RoomKit add/sessions exclude it (#3682 ②③)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "review-bg-acp-"));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const launch = agentLauncher({
+      binaries: { "claude-code": "/mock/claude" },
+      env: { HOME: dir, PATH: "/usr/bin" },
+      stateDir: dir,
+      hookUrl: () => "http://127.0.0.1:1",
+      acp: () => ["/mock/node", "/mock/claude-acp.js"],
+    });
+    const plan = launch({ id: "t1", harness: "claude-code", cwd: dir, mode: "manual", attachedBg: "6b39acd7", hookToken: "dummy" });
+    expect({ args: plan.args, hooks: plan.hooks, acp: Boolean(plan.acp) }).toEqual({ args: ["attach", "6b39acd7"], hooks: false, acp: false });
+
+    const env = makeEnv({ failResumeBg: true });
+    const sid = "6b39acd7-2222-4333-8444-abcdef012345";
+    const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+    await until(() => env.host.get(old.id)?.status === "exited");
+    const response = await env.app.request(`/terminals/${old.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "attach" }),
+    });
+    expect(response.status).toBe(201);
+    const { terminal } = (await response.json()) as { terminal: { id: string } };
+
+    // RoomKit room_admin add rejects the attach viewer terminal.
+    const admin = await env.host.spawn({ harness: "claude-code", cwd: env.dir });
+    const room = env.rooms.create({ name: "testroom" });
+    env.rooms.seat(room.id, { terminal: admin.id, canAdd: true, was: { agent: "claude-code", name: "admin", cwd: env.dir, model: null, profile: null } });
+    const seat = (id: string) => seatLive(env.host.get(id));
+    const delivery = new RoomDelivery({ store: env.rooms, seat, push: (id, text) => env.host.say(id, text) });
+    const kit = new RoomKit({ store: env.rooms, seat, delivery, org: () => ({} as never) });
+    const result = await kit.call(admin.id, "room_admin", { action: "add", room: room.id, terminal: terminal.id });
+    expect(result).toMatchObject({ isError: true });
+    expect(env.rooms.roomsOf(terminal.id)).toHaveLength(0);
+
+    // roomOrg.sessions() excludes attach viewer terminals from selectable running sessions.
+    const org = roomOrg(async (method, path) => {
+      const r = await env.app.request(path, { method });
+      return { status: r.status, body: await r.json().catch(() => ({})) };
+    });
+    const listed = await org.sessions(20);
+    expect(listed.running.some((r) => r.terminal === terminal.id)).toBe(false);
+    expect(listed.running.some((r) => r.terminal === admin.id)).toBe(true);
+  });
+
+  it.each([undefined, false] as const)("rejects unconfirmed stop-resume with 400 and confirm text without calling stop: %s (#3684, #3685)", async (confirmed) => {
+    const env = makeEnv({ failResumeBg: true, stopResult: { ok: false } });
+    const sid = "6b39acd7-2222-4333-8444-abcdef012345";
+    const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+    await until(() => env.host.get(old.id)?.status === "exited");
+    const response = await env.app.request(`/terminals/${old.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume", ...(confirmed === undefined ? {} : { confirmed }) }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("会停掉它手上正在干的活，对话保留");
+    expect(env.stopped).toHaveLength(0);
+    expect(env.requests).toHaveLength(1);
+    expect(env.host.bgRunningOf(old.id)?.sessionId).toBe(sid);
+  });
+
+  it("does not trigger bg-running recovery after a resumed session has already started and quotes the error (#3683 ④)", async () => {
+    const env = makeEnv();
+    const sid = "6b39acd7-2222-4333-8444-abcdef012345";
+    const sample = "That session is running in the background (6b39acd7). Run `claude attach 6b39acd7` to open it, or `claude stop 6b39acd7` first to resume it here. Add --fork-session to branch off a copy instead.";
+    const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+    await until(() => env.host.get(old.id)?.title === "fake agent");
+    await env.host.hook(old.id, hookTokenOf(env.host, old.id), { event: "SessionStart", payload: { session_id: sid } });
+    await env.host.hook(old.id, hookTokenOf(env.host, old.id), { event: "UserPromptSubmit", payload: { session_id: sid, prompt: "explain an error" } });
+    env.host.write(old.id, `Example: ${sample}\r`);
+    env.host.write(old.id, "unrelated failure\rexit\r");
+    await until(() => env.host.get(old.id)?.status === "exited");
+    expect(env.host.bgRunningOf(old.id)).toBeNull();
+  });
+
+  it.each(["attach", "fork", "stop-resume"] as const)("keeps original terminal, notice, and seat if new CLI exits 1 on startup: %s (#3682 ①, #3685)", async (action) => {
+    const env = makeEnv({ failResumeBg: true, fastFail: true });
+    const sid = "6b39acd7-2222-4333-8444-abcdef012345";
+    const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+    await until(() => env.host.get(old.id)?.status === "exited");
+    const room = env.rooms.create({ name: "testroom" });
+    env.rooms.seat(room.id, { terminal: old.id, was: { agent: "claude-code", name: "admin", cwd: env.dir, model: null, profile: null } });
+
+    const response = await env.app.request(`/terminals/${old.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action, ...(action === "stop-resume" ? { confirmed: true } : {}) }),
+    });
+    expect(env.stopped).toHaveLength(action === "stop-resume" ? 1 : 0);
+    expect(env.requests).toHaveLength(2);
+    expect(response.status).toBe(502);
+    expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("失败");
+    expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.actions).toEqual(BG_RUNNING_ACTIONS);
+    expect(env.rooms.roomsOf(old.id)).toHaveLength(1);
+    expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
   });
 });

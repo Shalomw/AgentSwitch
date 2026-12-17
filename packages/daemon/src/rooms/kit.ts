@@ -509,6 +509,7 @@ export class RoomKit {
       case "create": {
         const me = this.o.store.roomsOf(terminal).find((s) => s.seat.canAdd)!;
         const live = this.o.seat(terminal);
+        if (live?.attachedBg) throw new RoomError(409, "Claude 后台查看终端不能加入群聊");
         const { mode: _mode, node: _node, ...was } = live?.card ?? { ...me.seat.was!, mode: null, node: null };
         const topic = str(args.topic);
         const life = args.lifetime === undefined ? null : lifetimeOf(String(args.lifetime));
@@ -612,6 +613,7 @@ export class RoomKit {
       const live = this.liveOf(target);
       if (!live) throw new RoomError(404, `There is no running session with terminal id ${target}. See \`sessions\`.`);
       if (live.state === "exited") throw new RoomError(409, "That session has ended; resume it instead (room_admin add with `agent`, `resume`, `cwd`).");
+      if (live.attachedBg) throw new RoomError(409, "Claude 后台查看终端不能加入群聊");
       const { mode: _mode, node: _node, ...was } = live.card;
       const seat = this.o.store.seat(room.id, { terminal: target, was, by: me.handle, ...(started ? { byAgent: true, starter: terminal } : {}) });
       this.o.changed?.(room.id);
