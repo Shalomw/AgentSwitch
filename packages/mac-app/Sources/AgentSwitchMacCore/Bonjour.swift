@@ -37,3 +37,43 @@ public enum BonjourRecord {
                              port: info.port ?? fallbackPort, txt: txt)
     }
 }
+
+/// After `Blocked` (a registration that neither succeeded nor failed in `BonjourFollowUp.publishTimeout`): macOS may
+/// let it through later (the user allowed Local Network) without telling the registration, so the app looks for its
+/// own service instead, sooner first and then once a minute; only when it is still not there by then is it registered
+/// anew, which the phones would see go and come back (lead #3600, #3602, #3603).
+public struct BonjourFollowUp: Equatable, Sendable {
+    public static let publishTimeout: Double = 10
+    public static let firstLook: Double = 5
+    public static let longestWait: Double = 60
+    public static let blocked = StatusLine("Blocked：请在“系统设置 › 隐私与安全性 › 本地网络”中允许 AgentSwitch。", .warning)
+
+    /// Looks that found nothing.
+    public private(set) var misses = 0
+
+    public init() {}
+
+    /// Seconds from `Blocked` to the first look.
+    public var firstWait: Double { Self.firstLook }
+
+    /// A look found nothing: the seconds to the next one, doubling to a minute, and whether to register anew now
+    /// (only once a whole minute went by without it).
+    public mutating func missed() -> (wait: Double, registerAnew: Bool) {
+        let waited = wait(after: misses)
+        misses += 1
+        return (wait(after: misses), waited >= Self.longestWait)
+    }
+
+    private func wait(after misses: Int) -> Double {
+        min(Self.firstLook * pow(2, Double(misses)), Self.longestWait)
+    }
+
+    /// A service found on the network is this Mac's own: the same name and port as what it advertises.
+    public static func isOurs(name: String, port: Int, of advertisement: BonjourRecord.Advertisement) -> Bool {
+        name == advertisement.name && port == advertisement.port
+    }
+
+    public static func published(port: Int) -> StatusLine {
+        StatusLine("Published · Port \(port)", .ok)
+    }
+}
