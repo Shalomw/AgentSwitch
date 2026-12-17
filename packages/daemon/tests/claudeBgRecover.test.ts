@@ -28,6 +28,7 @@ import {
   BG_RUNNING_ACTIONS,
   BG_RUNNING_NOTICE,
   BG_RUNNING_TEXT,
+  BG_STOPPED_ACTIONS,
   CLAUDE_BG_ID,
   TerminalHost,
   claudeBgRunningId,
@@ -109,6 +110,7 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     failResumeBg?: boolean;
     fastFail?: boolean;
     slowFailMs?: number;
+    intro?: string;
     hangMs?: number;
     recoverWaitMs?: number;
     stopResult?: { ok: boolean; error?: string };
@@ -124,10 +126,11 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
       opts.onSpawn?.(req);
       if (opts.failNextSpawn?.()) throw new Error("spawn failed");
       if (opts.slowFailMs && requests.length > 1) {
-        return { file: process.execPath, args: ["-e", `setTimeout(() => process.exit(1), ${opts.slowFailMs})`], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
+        const pre = opts.intro ? `process.stdout.write(${JSON.stringify(opts.intro)});` : "";
+        return { file: process.execPath, args: ["-e", `${pre}setTimeout(() => process.exit(1), ${opts.slowFailMs})`], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
       }
       if (opts.hangMs && requests.length > 1) {
-        return { file: process.execPath, args: ["-e", `setTimeout(() => {}, ${opts.hangMs})`], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
+        return { file: process.execPath, args: ["-e", `process.on("SIGHUP", () => {}); setTimeout(() => {}, ${opts.hangMs})`], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
       }
       if (opts.fastFail && requests.length > 1) {
         return { file: process.execPath, args: ["-e", "process.exit(1)"], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
@@ -138,11 +141,13 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
         return { file: process.execPath, args: ["-e", script], env: { ...(process.env as Record<string, string>) }, hooks: true };
       }
       if (req.attachedBg) {
-        return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: false };
+        // Real `claude attach` draws an interactive prompt (`❯ `); emit it explicitly for readiness (#3692).
+        const script = `process.stdout.write("\\x1b[2J\\x1b[H❯ \\r\\n"); setInterval(() => {}, 1000);`;
+        return { file: process.execPath, args: ["-e", script], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: false };
       }
       return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: true };
     };
-    const host = new TerminalHost({ launcher, choiceLookMs: 20 });
+    const host = new TerminalHost({ launcher, choiceLookMs: 20, killGraceMs: 200 });
     closers.push(() => host.closeAll());
     const rooms = new RoomStore(dir);
     const app = createApp({
@@ -189,7 +194,7 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
       }
       return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: !req.attachedBg };
     };
-    const host = new TerminalHost({ launcher, choiceLookMs: 20 });
+    const host = new TerminalHost({ launcher, choiceLookMs: 20, killGraceMs: 200 });
     closers.push(() => host.closeAll());
     const rooms = new RoomStore(dir);
     const app = createApp({
@@ -243,14 +248,18 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     expect(host.get(old.id)!.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("失败");
     expect(host.get(old.id)!.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.actions).toEqual(BG_RUNNING_ACTIONS);
 
-    // 2. Success path: stopClaudeBg succeeds -> resumes, rebinds BOTH rooms' seats, removes old terminal.
+    // 2. Success path: stopClaudeBg succeeds -> resumes, receives main SessionStart, rebinds BOTH rooms' seats, removes old terminal.
     stopState.ok = true;
     failResumeBg = false;
-    const okRes = await app.request(`/terminals/${old.id}/notice-action`, {
+    const okPending = app.request(`/terminals/${old.id}/notice-action`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume", confirmed: true }),
     });
+    await until(() => host.list().some((x) => Boolean(x.startingRecover)));
+    const freshResume = host.list().find((x) => x.startingRecover)!;
+    await host.hook(freshResume.id, hookTokenOf(host, freshResume.id), { event: "SessionStart", payload: { session_id: sessionId } });
+    const okRes = await okPending;
     expect(okRes.status).toBe(201);
     const body = (await okRes.json()) as { terminal: { id: string; resumedFrom: string; forked: boolean }; openTerminalView?: boolean };
     expect(body.openTerminalView).toBeUndefined();
@@ -315,28 +324,29 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     rooms.note(r1.id, f1.handle, { id: sessionId, cwd: dir });
     const f2 = rooms.seat(r2.id, { terminal: oldFork.id, was: { agent: "claude-code", name: "worker", cwd: dir, model: null, profile: null } });
 
-    const forkRes = await app.request(`/terminals/${oldFork.id}/notice-action`, {
+    const forkPending = app.request(`/terminals/${oldFork.id}/notice-action`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "fork" }),
     });
+    await until(() => host.list().some((x) => Boolean(x.startingRecover)));
+    const freshFork = host.list().find((x) => x.startingRecover)!;
+    const newSessionId = "99999999-aaaa-4bbb-8ccc-1234567890ab";
+    await host.hook(freshFork.id, hookTokenOf(host, freshFork.id), {
+      event: "SessionStart",
+      payload: { session_id: newSessionId },
+    });
+    const forkRes = await forkPending;
     expect(forkRes.status).toBe(201);
     const forked = (await forkRes.json()) as { terminal: { id: string; forked: boolean; resumedFrom: string } };
     expect(forked.terminal.forked).toBe(true);
     expect(forked.terminal.resumedFrom).toBe(sessionId);
     expect(host.get(oldFork.id)).toBeNull();
 
-    // Both rooms rebound to the forked terminal immediately.
+    // Both rooms rebound to the forked terminal and noted with the new session id.
+    follow(rooms, host.list().map(runningOf));
     expect(rooms.get(r1.id).seats.find((s) => s.handle === f1.handle)?.terminal).toBe(forked.terminal.id);
     expect(rooms.get(r2.id).seats.find((s) => s.handle === f2.handle)?.terminal).toBe(forked.terminal.id);
-
-    // Once the forked terminal reports its new session id via hook, follow() notes the new session on both seats.
-    const newSessionId = "99999999-aaaa-4bbb-8ccc-1234567890ab";
-    await host.hook(forked.terminal.id, hookTokenOf(host, forked.terminal.id), {
-      event: "SessionStart",
-      payload: { session_id: newSessionId },
-    });
-    follow(rooms, host.list().map(runningOf));
     expect(rooms.get(r1.id).seats.find((s) => s.handle === f1.handle)?.session?.id).toBe(newSessionId);
     expect(rooms.get(r2.id).seats.find((s) => s.handle === f2.handle)?.session?.id).toBe(newSessionId);
 
@@ -444,7 +454,7 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     expect(env.requests).toHaveLength(2);
     expect(response.status).toBe(502);
     expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("失败");
-    expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.actions).toEqual(BG_RUNNING_ACTIONS);
+    expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.actions).toEqual(action === "stop-resume" ? BG_STOPPED_ACTIONS : BG_RUNNING_ACTIONS);
     expect(env.rooms.roomsOf(old.id)).toHaveLength(1);
     expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
   });
@@ -488,9 +498,9 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
       expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("失败");
     }
 
-    // 3. Old terminal removed while startup is pending -> 201 (not 500).
+    // 3. Old terminal removed while startup is pending -> 201 (not 500) once SessionStart arrives.
     {
-      const env = makeEnv({ failResumeBg: true });
+      const env = makeEnv({ failResumeBg: true, hangMs: 5000 });
       const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
       await until(() => env.host.get(old.id)?.status === "exited");
       const pending = env.app.request(`/terminals/${old.id}/notice-action`, {
@@ -499,9 +509,71 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
         body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "fork" }),
       });
       await until(() => env.host.list().some((x) => x.id !== old.id && Boolean(x.startingRecover)));
+      const fresh = env.host.list().find((x) => x.id !== old.id)!;
       env.host.remove(old.id);
+      await env.host.hook(fresh.id, hookTokenOf(env.host, fresh.id), { event: "SessionStart", payload: { session_id: "55555555-2222-4333-8444-abcdef012345" } });
       const resp = await pending;
       expect(resp.status).toBe(201);
     }
+
+    // 4. stop-resume timeout after stop succeeded: waits for SIGHUP-ignoring process to exit, updates notice to
+    //    BG_STOPPED_ACTIONS, and retrying stop-resume does NOT call stopClaudeBg a second time (#3691 ②, #3693).
+    {
+      const stopResult = { ok: true };
+      const env = makeEnv({ failResumeBg: true, hangMs: 15_000, recoverWaitMs: 150, stopResult });
+      const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+      await until(() => env.host.get(old.id)?.status === "exited");
+      const pending = env.app.request(`/terminals/${old.id}/notice-action`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume", confirmed: true }),
+      });
+      await until(() => env.host.list().some((x) => Boolean(x.startingRecover) && Boolean(x.pid)));
+      const freshPid = env.host.list().find((x) => Boolean(x.startingRecover))!.pid!;
+      const pidAlive = () => { try { process.kill(freshPid, 0); return true; } catch { return false; } };
+      const resp = await pending;
+      expect(resp.status).toBe(504);
+      expect(pidAlive()).toBe(false);
+      expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
+      const notice = env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE);
+      expect(notice?.text).toContain("后台已停");
+      expect(notice?.text).toContain("对话保留");
+      expect(notice?.text).toContain("可再点恢复");
+      expect(notice?.actions).toEqual(BG_STOPPED_ACTIONS);
+
+      // Even if stopClaudeBg would now fail (background already gone), retrying stop-resume skips stop entirely!
+      stopResult.ok = false;
+      const retryResp = await env.app.request(`/terminals/${old.id}/notice-action`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume" }),
+      });
+      expect(retryResp.status).toBe(504);
+      expect(env.stopped).toHaveLength(1);
+    }
+  });
+
+  it.each([
+    ["attach", "alternate", "\x1b[?1049h"],
+    ["fork", "mouse", "\x1b[?1006h"],
+    ["stop-resume", "title", "\x1b]0;Claude Code\x07"],
+    ["fork", "kitty", "\x1b[>1u"],
+  ] as const)("does not commit %s on %s control sequence before exit 1 (#3691 ①, #3692)", async (action, _signal, intro) => {
+    const env = makeEnv({ failResumeBg: true, slowFailMs: 500, intro });
+    const sid = "6b39acd7-2222-4333-8444-abcdef012345";
+    const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+    await until(() => env.host.get(old.id)?.status === "exited");
+    const room = env.rooms.create({ name: "testroom" });
+    env.rooms.seat(room.id, { terminal: old.id, was: { agent: "claude-code", name: "admin", cwd: env.dir, model: null, profile: null } });
+
+    const resp = await env.app.request(`/terminals/${old.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action, ...(action === "stop-resume" ? { confirmed: true } : {}) }),
+    });
+    expect(resp.status).toBe(502);
+    expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("失败");
+    expect(env.rooms.roomsOf(old.id)).toHaveLength(1);
+    expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
   });
 });

@@ -845,6 +845,11 @@ export const BG_RUNNING_ACTIONS: readonly NoticeAction[] = [
   { id: "stop-resume", label: "停掉再恢复", tone: "danger", confirm: "会停掉它手上正在干的活，对话保留" },
   { id: "fork", label: "复制一份" },
 ];
+/** Actions offered after `claude stop <bgId>` already succeeded but launching the resumed terminal failed/timed out (#3693). */
+export const BG_STOPPED_ACTIONS: readonly NoticeAction[] = [
+  { id: "stop-resume", label: "恢复对话", tone: "primary" },
+  { id: "fork", label: "复制一份" },
+];
 /** Strict shape for a Claude Code background session id passed to `claude attach` / `claude stop`: hex or UUID only. */
 export const CLAUDE_BG_ID = /^(?:[0-9a-f]{8,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
@@ -1219,6 +1224,8 @@ class Session {
   startingRecover = false;
   /** Validated Claude background session id when a resumed Claude Code exited with "running in the background". */
   bgRunningId: string | null = null;
+  /** True once `claude stop <bgId>` already succeeded on this exited terminal so retries never call stop twice (#3693). */
+  bgStopped = false;
   /** The continued session's title, the name until the agent sets a title of its own. */
   givenName: string | null = null;
   /** The title of the session it writes as the list has it (`saidTitle`), once there is one. */
@@ -3866,25 +3873,29 @@ export class TerminalHost {
   }
 
   /** Validated background-running recovery target for an exited Claude Code resume terminal, or null. */
-  bgRunningOf(id: string): { readonly bgId: string; readonly sessionId: string } | null {
+  bgRunningOf(id: string): { readonly bgId: string; readonly sessionId: string; readonly stopped: boolean } | null {
     const s = this.sessions.get(id);
     if (!s || s.status !== "exited" || !s.bgRunningId || !s.resumedFrom) return null;
     if (!s.notices.some((n) => n.id === BG_RUNNING_NOTICE)) return null;
-    return { bgId: s.bgRunningId, sessionId: s.resumedFrom };
+    return { bgId: s.bgRunningId, sessionId: s.resumedFrom, stopped: s.bgStopped };
   }
 
-  /** True once a recovery-spawned terminal has emitted an explicit readiness signal (SessionStart/turn hook,
-   *  interactive input prompt, choice/setup screen, alternate screen, or window title) without exiting (#3687, #3688). */
+  /** Marks that `claude stop <bgId>` already succeeded for exited terminal `id` (#3693). */
+  markBgStopped(id: string): void {
+    const s = this.sessions.get(id);
+    if (s) s.bgStopped = true;
+  }
+
+  /** True once a recovery-spawned terminal has emitted an explicit session/UI readiness signal (main SessionStart /
+   *  AcpSession via `sessionByHook`, interactive input prompt `❯`/`›`, or a choice/setup prompt), never terminal init
+   *  sequences like blank alternate screen, mouse/kitty modes, or window title (lead #3691, review #3692). */
   isRecoverReady(id: string): boolean {
     const s = this.sessions.get(id);
     if (!s || s.status === "exited") return false;
-    if (s.sessionByHook || s.turnSeq > 0) return true;
-    if (s.term.buffer.active.type === "alternate" || s.sgrMouse || s.kitty.length > 0) return true;
+    if (!s.attachedBg && (s.sessionByHook || s.turnSeq > 0)) return true;
     if (inputState(screenRows(s.term, s.rows)) !== "missing") return true;
     const all = this.screenAll(s);
-    if (choicesOnScreen(all, s.term.cols, s.harness) !== null || setupOnScreen(all, s.harness) !== null) return true;
-    if (s.title.length > 0 && !claudeBgRunningId(s.chunks.map((c) => c.data).join(""))) return true;
-    return false;
+    return choicesOnScreen(all, s.term.cols, s.harness) !== null || setupOnScreen(all, s.harness) !== null;
   }
 
   /** Marks a recovery-spawned terminal as confirmed alive so room `follow()` can observe it (#3682). */

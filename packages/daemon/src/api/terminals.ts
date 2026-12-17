@@ -17,7 +17,7 @@ import type { TerminalAudit } from "../terminals/audit.js";
 import { attachable } from "../files/browse.js";
 import { viewerFor } from "./browse.js";
 import type { ElsewhereCheck } from "../terminals/elsewhere.js";
-import { BG_RUNNING_ACTIONS, BG_RUNNING_NOTICE, checkPicks, CLAUDE_BG_ID, goesOnWith, MAX_OTHER, PERMISSION_MODES, TERMINAL_HARNESSES, TerminalError, type QuestionPick, type TerminalEvent, type TerminalHarness, type TerminalHost, CLAUDE_MODES, isAgentCommand } from "../terminals/host.js";
+import { BG_RUNNING_ACTIONS, BG_RUNNING_NOTICE, BG_STOPPED_ACTIONS, checkPicks, CLAUDE_BG_ID, goesOnWith, MAX_OTHER, PERMISSION_MODES, TERMINAL_HARNESSES, TerminalError, type QuestionPick, type TerminalEvent, type TerminalHarness, type TerminalHost, CLAUDE_MODES, isAgentCommand } from "../terminals/host.js";
 import { sessionOf as seatSessionOf, wasOf as seatWasOf } from "./rooms.js";
 import type { TerminalStyle } from "../terminals/style.js";
 import { LEFTOVER_GRACE_MS, type Leftovers } from "../terminals/leftovers.js";
@@ -589,7 +589,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     }
     const bg = host.bgRunningOf(id);
     if (!bg || !CLAUDE_BG_ID.test(bg.bgId)) return c.json({ error: "该终端当前没有可恢复的后台会话提示" }, 409);
-    if (action === "stop-resume" && confirmed !== true) {
+    if (action === "attach" && bg.stopped) return c.json({ error: "后台会话已停，请直接点恢复对话或复制一份" }, 409);
+    if (action === "stop-resume" && !bg.stopped && confirmed !== true) {
       return c.json({ error: BG_STOP_CONFIRM, confirmRequired: true }, 400);
     }
     if (acting.has(id)) return c.json({ error: "操作正在进行中，请稍后重试" }, 409);
@@ -597,8 +598,9 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     if (sessionKey && starting.has(sessionKey)) return c.json({ error: "此会话正在恢复或切换配置，请稍后重试" }, 409);
     acting.add(id);
     if (sessionKey) starting.add(sessionKey);
+    let stoppedNow = bg.stopped;
     const noteFail = (msg: string) => {
-      host.setNotice(id, { id: BG_RUNNING_NOTICE, text: msg, at: Date.now(), actions: BG_RUNNING_ACTIONS });
+      host.setNotice(id, { id: BG_RUNNING_NOTICE, text: msg, at: Date.now(), actions: stoppedNow ? BG_STOPPED_ACTIONS : BG_RUNNING_ACTIONS });
     };
     try {
       const wanted = old.profile?.id ?? DEFAULT_PROFILE;
@@ -633,11 +635,15 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       if (action === "stop-resume") {
         const already = host.list().find((x) => x.status !== "exited" && x.harness === "claude-code" && x.agentSessionId === bg.sessionId);
         if (already) return c.json({ terminal: already, existing: true });
-        const stopFn = t.stopClaudeBg ?? ((bgId: string, opts: { readonly cwd: string; readonly configHome?: string }) => defaultStopClaudeBg("claude", bgId, opts));
-        const stopped = await stopFn(bg.bgId, { cwd: old.cwd, ...(profileHome ? { configHome: profileHome } : {}) });
-        if (!stopped.ok) {
-          noteFail("停掉后台会话失败，旧终端已保留，可重试或改选其他方式");
-          return c.json({ error: "停掉后台会话失败，旧终端已保留，可重试或改选其他方式" }, 502);
+        if (!stoppedNow) {
+          const stopFn = t.stopClaudeBg ?? ((bgId: string, opts: { readonly cwd: string; readonly configHome?: string }) => defaultStopClaudeBg("claude", bgId, opts));
+          const stopped = await stopFn(bg.bgId, { cwd: old.cwd, ...(profileHome ? { configHome: profileHome } : {}) });
+          if (!stopped.ok) {
+            noteFail("停掉后台会话失败，旧终端已保留，可重试或改选其他方式");
+            return c.json({ error: "停掉后台会话失败，旧终端已保留，可重试或改选其他方式" }, 502);
+          }
+          stoppedNow = true;
+          host.markBgStopped(id);
         }
       }
       const cols = body.data.cols ?? old.cols;
@@ -662,7 +668,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
               rows,
             });
       } catch (err) {
-        noteFail("操作失败，旧终端已保留，可重试或改选其他方式");
+        noteFail(stoppedNow ? "后台已停、对话保留，新终端启动失败，可再点恢复" : "操作失败，旧终端已保留，可重试或改选其他方式");
         return failed(c, err);
       }
       // Wait for an explicit startup readiness signal (SessionStart, interactive prompt/TUI, or title) before deleting
@@ -706,10 +712,15 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         try { host.remove(tid); } catch { /* already removed concurrently */ }
       };
       if (outcome !== "ready") {
+        // Wait for the failed/hung process to actually exit (SIGKILL if it ignores SIGHUP) before returning and
+        // releasing locks (lead #3691 ②, review #3693).
+        if (host.get(info.id) && host.get(info.id)?.status !== "exited") {
+          await host.stopped(info.id).catch(() => undefined);
+        }
         safeRemove(info.id);
-        const msg = outcome === "timeout"
-          ? "启动超时，旧终端已保留，可重试或改选其他方式"
-          : "启动失败，旧终端已保留，可重试或改选其他方式";
+        const msg = stoppedNow
+          ? (outcome === "timeout" ? "后台已停、对话保留，新终端启动超时，可再点恢复" : "后台已停、对话保留，新终端启动失败，可再点恢复")
+          : (outcome === "timeout" ? "启动超时，旧终端已保留，可重试或改选其他方式" : "启动失败，旧终端已保留，可重试或改选其他方式");
         noteFail(msg);
         return c.json({ error: msg }, outcome === "timeout" ? 504 : 502);
       }
