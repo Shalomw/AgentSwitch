@@ -19,11 +19,18 @@ final class BonjourFollowUpTests: XCTestCase {
     }
 
     func testOnlyItsOwnServiceSaysPublished() {
-        let mine = BonjourRecord.Advertisement(name: "AgentSwitch on Mac mini", port: 4713, txt: [:])
-        XCTAssertTrue(BonjourFollowUp.isOurs(name: "AgentSwitch on Mac mini", port: 4713, of: mine))
+        let fp = String(repeating: "a", count: 64)
+        let mine = BonjourRecord.Advertisement(name: "AgentSwitch on Mac mini", port: 4713, txt: BonjourRecord.txt(fingerprint: fp)!)
+        let same = BonjourRecord.txt(fingerprint: fp)
+        XCTAssertTrue(BonjourFollowUp.isOurs(name: "AgentSwitch on Mac mini", port: 4713, txt: same, of: mine))
         // Another Mac on the network, or this one's earlier port.
-        XCTAssertFalse(BonjourFollowUp.isOurs(name: "AgentSwitch on MacBook", port: 4713, of: mine))
-        XCTAssertFalse(BonjourFollowUp.isOurs(name: "AgentSwitch on Mac mini", port: 4714, of: mine))
+        XCTAssertFalse(BonjourFollowUp.isOurs(name: "AgentSwitch on MacBook", port: 4713, txt: same, of: mine))
+        XCTAssertFalse(BonjourFollowUp.isOurs(name: "AgentSwitch on Mac mini", port: 4714, txt: same, of: mine))
+        // Review #3609: another Mac of the same name on the same port, published while this one is blocked.
+        let other = BonjourRecord.txt(fingerprint: String(repeating: "b", count: 64))
+        XCTAssertFalse(BonjourFollowUp.isOurs(name: "AgentSwitch on Mac mini", port: 4713, txt: other, of: mine))
+        XCTAssertFalse(BonjourFollowUp.isOurs(name: "AgentSwitch on Mac mini", port: 4713, txt: nil, of: mine))
+        XCTAssertFalse(BonjourFollowUp.isOurs(name: "AgentSwitch on Mac mini", port: 4713, txt: ["v": Data("1".utf8)], of: mine))
         XCTAssertEqual(BonjourFollowUp.published(port: 4713), StatusLine("Published · Port 4713", .ok))
         XCTAssertEqual(BonjourFollowUp.blocked.level, .warning)
     }

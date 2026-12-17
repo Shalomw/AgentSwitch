@@ -68,9 +68,11 @@ public struct BonjourFollowUp: Equatable, Sendable {
         min(Self.firstLook * pow(2, Double(misses)), Self.longestWait)
     }
 
-    /// A service found on the network is this Mac's own: the same name and port as what it advertises.
-    public static func isOurs(name: String, port: Int, of advertisement: BonjourRecord.Advertisement) -> Bool {
-        name == advertisement.name && port == advertisement.port
+    /// A service found on the network is this Mac's own: the same name, port and certificate (`fp` in its TXT) as
+    /// what it advertises; another Mac of the same name on the same port has another certificate (review #3609).
+    public static func isOurs(name: String, port: Int, txt: [String: Data]?, of advertisement: BonjourRecord.Advertisement) -> Bool {
+        guard let mine = advertisement.txt["fp"], let theirs = txt?["fp"] else { return false }
+        return name == advertisement.name && port == advertisement.port && theirs == mine
     }
 
     public static func published(port: Int) -> StatusLine {
