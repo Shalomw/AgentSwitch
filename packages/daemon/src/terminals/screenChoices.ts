@@ -34,6 +34,8 @@
  *  `title` is what is asked: the paragraph above the rows that asks something, else the nearest. `text` is everything
  *  the screen says above the rows, when that is more than the title — a folder's question is several paragraphs, and
  *  the last line of one of them (`decision will be saved.`) said nothing. */
+import { AGY_RATING_SKIP_LABEL, AGY_RATING_TITLE, agyRatingOnScreen } from "./agy.js";
+
 export type ScreenChoices = {
   readonly title: string;
   /** `key`: the key that takes this row at once, in a list taken by keys instead of a selection (Grok's folder question). */
@@ -59,6 +61,11 @@ export function asksTrust(asked: ScreenChoices): boolean {
  *  up (review #2604, #2630). */
 export function asksYesOrNo(asked: ScreenChoices): boolean {
   return asksTrust(asked) || (asked.options.some((o) => /^yes\b/i.test(o.label)) && asked.options.some((o) => /^no\b/i.test(o.label)));
+}
+
+/** True when `asked` is Antigravity CLI's proactive rating prompt (single Skip action via key `0`): never `own`. */
+export function asksAgyRating(asked: ScreenChoices): boolean {
+  return asked.title === AGY_RATING_TITLE && asked.options.length === 1 && asked.options[0]?.label === AGY_RATING_SKIP_LABEL && asked.options[0]?.key === "0";
 }
 
 const CHOICE_ROW = /^\s*(?:[│|]\s*)?(?:([›❯>▶])\s+)?(\d{1,2})[.)]\s+(\S.*?)\s*(?:[│|]\s*)?$/u;
@@ -92,6 +99,9 @@ const edges = (l: string): string => l.replace(/^[\s│|╭╰─]+|[\s│|╮�
  *  `harness` the agent whose screen it is, for the shapes only one of them draws (Grok's) and the hint only one of
  *  them writes (Antigravity's). */
 export function choicesOnScreen(all: readonly string[], cols?: number, harness?: string): ScreenChoices | null {
+  if (harness === "agy" && agyRatingOnScreen(all)) {
+    return { title: AGY_RATING_TITLE, options: [{ label: AGY_RATING_SKIP_LABEL, key: "0" }], selected: 0 };
+  }
   const picker = harness === "agy" ? withoutEffort(aboveStatusLine(all)) : null;
   const lines = picker ? picker.lines : all;
   const width = cols ?? Math.max(0, ...lines.map((l) => l.trimEnd().length));

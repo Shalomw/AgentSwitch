@@ -57,6 +57,9 @@ export function seatMeets(live: SeatLive | null): string {
   if (live.state === "idle" && live.sayBlocked) {
     return live.sayBlocked === SAY_SENDING ? `idle，${live.sayBlocked}` : `idle，但现在打不进去：${live.sayBlocked}`;
   }
+  if (live.state === "waiting" && live.sayBlocked) {
+    return `waiting: ${live.sayBlocked}`;
+  }
   return STATE_MEETS[live.state];
 }
 

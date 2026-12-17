@@ -120,8 +120,45 @@ export function agyStatus(p: Readonly<Record<string, unknown>>, started: Permiss
 /** Input-line state read off a terminal screen without capturing or returning any typed text. */
 export type InputState = "empty" | "draft" | "missing";
 
+/** Antigravity CLI proactive feedback survey (`ProactiveFeedbackModel.View` in 1.5.31): replaces the bottom `>` input
+ *  box until `0` or Esc skips it (lead #2956/#2962/#3631). */
+export const AGY_RATING_TITLE = "agy 在请你打分";
+export const AGY_RATING_SKIP_LABEL = "跳过";
+const AGY_RATING_PROMPT = "How's the CLI experience so far? Help us improve:";
+const AGY_RATING_OPTIONS = /^\s*\[1\]\s+Good\s+\[2\]\s+Fine\s+\[3\]\s+Bad\s+\[0\]\s+Skip\s*$/;
+/** Maximum non-empty status/shortcut rows allowed under the rating options row (e.g. `? for shortcuts ...`). */
+const AGY_RATING_UNDER = 2;
+/** An active input box or rule below the matched row means the match is conversation text, not the bottom survey. */
+const AGY_INPUT_BELOW = /^\s*(?:[─━═]{3,}|>(?:\s|$))/u;
+
+/** True when Antigravity's bottom proactive rating prompt is currently replacing its input box. Requires BOTH the
+ *  exact prompt sentence (allowing a 2-line wrap on narrow screens) AND the exact `[1] Good  [2] Fine  [3] Bad  [0] Skip`
+ *  row at the bottom of the screen, with no input box below it. */
+export function agyRatingOnScreen(lines: readonly string[]): boolean {
+  let under = 0;
+  for (let i = lines.length - 1; i >= 0 && under <= AGY_RATING_UNDER; i--) {
+    const trimmed = lines[i]!.trim();
+    if (!trimmed) continue;
+    if (AGY_INPUT_BELOW.test(lines[i]!)) return false;
+    if (AGY_RATING_OPTIONS.test(lines[i]!)) {
+      const above: string[] = [];
+      for (let j = i - 1; j >= 0 && above.length < 2; j--) {
+        const t = lines[j]!.trim();
+        if (!t) break;
+        above.unshift(t);
+        if (above.join(" ").replace(/\s+/g, " ") === AGY_RATING_PROMPT) return true;
+      }
+      return false;
+    }
+    under += 1;
+  }
+  return false;
+}
+
 /** Whether Antigravity's input line (`>`) is on screen and empty, has non-dim text typed in it, or is not visible. */
 export function agyInputState(rows: readonly ScreenRow[]): InputState {
+  // When the bottom rating prompt replaces the input box, do not scan up into prior `> user message` history as draft.
+  if (agyRatingOnScreen(rows.map((r) => r.text))) return "missing";
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     const m = /^\s*>(?:\s|$)/u.exec(row.text);

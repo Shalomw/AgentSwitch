@@ -16,10 +16,10 @@ import headless from "@xterm/headless";
 import serialize from "@xterm/addon-serialize";
 import * as pty from "node-pty";
 import { grokCall, grokTitle } from "./grokHooks.js";
-import { AGY_STATUS_EVENT, agyInputState, agyStatus, type InputState } from "./agy.js";
+import { AGY_RATING_TITLE, AGY_STATUS_EVENT, agyInputState, agyRatingOnScreen, agyStatus, type InputState } from "./agy.js";
 import { attachHeld, endHeld, HoldError, startHeld, type HoldPlace, type Holding } from "./held.js";
 import { keySequence, replyBytes, type KeyContext } from "./keys.js";
-import { asksYesOrNo, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
+import { asksAgyRating, asksYesOrNo, choicesOnScreen, type ScreenChoices } from "./screenChoices.js";
 import { agyLoadingOnScreen, agyRelayNotice, retryOnScreen, type ScreenRetry } from "./screenTrouble.js";
 import { AUTO_RETRY_DELAY_MS, AUTO_RETRY_HARNESSES, AUTO_RETRY_NOTICE_ID, AUTO_RETRY_NOTICE_TEXT, AUTO_RETRY_TEXT, codexErrorOnScreen, isExplicitNonTransientTurnError, isTransientTurnError, isUserTyping } from "./autoRetry.js";
 import { setupOnScreen } from "./screenSetup.js";
@@ -754,6 +754,7 @@ export const SAY_BLOCK_REASONS = {
   notReady: "终端未就绪",
   working: "正在工作",
   waiting: "正在等权限或回答",
+  agyRating: AGY_RATING_TITLE,
   autoRetry: "正在自动重试",
   confirming: "正在确认上一轮结果",
   sending: "正在尝试投递",
@@ -1152,6 +1153,8 @@ class Session {
   /** Main session is waiting on a terminal permission prompt (main `Notification(permission_prompt)`, timed-out main
    *  `PermissionRequest`, `PiWaiting`, or companion `waiting`). */
   mainPromptWait = false;
+  /** Antigravity CLI's bottom proactive rating prompt is currently replacing its input box (`agyRatingOnScreen`). */
+  agyRatingWait = false;
   launches: { type: string; name: string; at: number }[] = [];
   /** How the last turn ended (assistant-v0 §4 "结果要提示"): the agent said it ended, or it failed (an API error the
    *  agent reported, the program exiting with an error). `line`: what to read — kept in memory only. */
@@ -2336,6 +2339,7 @@ export class TerminalHost {
   private sayBlockReason(s: Session, afterCompanion = false): string | null {
     if (s.mainStatus === "exited" || s.status === "exited") return SAY_BLOCK_REASONS.exited;
     if (!s.proc) return SAY_BLOCK_REASONS.notReady;
+    if (s.harness === "agy" && !s.acp && (s.agyRatingWait || agyRatingOnScreen(this.screenAll(s)))) return SAY_BLOCK_REASONS.agyRating;
     if (this.stillWaiting(s)) return SAY_BLOCK_REASONS.waiting;
     if (s.mainStatus !== "idle") return SAY_BLOCK_REASONS.working;
     if (this.retryBusy(s)) return SAY_BLOCK_REASONS.autoRetry;
@@ -3086,11 +3090,11 @@ export class TerminalHost {
   }
 
   private hasMainWait(s: Session): boolean {
-    return s.attention || s.mainPromptWait || [...s.pending.values()].some((x) => !x.agentId);
+    return s.attention || s.mainPromptWait || s.agyRatingWait || [...s.pending.values()].some((x) => !x.agentId);
   }
 
   private stillWaiting(s: Session): boolean {
-    return s.pending.size > 0 || s.attention || s.mainPromptWait || s.subagentWaits.size > 0;
+    return s.pending.size > 0 || s.attention || s.mainPromptWait || s.agyRatingWait || s.subagentWaits.size > 0;
   }
 
   private clearSubagent(s: Session, agentId: string): void {
@@ -3374,12 +3378,19 @@ export class TerminalHost {
       if (s.harness === "codex" && !s.acp && s.status === "working" && s.codexTurnStartError !== null && codexErrorOnScreen(this.screenAll(s)) !== s.codexTurnStartError) {
         s.codexTurnStartError = null;
       }
+      const rating = s.harness === "agy" && !s.acp && s.mainStatus !== "exited" && agyRatingOnScreen(this.screenAll(s));
+      if (rating !== s.agyRatingWait) {
+        s.agyRatingWait = rating;
+        this.syncStatus(s);
+        if (!rating && s.mainStatus === "idle" && !this.stillWaiting(s)) this.opts.mail?.(s.id, false);
+      }
       const read = this.choicesNow(s);
       // Opened by the person at its screen: where none stood, it came up right after they entered one of its commands
       // (`/model`) while it was not at work, or took a row of one they opened (Codex's models, then how hard the one
       // taken thinks), and nothing else was sent it since. One that stands keeps whose it is as its selection moves or
-      // it changes into the next. What asks yes or no — a tool, a folder — is never theirs (review #2604, #2606, #2630).
-      const own = !!read && !asksYesOrNo(read)
+      // it changes into the next. What asks yes or no — a tool, a folder — or agy's proactive rating prompt is never
+      // theirs (review #2604, #2606, #2630, #2956).
+      const own = !!read && !asksYesOrNo(read) && !asksAgyRating(read)
         && (s.choices ? !!s.choices.own : s.status !== "working" && this.o.now() - s.commandAt <= this.o.ownListMs);
       const now: ScreenChoices | null = read && own ? { ...read, own: true } : read;
       if (now) this.cancelAutoRetry(s, true);
@@ -3508,7 +3519,7 @@ export class TerminalHost {
   private ownStands(s: Session): boolean {
     if (!s.choices?.own) return false;
     const now = this.choicesNow(s);
-    return !!now && !asksYesOrNo(now);
+    return !!now && !asksYesOrNo(now) && !asksAgyRating(now);
   }
 
   /** Something else than a row of the person's list was sent — words, Enter on another line, a room's message: no
@@ -3520,7 +3531,7 @@ export class TerminalHost {
     s.commandAt = 0;
     if (!s.choices?.own) return;
     const now = this.choicesNow(s);
-    if (now && !asksYesOrNo(now)) return;
+    if (now && !asksYesOrNo(now) && !asksAgyRating(now)) return;
     s.choices = now;
     s.emit({ type: "choices", choices: now });
   }
@@ -3564,6 +3575,7 @@ export class TerminalHost {
     s.mainStatus = next;
     if (next === "exited") {
       s.mainPromptWait = false;
+      s.agyRatingWait = false;
       s.subagentWaits.clear();
       s.activity = null; s.compactFrom = null; this.progressed(s, null); this.writes(s, null);
       this.retries(s, null);
@@ -3578,6 +3590,7 @@ export class TerminalHost {
       }
     } else if (next === "working") {
       s.mainPromptWait = false;
+      s.agyRatingWait = false;
       if (prev !== "working") {
         // If a previous agy turn ended cleanly and was waiting on its second error look, settle that look BEFORE
         // incrementing `s.turnSeq` (and before `cancelAutoRetry` releases `agyHolding`), so settling records the
@@ -3788,7 +3801,7 @@ export class TerminalHost {
       status: s.status, pid: s.proc?.pid ?? null,
       cols: s.cols, rows: s.rows, createdAt: s.createdAt, lastOutputAt: s.lastOutputAt, exitCode: s.exitCode,
       agentSessionId: s.agentSessionId, resumedFrom: s.resumedFrom, forked: s.forked, hooks: s.hooks, ...(s.acp ? { acp: true } : {}), permissions: [...s.pending.values()].map((p) => p.ask),
-      activity: s.activity, progress: s.progress, retry: s.retry, subagents: [...s.subagents.values()].map((a) => ({ ...a })), statusSince: s.statusSince, device: s.device, sent: [...s.sent], choices: s.choices, notices: [...s.notices], profile: s.profile, sayBlocked: s.status === "idle" ? this.sayBlockReason(s) : null, seq: s.seq,
+      activity: s.activity, progress: s.progress, retry: s.retry, subagents: [...s.subagents.values()].map((a) => ({ ...a })), statusSince: s.statusSince, device: s.device, sent: [...s.sent], choices: s.choices, notices: [...s.notices], profile: s.profile, sayBlocked: s.status === "idle" || s.agyRatingWait ? this.sayBlockReason(s) : null, seq: s.seq,
     };
   }
 }

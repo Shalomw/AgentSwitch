@@ -126,7 +126,10 @@ export function runningOf(info: TerminalInfo): Running {
  *  terminal input text (lead #2895, review #2902). When `waiter === "live"`, a listening hook program delivers
  *  directly without typing; when `waiter === "grace"`, delivery holds during `GONE_MS` for the program to reconnect. */
 export function seatSayBlocked(info: TerminalInfo | null, waiter: WaiterState = "none"): string | null {
-  if (!info || seatState(info) !== "idle") return null;
+  if (!info) return null;
+  const state = seatState(info);
+  if (state === "waiting" && info.sayBlocked === SAY_BLOCK_REASONS.agyRating) return info.sayBlocked;
+  if (state !== "idle") return null;
   const reason = info.sayBlocked !== undefined
     ? info.sayBlocked
     : (info.permissions?.length ? SAY_BLOCK_REASONS.waiting : info.choices?.own ? SAY_BLOCK_REASONS.choices : null);
@@ -140,7 +143,7 @@ export function seatSayBlocked(info: TerminalInfo | null, waiter: WaiterState = 
 export function seatLive(info: TerminalInfo | null, waiter: WaiterState = "none"): SeatLive | null {
   if (!info) return null;
   const state = seatState(info);
-  const sayBlocked = state === "idle" ? seatSayBlocked(info, waiter) : null;
+  const sayBlocked = state === "idle" || state === "waiting" ? seatSayBlocked(info, waiter) : null;
   return {
     state,
     card: { ...wasOf(info), mode: info.modeNow ?? info.mode, node: null },
