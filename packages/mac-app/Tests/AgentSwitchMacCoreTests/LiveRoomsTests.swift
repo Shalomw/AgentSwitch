@@ -129,5 +129,28 @@ final class SeatCompactingTests: XCTestCase {
         XCTAssertNil(busy.sayBlockedSays)
         XCTAssertFalse(busy.sayHeld)
         XCTAssertEqual(busy.tone, .working)
+        XCTAssertNil(busy.blockedSays)
+    }
+
+    /// Review #3638 (0921a77b): waiting on the user for what the service names — agy asking to be rated — is said
+    /// as it is in the list and the @ suggestions, even just after it failed; at rest the reason reads as before.
+    func testWaitingReasonIsSaid() throws {
+        func seat(_ json: String) throws -> RoomSeat { try JSONDecoder().decode(RoomSeat.self, from: Data(json.utf8)) }
+        let rating = try seat(#"{"handle":"agy","kind":"session","joinedAt":1,"state":"waiting","sayBlocked":"agy 在请你打分"}"#)
+        XCTAssertEqual(rating.waitingSays, "agy 在请你打分")
+        XCTAssertEqual(rating.blockedSays, "agy 在请你打分")
+        XCTAssertNil(rating.sayBlockedSays, "the card's State line does not say it again: its Asks line does")
+        XCTAssertFalse(rating.sayHeld)
+
+        let failed = try seat(#"{"handle":"agy","kind":"session","joinedAt":1,"state":"waiting","sayBlocked":"agy 在请你打分","failed":{"line":"x","at":1}}"#)
+        XCTAssertEqual(failed.stateSays, "Failed")
+        XCTAssertEqual(failed.blockedSays, "agy 在请你打分")
+
+        let asking = try seat(#"{"handle":"agy","kind":"session","joinedAt":1,"state":"waiting"}"#)
+        XCTAssertNil(asking.blockedSays, "an ordinary question says nothing more")
+
+        let held = try seat(#"{"handle":"alpha","kind":"session","joinedAt":1,"state":"idle","sayBlocked":"输入框里有字"}"#)
+        XCTAssertEqual(held.blockedSays, "打不进去：输入框里有字")
+        XCTAssertNil(held.waitingSays)
     }
 }

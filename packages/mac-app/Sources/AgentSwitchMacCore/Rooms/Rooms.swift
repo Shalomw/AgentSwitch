@@ -264,6 +264,14 @@ public struct RoomSeat: Decodable, Equatable, Sendable, Identifiable {
         guard state == .idle, let why = sayBlocked, !why.isEmpty else { return nil }
         return why == Self.sayTrying ? why : "打不进去：\(why)"
     }
+    /// Waiting on the user for something the service names in `sayBlocked` (agy asking to be rated, 0921a77b): that,
+    /// as it is, in the list and the @ suggestions (review #3638); the card says it in its `Asks` line.
+    public var waitingSays: String? {
+        guard state == .waiting, let why = sayBlocked, !why.isEmpty else { return nil }
+        return why
+    }
+    /// Why it cannot take a message now, at rest or waiting: what the list, the @ suggestions and the marks' help say.
+    public var blockedSays: String? { sayBlockedSays ?? waitingSays }
     /// How its mark is drawn: as what waits on the user while it is held at rest, else as its state.
     public var tone: SeatState.Tone? { sayHeld ? .needsYou : state?.tone }
     /// Its state in a word for the list, `Compacting` while it compacts.

@@ -856,7 +856,7 @@ struct RoomMemberRow: View {
                 RoomFaceView(seat: seat, side: 22, cell: 3)
                     .overlay(alignment: .bottomTrailing) {
                         if let state = seat.state {
-                            SeatStateMark(state: state, tone: seat.tone, why: seat.sayBlockedSays).scaleEffect(0.9)
+                            SeatStateMark(state: state, tone: seat.tone, why: seat.blockedSays).scaleEffect(0.9)
                                 .frame(width: 12, height: 12)
                                 .background(Look.ground)
                                 .clipShape(RoundedRectangle(cornerRadius: look.isClassic ? 6 : 0))
@@ -865,7 +865,7 @@ struct RoomMemberRow: View {
                     }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(seat.isUser ? youWord : "@\(seat.handle)").mono(12.5).foregroundStyle(Look.ink).lineLimit(1).truncationMode(.tail)
-                    Text(line).mono(11).lineLimit(1).help(seat.sayBlockedSays ?? "")
+                    Text(line).mono(11).lineLimit(1).help(seat.blockedSays ?? "")
                 }
                 Spacer(minLength: 4)
                 if let agent = seat.card?.agent { AgentSprite(harness: agent) }
@@ -893,7 +893,7 @@ struct RoomMemberRow: View {
     private var line: AttributedString {
         let parts: [(String, Bool)] = [
             (seat.stateSays.map { ClassicWords.word($0, in: look) }, false),
-            (seat.sayBlockedSays == nil ? nil : seat.sayBlocked, seat.sayHeld),
+            (seat.blockedSays == nil ? nil : seat.sayBlocked, seat.sayHeld || seat.waitingSays != nil),
             (seat.canAdd ? "Admin" : nil, false),
             (seat.muted ? "Muted" : nil, false),
             (seat.unread > 0 ? "\(seat.unread) Unread" : nil, false),
@@ -958,7 +958,7 @@ struct RoomMemberCard: View {
                 RoomFaceView(seat: seat)
                 Text("@\(seat.handle)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Look.ink).lineLimit(1)
                 Spacer(minLength: 4)
-                if let state = seat.state { SeatStateMark(state: state, tone: seat.tone, why: seat.sayBlockedSays) }
+                if let state = seat.state { SeatStateMark(state: state, tone: seat.tone, why: seat.blockedSays) }
                 ZStack(alignment: .trailing) {
                     Color.clear
                     if let color = seat.card?.profileColor { ProfileDot(color: color) }
