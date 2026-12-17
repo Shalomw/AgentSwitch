@@ -114,14 +114,29 @@ describe("agy proactive rating prompt (#2956, #2962, #3631)", () => {
     // Non-agy harness -> MUST NOT match.
     expect(choicesOnScreen(real, 90, "claude-code")).toBeNull();
 
-    // Body prose following both lines (without an input box) -> MUST NOT match (review #3636).
-    const followedByProse = [
-      "How's the CLI experience so far? Help us improve:",
-      "[1] Good  [2] Fine  [3] Bad  [0] Skip",
-      "This is an example.",
-      "Here is how I would implement it.",
-    ];
-    expect(choicesOnScreen(followedByProse, 90, "agy")).toBeNull();
+    // Body prose following both lines (without an input box) -> MUST NOT match (review #3636, #3643).
+    const survey = [" How's the CLI experience so far? Help us improve:", " [1] Good  [2] Fine  [3] Bad  [0] Skip"];
+    expect(choicesOnScreen([...survey, "This is an example.", "Here is how I would implement it."], 90, "agy")).toBeNull();
+    for (const last of [
+      "Gemini will ask for feedback after some errors",
+      "Ctrl+C stops the command",
+      "风险等级 (High)",
+      "> 我的草稿 (High)",
+      "> 切到 Gemini · low",
+    ]) {
+      const lines = [...survey, last];
+      expect(choicesOnScreen(lines, 90, "agy")).toBeNull();
+      if (last.startsWith(">")) {
+        expect(agyInputState(lines.map((text) => ({ text, dim: Array(text.length).fill(false) })))).toBe("draft");
+      }
+    }
+
+    // Actual two-row footer (`? for shortcuts` + model badge) -> MUST match (review #3643).
+    expect(choicesOnScreen([...survey, "? for shortcuts", "Gemini 3.1 Pro · low"], 90, "agy")).toEqual({
+      title: "agy 在请你打分",
+      options: [{ label: "跳过", key: "0" }],
+      selected: 0,
+    });
   });
 
   it("sets waiting + sayBlocked + single Skip choice, never auto-skips, and delivers via look() once user skips (#2962 ①②)", async () => {
@@ -334,14 +349,14 @@ describe("agy proactive rating prompt (#2956, #2962, #3631)", () => {
       expect(host.lastTurn(id)).toMatchObject({ ok: false });
     }
 
-    // Case 3: working -> idle -> rating -> error step lands before second look -> must record failed turn without retrying.
+    // Case 3: working -> rating -> idle (no error yet) -> error step lands before second look -> must record failed turn without retrying.
     {
       const { host, id, status, showRating, fail } = await setup(true);
       await status("working");
-      await status("idle");
       await showRating();
+      await status("idle");
       fail();
-      await sleep(220);
+      await until(() => host.lastTurn(id)?.ok === false);
       expect(host.get(id)?.status).toBe("waiting");
       expect(host.lastTurn(id)).toMatchObject({ ok: false });
       expect(host.lastTurn(id)?.retrying).toBeUndefined();
