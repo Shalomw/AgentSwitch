@@ -70,9 +70,17 @@ public struct BonjourFollowUp: Equatable, Sendable {
 
     /// A service found on the network is this Mac's own: the same name, port and certificate (`fp` in its TXT) as
     /// what it advertises; another Mac of the same name on the same port has another certificate (review #3609).
-    public static func isOurs(name: String, port: Int, txt: [String: Data]?, of advertisement: BonjourRecord.Advertisement) -> Bool {
-        guard let mine = advertisement.txt["fp"], let theirs = txt?["fp"] else { return false }
+    public static func isOurs(name: String, port: Int, txtRecord: Data?, of advertisement: BonjourRecord.Advertisement) -> Bool {
+        guard let mine = advertisement.txt["fp"], let theirs = fingerprint(txtRecord: txtRecord) else { return false }
         return name == advertisement.name && port == advertisement.port && theirs == mine
+    }
+
+    /// `fp` of a TXT record as it came off the network: nil when there is none, it has no value (Foundation gives
+    /// `NSNull`, which a cast to `[String: Data]` crashes on; review #3613), or the record does not parse.
+    static func fingerprint(txtRecord: Data?) -> Data? {
+        guard let txtRecord else { return nil }
+        let fields = NetService.dictionary(fromTXTRecord: txtRecord) as NSDictionary?
+        return fields?.object(forKey: "fp") as? Data
     }
 
     public static func published(port: Int) -> StatusLine {

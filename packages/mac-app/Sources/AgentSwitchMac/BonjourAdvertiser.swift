@@ -92,8 +92,8 @@ final class BonjourAdvertiser: NSObject, NetServiceDelegate, NetServiceBrowserDe
         resolving = []
     }
 
-    private func found(name: String, port: Int, txt: [String: Data]?) {
-        guard !published, let current, BonjourFollowUp.isOurs(name: name, port: port, txt: txt, of: current) else { return }
+    private func found(name: String, port: Int, txtRecord: Data?) {
+        guard !published, let current, BonjourFollowUp.isOurs(name: name, port: port, txtRecord: txtRecord, of: current) else { return }
         published = true
         stopLooking()
         onStatus?(BonjourFollowUp.published(port: port))
@@ -138,11 +138,11 @@ final class BonjourAdvertiser: NSObject, NetServiceDelegate, NetServiceBrowserDe
     nonisolated func netServiceDidResolveAddress(_ sender: NetService) {
         let name = sender.name
         let port = sender.port
-        let txt = sender.txtRecordData().map(NetService.dictionary(fromTXTRecord:))
+        let txtRecord = sender.txtRecordData()
         let id = ObjectIdentifier(sender)
         MainActor.assumeIsolated {
             guard resolving.contains(where: { ObjectIdentifier($0) == id }) else { return }
-            found(name: name, port: port, txt: txt)
+            found(name: name, port: port, txtRecord: txtRecord)
         }
     }
 }
