@@ -75,6 +75,8 @@ export type Terminals = {
   readonly signedIn?: (harness: TerminalHarness, configHome: string, isolated?: boolean) => Promise<boolean | null>;
   /** Stops a Claude Code background session (`claude stop <bgId>`) via argv array (never shell, lead #2939). */
   readonly stopClaudeBg?: (bgId: string, opts: { readonly cwd: string; readonly configHome?: string }) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  /** How long `POST /terminals/:id/notice-action` waits for an explicit startup readiness signal (default 5000ms). */
+  readonly recoverWaitMs?: number;
 };
 
 const execFileAsync = promisify(execFile);
@@ -663,32 +665,53 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         noteFail("操作失败，旧终端已保留，可重试或改选其他方式");
         return failed(c, err);
       }
-      // Confirm the new CLI actually stays up before removing the old exited terminal or rebinding room seats
-      // (review #3682): an immediate exit-1 must keep the original terminal, its notice, and its room seats intact.
-      const alive = await new Promise<boolean>((resolve) => {
+      // Wait for an explicit startup readiness signal (SessionStart, interactive prompt/TUI, or title) before deleting
+      // the old exited terminal or rebinding room seats (lead #3687, review #3688). On exit, removal, or timeout, clean
+      // up idempotently and keep the original terminal, its notice, and its seats intact.
+      const waitMs = t.recoverWaitMs ?? 5000;
+      const outcome = await new Promise<"ready" | "failed" | "timeout">((resolve) => {
+        if (host.isRecoverReady(info.id)) { resolve("ready"); return; }
         const now = host.get(info.id);
-        if (!now || now.status === "exited") { resolve(false); return; }
+        if (!now || now.status === "exited") { resolve("failed"); return; }
         let done = false;
         let unsub: (() => void) | null = null;
+        let poll: NodeJS.Timeout | null = null;
         let timer: NodeJS.Timeout | null = null;
-        const finish = (ok: boolean) => {
+        const finish = (res: "ready" | "failed" | "timeout") => {
           if (done) return;
           done = true;
+          if (poll) clearInterval(poll);
           if (timer) clearTimeout(timer);
           unsub?.();
-          resolve(ok);
+          resolve(res);
+        };
+        const check = () => {
+          if (host.isRecoverReady(info.id)) { finish("ready"); return; }
+          const cur = host.get(info.id);
+          if (!cur || cur.status === "exited") finish("failed");
         };
         unsub = host.subscribe(info.id, null, (ev) => {
-          if (ev.type === "exit" || ev.type === "removed") finish(false);
+          if (ev.type === "exit" || ev.type === "removed") finish("failed");
+          else check();
         });
-        if (host.get(info.id)?.status === "exited") { finish(false); return; }
-        timer = setTimeout(() => finish(host.get(info.id) !== null && host.get(info.id)?.status !== "exited"), 250);
+        check();
+        if (done) return;
+        poll = setInterval(check, 25);
+        poll.unref();
+        timer = setTimeout(() => finish(host.isRecoverReady(info.id) ? "ready" : "timeout"), waitMs);
         timer.unref();
       });
-      if (!alive) {
-        host.remove(info.id);
-        noteFail("启动失败，旧终端已保留，可重试或改选其他方式");
-        return c.json({ error: "启动失败，旧终端已保留，可重试或改选其他方式" }, 502);
+      const safeRemove = (tid: string) => {
+        if (!host.get(tid)) return;
+        try { host.remove(tid); } catch { /* already removed concurrently */ }
+      };
+      if (outcome !== "ready") {
+        safeRemove(info.id);
+        const msg = outcome === "timeout"
+          ? "启动超时，旧终端已保留，可重试或改选其他方式"
+          : "启动失败，旧终端已保留，可重试或改选其他方式";
+        noteFail(msg);
+        return c.json({ error: msg }, outcome === "timeout" ? 504 : 502);
       }
       host.confirmRecover(info.id);
       const confirmed = host.get(info.id) ?? info;
@@ -706,7 +729,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         }
       }
       audit.record({ terminal: confirmed.id, action: action === "attach" ? "attach" : "resume", via: via(c), detail: { from: old.id, noticeId, noticeAction: action } });
-      host.remove(old.id);
+      safeRemove(old.id);
       return c.json({ terminal: confirmed, ...(action === "attach" ? { openTerminalView: true } : {}) }, 201);
     } finally {
       acting.delete(id);

@@ -3873,6 +3873,20 @@ export class TerminalHost {
     return { bgId: s.bgRunningId, sessionId: s.resumedFrom };
   }
 
+  /** True once a recovery-spawned terminal has emitted an explicit readiness signal (SessionStart/turn hook,
+   *  interactive input prompt, choice/setup screen, alternate screen, or window title) without exiting (#3687, #3688). */
+  isRecoverReady(id: string): boolean {
+    const s = this.sessions.get(id);
+    if (!s || s.status === "exited") return false;
+    if (s.sessionByHook || s.turnSeq > 0) return true;
+    if (s.term.buffer.active.type === "alternate" || s.sgrMouse || s.kitty.length > 0) return true;
+    if (inputState(screenRows(s.term, s.rows)) !== "missing") return true;
+    const all = this.screenAll(s);
+    if (choicesOnScreen(all, s.term.cols, s.harness) !== null || setupOnScreen(all, s.harness) !== null) return true;
+    if (s.title.length > 0 && !claudeBgRunningId(s.chunks.map((c) => c.data).join(""))) return true;
+    return false;
+  }
+
   /** Marks a recovery-spawned terminal as confirmed alive so room `follow()` can observe it (#3682). */
   confirmRecover(id: string): void {
     const s = this.sessions.get(id);

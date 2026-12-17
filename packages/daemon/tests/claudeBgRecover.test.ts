@@ -108,6 +108,9 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
   function makeEnv(opts: {
     failResumeBg?: boolean;
     fastFail?: boolean;
+    slowFailMs?: number;
+    hangMs?: number;
+    recoverWaitMs?: number;
     stopResult?: { ok: boolean; error?: string };
     onSpawn?: (req: LaunchRequest) => void;
     failNextSpawn?: () => boolean;
@@ -120,13 +123,19 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
       requests.push(req);
       opts.onSpawn?.(req);
       if (opts.failNextSpawn?.()) throw new Error("spawn failed");
+      if (opts.slowFailMs && requests.length > 1) {
+        return { file: process.execPath, args: ["-e", `setTimeout(() => process.exit(1), ${opts.slowFailMs})`], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
+      }
+      if (opts.hangMs && requests.length > 1) {
+        return { file: process.execPath, args: ["-e", `setTimeout(() => {}, ${opts.hangMs})`], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
+      }
+      if (opts.fastFail && requests.length > 1) {
+        return { file: process.execPath, args: ["-e", "process.exit(1)"], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
+      }
       if (req.harness === "claude-code" && req.resume && !req.fork && opts.failResumeBg) {
         // Print exact Claude Code background-running error and exit 1.
         const script = `process.stdout.write("\\x1b[31mThat session is running in the background (6b39acd7). Run \`claude attach 6b39acd7\` to open it, or \`claude stop 6b39acd7\` first to resume it here. Add --fork-session to branch off a copy instead.\\x1b[0m\\r\\n"); setTimeout(() => process.exit(1), 20);`;
         return { file: process.execPath, args: ["-e", script], env: { ...(process.env as Record<string, string>) }, hooks: true };
-      }
-      if (opts.fastFail && requests.length > 1) {
-        return { file: process.execPath, args: ["-e", "process.exit(1)"], env: { PATH: "/usr/bin" }, hooks: !req.attachedBg };
       }
       if (req.attachedBg) {
         return { file: process.execPath, args: [FAKE], env: { ...(process.env as Record<string, string>), AGENTSWITCH_TERMINAL_ID: req.id }, hooks: false };
@@ -152,6 +161,7 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
           stopped.push({ bgId, ...o });
           return opts.stopResult ?? { ok: true };
         },
+        ...(opts.recoverWaitMs !== undefined ? { recoverWaitMs: opts.recoverWaitMs } : {}),
       },
     });
     return { dir, host, rooms, app, stopped, requests };
@@ -417,8 +427,8 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     expect(env.host.bgRunningOf(old.id)).toBeNull();
   });
 
-  it.each(["attach", "fork", "stop-resume"] as const)("keeps original terminal, notice, and seat if new CLI exits 1 on startup: %s (#3682 ①, #3685)", async (action) => {
-    const env = makeEnv({ failResumeBg: true, fastFail: true });
+  it.each(["attach", "fork", "stop-resume"] as const)("keeps original terminal, notice, and seat if new CLI exits 1 after 500ms without readiness: %s (#3687, #3688)", async (action) => {
+    const env = makeEnv({ failResumeBg: true, slowFailMs: 500 });
     const sid = "6b39acd7-2222-4333-8444-abcdef012345";
     const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
     await until(() => env.host.get(old.id)?.status === "exited");
@@ -437,5 +447,61 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.actions).toEqual(BG_RUNNING_ACTIONS);
     expect(env.rooms.roomsOf(old.id)).toHaveLength(1);
     expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
+  });
+
+  it("handles timeout and concurrent removal of new or old terminal idempotently without 500 (#3688)", async () => {
+    const sid = "6b39acd7-2222-4333-8444-abcdef012345";
+
+    // 1. Timeout when new CLI hangs without emitting any readiness signal.
+    {
+      const env = makeEnv({ failResumeBg: true, hangMs: 5000, recoverWaitMs: 150 });
+      const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+      await until(() => env.host.get(old.id)?.status === "exited");
+      const room = env.rooms.create({ name: "timeout-room" });
+      env.rooms.seat(room.id, { terminal: old.id, was: { agent: "claude-code", name: "admin", cwd: env.dir, model: null, profile: null } });
+      const resp = await env.app.request(`/terminals/${old.id}/notice-action`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "fork" }),
+      });
+      expect(resp.status).toBe(504);
+      expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("超时");
+      expect(env.rooms.roomsOf(old.id)).toHaveLength(1);
+      expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
+    }
+
+    // 2. New terminal removed while startup is pending -> 502 (not 500) and old terminal gets failure notice.
+    {
+      const env = makeEnv({ failResumeBg: true, hangMs: 5000, recoverWaitMs: 2000 });
+      const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+      await until(() => env.host.get(old.id)?.status === "exited");
+      const pending = env.app.request(`/terminals/${old.id}/notice-action`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "fork" }),
+      });
+      await until(() => env.host.list().some((x) => x.id !== old.id && Boolean(x.startingRecover)));
+      const next = env.host.list().find((x) => x.id !== old.id)!;
+      env.host.remove(next.id);
+      const resp = await pending;
+      expect(resp.status).toBe(502);
+      expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text).toContain("失败");
+    }
+
+    // 3. Old terminal removed while startup is pending -> 201 (not 500).
+    {
+      const env = makeEnv({ failResumeBg: true });
+      const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+      await until(() => env.host.get(old.id)?.status === "exited");
+      const pending = env.app.request(`/terminals/${old.id}/notice-action`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "fork" }),
+      });
+      await until(() => env.host.list().some((x) => x.id !== old.id && Boolean(x.startingRecover)));
+      env.host.remove(old.id);
+      const resp = await pending;
+      expect(resp.status).toBe(201);
+    }
   });
 });
