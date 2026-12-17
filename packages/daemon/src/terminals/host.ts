@@ -1222,6 +1222,8 @@ class Session {
   forked = false;
   attachedBg = false;
   startingRecover = false;
+  /** True once a recovery-spawned terminal received an explicit main SessionStart or AcpSession (#3696). */
+  recoverReady = false;
   /** Validated Claude background session id when a resumed Claude Code exited with "running in the background". */
   bgRunningId: string | null = null;
   /** True once `claude stop <bgId>` already succeeded on this exited terminal so retries never call stop twice (#3693). */
@@ -2062,6 +2064,7 @@ export class TerminalHost {
         // The one after a compaction is the same session going on: in the middle of a turn it is still at work, and
         // its sub-agents with it. A sub-agent's own start is not the terminal's.
         if (agentId || p.source === "compact") return null;
+        s.recoverReady = true;
         this.settleMain(s); this.clearMainCalls(s); this.clearIdleSubagents(s); this.setMainStatus(s, "idle"); return null;
       case "UserPromptSubmit": {
         if (agentId) return null;
@@ -2227,7 +2230,9 @@ export class TerminalHost {
         return refused ? { block: true, reason: refused } : null;
       }
       // pi says which session it writes (read above from `session_id`, as from any call): nothing else changes.
-      case "PiSession": return null;
+      case "PiSession":
+        if (s.acp && said.event === "AcpSession" && typeof p.session_id === "string" && p.session_id) s.recoverReady = true;
+        return null;
       case "PiAgentStart": this.setMainStatus(s, "working"); return null;
       // A run that ended on the API's error says what pi wrote of it (piExtension.ts `runError`): a failed turn.
       case "PiAgentEnd": {
@@ -3886,13 +3891,14 @@ export class TerminalHost {
     if (s) s.bgStopped = true;
   }
 
-  /** True once a recovery-spawned terminal has emitted an explicit session/UI readiness signal (main SessionStart /
-   *  AcpSession via `sessionByHook`, interactive input prompt `❯`/`›`, or a choice/setup prompt), never terminal init
-   *  sequences like blank alternate screen, mouse/kitty modes, or window title (lead #3691, review #3692). */
+  /** True once a recovery-spawned terminal has emitted an explicit session/UI readiness signal (main non-compact
+   *  SessionStart or AcpSession via `recoverReady`, interactive input prompt `❯`/`›`, or a choice/setup prompt),
+   *  never terminal init sequences, other hooks carrying `session_id`, or `turnSeq` changes (review #3692, #3696). */
   isRecoverReady(id: string): boolean {
     const s = this.sessions.get(id);
     if (!s || s.status === "exited") return false;
-    if (!s.attachedBg && (s.sessionByHook || s.turnSeq > 0)) return true;
+    if (!s.attachedBg && s.recoverReady) return true;
+    if (s.acp) return false;
     if (inputState(screenRows(s.term, s.rows)) !== "missing") return true;
     const all = this.screenAll(s);
     return choicesOnScreen(all, s.term.cols, s.harness) !== null || setupOnScreen(all, s.harness) !== null;

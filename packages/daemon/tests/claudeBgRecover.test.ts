@@ -576,4 +576,33 @@ describe("Claude Code background-running recovery (#2939, #2940)", () => {
     expect(env.rooms.roomsOf(old.id)).toHaveLength(1);
     expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
   });
+
+  it.each([
+    ["StopFailure", { error: "invalid_request", error_details: "400 bad request" }],
+    ["Notification", { notification_type: "auth_success" }],
+    ["SessionStart", { agent_id: "sub", source: "startup" }],
+    ["SessionStart", { source: "compact" }],
+  ] as const)("does not commit stop-resume on %s %j followed by exit 1 (#3696)", async (event, extra) => {
+    const env = makeEnv({ failResumeBg: true, slowFailMs: 500 });
+    const sid = "6b39acd7-2222-4333-8444-abcdef012345";
+    const old = await env.host.spawn({ harness: "claude-code", cwd: env.dir, resume: sid });
+    await until(() => env.host.get(old.id)?.status === "exited");
+    const room = env.rooms.create({ name: "testroom" });
+    env.rooms.seat(room.id, { terminal: old.id, was: { agent: "claude-code", name: "admin", cwd: env.dir, model: null, profile: null } });
+
+    const pending = env.app.request(`/terminals/${old.id}/notice-action`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ noticeId: BG_RUNNING_NOTICE, action: "stop-resume", confirmed: true }),
+    });
+    await until(() => env.host.list().some((x) => Boolean(x.startingRecover) && Boolean(x.pid)));
+    const fresh = env.host.list().find((x) => Boolean(x.startingRecover))!;
+    await env.host.hook(fresh.id, hookTokenOf(env.host, fresh.id), { event, payload: { session_id: sid, ...extra } });
+    const resp = await pending;
+    await until(() => env.host.list().every((x) => x.status === "exited"));
+    expect(resp.status).toBe(502);
+    expect(env.host.get(old.id)?.notices.find((n) => n.id === BG_RUNNING_NOTICE)?.text ?? "").toContain("后台已停");
+    expect(env.rooms.roomsOf(old.id)).toHaveLength(1);
+    expect(env.host.list().map((t) => t.id)).toEqual([old.id]);
+  });
 });

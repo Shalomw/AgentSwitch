@@ -671,9 +671,9 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         noteFail(stoppedNow ? "后台已停、对话保留，新终端启动失败，可再点恢复" : "操作失败，旧终端已保留，可重试或改选其他方式");
         return failed(c, err);
       }
-      // Wait for an explicit startup readiness signal (SessionStart, interactive prompt/TUI, or title) before deleting
-      // the old exited terminal or rebinding room seats (lead #3687, review #3688). On exit, removal, or timeout, clean
-      // up idempotently and keep the original terminal, its notice, and its seats intact.
+      // Wait for an explicit startup readiness signal (main SessionStart/AcpSession or interactive prompt/TUI) before
+      // deleting the old exited terminal or rebinding room seats (lead #3687, review #3688, #3692, #3696). On exit,
+      // removal, or timeout, clean up idempotently and keep the original terminal, its notice, and its seats intact.
       const waitMs = t.recoverWaitMs ?? 5000;
       const outcome = await new Promise<"ready" | "failed" | "timeout">((resolve) => {
         if (host.isRecoverReady(info.id)) { resolve("ready"); return; }
