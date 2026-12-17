@@ -53,7 +53,7 @@ public struct BonjourFollowUp: Equatable, Sendable {
 
     public init() {}
 
-    /// Seconds from `Blocked` to the first look.
+    /// Seconds between the first look (as soon as it says `Blocked`) and the second.
     public var firstWait: Double { Self.firstLook }
 
     /// A look found nothing: the seconds to the next one, doubling to a minute, and whether to register anew now
