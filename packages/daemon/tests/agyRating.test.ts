@@ -119,6 +119,8 @@ describe("agy proactive rating prompt (#2956, #2962, #3631)", () => {
     expect(choicesOnScreen([...survey, "This is an example.", "Here is how I would implement it."], 90, "agy")).toBeNull();
     for (const last of [
       "Gemini will ask for feedback after some errors",
+      "Gemini 3.1 Pro is affected.",
+      "Gemini 3.1 does this.",
       "Ctrl+C stops the command",
       "风险等级 (High)",
       "> 我的草稿 (High)",
@@ -131,8 +133,14 @@ describe("agy proactive rating prompt (#2956, #2962, #3631)", () => {
       }
     }
 
-    // Actual two-row footer (`? for shortcuts` + model badge) -> MUST match (review #3643).
+    // Actual two-row footer (`? for shortcuts` + model badge) and custom session model status line -> MUST match (review #3643, #3659).
     expect(choicesOnScreen([...survey, "? for shortcuts", "Gemini 3.1 Pro · low"], 90, "agy")).toEqual({
+      title: "agy 在请你打分",
+      options: [{ label: "跳过", key: "0" }],
+      selected: 0,
+    });
+    expect(choicesOnScreen([...survey, "CustomRelayModel"], 90, "agy")).toBeNull();
+    expect(choicesOnScreen([...survey, "CustomRelayModel"], 90, "agy", "CustomRelayModel")).toEqual({
       title: "agy 在请你打分",
       options: [{ label: "跳过", key: "0" }],
       selected: 0,

@@ -98,8 +98,8 @@ const edges = (l: string): string => l.replace(/^[\s│|╭╰─]+|[\s│|╮�
  *  included or not; `cols` its width, for telling a wrapped line from one that ends (else the widest row's);
  *  `harness` the agent whose screen it is, for the shapes only one of them draws (Grok's) and the hint only one of
  *  them writes (Antigravity's). */
-export function choicesOnScreen(all: readonly string[], cols?: number, harness?: string): ScreenChoices | null {
-  if (harness === "agy" && agyRatingOnScreen(all)) {
+export function choicesOnScreen(all: readonly string[], cols?: number, harness?: string, statusLine?: string): ScreenChoices | null {
+  if (harness === "agy" && agyRatingOnScreen(all, statusLine)) {
     return { title: AGY_RATING_TITLE, options: [{ label: AGY_RATING_SKIP_LABEL, key: "0" }], selected: 0 };
   }
   const picker = harness === "agy" ? withoutEffort(aboveStatusLine(all)) : null;

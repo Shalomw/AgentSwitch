@@ -130,21 +130,28 @@ const AGY_RATING_OPTIONS = /^\s*\[1\]\s+Good\s+\[2\]\s+Fine\s+\[3\]\s+Bad\s+\[0\
 const AGY_RATING_UNDER = 2;
 /** An active input box or rule below the matched row means the match is conversation text, not the bottom survey. */
 const AGY_INPUT_BELOW = /^\s*(?:[─━═]{3,}|>(?:\s|$))/u;
-/** Compact Antigravity model/effort badge printed by `agy` or `hookClient.ts agy` (e.g. `Gemini 3.1 Pro · low`,
- *  `Gemini 4 Neon (Medium)`): whole-line anchored with a version digit so prose and drafts never match (review #3643). */
-const AGY_MODEL_BADGE = /^(?:Gemini|Claude|GPT)\s+\d[\w.-]*(?:\s+[A-Za-z0-9._-]+){0,3}(?:\s+(?:·\s*(?:none|low|medium|high|xhigh|max)|\((?:None|Low|Medium|High|XHigh|Max)\)))?$/i;
+/** Compact Antigravity model + effort badge printed by `agy` or `hookClient.ts agy` (e.g. `Gemini 3.1 Pro · low`,
+ *  `Gemini 4 Neon (Medium)`): whole-line anchored, requires a known family + version + effort suffix so ordinary prose
+ *  such as `Gemini 3.1 Pro is affected.` never matches (review #3643, #3659). */
+const AGY_MODEL_EFFORT = /^(?:Gemini|Claude|GPT)\s+\d+(?:\.\d+)?(?:\s+[A-Za-z][A-Za-z0-9-]*){0,2}(?:\s+·\s*(?:none|low|medium|high|xhigh|max)|\s+\((?:None|Low|Medium|High|XHigh|Max)\))$/i;
 const AGY_SHORTCUTS_ROW = /^\?\s+for\s+shortcuts(?:\s{2,}(.+))?$/i;
 
-function isAgyRatingFooterRow(trimmed: string): boolean {
+function isAgyRatingFooterRow(trimmed: string, statusLine?: string): boolean {
+  const known = statusLine?.trim() || "";
+  if (known && trimmed === known) return true;
   const m = AGY_SHORTCUTS_ROW.exec(trimmed);
-  if (m) return !m[1] || AGY_MODEL_BADGE.test(m[1].trim());
-  return AGY_MODEL_BADGE.test(trimmed);
+  if (m) {
+    if (!m[1]) return true;
+    const right = m[1].trim();
+    return (known !== "" && right === known) || AGY_MODEL_EFFORT.test(right);
+  }
+  return AGY_MODEL_EFFORT.test(trimmed);
 }
 
 /** True when Antigravity's bottom proactive rating prompt is currently replacing its input box. Requires BOTH the
  *  exact prompt sentence (allowing a 2-line wrap on narrow screens) AND the exact `[1] Good  [2] Fine  [3] Bad  [0] Skip`
  *  row at the bottom of the screen, with only known footer/status rows (if any) below it. */
-export function agyRatingOnScreen(lines: readonly string[]): boolean {
+export function agyRatingOnScreen(lines: readonly string[], statusLine?: string): boolean {
   let under = 0;
   for (let i = lines.length - 1; i >= 0 && under <= AGY_RATING_UNDER; i--) {
     const trimmed = lines[i]!.trim();
@@ -160,16 +167,16 @@ export function agyRatingOnScreen(lines: readonly string[]): boolean {
       }
       return false;
     }
-    if (!isAgyRatingFooterRow(trimmed)) return false;
+    if (!isAgyRatingFooterRow(trimmed, statusLine)) return false;
     under += 1;
   }
   return false;
 }
 
 /** Whether Antigravity's input line (`>`) is on screen and empty, has non-dim text typed in it, or is not visible. */
-export function agyInputState(rows: readonly ScreenRow[]): InputState {
+export function agyInputState(rows: readonly ScreenRow[], statusLine?: string): InputState {
   // When the bottom rating prompt replaces the input box, do not scan up into prior `> user message` history as draft.
-  if (agyRatingOnScreen(rows.map((r) => r.text))) return "missing";
+  if (agyRatingOnScreen(rows.map((r) => r.text), statusLine)) return "missing";
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
     const m = /^\s*>(?:\s|$)/u.exec(row.text);

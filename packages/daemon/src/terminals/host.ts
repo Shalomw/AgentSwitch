@@ -1865,7 +1865,7 @@ export class TerminalHost {
 
   /** The list its screen shows now to choose from, if any. */
   private choicesNow(s: Session): ScreenChoices | null {
-    return s.status === "exited" || s.acp ? null : choicesOnScreen(this.screenAll(s), s.term.cols, s.harness);
+    return s.status === "exited" || s.acp ? null : choicesOnScreen(this.screenAll(s), s.term.cols, s.harness, s.agyModel);
   }
 
   /** A screen asks the Claude Code in terminal `id` to ask in another way (docs/simple-view-v0.md §5.4 “换模式”). It
@@ -2339,7 +2339,7 @@ export class TerminalHost {
   private sayBlockReason(s: Session, afterCompanion = false): string | null {
     if (s.mainStatus === "exited" || s.status === "exited") return SAY_BLOCK_REASONS.exited;
     if (!s.proc) return SAY_BLOCK_REASONS.notReady;
-    if (s.harness === "agy" && !s.acp && (s.agyRatingWait || agyRatingOnScreen(this.screenAll(s)))) return SAY_BLOCK_REASONS.agyRating;
+    if (s.harness === "agy" && !s.acp && (s.agyRatingWait || agyRatingOnScreen(this.screenAll(s), s.agyModel))) return SAY_BLOCK_REASONS.agyRating;
     if (this.stillWaiting(s)) return SAY_BLOCK_REASONS.waiting;
     if (s.mainStatus !== "idle") return SAY_BLOCK_REASONS.working;
     if (this.retryBusy(s)) return SAY_BLOCK_REASONS.autoRetry;
@@ -2415,7 +2415,7 @@ export class TerminalHost {
   private inputStatus(s: Session): InputState {
     if (s.acp) return "empty";   // the driver takes a message whenever: one sent during a turn waits for its end
     const rows = screenRows(s.term, s.rows);
-    return s.harness === "agy" ? agyInputState(rows) : inputState(rows);
+    return s.harness === "agy" ? agyInputState(rows, s.agyModel) : inputState(rows);
   }
 
   private inputClear(s: Session): boolean {
@@ -3380,7 +3380,7 @@ export class TerminalHost {
       if (s.harness === "codex" && !s.acp && s.status === "working" && s.codexTurnStartError !== null && codexErrorOnScreen(this.screenAll(s)) !== s.codexTurnStartError) {
         s.codexTurnStartError = null;
       }
-      const rating = s.harness === "agy" && !s.acp && s.mainStatus !== "exited" && agyRatingOnScreen(this.screenAll(s));
+      const rating = s.harness === "agy" && !s.acp && s.mainStatus !== "exited" && agyRatingOnScreen(this.screenAll(s), s.agyModel);
       if (rating !== s.agyRatingWait) {
         s.agyRatingWait = rating;
         this.syncStatus(s);
