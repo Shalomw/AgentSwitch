@@ -126,20 +126,29 @@ export const AGY_RATING_TITLE = "agy 在请你打分";
 export const AGY_RATING_SKIP_LABEL = "跳过";
 const AGY_RATING_PROMPT = "How's the CLI experience so far? Help us improve:";
 const AGY_RATING_OPTIONS = /^\s*\[1\]\s+Good\s+\[2\]\s+Fine\s+\[3\]\s+Bad\s+\[0\]\s+Skip\s*$/;
-/** Maximum non-empty status/shortcut rows allowed under the rating options row (e.g. `? for shortcuts ...`). */
+/** Maximum non-empty footer/status rows allowed under the rating options row (e.g. `? for shortcuts`, model name). */
 const AGY_RATING_UNDER = 2;
-/** An active input box or rule below the matched row means the match is conversation text, not the bottom survey. */
-const AGY_INPUT_BELOW = /^\s*(?:[─━═]{3,}|>(?:\s|$))/u;
+/** Strict allowlist for Antigravity CLI's own bottom shortcut / status-line rows (and their narrow-screen wrap) below
+ *  the rating prompt (review #3636): ordinary prose or an active input box below the matched row is rejected. */
+const AGY_RATING_FOOTER = new RegExp(
+  [
+    "^\\?\\s+for\\s+shortcuts\\b",
+    "^(?:shift\\+tab|ctrl\\+[a-z]|esc\\s+to\\b|↑\\/↓\\s*Navigate\\b)",
+    "^(?:Gemini|Claude|GPT|O[134]|DeepSeek|Qwen|Llama)\\b[^.!?]*$",
+    "·\\s*(?:none|low|medium|high|xhigh|max)\\s*$",
+    "\\((?:Low|Medium|High|XHigh|Max)\\)\\s*$",
+  ].join("|"),
+  "iu",
+);
 
 /** True when Antigravity's bottom proactive rating prompt is currently replacing its input box. Requires BOTH the
  *  exact prompt sentence (allowing a 2-line wrap on narrow screens) AND the exact `[1] Good  [2] Fine  [3] Bad  [0] Skip`
- *  row at the bottom of the screen, with no input box below it. */
+ *  row at the bottom of the screen, with only known footer/status rows (if any) below it. */
 export function agyRatingOnScreen(lines: readonly string[]): boolean {
   let under = 0;
   for (let i = lines.length - 1; i >= 0 && under <= AGY_RATING_UNDER; i--) {
     const trimmed = lines[i]!.trim();
     if (!trimmed) continue;
-    if (AGY_INPUT_BELOW.test(lines[i]!)) return false;
     if (AGY_RATING_OPTIONS.test(lines[i]!)) {
       const above: string[] = [];
       for (let j = i - 1; j >= 0 && above.length < 2; j--) {
@@ -150,6 +159,7 @@ export function agyRatingOnScreen(lines: readonly string[]): boolean {
       }
       return false;
     }
+    if (!AGY_RATING_FOOTER.test(trimmed)) return false;
     under += 1;
   }
   return false;

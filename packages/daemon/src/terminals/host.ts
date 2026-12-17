@@ -3089,8 +3089,10 @@ export class TerminalHost {
     return this.sessions.get(id)?.lastTurn ?? null;
   }
 
+  /** Main-session in-turn waits (permission prompts / attention). Excludes `agyRatingWait`, which appears after a turn
+   *  ends and must not be mistaken for an active turn when settling errors or duplicate idle hooks (review #3635). */
   private hasMainWait(s: Session): boolean {
-    return s.attention || s.mainPromptWait || s.agyRatingWait || [...s.pending.values()].some((x) => !x.agentId);
+    return s.attention || s.mainPromptWait || [...s.pending.values()].some((x) => !x.agentId);
   }
 
   private stillWaiting(s: Session): boolean {

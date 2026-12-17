@@ -113,6 +113,15 @@ describe("agy proactive rating prompt (#2956, #2962, #3631)", () => {
 
     // Non-agy harness -> MUST NOT match.
     expect(choicesOnScreen(real, 90, "claude-code")).toBeNull();
+
+    // Body prose following both lines (without an input box) -> MUST NOT match (review #3636).
+    const followedByProse = [
+      "How's the CLI experience so far? Help us improve:",
+      "[1] Good  [2] Fine  [3] Bad  [0] Skip",
+      "This is an example.",
+      "Here is how I would implement it.",
+    ];
+    expect(choicesOnScreen(followedByProse, 90, "agy")).toBeNull();
   });
 
   it("sets waiting + sayBlocked + single Skip choice, never auto-skips, and delivers via look() once user skips (#2962 ①②)", async () => {
@@ -276,5 +285,66 @@ describe("agy proactive rating prompt (#2956, #2962, #3631)", () => {
     await until(() => host.get(agy.id)!.status === "waiting" && host.get(agy.id)!.choices?.title === "agy 在请你打分");
     expect(host.get(agy.id)!.choices?.own).toBeUndefined();
     expect(seatState(host.get(agy.id)!)).toBe("waiting");
+  });
+
+  it("preserves failed turn on extra idle, immediate error step, and delayed second-look error while rating box is visible (#3635)", async () => {
+    const setup = async (track: boolean) => {
+      let err: { at: number; text: string } | null = null;
+      let seq = 0;
+      const host = new TerminalHost({
+        launcher: fakeLauncher(),
+        choiceLookMs: 20,
+        agyErrorLookMs: 120,
+        ...(track ? { agyError: () => err } : {}),
+      });
+      closers.push(() => host.closeAll());
+      const { id } = await host.spawn({ harness: "agy", cwd: tmpdir() });
+      await until(() => host.get(id)!.title === "fake agent");
+      const status = (state: string) => host.hook(id, hookTokenOf(host, id), {
+        event: AGY_STATUS_EVENT,
+        payload: { at: ++seq, agent_state: state, session_id: "a351c1cc-b89b-4864-b864-b3cdb46bafa8" },
+      });
+      const showRating = async () => {
+        host.write(id, "agy-rating\r");
+        await until(() => host.get(id)!.choices?.title === "agy 在请你打分");
+      };
+      return { host, id, status, showRating, fail: () => { err = { at: Date.now(), text: "Error: 500 Internal error encountered" }; } };
+    };
+
+    // Case 1: working -> error -> rating -> duplicate idle must keep the failed lastTurn intact.
+    {
+      const { host, id, status, showRating } = await setup(false);
+      await status("working");
+      await status("error");
+      const before = host.lastTurn(id);
+      expect(before?.ok).toBe(false);
+      await showRating();
+      await status("idle");
+      expect(host.lastTurn(id)).toEqual(before);
+    }
+
+    // Case 2: working -> rating -> error step lands -> idle must record failed turn and stay waiting.
+    {
+      const { host, id, status, showRating, fail } = await setup(true);
+      await status("working");
+      await showRating();
+      fail();
+      await status("idle");
+      expect(host.get(id)?.status).toBe("waiting");
+      expect(host.lastTurn(id)).toMatchObject({ ok: false });
+    }
+
+    // Case 3: working -> idle -> rating -> error step lands before second look -> must record failed turn without retrying.
+    {
+      const { host, id, status, showRating, fail } = await setup(true);
+      await status("working");
+      await status("idle");
+      await showRating();
+      fail();
+      await sleep(220);
+      expect(host.get(id)?.status).toBe("waiting");
+      expect(host.lastTurn(id)).toMatchObject({ ok: false });
+      expect(host.lastTurn(id)?.retrying).toBeUndefined();
+    }
   });
 });
