@@ -1713,7 +1713,12 @@ struct RoomNamesList: View {
                     HStack(spacing: 9) {
                         if let seat, let state = seat.state { SeatStateMark(state: state, tone: seat.tone, why: seat.blockedSays) } else { Color.clear.frame(width: 10, height: 10) }
                         Text("@\(handle)").mono(12.5)
-                        Text(note(seat)).font(.system(size: 12)).opacity(0.7).lineLimit(1)
+                        if let why = seat?.waitingSays {
+                            // The reason alone, whole and amber (review #3658): the agent and the state word go.
+                            Text(why).font(.system(size: 12)).foregroundStyle(Color.waiting).lineLimit(1)
+                        } else {
+                            Text(note(seat)).font(.system(size: 12)).opacity(0.7).lineLimit(1)
+                        }
                         Spacer(minLength: 4)
                         if let color = seat?.card?.profileColor { ProfileDot(color: color) }
                     }

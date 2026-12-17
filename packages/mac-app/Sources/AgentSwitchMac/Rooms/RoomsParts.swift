@@ -891,8 +891,10 @@ struct RoomMemberRow: View {
     /// #2988; its reason alone, the row being narrow: `打不进去：…` on the card and in the row's help), without the Kit,
     /// which must be resumed once (§6).
     private var line: AttributedString {
+        // Waiting on what the service names (agy asking to be rated): that alone leads, the row being too narrow for
+        // the state word too (review #3658); its amber mark says it waits.
         let parts: [(String, Bool)] = [
-            (seat.stateSays.map { ClassicWords.word($0, in: look) }, false),
+            (seat.waitingSays == nil ? seat.stateSays.map { ClassicWords.word($0, in: look) } : nil, false),
             (seat.blockedSays == nil ? nil : seat.sayBlocked, seat.sayHeld || seat.waitingSays != nil),
             (seat.canAdd ? "Admin" : nil, false),
             (seat.muted ? "Muted" : nil, false),
