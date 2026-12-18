@@ -108,4 +108,19 @@ final class ProfileContinueAsTests: XCTestCase {
         XCTAssertEqual(TerminalPanes.panes(of: after).map(\.id), [2])
         XCTAssertEqual(TerminalPanes.panes(of: after).map(\.term), ["new"])
     }
+
+    func testAHeldPaneIsSaidHeldWhileMovingAndTillItsNewOneIsListed() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var hold = PaneHold()
+        XCTAssertFalse(hold.holds("old"))
+        hold.hold(["old"])
+        // The page asks this before it shows another terminal in a pane whose terminal went (review #3741).
+        XCTAssertTrue(hold.holds("old"))
+        hold.done(["old": "new"], of: ["old"], now: start)
+        XCTAssertFalse(hold.holds("old"))
+        XCTAssertTrue(hold.holds("new"))
+        _ = hold.keeping(listed: ["new"], now: start + 1)
+        XCTAssertFalse(hold.holds("new"))
+        XCTAssertFalse(hold.holds(nil))
+    }
 }

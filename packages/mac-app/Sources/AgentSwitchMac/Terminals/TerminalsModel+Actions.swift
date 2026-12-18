@@ -424,6 +424,8 @@ extension TerminalsModel {
     /// Among several panes the one whose terminal went has closed; one pane alone shows the next terminal, or the panel.
     func afterRemoval() {
         guard !creating else { return }
+        // A pane a batch Continue As is moving (review #3741): its new terminal takes it, nothing else meanwhile.
+        if holding(TerminalPanes.pane(layout, focusPane)?.term) { return }
         if many || current != nil { return onFocusScreen(focusPane) }
         if let next = order.first(where: here) { select(next) } else { showCreate() }
     }

@@ -388,6 +388,12 @@ public struct PaneHold: Equatable, Sendable {
         for new in moved.values { fresh[new] = now.addingTimeInterval(Self.arriving) }
     }
 
+    /// A terminal whose pane is held now: the page is not to show something else in its place when it leaves the list.
+    public func holds(_ id: String?) -> Bool {
+        guard let id else { return false }
+        return moving.contains(id) || fresh[id] != nil
+    }
+
     /// What `settle` is to leave as it is for this list: a new one listed, or held too long, is held no more.
     public mutating func keeping(listed: Set<String>, now: Date = Date()) -> Set<String> {
         fresh = fresh.filter { !listed.contains($0.key) && $0.value > now }

@@ -419,9 +419,16 @@ final class TerminalsModel {
     func continued(_ moved: [String: String], of ids: [String]) {
         hold.done(moved, of: ids)
         let next = TerminalPanes.replacing(layout, moved)
-        if next != layout { setLayout(next) }
+        if next != layout {
+            setLayout(next)
+            syncPanes()
+            // The pane in focus went on as its new terminal: the focus stays with it.
+            if let term = TerminalPanes.pane(next, focusPane)?.term, moved.values.contains(term) { onFocusScreen(focusPane) }
+        }
         Task { await refresh() }
     }
+
+    func holding(_ id: String?) -> Bool { hold.holds(id) }
 
     func setLayout(_ next: PaneNode) {
         layout = next
