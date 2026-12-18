@@ -123,4 +123,26 @@ final class ProfileContinueAsTests: XCTestCase {
         XCTAssertFalse(hold.holds("new"))
         XCTAssertFalse(hold.holds(nil))
     }
+
+    func testAListAskedBeforeTheBatchEndedIsNotTakenAfterOneThatHasTheNewTerminal() {
+        // Review #3746/#3749: a GET is out when the batch ends; a newer GET with the new terminal is answered first,
+        // then the old one (no new terminal) comes. The panes are to follow the newer one only.
+        var turns = ListTurns()
+        let old = turns.ask()
+        turns.outdate()
+        let fresh = turns.ask()
+        XCTAssertTrue(turns.answered(fresh))
+        XCTAssertFalse(turns.answered(old))
+        // Without a batch too: an answer older than the one taken is not taken.
+        let a = turns.ask(), b = turns.ask()
+        XCTAssertTrue(turns.answered(b))
+        XCTAssertFalse(turns.answered(a))
+        // In order, each is taken.
+        let c = turns.ask()
+        XCTAssertTrue(turns.answered(c))
+        // Asked before the batch ended, answered with nothing newer taken: still stale.
+        let d = turns.ask()
+        turns.outdate()
+        XCTAssertFalse(turns.answered(d))
+    }
 }

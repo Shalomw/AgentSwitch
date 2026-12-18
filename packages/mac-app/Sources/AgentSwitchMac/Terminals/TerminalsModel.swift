@@ -205,6 +205,8 @@ final class TerminalsModel {
     @ObservationIgnored private var wanted: String?
     /// Terminals a batch Continue As elsewhere is moving, and the new ones it made till listed: their panes stay.
     @ObservationIgnored private var hold = PaneHold()
+    /// The lists asked for, so one asked earlier and answered later is not taken over a newer one.
+    @ObservationIgnored private var turns = ListTurns()
 
     enum Keys {
         static let last = "terminals.last", panes = "terminals.panes", focus = "terminals.focus", collapsed = "terminals.collapsed"
@@ -325,7 +327,8 @@ final class TerminalsModel {
     }
 
     func refresh() async {
-        guard let list = try? await client().terminals() else { return }
+        let turn = turns.ask()
+        guard let list = try? await client().terminals(), turns.answered(turn) else { return }
         take(list)
     }
 
@@ -418,6 +421,7 @@ final class TerminalsModel {
 
     func continued(_ moved: [String: String], of ids: [String]) {
         hold.done(moved, of: ids)
+        turns.outdate()
         let next = TerminalPanes.replacing(layout, moved)
         if next != layout {
             setLayout(next)

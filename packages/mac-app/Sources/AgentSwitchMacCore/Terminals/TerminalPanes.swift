@@ -400,3 +400,25 @@ public struct PaneHold: Equatable, Sendable {
         return moving.union(fresh.keys)
     }
 }
+
+/// The terminals list asked for in turn: an answer is taken only if it was asked after the last one taken and after
+/// the last batch Continue As ended (review #3746/#3749). A list asked before the batch was done, coming after one
+/// that had the new terminals, would close their panes again.
+public struct ListTurns: Equatable, Sendable {
+    private var asked = 0
+    private var taken = 0
+    public init() {}
+
+    /// A list is asked for now: its number.
+    public mutating func ask() -> Int { asked += 1; return asked }
+
+    /// Whether the answer to `turn` is to be taken (and it is, from now on, the last taken).
+    public mutating func answered(_ turn: Int) -> Bool {
+        guard turn > taken else { return false }
+        taken = turn
+        return true
+    }
+
+    /// Everything asked till now is stale: the panes have changed since it was asked.
+    public mutating func outdate() { taken = asked }
+}
