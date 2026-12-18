@@ -580,29 +580,30 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     // profile's proxy, its sign-in): a start that is refused leaves the record where it was.
     /** Puts a moved Claude Code record back where it was, under its old id, with what follows the id: for a start
      *  that failed, so that the old terminal kept can be continued again (review #3712). */
-    let undoMove: (() => void) | null = null;
+    let undoMove: (() => string) | null = null;
+    const putBack = (): string => { const undo = undoMove; undoMove = null; return undo ? undo() : ""; };
     if (transfer && transcript) {
-      try {
-        const was = agentSessionId!;
-        const wasUnder = deps.profiles!.sessionProfile("claude-code", was);
-        const now = moveClaudeSession(transcript, deps.profiles!.claudeProjectsOf(wanted));
-        agentSessionId = now;
-        deps.profiles!.noteSession("claude-code", now, wanted);
-        // What is kept here by the session's id (the user's own name for it) follows it.
-        try { t.reidentified?.("claude-code", was, now); } catch { /* the name is asked for again */ }
-        undoMove = () => {
-          const moved = join(deps.profiles!.claudeProjectsOf(wanted), basename(dirname(transcript)), `${now}.jsonl`);
-          moveClaudeSession(moved, deps.profiles!.claudeProjectsOf(previousProfile ?? DEFAULT_PROFILE), was);
-          deps.profiles!.noteSession("claude-code", was, wasUnder);
-          deps.profiles!.noteSession("claude-code", now, null);
-          try { t.reidentified?.("claude-code", now, was); } catch { /* the name is asked for again */ }
-        };
-      } catch { return c.json({ error: "无法移动会话记录；原记录未改动。" }, 409); }
+      const was = agentSessionId!;
+      const wasUnder = deps.profiles!.sessionProfile("claude-code", was);
+      let now: string;
+      try { now = moveClaudeSession(transcript, deps.profiles!.claudeProjectsOf(wanted)); }
+      catch { return c.json({ error: "无法移动会话记录；原记录未改动。" }, 409); }
+      agentSessionId = now;
+      let renamed = false;
+      // Known the moment the file has moved, whatever fails after (review #3717 ②). The file first, by itself: where
+      // it is decides what is said; who it is noted under and its name and seats each go back as far as they can.
+      undoMove = () => {
+        try { moveClaudeSession(join(deps.profiles!.claudeProjectsOf(wanted), basename(dirname(transcript)), `${now}.jsonl`), deps.profiles!.claudeProjectsOf(previousProfile ?? DEFAULT_PROFILE), was); }
+        catch { return `会话记录留在新配置下（会话 ${now}），可从历史会话恢复`; }
+        try { deps.profiles!.noteSession("claude-code", was, wasUnder); deps.profiles!.noteSession("claude-code", now, null); } catch { /* noted again when it next runs */ }
+        if (renamed) { try { t.reidentified?.("claude-code", now, was); } catch { /* the name is asked for again */ } }
+        return "";
+      };
+      try { deps.profiles!.noteSession("claude-code", now, wanted); }
+      catch { const left = putBack(); return c.json({ error: left || "无法登记会话记录；原记录已还原。" }, 409); }
+      // What is kept here by the session's id (the user's own name for it) follows it.
+      try { t.reidentified?.("claude-code", was, now); renamed = true; } catch { /* the name is asked for again */ }
     }
-    const putBack = (): string => {
-      if (!undoMove) return "";
-      try { undoMove(); return ""; } catch { return `会话记录留在新配置下（会话 ${agentSessionId}），可从历史会话恢复`; }
-    };
     if (threadMove && transcript) {
       try {
         moveCodexSession(transcript, deps.profiles!.codexSessionsOf(wanted), (name) => codexFileOf(name, agentSessionId!));
@@ -637,6 +638,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
           const said = outcome === "timeout" ? "新终端启动超时，旧终端已保留（已结束），可再续接" : "新终端启动失败，旧终端已保留（已结束），可再续接";
           return c.json({ error: left ? `${said}；${left}` : said }, outcome === "timeout" ? 504 : 502);
         }
+        // Started: the record stays where it went, whatever happens next (review #3717 ①).
+        undoMove = null;
         host.confirmRecover(info.id);
         // The old one may have been taken away by the user meanwhile: the move went through all the same (review #3715 ②).
         if (host.get(resumed!.switchFrom!)) { try { host.remove(resumed!.switchFrom!); } catch { /* already gone */ } }

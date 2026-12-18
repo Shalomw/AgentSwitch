@@ -2,10 +2,10 @@
  *  new one is ready, the next is stopped only after that, and one that began a turn or asked something while the
  *  target's exit was checked is left as it is. */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { Hono } from "hono";
 import { ExitPool } from "../src/browser/exits.js";
@@ -77,7 +77,7 @@ async function batch(){
   const file=(id:string)=>join(dir,id+".jsonl");
   const sessions={find:()=>null,locate:(_:string,id:string)=>existsSync(file(id))?file(id):null};
   const changes:string[][]=[];
-  mountTerminals(app,{sessions,profiles:w.store,exits,profileBrowsers:{of:()=>({visible:()=>true})},terminals:{host,reidentified:(h:string,a:string,b:string)=>changes.push([h,a,b]),audit:{record(){}},agents:["claude-code","codex"],style:()=>({}),elsewhere:async()=>null,signedIn:async()=>true}} as unknown as ApiDeps);
+  mountTerminals(app,{sessions,profiles:w.store,exits,profileBrowsers:{of:()=>({visible:()=>true})},terminals:{host,recoverWaitMs:950,reidentified:(h:string,a:string,b:string)=>changes.push([h,a,b]),audit:{record(){}},agents:["claude-code","codex"],style:()=>({}),elsewhere:async()=>null,signedIn:async()=>true}} as unknown as ApiDeps);
   const call=async (path:string,body:unknown)=>{
     const res=await app.request("/terminals/"+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
     return {status:res.status,...await res.json() as any};
@@ -177,3 +177,46 @@ it("the old one taken away by the user while the new one starts: the move is a s
   expect(host.isRecoverReady(x.id)).toBe(true);
   expect(reply.results[0]).toMatchObject({ok:true,terminal:x.id});
 });
+
+// Each step of a record's move that can fail (review #3717): the old one removed while the new one starts (the move
+// stands), the note of whose it is not written going and coming back, the new one never ready, the old id taken
+// meanwhile (the record is then said to be under the new id).
+for (const how of ["removeOld","writeForward","writeBackward","timeout","conflict"] as const) it("a moved record ends where it is said to be: "+how+" (review #3717)", async()=>{
+  const {host,a,store,from,changes,file,confirm,opts,launches}=await batch();
+  const old="first-one";
+  writeFileSync(file(old),JSON.stringify({sessionId:old,type:"user",message:{content:"fake"}})+"\n");
+  store.noteSession("claude-code",old,from);
+  const blockWrite=()=>mkdirSync((store as any).sessionsFile+"."+process.pid+".tmp");
+  opts.script="exec /bin/sleep 30";
+  if(how==="writeForward")blockWrite();
+  const pending=confirm([a]);
+  if(how!=="writeForward" && how!=="timeout"){
+    await expect.poll(()=>launches[0]&&host.get(launches[0].id)?.status).toBe("idle");
+    const x=launches[0]!;
+    if(how==="removeOld"){
+      host.remove(a);
+      await host.hook(x.id,x.hookToken,{event:"SessionStart",payload:{session_id:x.resume,source:"resume"}});
+    }else{
+      if(how==="writeBackward")blockWrite();
+      if(how==="conflict")writeFileSync(file(old),"new content");
+      await host.stopped(x.id);
+    }
+  }
+  const reply=(await pending).results[0];
+  const next=launches[0]?.resume;
+  const files=readdirSync(dirname(file(old)));
+  if(how==="removeOld"){
+    expect(host.isRecoverReady(launches[0]!.id)).toBe(true);
+    expect(files).toContain(next+".jsonl");
+    expect(reply.ok).toBe(true);
+  } else if(how==="conflict"){
+    expect(reply.error).toContain(next);
+    expect(readFileSync(file(old),"utf8")).toBe("new content");
+    expect(files).toContain(next+".jsonl");
+  } else{
+    expect(reply.ok).toBe(false);
+    expect(files).toContain(old+".jsonl");
+    if(next) expect(reply.error).not.toContain(next);
+    if(changes.length) expect(changes.at(-1)?.[2]).toBe(old);
+  }
+},10000);
