@@ -386,6 +386,53 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     return c.json({ ended: ended.map((p) => p.pid) });
   });
 
+  /** Waits for a just-started terminal's explicit readiness (`isRecoverReady`: main SessionStart/AcpSession, its
+   *  input box, a choice or set-up screen): "failed" once it exits or is removed, "timeout" after `waitMs`. */
+  const waitReady = (id: string, waitMs: number) => new Promise<"ready" | "failed" | "timeout">((resolve) => {
+    if (host.isRecoverReady(id)) { resolve("ready"); return; }
+    const now = host.get(id);
+    if (!now || now.status === "exited") { resolve("failed"); return; }
+    let done = false;
+    let unsub: (() => void) | null = null;
+    let poll: NodeJS.Timeout | null = null;
+    let timer: NodeJS.Timeout | null = null;
+    const finish = (res: "ready" | "failed" | "timeout") => {
+      if (done) return;
+      done = true;
+      if (poll) clearInterval(poll);
+      if (timer) clearTimeout(timer);
+      unsub?.();
+      resolve(res);
+    };
+    const check = () => {
+      if (host.isRecoverReady(id)) { finish("ready"); return; }
+      const cur = host.get(id);
+      if (!cur || cur.status === "exited") finish("failed");
+    };
+    unsub = host.subscribe(id, null, (ev) => {
+      if (ev.type === "exit" || ev.type === "removed") finish("failed");
+      else check();
+    });
+    check();
+    if (done) return;
+    poll = setInterval(check, 25);
+    poll.unref();
+    timer = setTimeout(() => finish(host.isRecoverReady(id) ? "ready" : "timeout"), waitMs);
+    timer.unref();
+  });
+  /** Why a terminal is left as it is by a batch Continue As; null: it moves. */
+  const staysPut = (x: TerminalInfo): string | null => {
+    if (x.status === "exited") return "已退出";
+    if (!x.agentSessionId) return "还没有会话";
+    if (x.attachedBg || x.startingRecover) return "后台会话的查看窗口";
+    if (x.status === "working") return "正在干活";
+    if (x.status === "waiting") return "在等你回答";
+    return null;
+  };
+  /** Terminals a batch Continue As is moving now, by id: the profile they must still be under (review #3711). Their
+   *  state is looked at again right before they are stopped, and the old one goes only once the new one is ready. */
+  const batchMoving = new Map<string, string>();
+
   const startUnlocked = async (c: Context, resume: boolean) => {
     const body = resume ? await parseBody(c, ResumeTerminal) : await parseBody(c, NewTerminal);
     if (!body.ok) return c.json({ error: body.error }, 400);
@@ -441,6 +488,15 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       // Validate the target's exit before interrupting the old process.
       const way = await exitFor(deps, previous.harness, resumed.profile, deps.profiles.nameOf(previous.harness, resumed.profile) ?? resumed.profile);
       if ("refused" in way) return c.json({ error: way.refused }, way.status);
+      // A batch's: looked at again with no await before the stop — while its exit was checked it may have begun a
+      // turn, asked something or moved (review #3711 ②).
+      const mustBeUnder = batchMoving.get(previous.id);
+      if (mustBeUnder !== undefined) {
+        const now = host.get(previous.id);
+        const why = !now || now.harness !== previous.harness || now.agentSessionId !== agentSessionId || (now.profile?.id ?? DEFAULT_PROFILE) !== mustBeUnder
+          ? "已不在这个配置下" : staysPut(now);
+        if (why) return c.json({ error: why, skipped: true }, 409);
+      }
       await host.stopped(previous.id);
       if (host.get(previous.id)?.status !== "exited") return c.json({ error: "旧进程尚未退出，请稍后重试。" }, 409);
     }
@@ -550,6 +606,16 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       // What a new terminal was started under is what the next one is offered first.
       if (!resume && body.data.profile) { try { deps.profiles?.setCurrent(body.data.harness, body.data.profile); } catch { /* it started all the same */ } }
       audit.record({ terminal: info.id, action: resume ? "resume" : "create", via: via(c), detail: { harness: info.harness, cwd, model: info.model, effort: info.effort, mode: info.mode, ...(resume ? { fork: forks } : {}), ...(movedFrom ? { movedFrom } : {}) } });
+      // A batch's: the old terminal goes only once the new one has really started; one that exits or never gets
+      // ready is ended and taken away, the old (stopped) one stays to be continued again (review #3711 ①).
+      if (resumed?.switchFrom && batchMoving.has(resumed.switchFrom)) {
+        const outcome = await waitReady(info.id, t.recoverWaitMs ?? 15_000);
+        if (outcome !== "ready") {
+          if (host.get(info.id) && host.get(info.id)?.status !== "exited") await host.stopped(info.id).catch(() => undefined);
+          if (host.get(info.id)) { try { host.remove(info.id); } catch { /* already gone */ } }
+          return c.json({ error: outcome === "timeout" ? "新终端启动超时，旧终端已保留（已结束），可再续接" : "新终端启动失败，旧终端已保留（已结束），可再续接" }, outcome === "timeout" ? 504 : 502);
+        }
+      }
       if (resumed?.switchFrom) host.remove(resumed.switchFrom);
       return c.json({ terminal: info }, 201);
     } catch (err) { return failed(c, err); }
@@ -582,15 +648,6 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
   }).strict();
   const BATCH_CONFIRM = "这些终端会结束当前进程，带着旧上下文在新配置下接着同一段对话；正在干活或等你回答的不会动";
   let batching = false;
-  /** Why this terminal is left as it is; null: it moves. */
-  const staysPut = (x: TerminalInfo): string | null => {
-    if (x.status === "exited") return "已退出";
-    if (!x.agentSessionId) return "还没有会话";
-    if (x.attachedBg || x.startingRecover) return "后台会话的查看窗口";
-    if (x.status === "working") return "正在干活";
-    if (x.status === "waiting") return "在等你回答";
-    return null;
-  };
   app.post("/terminals/continue-as", async (c) => {
     const body = await parseBody(c, BatchContinueAs);
     if (!body.ok) return c.json({ error: body.error }, 400);
@@ -621,7 +678,10 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         if (!x || why) { results.push({ id, name: x?.name ?? id, ok: false, error: why ?? "已不在" }); continue; }
         const resume = { harness, cwd: x.cwd, agentSessionId: x.agentSessionId!, title: x.name, profile: to, switchFrom: x.id, allowContextTransfer: true,
           ...(body.data.cols ? { cols: body.data.cols } : {}), ...(body.data.rows ? { rows: body.data.rows } : {}) };
-        const answer = await app.request("/terminals/resume", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(resume) }, c.env);
+        batchMoving.set(x.id, from);
+        let answer: Response;
+        try { answer = await app.request("/terminals/resume", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(resume) }, c.env); }
+        finally { batchMoving.delete(x.id); }
         const said = (await answer.json().catch(() => ({}))) as { terminal?: { id?: string }; error?: string };
         if (answer.ok && said.terminal?.id) results.push({ id, name: x.name, ok: true, terminal: said.terminal.id });
         else results.push({ id, name: x.name, ok: false, error: said.error ?? `HTTP ${answer.status}` });
@@ -738,39 +798,7 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
       // Wait for an explicit startup readiness signal (main SessionStart/AcpSession or interactive prompt/TUI) before
       // deleting the old exited terminal or rebinding room seats (lead #3687, review #3688, #3692, #3696). On exit,
       // removal, or timeout, clean up idempotently and keep the original terminal, its notice, and its seats intact.
-      const waitMs = t.recoverWaitMs ?? 5000;
-      const outcome = await new Promise<"ready" | "failed" | "timeout">((resolve) => {
-        if (host.isRecoverReady(info.id)) { resolve("ready"); return; }
-        const now = host.get(info.id);
-        if (!now || now.status === "exited") { resolve("failed"); return; }
-        let done = false;
-        let unsub: (() => void) | null = null;
-        let poll: NodeJS.Timeout | null = null;
-        let timer: NodeJS.Timeout | null = null;
-        const finish = (res: "ready" | "failed" | "timeout") => {
-          if (done) return;
-          done = true;
-          if (poll) clearInterval(poll);
-          if (timer) clearTimeout(timer);
-          unsub?.();
-          resolve(res);
-        };
-        const check = () => {
-          if (host.isRecoverReady(info.id)) { finish("ready"); return; }
-          const cur = host.get(info.id);
-          if (!cur || cur.status === "exited") finish("failed");
-        };
-        unsub = host.subscribe(info.id, null, (ev) => {
-          if (ev.type === "exit" || ev.type === "removed") finish("failed");
-          else check();
-        });
-        check();
-        if (done) return;
-        poll = setInterval(check, 25);
-        poll.unref();
-        timer = setTimeout(() => finish(host.isRecoverReady(info.id) ? "ready" : "timeout"), waitMs);
-        timer.unref();
-      });
+      const outcome = await waitReady(info.id, t.recoverWaitMs ?? 5000);
       const safeRemove = (tid: string) => {
         if (!host.get(tid)) return;
         try { host.remove(tid); } catch { /* already removed concurrently */ }

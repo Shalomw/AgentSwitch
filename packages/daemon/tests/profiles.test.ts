@@ -594,7 +594,18 @@ esac
     expect((await call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: to.id, confirmed: true })).status).toBe(400);
 
     // A terminal not of this profile, though its id is sent, is not moved.
-    const done = await call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: to.id, confirmed: true, ids: [a, b, elsewhere] });
+    // Each new one says it has started (its SessionStart) as it comes: only then does the old one go and the next move.
+    let finished = false;
+    const pending = call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: to.id, confirmed: true, ids: [a, b, elsewhere] }).finally(() => { finished = true; });
+    const greeted = new Set<string>();
+    while (!finished) {
+      for (const r of asked.filter((x) => x.configHome === store.homeOf("claude-code", to.id) && !greeted.has(x.id))) {
+        greeted.add(r.id);
+        await host.hook(r.id, r.hookToken, { event: "SessionStart", payload: { session_id: r.resume, source: "resume" } });
+      }
+      await new Promise((ok) => setTimeout(ok, 20));
+    }
+    const done = await pending;
     expect(done.status).toBe(200);
     const results = done.json.results as { id: string; ok: boolean; terminal?: string; error?: string }[];
     expect(results.filter((r) => r.ok).map((r) => r.id).sort()).toEqual([a, b].sort());

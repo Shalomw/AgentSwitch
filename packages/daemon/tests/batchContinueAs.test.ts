@@ -1,0 +1,117 @@
+/** Continue As for a whole profile (user #3702/#3704), its timing (review #3711): the old terminal goes only once the
+ *  new one is ready, the next is stopped only after that, and one that began a turn or asked something while the
+ *  target's exit was checked is left as it is. */
+
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { Hono } from "hono";
+import { ExitPool } from "../src/browser/exits.js";
+import type { ApiDeps } from "../src/api/shared.js";
+import { ProfileStore } from "../src/profiles/store.js";
+import { mountTerminals } from "../src/api/terminals.js";
+import { TerminalHost, type LaunchRequest } from "../src/terminals/host.js";
+
+const closers: (() => unknown)[] = [];
+afterEach(async () => { for (const c of closers.splice(0)) await c(); });
+
+/** A proxy somewhere else, made up: it answers whatever it is asked for with where it "lets traffic out", and keeps
+ *  who asked (the name and password it was given). `down()`: it stops listening. */
+async function upstream(answer?: (url: string) => { status: number; body: string }) {
+  const seen: { url: string; auth: string | null }[] = [];
+  const server = createServer((req, res) => {
+    const auth = req.headers["proxy-authorization"];
+    seen.push({ url: String(req.url), auth: typeof auth === "string" ? Buffer.from(auth.replace(/^Basic /, ""), "base64").toString("utf8") : null });
+    const said = answer?.(String(req.url)) ?? { status: 200, body: JSON.stringify({ ip: "203.0.113.9", city: "Tokyo", country: "JP", timezone: "Asia/Tokyo" }) };
+    res.writeHead(said.status, { "content-type": "application/json" }).end(said.body);
+  });
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const port = (server.address() as import("node:net").AddressInfo).port;
+  const down = () => new Promise<void>((ok) => { server.closeAllConnections(); server.close(() => ok()); });
+  closers.push(down);
+  return { server: `http://127.0.0.1:${port}`, seen, down };
+}
+const pool = (resolve?: ConstructorParameters<typeof ExitPool>[0]["resolve"]) => {
+  const p = new ExitPool({ ownPorts: () => [4711], lookup: "http://lookup.test/json", others: ["http://trace.test/cdn-cgi/trace"], ...(resolve ? { resolve } : {}) });
+  closers.push(() => p.stop());
+  return p;
+};
+
+function world() {
+  const root = mkdtempSync(join(tmpdir(), "agentswitch-profiles-"));
+  const userHome = join(root, "user"), home = join(root, "as");
+  mkdirSync(join(userHome, ".claude", "skills"), { recursive: true });
+  writeFileSync(join(userHome, ".claude", "CLAUDE.md"), "be brief\n");
+  writeFileSync(join(userHome, ".claude", "settings.json"), '{"permissions":{"allow":["Bash(ls:*)"]}}');
+  writeFileSync(join(userHome, ".claude.json"), JSON.stringify({
+    userID: "u".repeat(64), machineID: "m".repeat(64), oauthAccount: { emailAddress: "me@example.com", accountUuid: "a1" }, theme: "dark", hasCompletedOnboarding: true,
+    mcpServers: { docs: { command: "x" } }, tipsHistory: { a: 1 },
+    projects: { "/w/app": { hasTrustDialogAccepted: true, allowedTools: ["Bash"], lastSessionId: "s1", lastCost: 3 } },
+  }));
+  return { root, userHome, home, store: new ProfileStore({ home, userHome, now: () => 1_000 }) };
+}
+async function batch(){
+  const w = world();
+  const from=w.store.create("claude-code","From","subscription").id;
+  const to=w.store.create("claude-code","To","subscription").id;
+  const dest=w.store.homeOf("claude-code",to);
+  const launches: LaunchRequest[]=[];
+  const opts={script:"printf '❯ '; exec /bin/sleep 30",check:async()=>{}};
+  const host=new TerminalHost({launcher(req){
+    if(req.configHome===dest)launches.push(req);
+    return {file:"/bin/sh",args:["-c",req.configHome===dest?opts.script:"exec /bin/sleep 30"],env:{PATH:"/usr/bin:/bin"},hooks:false}
+  }});
+  closers.push(()=>host.closeAll());
+  const app=new Hono();
+  const exits=pool();
+  const check=exits.check.bind(exits);
+  exits.check=async (...args)=>{await opts.check();return check(...args)};
+  mountTerminals(app,{profiles:w.store,exits,profileBrowsers:{of:()=>({visible:()=>true})},terminals:{host,audit:{record(){}},agents:["claude-code","codex"],style:()=>({}),elsewhere:async()=>null,signedIn:async()=>true}} as unknown as ApiDeps);
+  const call=async (path:string,body:unknown)=>{
+    const res=await app.request("/terminals/"+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+    return {status:res.status,...await res.json() as any};
+  }
+  const open=async(id:string)=>(await call("resume",{harness:"claude-code",profile:from,agentSessionId:id,allowContextTransfer:true,cwd:w.root})).terminal.id as string;
+  const a=await open("first-one"),b=await open("second-one");
+  const confirm=(ids:string[])=>call("continue-as",{harness:"claude-code",from,to,confirmed:true,ids});
+  const hook=(id:string,event:string,payload:Record<string,unknown>)=>host.hook(id,(host as any).sessions.get(id).hookToken,{event,payload});
+  const proxy=async()=>{w.store.setProxy("claude-code",to,{server:(await upstream()).server})};
+  return {host,a,b,confirm,opts,launches,hook,proxy};
+}
+it("a new one that exits before it is ready is a failure; the old one stays (review #3711 ①)",async()=>{
+  const {host,a,confirm,opts,launches}=await batch();
+  opts.script="exit 1";
+  const reply=await confirm([a]);
+  await expect.poll(()=>host.get(launches[0]!.id)?.status??"exited").toBe("exited");
+  expect({ok:reply.results[0].ok,retained:!!host.get(a)}).toEqual({ok:false,retained:true});
+});
+it("the second is not stopped until the first is ready; a second batch meanwhile is refused (review #3711 ①)",async()=>{
+  const {host,a,b,confirm,opts,launches}=await batch();
+  opts.script="exec /bin/sleep 30";
+  const pending=confirm([a,b]);
+  await expect.poll(()=>launches.length).toBeGreaterThan(0);
+  await new Promise(r=>setTimeout(r,450));
+  const observed={launches:launches.length,second:host.get(b)?.status,concurrent:(await confirm([b])).status};
+  for (const x of launches) await host.hook(x.id,x.hookToken,{event:"SessionStart",payload:{session_id:x.resume,source:"resume"}});
+  opts.script="printf '❯ '; exec /bin/sleep 30";
+  await pending;
+  expect(observed).toEqual({launches:1,second:"idle",concurrent:409});
+});
+for(const kind of ["working","waiting"] as const) it("one that went "+kind+" while the target\'s exit was checked is not moved (review #3711 ②)",async()=>{
+  const {host,a,confirm,opts,launches,hook,proxy}=await batch();
+  await proxy();
+  let first=true, observed:string|undefined;
+  opts.check=async()=>{
+    if(!first)return;
+    first=false;
+    if(kind==="working") await hook(a,"UserPromptSubmit",{permission_mode:"default"});
+    else await hook(a,"Notification",{notification_type:"permission_prompt",message:"approval"});
+    observed=host.get(a)?.status;
+  };
+  const reply=await confirm([a]);
+  expect(observed).toBe(kind);
+  expect({ok:reply.results[0].ok,old:host.get(a)?.status,launches:launches.length}).toEqual({ok:false,old:kind,launches:0});
+});
+
