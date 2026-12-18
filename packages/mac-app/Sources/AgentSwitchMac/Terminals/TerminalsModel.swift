@@ -399,6 +399,21 @@ final class TerminalsModel {
 
     // MARK: the panes' screens
 
+    /// Terminals that went on as others somewhere else than this page (Settings' `Continue Terminals As`, review
+    /// #3728): every page showing an old one in a pane shows the new one there, as one Continue As does, instead of a
+    /// pane left empty once the old terminal is removed.
+    static func continuedElsewhere(_ moved: [String: String]) {
+        guard !moved.isEmpty else { return }
+        for model in GlobalTerminalView.members.allObjects { model.continued(moved) }
+    }
+
+    func continued(_ moved: [String: String]) {
+        let next = TerminalPanes.replacing(layout, moved)
+        guard next != layout else { return }
+        setLayout(next)
+        Task { await refresh() }
+    }
+
     func setLayout(_ next: PaneNode) {
         layout = next
         if TerminalPanes.pane(next, focusPane) == nil { focusPane = TerminalPanes.panes(of: next)[0].id }

@@ -50,4 +50,15 @@ final class ProfileContinueAsTests: XCTestCase {
         XCTAssertEqual(ContinueAsWords.summary([no, no]), "2 个都没有切换，旧终端都留着")
         XCTAssertEqual(ContinueAsWords.summary([ok, no]), "1 个已切换，1 个没有切换，没切换的留着旧终端")
     }
+
+    func testPanesShowingAMovedTerminalShowTheNewOne() throws {
+        // Three panes: t1 moved, t2 failed (not in `moved`), and an empty one.
+        var root = TerminalPanes.single("t1")
+        root = try XCTUnwrap(TerminalPanes.split(root, 1, .right, "t2")).root
+        root = try XCTUnwrap(TerminalPanes.split(root, 1, .bottom)).root
+        let next = TerminalPanes.replacing(root, ["t1": "n1", "t9": "n9"])
+        XCTAssertEqual(TerminalPanes.panes(of: next).map(\.term), ["n1", nil, "t2"])
+        XCTAssertEqual(TerminalPanes.panes(of: next).map(\.id), TerminalPanes.panes(of: root).map(\.id))
+        XCTAssertEqual(TerminalPanes.replacing(root, [:]), root)
+    }
 }

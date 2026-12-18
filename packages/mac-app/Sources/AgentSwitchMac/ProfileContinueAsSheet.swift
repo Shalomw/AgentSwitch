@@ -144,7 +144,9 @@ struct ProfileContinueAsSheet: View {
         step = .moving(ids.count)
         Task {
             do {
-                step = .done(try await client.continueAs(harness: target.agent.id, from: target.from.id, to: target.to.id, ids: ids))
+                let results = try await client.continueAs(harness: target.agent.id, from: target.from.id, to: target.to.id, ids: ids)
+                TerminalsModel.continuedElsewhere(Dictionary(results.compactMap { r in r.ok ? r.terminal.map { (r.id, $0) } : nil }) { a, _ in a })
+                step = .done(results)
             } catch {
                 // The batch may still be going on in the service (a call that timed out): the list says where it is.
                 let why = (error as? DaemonError)?.reason ?? error.localizedDescription

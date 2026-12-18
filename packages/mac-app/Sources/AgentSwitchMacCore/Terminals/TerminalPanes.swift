@@ -139,6 +139,12 @@ public enum TerminalPanes {
         return mapPanes(next) { $0.id == id ? .pane(TerminalPane(id: id, term: term)) : nil }
     }
 
+    /// Each pane showing a terminal that went on as another (`moved`: old id → new id, a batch Continue As) shows the
+    /// new one in its place; the others as they are.
+    public static func replacing(_ root: PaneNode, _ moved: [String: String]) -> PaneNode {
+        mapPanes(root) { p in p.term.flatMap { moved[$0] }.map { .pane(TerminalPane(id: p.id, term: $0)) } }
+    }
+
     /// A new pane beside pane `id` holding `term`; nil when the panes are all used or the pane is not there.
     public static func split(_ root: PaneNode, _ id: Int, _ side: PaneSide, _ term: String? = nil) -> (root: PaneNode, pane: Int)? {
         guard panes(of: root).count < maxPanes, pane(root, id) != nil else { return nil }
