@@ -624,6 +624,9 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         // A batch's is not followed by room seats until it has started (review #3715 ①).
         ...(inBatch ? { startingRecover: true } : {}),
         ...(body.data.cols ? { cols: body.data.cols } : {}), ...(body.data.rows ? { rows: body.data.rows } : {}) });
+      // Its process runs on the moved record: only a batch's start found to fail later puts it back, never an
+      // error after this one (review #3720).
+      if (!inBatch) undoMove = null;
       // What a new terminal was started under is what the next one is offered first.
       if (!resume && body.data.profile) { try { deps.profiles?.setCurrent(body.data.harness, body.data.profile); } catch { /* it started all the same */ } }
       audit.record({ terminal: info.id, action: resume ? "resume" : "create", via: via(c), detail: { harness: info.harness, cwd, model: info.model, effort: info.effort, mode: info.mode, ...(resume ? { fork: forks } : {}), ...(movedFrom ? { movedFrom } : {}) } });
@@ -645,7 +648,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         if (host.get(resumed!.switchFrom!)) { try { host.remove(resumed!.switchFrom!); } catch { /* already gone */ } }
         return c.json({ terminal: host.get(info.id) ?? info }, 201);
       }
-      if (resumed?.switchFrom) host.remove(resumed.switchFrom);
+      // The old one may have been taken away by the user meanwhile (review #3720).
+      if (resumed?.switchFrom && host.get(resumed.switchFrom)) { try { host.remove(resumed.switchFrom); } catch { /* already gone */ } }
       return c.json({ terminal: info }, 201);
     } catch (err) {
       // Not started (refused before its process ran): the record goes back to where it was.

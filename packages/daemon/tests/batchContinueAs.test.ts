@@ -61,7 +61,7 @@ async function batch(){
   const to=w.store.create("claude-code","To","subscription").id;
   const dest=w.store.homeOf("claude-code",to);
   const launches: LaunchRequest[]=[];
-  const opts={fail:false,script:"printf '❯ '; exec /bin/sleep 30",check:async()=>{}};
+  const opts={during:()=>{},fail:false,script:"printf '❯ '; exec /bin/sleep 30",check:async()=>{}};
   const host=new TerminalHost({launcher(req){
     if(req.configHome===dest)launches.push(req);
     if(opts.fail && req.configHome===dest) throw new Error("target launch refused");
@@ -77,7 +77,7 @@ async function batch(){
   const file=(id:string)=>join(dir,id+".jsonl");
   const sessions={find:()=>null,locate:(_:string,id:string)=>existsSync(file(id))?file(id):null};
   const changes:string[][]=[];
-  mountTerminals(app,{sessions,profiles:w.store,exits,profileBrowsers:{of:()=>({visible:()=>true})},terminals:{host,recoverWaitMs:950,reidentified:(h:string,a:string,b:string)=>changes.push([h,a,b]),audit:{record(){}},agents:["claude-code","codex"],style:()=>({}),elsewhere:async()=>null,signedIn:async()=>true}} as unknown as ApiDeps);
+  mountTerminals(app,{sessions,profiles:w.store,exits,profileBrowsers:{of:()=>({visible:()=>true})},terminals:{host,recoverWaitMs:950,reidentified:(h:string,a:string,b:string)=>changes.push([h,a,b]),audit:{record(){}},agents:["claude-code","codex"],style:()=>({}),elsewhere:async()=>null,signedIn:async()=>{opts.during();return true}}} as unknown as ApiDeps);
   const call=async (path:string,body:unknown)=>{
     const res=await app.request("/terminals/"+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
     return {status:res.status,...await res.json() as any};
@@ -87,7 +87,7 @@ async function batch(){
   const confirm=(ids:string[])=>call("continue-as",{harness:"claude-code",from,to,confirmed:true,ids});
   const hook=(id:string,event:string,payload:Record<string,unknown>)=>host.hook(id,(host as any).sessions.get(id).hookToken,{event,payload});
   const proxy=async()=>{w.store.setProxy("claude-code",to,{server:(await upstream()).server})};
-  return {store:w.store,from,file,changes,host,a,b,confirm,opts,launches,hook,proxy};
+  return {single:()=>call("resume",{harness:"claude-code",profile:to,switchFrom:a,allowContextTransfer:true,agentSessionId:"first-one",cwd:w.root}),store:w.store,from,file,changes,host,a,b,confirm,opts,launches,hook,proxy};
 }
 it("a new one that exits before it is ready is a failure; the old one stays (review #3711 ①)",async()=>{
   const {host,a,confirm,opts,launches}=await batch();
@@ -220,3 +220,15 @@ for (const how of ["removeOld","writeForward","writeBackward","timeout","conflic
     if(changes.length) expect(changes.at(-1)?.[2]).toBe(old);
   }
 },10000);
+
+it("a single Continue As whose old terminal is taken away while the target's sign-in is asked: the started one keeps its moved record (review #3720)",async()=>{
+  const {a,opts,single,file,host,launches}=await batch();
+  writeFileSync(file("first-one"),JSON.stringify({sessionId:"first-one",type:"user",message:{content:"fake"}})+"\n");
+  opts.during=()=>host.remove(a);
+  const reply=await single();
+  const x=launches[0]!;
+  expect(x).toBeDefined();
+  await expect.poll(()=>host.isRecoverReady(x.id)).toBe(true);
+  expect(existsSync(file(x.resume!))).toBe(true);
+  expect(reply.status).toBe(201);
+});
