@@ -13,6 +13,9 @@ import type { ApiDeps } from "../src/api/shared.js";
 import { ProfileStore } from "../src/profiles/store.js";
 import { mountTerminals } from "../src/api/terminals.js";
 import { TerminalHost, type LaunchRequest } from "../src/terminals/host.js";
+import { RoomStore } from "../src/rooms/store.js";
+import { follow } from "../src/rooms/follow.js";
+import { runningOf } from "../src/api/rooms.js";
 
 const closers: (() => unknown)[] = [];
 afterEach(async () => { for (const c of closers.splice(0)) await c(); });
@@ -138,4 +141,39 @@ for(const how of ["refused","exits before ready"] as const) it("a start that "+h
   expect(existsSync(join(store.claudeProjectsOf(store.all()["claude-code"].profiles.find((p)=>p.name==="To")!.id),"fake-repo",changes[0]![2]+".jsonl"))).toBe(false);
   expect(store.sessionProfile("claude-code",changes[0]![2]!)).toBeNull();
   expect(store.sessionProfile("claude-code","first-one")).toBe(from);
+});
+
+for(const ok of [false,true]) it("room seats follow the new one only once it is ready; one that "+(ok?"starts takes them":"fails leaves them with the old")+" (review #3715 ①)", async()=>{
+  const {host,a,confirm,opts,launches}=await batch();
+  const dir=mkdtempSync(join(tmpdir(),"room-follow-"));
+  const rooms=new RoomStore(dir);
+  const room=rooms.create({name:"test"});
+  const s=rooms.seat(room.id,{terminal:a,was:{agent:"claude-code",name:"seat",cwd:dir,model:null,profile:null}});
+  const seat=()=>rooms.get(room.id).seats.find(x=>x.handle===s.handle)?.terminal;
+  const tick=()=>follow(rooms,host.list().map(runningOf));
+  tick();
+  opts.script="exec /bin/sleep 30";
+  const result=confirm([a]);
+  await expect.poll(()=>launches[0]&&host.get(launches[0].id)?.status).toBe("idle");
+  const x=launches[0]!;
+  tick();
+  const early=seat();
+  if(ok)await host.hook(x.id,x.hookToken,{event:"SessionStart",payload:{session_id:x.resume,source:"resume"}});
+  else await host.stopped(x.id);
+  const reply=await result;
+  tick();
+  expect({ok:reply.results[0].ok,earlyOld:early===a,afterExpected:seat()===(ok?x.id:a)}).toEqual({ok,earlyOld:true,afterExpected:true});
+});
+
+it("the old one taken away by the user while the new one starts: the move is a success all the same (review #3715 ②)", async()=>{
+  const {host,a,confirm,opts,launches}=await batch();
+  opts.script="exec /bin/sleep 30";
+  const result=confirm([a]);
+  await expect.poll(()=>launches[0]&&host.get(launches[0].id)?.status).toBe("idle");
+  const x=launches[0]!;
+  host.remove(a);
+  await host.hook(x.id,x.hookToken,{event:"SessionStart",payload:{session_id:x.resume,source:"resume"}});
+  const reply=await result;
+  expect(host.isRecoverReady(x.id)).toBe(true);
+  expect(reply.results[0]).toMatchObject({ok:true,terminal:x.id});
 });

@@ -424,7 +424,8 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
   const staysPut = (x: TerminalInfo): string | null => {
     if (x.status === "exited") return "已退出";
     if (!x.agentSessionId) return "还没有会话";
-    if (x.attachedBg || x.startingRecover) return "后台会话的查看窗口";
+    if (x.attachedBg) return "后台会话的查看窗口";
+    if (x.startingRecover) return "正在启动";
     if (x.status === "working") return "正在干活";
     if (x.status === "waiting") return "在等你回答";
     return null;
@@ -613,18 +614,21 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     // Continue As: the one the service finds, whatever a screen sent (review #2287); a resume, the one asked for.
     const model = carried ? (carried.model && !byKey(previousProfile) && !byKey(wanted) ? carried.model : undefined) : body.data.model;
     const mode = carried?.mode ?? body.data.mode;
+    const inBatch = Boolean(resumed?.switchFrom && batchMoving.has(resumed.switchFrom));
     try {
       const info = await host.spawn({ harness: body.data.harness, cwd, ...(profile ? { profile } : {}), ...(signIn ? { signIn: true as const } : {}), ...(model ? { model } : {}), ...(body.data.effort ? { effort: body.data.effort } : {}), ...(agentSessionId ? { resume: agentSessionId, ...(forks ? { fork: forks } : {}) } : {}),
         ...(resumed?.title ? { name: resumed.title } : {}), ...(mode ? { mode } : {}),
         ...(provider === CODEX_KEY_PROVIDER && !paid ? { ownProvider: true as const } : {}),
         allowBypass: true,
+        // A batch's is not followed by room seats until it has started (review #3715 ①).
+        ...(inBatch ? { startingRecover: true } : {}),
         ...(body.data.cols ? { cols: body.data.cols } : {}), ...(body.data.rows ? { rows: body.data.rows } : {}) });
       // What a new terminal was started under is what the next one is offered first.
       if (!resume && body.data.profile) { try { deps.profiles?.setCurrent(body.data.harness, body.data.profile); } catch { /* it started all the same */ } }
       audit.record({ terminal: info.id, action: resume ? "resume" : "create", via: via(c), detail: { harness: info.harness, cwd, model: info.model, effort: info.effort, mode: info.mode, ...(resume ? { fork: forks } : {}), ...(movedFrom ? { movedFrom } : {}) } });
       // A batch's: the old terminal goes only once the new one has really started; one that exits or never gets
       // ready is ended and taken away, the old (stopped) one stays to be continued again (review #3711 ①).
-      if (resumed?.switchFrom && batchMoving.has(resumed.switchFrom)) {
+      if (inBatch) {
         const outcome = await waitReady(info.id, t.recoverWaitMs ?? 15_000);
         if (outcome !== "ready") {
           if (host.get(info.id) && host.get(info.id)?.status !== "exited") await host.stopped(info.id).catch(() => undefined);
@@ -633,6 +637,10 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
           const said = outcome === "timeout" ? "新终端启动超时，旧终端已保留（已结束），可再续接" : "新终端启动失败，旧终端已保留（已结束），可再续接";
           return c.json({ error: left ? `${said}；${left}` : said }, outcome === "timeout" ? 504 : 502);
         }
+        host.confirmRecover(info.id);
+        // The old one may have been taken away by the user meanwhile: the move went through all the same (review #3715 ②).
+        if (host.get(resumed!.switchFrom!)) { try { host.remove(resumed!.switchFrom!); } catch { /* already gone */ } }
+        return c.json({ terminal: host.get(info.id) ?? info }, 201);
       }
       if (resumed?.switchFrom) host.remove(resumed.switchFrom);
       return c.json({ terminal: info }, 201);
