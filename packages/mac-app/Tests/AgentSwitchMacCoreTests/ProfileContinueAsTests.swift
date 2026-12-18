@@ -74,4 +74,38 @@ final class ProfileContinueAsTests: XCTestCase {
         XCTAssertEqual(held, root)
         XCTAssertEqual(TerminalPanes.panes(of: TerminalPanes.replacing(held, ["t1": "n1"])).map(\.term), ["n1", "t2"])
     }
+
+    private func listed(_ ids: String...) -> [TerminalInfo] {
+        ids.map { TerminalInfo(id: $0, harness: "claude-code", cwd: "/tmp", name: $0, status: "idle", agentSessionId: "s-" + $0) }
+    }
+
+    func testANewTerminalIsHeldTillAListHasItOrItIsLate() throws {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let root = try XCTUnwrap(TerminalPanes.split(TerminalPanes.single("old"), 1, .right, "other")).root
+        var hold = PaneHold()
+        hold.hold(["old"])
+        // While the batch runs the old one leaves the list: its pane stays.
+        var layout = TerminalPanes.settle(root, listed("other"), closing: true, keeping: hold.keeping(listed: ["other"], now: start))
+        XCTAssertEqual(TerminalPanes.panes(of: layout).map(\.term), ["old", "other"])
+        hold.done(["old": "new"], of: ["old"], now: start)
+        layout = TerminalPanes.replacing(layout, ["old": "new"])
+        // A list asked for before the new one was made comes after (review #3738): the new one's pane stays.
+        let late = TerminalPanes.settle(layout, listed("other"), closing: true, keeping: hold.keeping(listed: ["other"], now: start + 1))
+        XCTAssertEqual(TerminalPanes.panes(of: late).map(\.term), ["new", "other"])
+        // Once a list has it, it is the list's again; and one never listed is let go after a while.
+        XCTAssertEqual(hold.keeping(listed: ["new", "other"], now: start + 2), [])
+        var never = PaneHold()
+        never.done(["a": "b"], of: ["a"], now: start)
+        XCTAssertEqual(never.keeping(listed: [], now: start + 1), ["b"])
+        XCTAssertEqual(never.keeping(listed: [], now: start + PaneHold.arriving + 1), [])
+    }
+
+    func testANewTerminalOpenedMeanwhileStaysWhereTheUserPutIt() throws {
+        // The user opened the new one in the right pane while waiting: the left (old) pane closes, no terminal twice.
+        let root = try XCTUnwrap(TerminalPanes.split(TerminalPanes.single("old"), 1, .right, "new")).root
+        let after = TerminalPanes.replacing(root, ["old": "new"])
+        XCTAssertTrue(TerminalPanes.valid(after))
+        XCTAssertEqual(TerminalPanes.panes(of: after).map(\.id), [2])
+        XCTAssertEqual(TerminalPanes.panes(of: after).map(\.term), ["new"])
+    }
 }

@@ -203,8 +203,8 @@ final class TerminalsModel {
     @ObservationIgnored private var active = false
     /// A terminal to show once the first list has come (the Live Activity's card, the menu).
     @ObservationIgnored private var wanted: String?
-    /// Terminals a batch Continue As elsewhere is moving: their panes stay as they are till it is done.
-    @ObservationIgnored private var keeping: Set<String> = []
+    /// Terminals a batch Continue As elsewhere is moving, and the new ones it made till listed: their panes stay.
+    @ObservationIgnored private var hold = PaneHold()
 
     enum Keys {
         static let last = "terminals.last", panes = "terminals.panes", focus = "terminals.focus", collapsed = "terminals.collapsed"
@@ -347,7 +347,7 @@ final class TerminalsModel {
         if effortDefaults != list.effortDefaults { effortDefaults = list.effortDefaults }
         if daybreakDefaults != list.daybreak { daybreakDefaults = list.daybreak }
         if profileModels != list.profileModels { profileModels = list.profileModels }
-        let next = TerminalPanes.settle(layout, terminals, closing: settled, keeping: keeping)
+        let next = TerminalPanes.settle(layout, terminals, closing: settled, keeping: hold.keeping(listed: Set(terminals.map(\.id))))
         if next != layout { setLayout(next) }
         let first = !settled
         settled = true
@@ -404,17 +404,20 @@ final class TerminalsModel {
     /// Terminals going on as others from somewhere else than this page (Settings' `Continue Terminals As`, review
     /// #3728/#3731): while the batch runs, a pane showing one is left as it is when it leaves the list (not closed or
     /// emptied); once it is done, `continued` shows each new one in its old one's pane, as one Continue As does.
+    /// This Mac's pages only (review #3738): another node's page may have a terminal of the same id.
     static func continuing(_ ids: [String]) {
-        for model in GlobalTerminalView.members.allObjects { model.keeping.formUnion(ids) }
+        for model in local { model.hold.hold(ids) }
     }
 
     /// The batch of `ids` done: `moved` (old id → new id) shown in place; the rest let go, as the list has them.
     static func continued(_ moved: [String: String], of ids: [String]) {
-        for model in GlobalTerminalView.members.allObjects { model.continued(moved, of: ids) }
+        for model in local { model.continued(moved, of: ids) }
     }
 
+    private static var local: [TerminalsModel] { GlobalTerminalView.members.allObjects.filter { !$0.client().isRemote } }
+
     func continued(_ moved: [String: String], of ids: [String]) {
-        keeping.subtract(ids)
+        hold.done(moved, of: ids)
         let next = TerminalPanes.replacing(layout, moved)
         if next != layout { setLayout(next) }
         Task { await refresh() }

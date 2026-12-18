@@ -140,9 +140,19 @@ public enum TerminalPanes {
     }
 
     /// Each pane showing a terminal that went on as another (`moved`: old id → new id, a batch Continue As) shows the
-    /// new one in its place; the others as they are.
+    /// new one in its place; the others as they are. A new one the user has opened in another pane meanwhile stays
+    /// there, and the old one's pane closes (review #3738: a terminal is never in two panes).
     public static func replacing(_ root: PaneNode, _ moved: [String: String]) -> PaneNode {
-        mapPanes(root) { p in p.term.flatMap { moved[$0] }.map { .pane(TerminalPane(id: p.id, term: $0)) } }
+        var next = root
+        for p in panes(of: root) {
+            guard let old = p.term, let new = moved[old] else { continue }
+            if let there = paneShowing(next, new), there.id != p.id {
+                next = close(next, p.id)
+            } else {
+                next = mapPanes(next) { $0.id == p.id ? .pane(TerminalPane(id: p.id, term: new)) : nil }
+            }
+        }
+        return next
     }
 
     /// A new pane beside pane `id` holding `term`; nil when the panes are all used or the pane is not there.
@@ -355,5 +365,32 @@ extension PaneNode: Codable {
             try c.encode(a, forKey: .a)
             try c.encode(b, forKey: .b)
         }
+    }
+}
+
+/// The panes a batch Continue As elsewhere (Settings) is moving terminals out of (review #3728/#3731/#3738): held as
+/// they are while it runs — the old terminals leave the list one by one — and, once it is done, the new ones held a
+/// while longer, till a list that has them comes: a list asked for before they existed would close their panes.
+public struct PaneHold: Equatable, Sendable {
+    /// How long a new one is held at most when no list has it (it may have ended at once).
+    public static let arriving: TimeInterval = 15
+
+    private var moving: Set<String> = []
+    private var fresh: [String: Date] = [:]
+
+    public init() {}
+
+    public mutating func hold(_ ids: [String]) { moving.formUnion(ids) }
+
+    /// The batch of `ids` done (or given up): those let go; `moved`'s new ones held till listed or `arriving` passes.
+    public mutating func done(_ moved: [String: String], of ids: [String], now: Date = Date()) {
+        moving.subtract(ids)
+        for new in moved.values { fresh[new] = now.addingTimeInterval(Self.arriving) }
+    }
+
+    /// What `settle` is to leave as it is for this list: a new one listed, or held too long, is held no more.
+    public mutating func keeping(listed: Set<String>, now: Date = Date()) -> Set<String> {
+        fresh = fresh.filter { !listed.contains($0.key) && $0.value > now }
+        return moving.union(fresh.keys)
     }
 }

@@ -138,12 +138,14 @@ struct ProfileContinueAsSheet: View {
         // Panes showing them are left as they are while the batch runs (the old terminals go one by one).
         TerminalsModel.continuing(ids)
         Task {
+            // Let go however it ends (review #3736): an answer, an error, a timeout, the sheet gone meanwhile.
+            var moved: [String: String] = [:]
+            defer { TerminalsModel.continued(moved, of: ids) }
             do {
                 let results = try await client.continueAs(harness: target.agent.id, from: target.from.id, to: target.to.id, ids: ids)
-                TerminalsModel.continued(Dictionary(results.compactMap { r in r.ok ? r.terminal.map { (r.id, $0) } : nil }) { a, _ in a }, of: ids)
+                moved = Dictionary(results.compactMap { r in r.ok ? r.terminal.map { (r.id, $0) } : nil }) { a, _ in a }
                 step = .done(results)
             } catch {
-                TerminalsModel.continued([:], of: ids)
                 // The batch may still be going on in the service (a call that timed out): the list says where it is.
                 let why = (error as? DaemonError)?.reason ?? error.localizedDescription
                 await list()
