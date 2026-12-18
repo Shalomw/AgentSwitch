@@ -2,7 +2,7 @@
  *  new one is ready, the next is stopped only after that, and one that began a turn or asked something while the
  *  target's exit was checked is left as it is. */
 
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,9 +58,10 @@ async function batch(){
   const to=w.store.create("claude-code","To","subscription").id;
   const dest=w.store.homeOf("claude-code",to);
   const launches: LaunchRequest[]=[];
-  const opts={script:"printf '❯ '; exec /bin/sleep 30",check:async()=>{}};
+  const opts={fail:false,script:"printf '❯ '; exec /bin/sleep 30",check:async()=>{}};
   const host=new TerminalHost({launcher(req){
     if(req.configHome===dest)launches.push(req);
+    if(opts.fail && req.configHome===dest) throw new Error("target launch refused");
     return {file:"/bin/sh",args:["-c",req.configHome===dest?opts.script:"exec /bin/sleep 30"],env:{PATH:"/usr/bin:/bin"},hooks:false}
   }});
   closers.push(()=>host.closeAll());
@@ -68,7 +69,12 @@ async function batch(){
   const exits=pool();
   const check=exits.check.bind(exits);
   exits.check=async (...args)=>{await opts.check();return check(...args)};
-  mountTerminals(app,{profiles:w.store,exits,profileBrowsers:{of:()=>({visible:()=>true})},terminals:{host,audit:{record(){}},agents:["claude-code","codex"],style:()=>({}),elsewhere:async()=>null,signedIn:async()=>true}} as unknown as ApiDeps);
+  const dir=join(w.store.claudeProjectsOf(from),"fake-repo");
+  mkdirSync(dir,{recursive:true});
+  const file=(id:string)=>join(dir,id+".jsonl");
+  const sessions={find:()=>null,locate:(_:string,id:string)=>existsSync(file(id))?file(id):null};
+  const changes:string[][]=[];
+  mountTerminals(app,{sessions,profiles:w.store,exits,profileBrowsers:{of:()=>({visible:()=>true})},terminals:{host,reidentified:(h:string,a:string,b:string)=>changes.push([h,a,b]),audit:{record(){}},agents:["claude-code","codex"],style:()=>({}),elsewhere:async()=>null,signedIn:async()=>true}} as unknown as ApiDeps);
   const call=async (path:string,body:unknown)=>{
     const res=await app.request("/terminals/"+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
     return {status:res.status,...await res.json() as any};
@@ -78,7 +84,7 @@ async function batch(){
   const confirm=(ids:string[])=>call("continue-as",{harness:"claude-code",from,to,confirmed:true,ids});
   const hook=(id:string,event:string,payload:Record<string,unknown>)=>host.hook(id,(host as any).sessions.get(id).hookToken,{event,payload});
   const proxy=async()=>{w.store.setProxy("claude-code",to,{server:(await upstream()).server})};
-  return {host,a,b,confirm,opts,launches,hook,proxy};
+  return {store:w.store,from,file,changes,host,a,b,confirm,opts,launches,hook,proxy};
 }
 it("a new one that exits before it is ready is a failure; the old one stays (review #3711 ①)",async()=>{
   const {host,a,confirm,opts,launches}=await batch();
@@ -115,3 +121,21 @@ for(const kind of ["working","waiting"] as const) it("one that went "+kind+" whi
   expect({ok:reply.results[0].ok,old:host.get(a)?.status,launches:launches.length}).toEqual({ok:false,old:kind,launches:0});
 });
 
+
+for(const how of ["refused","exits before ready"] as const) it("a start that "+how+" after a Claude Code record was moved puts it back under its old id, so the old terminal can go on (review #3712)",async()=>{
+  const {store,from,file,host,a,confirm,opts,changes}=await batch();
+  writeFileSync(file("first-one"),JSON.stringify({sessionId:"first-one",type:"user",message:{content:"fake"}})+"\n");
+  store.noteSession("claude-code","first-one",from);
+  if(how==="refused") opts.fail=true; else opts.script="exit 1";
+  const reply=await confirm([a]);
+  expect(reply.results[0].ok).toBe(false);
+  const old=host.get(a)!;
+  expect(old.agentSessionId).toBe("first-one");
+  expect(existsSync(file("first-one"))).toBe(true);
+  expect(readFileSync(file("first-one"),"utf8")).toContain('"sessionId":"first-one"');
+  expect(changes).toHaveLength(2);
+  expect(changes[1]).toEqual(["claude-code",changes[0]![2],"first-one"]);
+  expect(existsSync(join(store.claudeProjectsOf(store.all()["claude-code"].profiles.find((p)=>p.name==="To")!.id),"fake-repo",changes[0]![2]+".jsonl"))).toBe(false);
+  expect(store.sessionProfile("claude-code",changes[0]![2]!)).toBeNull();
+  expect(store.sessionProfile("claude-code","first-one")).toBe(from);
+});

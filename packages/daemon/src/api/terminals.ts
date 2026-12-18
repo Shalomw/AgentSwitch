@@ -7,7 +7,7 @@ import { streamSSE } from "hono/streaming";
 import { execFile } from "node:child_process";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { diskSpelling, keptDiskSpelling } from "../core/paths.js";
 import { z } from "zod";
@@ -577,15 +577,31 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
     // The record goes to the profile it goes on under, under a new id (profiles/context.ts). Only now — nobody writes it any more (the terminal it ran in has
     // ended, no other program has it open) and everything that may still refuse the start has been asked (the
     // profile's proxy, its sign-in): a start that is refused leaves the record where it was.
+    /** Puts a moved Claude Code record back where it was, under its old id, with what follows the id: for a start
+     *  that failed, so that the old terminal kept can be continued again (review #3712). */
+    let undoMove: (() => void) | null = null;
     if (transfer && transcript) {
       try {
         const was = agentSessionId!;
-        agentSessionId = moveClaudeSession(transcript, deps.profiles!.claudeProjectsOf(wanted));
-        deps.profiles!.noteSession("claude-code", agentSessionId, wanted);
+        const wasUnder = deps.profiles!.sessionProfile("claude-code", was);
+        const now = moveClaudeSession(transcript, deps.profiles!.claudeProjectsOf(wanted));
+        agentSessionId = now;
+        deps.profiles!.noteSession("claude-code", now, wanted);
         // What is kept here by the session's id (the user's own name for it) follows it.
-        try { t.reidentified?.("claude-code", was, agentSessionId); } catch { /* the name is asked for again */ }
+        try { t.reidentified?.("claude-code", was, now); } catch { /* the name is asked for again */ }
+        undoMove = () => {
+          const moved = join(deps.profiles!.claudeProjectsOf(wanted), basename(dirname(transcript)), `${now}.jsonl`);
+          moveClaudeSession(moved, deps.profiles!.claudeProjectsOf(previousProfile ?? DEFAULT_PROFILE), was);
+          deps.profiles!.noteSession("claude-code", was, wasUnder);
+          deps.profiles!.noteSession("claude-code", now, null);
+          try { t.reidentified?.("claude-code", now, was); } catch { /* the name is asked for again */ }
+        };
       } catch { return c.json({ error: "无法移动会话记录；原记录未改动。" }, 409); }
     }
+    const putBack = (): string => {
+      if (!undoMove) return "";
+      try { undoMove(); return ""; } catch { return `会话记录留在新配置下（会话 ${agentSessionId}），可从历史会话恢复`; }
+    };
     if (threadMove && transcript) {
       try {
         moveCodexSession(transcript, deps.profiles!.codexSessionsOf(wanted), (name) => codexFileOf(name, agentSessionId!));
@@ -613,12 +629,19 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
         if (outcome !== "ready") {
           if (host.get(info.id) && host.get(info.id)?.status !== "exited") await host.stopped(info.id).catch(() => undefined);
           if (host.get(info.id)) { try { host.remove(info.id); } catch { /* already gone */ } }
-          return c.json({ error: outcome === "timeout" ? "新终端启动超时，旧终端已保留（已结束），可再续接" : "新终端启动失败，旧终端已保留（已结束），可再续接" }, outcome === "timeout" ? 504 : 502);
+          const left = putBack();
+          const said = outcome === "timeout" ? "新终端启动超时，旧终端已保留（已结束），可再续接" : "新终端启动失败，旧终端已保留（已结束），可再续接";
+          return c.json({ error: left ? `${said}；${left}` : said }, outcome === "timeout" ? 504 : 502);
         }
       }
       if (resumed?.switchFrom) host.remove(resumed.switchFrom);
       return c.json({ terminal: info }, 201);
-    } catch (err) { return failed(c, err); }
+    } catch (err) {
+      // Not started (refused before its process ran): the record goes back to where it was.
+      const left = putBack();
+      if (left && err instanceof TerminalError) return c.json({ error: `${err.message}；${left}` }, STATUS[err.code]);
+      return failed(c, err);
+    }
   };
   // Serialize starts of a given session, including the stop/continue interval of Continue As.
   const starting = new Set<string>();
