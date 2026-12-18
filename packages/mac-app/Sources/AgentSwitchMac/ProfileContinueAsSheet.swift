@@ -48,11 +48,11 @@ struct ProfileContinueAsSheet: View {
             if plan.moves.isEmpty && plan.skipped.isEmpty {
                 if problem == nil { Text("\(target.from.name) 下没有开着的\(target.agent.title)终端").foregroundStyle(.secondary) }
             } else {
-                if !plan.moves.isEmpty {
-                    group("Will Continue", plan.moves.map { ($0.id, $0.name, nil) })
-                }
-                if !plan.skipped.isEmpty {
-                    group("Stays", plan.skipped.map { ($0.id, $0.name, $0.reason) })
+                FitScroll {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !plan.moves.isEmpty { group("Will Continue", plan.moves.map { ($0.id, $0.name, nil) }) }
+                        if !plan.skipped.isEmpty { group("Stays", plan.skipped.map { ($0.id, $0.name, $0.reason) }) }
+                    }
                 }
                 if !plan.moves.isEmpty {
                     Text(plan.confirm).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -67,20 +67,21 @@ struct ProfileContinueAsSheet: View {
             }
         case .done(let results):
             Text(ContinueAsWords.summary(results)).fixedSize(horizontal: false, vertical: true)
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(results.prefix(Self.shown), id: \.id) { result in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(result.ok ? Color.green : Color.red)
-                            .accessibilityLabel(result.ok ? "Continued" : "Not Continued")
-                        Text(result.name).lineLimit(1).truncationMode(.middle)
-                        if let error = result.error, !result.ok {
-                            Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            FitScroll {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(results, id: \.id) { result in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                .foregroundStyle(result.ok ? Color.green : Color.red)
+                                .accessibilityLabel(result.ok ? "Continued" : "Not Continued")
+                            Text(result.name).lineLimit(1).truncationMode(.middle).help(result.name)
+                            if let error = result.error, !result.ok {
+                                Text(error).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            }
                         }
+                        .font(.callout)
                     }
-                    .font(.callout)
                 }
-                more(results.count)
             }
         }
     }
@@ -88,22 +89,14 @@ struct ProfileContinueAsSheet: View {
     private func group(_ label: String, _ rows: [(id: String, name: String, why: String?)]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("\(label) · \(rows.count)").font(.caption).foregroundStyle(.secondary)
-            ForEach(rows.prefix(Self.shown), id: \.id) { row in
+            ForEach(rows, id: \.id) { row in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(row.name).lineLimit(1).truncationMode(.middle)
-                    if let why = row.why { Text(why).foregroundStyle(.secondary) }
+                    Text(row.name).lineLimit(1).truncationMode(.middle).help(row.name)
+                    if let why = row.why { Text(why).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
                 .font(.callout)
             }
-            more(rows.count)
         }
-    }
-
-    /// Rows a list shows before `+N More`: the sheet stays on the screen with many terminals under one profile.
-    private static let shown = 12
-
-    @ViewBuilder private func more(_ count: Int) -> some View {
-        if count > Self.shown { Text("+\(count - Self.shown) More").font(.callout).foregroundStyle(.secondary) }
     }
 
     @ViewBuilder private var buttons: some View {
@@ -142,17 +135,41 @@ struct ProfileContinueAsSheet: View {
         let client = client, target = target, ids = plan.moves.map(\.id)
         problem = nil
         step = .moving(ids.count)
+        // Panes showing them are left as they are while the batch runs (the old terminals go one by one).
+        TerminalsModel.continuing(ids)
         Task {
             do {
                 let results = try await client.continueAs(harness: target.agent.id, from: target.from.id, to: target.to.id, ids: ids)
-                TerminalsModel.continuedElsewhere(Dictionary(results.compactMap { r in r.ok ? r.terminal.map { (r.id, $0) } : nil }) { a, _ in a })
+                TerminalsModel.continued(Dictionary(results.compactMap { r in r.ok ? r.terminal.map { (r.id, $0) } : nil }) { a, _ in a }, of: ids)
                 step = .done(results)
             } catch {
+                TerminalsModel.continued([:], of: ids)
                 // The batch may still be going on in the service (a call that timed out): the list says where it is.
                 let why = (error as? DaemonError)?.reason ?? error.localizedDescription
                 await list()
-                if problem == nil { problem = "没有收到结果（\(why)），上面是 \(target.from.name) 下现在还剩的终端" }
+                guard problem == nil else { return }
+                if case .listed(let now) = step, now.moves.isEmpty, now.skipped.isEmpty {
+                    problem = "当前清单为空，没收到逐项结果（\(why)）"
+                } else {
+                    problem = "没收到逐项结果（\(why)），上面是 \(target.from.name) 下现在还剩的终端"
+                }
             }
         }
+    }
+}
+
+/// A list as tall as it is, up to `most`, scrolling past that: every row can be read, the sheet stays on the screen.
+private struct FitScroll<Content: View>: View {
+    var most: CGFloat = 280
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 1
+
+    var body: some View {
+        ScrollView {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .frame(height: min(max(height, 1), most))
     }
 }

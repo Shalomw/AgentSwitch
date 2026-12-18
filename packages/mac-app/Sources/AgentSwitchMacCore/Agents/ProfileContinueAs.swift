@@ -55,12 +55,12 @@ public enum ContinueAsWords {
         "以 \(to) 继续 \(count) 个终端？"
     }
 
-    /// `2 moved, 1 not`: the line over the results.
+    /// `2 moved, 1 not`: the line over the results; why one did not is on its own row (it may be gone, review #3731).
     public static func summary(_ results: [ContinueAsResult]) -> String {
         let moved = results.filter(\.ok).count, failed = results.count - moved
-        if failed == 0 { return moved == 1 ? "1 个终端已切换" : "\(moved) 个终端已切换" }
-        if moved == 0 { return failed == 1 ? "没有切换，旧终端留着" : "\(failed) 个都没有切换，旧终端都留着" }
-        return "\(moved) 个已切换，\(failed) 个没有切换，没切换的留着旧终端"
+        if failed == 0 { return "\(moved) 个已切换" }
+        if moved == 0 { return "\(failed) 个没有切换" }
+        return "\(moved) 个已切换，\(failed) 个没有切换"
     }
 }
 

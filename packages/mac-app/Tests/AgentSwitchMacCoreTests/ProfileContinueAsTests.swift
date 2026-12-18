@@ -44,11 +44,11 @@ final class ProfileContinueAsTests: XCTestCase {
 
     func testSummary() {
         let ok = ContinueAsResult(id: "a", name: "a", ok: true, terminal: "b"), no = ContinueAsResult(id: "c", name: "c", ok: false, error: "x")
-        XCTAssertEqual(ContinueAsWords.summary([ok]), "1 个终端已切换")
-        XCTAssertEqual(ContinueAsWords.summary([ok, ok]), "2 个终端已切换")
-        XCTAssertEqual(ContinueAsWords.summary([no]), "没有切换，旧终端留着")
-        XCTAssertEqual(ContinueAsWords.summary([no, no]), "2 个都没有切换，旧终端都留着")
-        XCTAssertEqual(ContinueAsWords.summary([ok, no]), "1 个已切换，1 个没有切换，没切换的留着旧终端")
+        XCTAssertEqual(ContinueAsWords.summary([ok]), "1 个已切换")
+        XCTAssertEqual(ContinueAsWords.summary([ok, ok]), "2 个已切换")
+        // One closed while the batch ran is said as not moved, nothing about an old terminal kept (review #3731).
+        XCTAssertEqual(ContinueAsWords.summary([no]), "1 个没有切换")
+        XCTAssertEqual(ContinueAsWords.summary([ok, no]), "1 个已切换，1 个没有切换")
     }
 
     func testPanesShowingAMovedTerminalShowTheNewOne() throws {
@@ -60,5 +60,18 @@ final class ProfileContinueAsTests: XCTestCase {
         XCTAssertEqual(TerminalPanes.panes(of: next).map(\.term), ["n1", nil, "t2"])
         XCTAssertEqual(TerminalPanes.panes(of: next).map(\.id), TerminalPanes.panes(of: root).map(\.id))
         XCTAssertEqual(TerminalPanes.replacing(root, [:]), root)
+    }
+
+    func testPanesOfTerminalsBeingMovedStayTillTheBatchIsDone() throws {
+        // Two panes: t1 is being moved and has left the list already (its old terminal removed), t2 is still there.
+        let root = try XCTUnwrap(TerminalPanes.split(TerminalPanes.single("t1"), 1, .right, "t2")).root
+        let json = #"[{"id":"t2","harness":"codex","name":"web","cwd":"/tmp","status":"idle","pid":1,"createdAt":1,"cols":80,"rows":24}]"#
+        let listed = try JSONDecoder().decode([TerminalInfo].self, from: Data(json.utf8))
+        // As before: a pane whose terminal is gone closes (review #3731: the batch's result would come too late).
+        XCTAssertEqual(TerminalPanes.panes(of: TerminalPanes.settle(root, listed, closing: true)).map(\.term), ["t2"])
+        // Held while it moves, then shown as the new one in its own pane.
+        let held = TerminalPanes.settle(root, listed, closing: true, keeping: ["t1"])
+        XCTAssertEqual(held, root)
+        XCTAssertEqual(TerminalPanes.panes(of: TerminalPanes.replacing(held, ["t1": "n1"])).map(\.term), ["n1", "t2"])
     }
 }

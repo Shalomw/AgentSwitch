@@ -299,7 +299,9 @@ struct AgentsView: View {
                             apiKey: { profile in paying = ProfileProxyTarget(agent: agent, profile: profile) },
                             resetIdentity: profileNodeID == nil ? { change(.claude) { try await $0.resetDefaultClaudeIdentity() } } : nil,
                             authJSON: { importingAuth = $0 }, makeIndependent: { isolating = $0 },
-                            continueAll: { from, to in continuing = ProfileContinueAsTarget(agent: agent, from: from, to: to) },
+                            // This Mac's only (review #3729/#3730): another node's service does not pass the route on,
+                            // and a batch can outlast the 120 s a node's answer is waited for.
+                            continueAll: profileNodeID == nil ? { from, to in continuing = ProfileContinueAsTarget(agent: agent, from: from, to: to) } : nil,
                             health: health, checkingHealth: checkingHealth,
                             checkHealth: { profile in
                                 let key = "\(agent.id).\(profile.id)"

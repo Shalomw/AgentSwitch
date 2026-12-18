@@ -273,11 +273,12 @@ public enum TerminalPanes {
     /// The tree as the terminals are now. A pane whose terminal is gone is emptied and keeps the session it ran, to go
     /// on with; with `closing` it closes instead while other panes remain (a terminal closed while the page is open). A
     /// pane showing a terminal notes its session as it learns it.
-    public static func settle(_ root: PaneNode, _ terminals: [TerminalInfo], closing: Bool = false) -> PaneNode {
+    /// `keeping`: terminals being moved elsewhere (a batch Continue As): their panes are left as they are.
+    public static func settle(_ root: PaneNode, _ terminals: [TerminalInfo], closing: Bool = false, keeping: Set<String> = []) -> PaneNode {
         let known = Dictionary(terminals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var next = root
         for p in panes(of: root) {
-            guard let term = p.term else { continue }
+            guard let term = p.term, !keeping.contains(term) else { continue }
             if let t = known[term] {
                 guard let session = t.agentSessionId else { continue }
                 let was = PaneSession(harness: t.harness, session: session, title: t.name)
