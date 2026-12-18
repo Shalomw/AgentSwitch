@@ -571,6 +571,42 @@ esac
     expect(host.list().filter((t) => t.agentSessionId === session && t.status !== "exited")).toHaveLength(1);
   });
 
+  it("Continue As for a whole profile: lists what moves and what stays, then moves those listed one by one (user #3704)", async () => {
+    const { store, call, root, host, asked } = served(async () => true);
+    const from = store.create("claude-code", "From", "subscription");
+    const to = store.create("claude-code", "To", "subscription");
+    const open = async (session: string, profile: string) =>
+      (await call("POST", "/terminals/resume", { allowContextTransfer: true, harness: "claude-code", cwd: root, agentSessionId: session, profile })).json.terminal.id as string;
+    const a = await open("batch-a", from.id), b = await open("batch-b", from.id), busy = await open("batch-busy", from.id);
+    const elsewhere = await open("batch-other", "default");
+    const hook = (at: string, event: string, payload: Record<string, unknown>) =>
+      host.hook(at, (host as unknown as { sessions: Map<string, { hookToken: string }> }).sessions.get(at)!.hookToken, { event, payload });
+    await hook(busy, "UserPromptSubmit", { permission_mode: "default" });
+    expect(host.get(busy)?.status).toBe("working");
+
+    expect((await call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: from.id })).status).toBe(400);
+    expect((await call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: "nosuch0000" })).status).toBe(404);
+    const plan = await call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: to.id });
+    expect(plan.status).toBe(200);
+    expect(plan.json.moves.map((m: { id: string }) => m.id).sort()).toEqual([a, b].sort());
+    expect(plan.json.skipped).toEqual([expect.objectContaining({ id: busy, reason: "正在干活" })]);
+    expect(host.get(a)?.status).not.toBe("exited");
+    expect((await call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: to.id, confirmed: true })).status).toBe(400);
+
+    // A terminal not of this profile, though its id is sent, is not moved.
+    const done = await call("POST", "/terminals/continue-as", { harness: "claude-code", from: from.id, to: to.id, confirmed: true, ids: [a, b, elsewhere] });
+    expect(done.status).toBe(200);
+    const results = done.json.results as { id: string; ok: boolean; terminal?: string; error?: string }[];
+    expect(results.filter((r) => r.ok).map((r) => r.id).sort()).toEqual([a, b].sort());
+    expect(results.find((r) => r.id === elsewhere)).toMatchObject({ ok: false, error: "已不在这个配置下" });
+    for (const r of results.filter((x) => x.ok)) expect(host.get(r.terminal!)?.profile?.id).toBe(to.id);
+    expect(host.get(a)).toBeNull();
+    expect(host.get(b)).toBeNull();
+    expect(host.get(busy)?.profile?.id).toBe(from.id);
+    expect(host.get(elsewhere)?.profile).toBeNull();
+    expect(asked.at(-1)?.configHome).toBe(store.homeOf("claude-code", to.id));
+  });
+
   it("Continue As goes on with the model chosen before Claude Code fell back on its own and how it asks now, whatever the screen sent; under a key's profile, that one's model (user #2273)", async () => {
     const { store, call, root, host, asked } = served(async () => true);
     const other = store.create("claude-code", "Other", "subscription");

@@ -567,6 +567,70 @@ export function mountTerminals(app: Hono, deps: ApiDeps): void {
   app.post("/terminals", (c) => start(c, false));
   app.post("/terminals/resume", (c) => start(c, true));
 
+  // Continue As for every terminal of one profile at once (user #3702/#3704: 相当于批量continue as). Without
+  // `confirmed`: what would move and what is left as it is, and why. With it and the `ids` that list showed: each
+  // one still fit to move goes on under `to` through `/terminals/resume`, one after the other (the next is stopped
+  // only once the one before has started again); each says how it went, a failed one keeps its old terminal.
+  const BatchContinueAs = z.object({
+    harness: z.enum(["claude-code", "codex"]),
+    from: z.string().regex(/^[a-z0-9]{6,16}$|^default$/),
+    to: z.string().regex(/^[a-z0-9]{6,16}$|^default$/),
+    confirmed: z.boolean().optional(),
+    ids: z.array(z.string().min(1).max(80)).max(200).optional(),
+    cols: Size.cols.optional(),
+    rows: Size.rows.optional(),
+  }).strict();
+  const BATCH_CONFIRM = "这些终端会结束当前进程，带着旧上下文在新配置下接着同一段对话；正在干活或等你回答的不会动";
+  let batching = false;
+  /** Why this terminal is left as it is; null: it moves. */
+  const staysPut = (x: TerminalInfo): string | null => {
+    if (x.status === "exited") return "已退出";
+    if (!x.agentSessionId) return "还没有会话";
+    if (x.attachedBg || x.startingRecover) return "后台会话的查看窗口";
+    if (x.status === "working") return "正在干活";
+    if (x.status === "waiting") return "在等你回答";
+    return null;
+  };
+  app.post("/terminals/continue-as", async (c) => {
+    const body = await parseBody(c, BatchContinueAs);
+    if (!body.ok) return c.json({ error: body.error }, 400);
+    const { harness, from, to } = body.data;
+    if (from === to) return c.json({ error: "from and to are the same profile" }, 400);
+    const known = deps.profiles?.all()[harness].profiles ?? [];
+    if (to !== DEFAULT_PROFILE && !known.some((p) => p.id === to)) return c.json({ error: "no such profile" }, 404);
+    const ofFrom = () => host.list().filter((x) => x.harness === harness && (x.profile?.id ?? DEFAULT_PROFILE) === from);
+    const plan = () => {
+      const moves: { id: string; name: string }[] = [], skipped: { id: string; name: string; reason: string }[] = [];
+      for (const x of ofFrom()) {
+        const why = staysPut(x);
+        if (why) { if (x.status !== "exited") skipped.push({ id: x.id, name: x.name, reason: why }); }
+        else moves.push({ id: x.id, name: x.name });
+      }
+      return { moves, skipped };
+    };
+    if (!body.data.confirmed) return c.json({ ...plan(), confirm: BATCH_CONFIRM });
+    if (!body.data.ids) return c.json({ error: "ids: the terminals the list showed" }, 400);
+    if (batching) return c.json({ error: "上一批还在切换，请稍后重试。" }, 409);
+    batching = true;
+    try {
+      const results: ({ id: string; name: string; ok: true; terminal: string } | { id: string; name: string; ok: false; error: string })[] = [];
+      for (const id of new Set(body.data.ids)) {
+        // Looked at again just before: it may have begun a turn, asked something, ended or moved since the list.
+        const x = host.get(id);
+        const why = !x ? "已不在" : x.harness !== harness || (x.profile?.id ?? DEFAULT_PROFILE) !== from ? "已不在这个配置下" : staysPut(x);
+        if (!x || why) { results.push({ id, name: x?.name ?? id, ok: false, error: why ?? "已不在" }); continue; }
+        const resume = { harness, cwd: x.cwd, agentSessionId: x.agentSessionId!, title: x.name, profile: to, switchFrom: x.id, allowContextTransfer: true,
+          ...(body.data.cols ? { cols: body.data.cols } : {}), ...(body.data.rows ? { rows: body.data.rows } : {}) };
+        const answer = await app.request("/terminals/resume", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(resume) }, c.env);
+        const said = (await answer.json().catch(() => ({}))) as { terminal?: { id?: string }; error?: string };
+        if (answer.ok && said.terminal?.id) results.push({ id, name: x.name, ok: true, terminal: said.terminal.id });
+        else results.push({ id, name: x.name, ok: false, error: said.error ?? `HTTP ${answer.status}` });
+      }
+      audit.record({ terminal: "*", action: "continue-as", via: via(c), detail: { harness, from, to, moved: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length } });
+      return c.json({ results });
+    } finally { batching = false; }
+  });
+
   // Execute an actionable ScreenNotice button (e.g. Claude Code background-running recovery: attach / stop-resume / fork, #2939).
   const NoticeActionBody = z.object({
     noticeId: z.string().min(1).max(64),

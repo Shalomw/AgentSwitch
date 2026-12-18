@@ -207,6 +207,7 @@ Codex
 - **设置 › Agents 里的单选去掉**：那一页只留新建、删除、代理、颜色。`POST /profiles/current` 还在（没有界面用它了）。
 - **对话列表**：`GET /sessions` 给每段对话带上它的配置（不是 `Default` 时），`Resume As` 靠它标出“它自己的那个”。已结束的对话在列表里仍然不显示颜色点（§3.2：亮点说的是现在在跑的）。
 - 2026-12-15（用户 #2273）：`Continue As` 续接时的模型和权限模式由服务按旧终端定：模型是选的那个（Claude Code 自己回退过就用回退之前的，见 simple-view-v0 §5.4），目标或原来的配置是按 key 付费的就不带模型（用那个配置自己的）；权限模式是它此刻的（归入三个词，比 auto 窄的按逐项确认），页面发来的模式和模型都不再算数（手机原先把跳过权限发成自动；审计 #2287：页面带了模型也不用）；不带 `switchFrom` 的普通续接仍用页面要的模型。
+- 2026-12-18（用户 #3702/#3704：设置的profile里应该加一个一键将一个profile切换到另一个profile的功能，相当于批量continue as）：服务加 `POST /terminals/continue-as`，`{ harness: claude-code|codex, from, to }`。不带 `confirmed` 时只回答会换哪些（`moves`）、哪些不动及原因（`skipped`：正在干活、在等你回答、还没有会话、后台会话的查看窗口；已退出的不列）和确认文字；带 `confirmed: true` 与那份清单的 `ids` 时，逐个重新检查后经 `/terminals/resume`（`switchFrom`、`allowContextTransfer`）续接到 `to`，一个起来了才停下一个，每个单独回答 `ok`/`error`，失败的保留旧终端；已不在 `from` 下的 id 不动。同一时间只跑一批（409）。界面（Mac 设置的配置行、手机）还没做
 - 2026-11-14：Mac 终端右键与 iPhone 终端长按菜单加入 `Continue As`，支持 Claude Code / Codex。确认后先检查目标配置和代理，再结束旧进程、续接同一会话；原终端在新进程启动成功后移除，Mac 保留所在分栏。切换中的同一会话拒绝并发恢复。失败保留旧终端供再次恢复。手动标题按会话持久化，切换 Profile、关闭与重新恢复后保留。
 
 ### 3.4 用 sessionKey 登录配置的浏览器（2026-10-11）
