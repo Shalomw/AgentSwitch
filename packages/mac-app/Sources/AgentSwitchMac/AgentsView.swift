@@ -79,6 +79,8 @@ struct AgentsView: View {
     @State private var importingAuth: AgentProfile?
     /// A Codex profile without a folder of its own, being given one (user #858).
     @State private var isolating: AgentProfile?
+    /// Every terminal of a profile going on under another (user #3702/#3704).
+    @State private var continuing: ProfileContinueAsTarget?
     @State private var keying: ProfileProxyTarget?
     @State private var copying: AgentProfile?
     @State private var paying: ProfileProxyTarget?
@@ -212,6 +214,7 @@ struct AgentsView: View {
         .sheet(item: $isolating) { profile in
             CodexIsolateSheet(profile: profile) { profiles = $0 }
         }
+        .sheet(item: $continuing) { target in ProfileContinueAsSheet(target: target) }
         .sheet(item: $proxying) { target in
             ProfileProxySheet(agent: target.agent, profile: target.profile) { agents in profiles = agents }
         }
@@ -295,7 +298,9 @@ struct AgentsView: View {
                             copies: { profile in copying = profile },
                             apiKey: { profile in paying = ProfileProxyTarget(agent: agent, profile: profile) },
                             resetIdentity: profileNodeID == nil ? { change(.claude) { try await $0.resetDefaultClaudeIdentity() } } : nil,
-                            authJSON: { importingAuth = $0 }, makeIndependent: { isolating = $0 }, health: health, checkingHealth: checkingHealth,
+                            authJSON: { importingAuth = $0 }, makeIndependent: { isolating = $0 },
+                            continueAll: { from, to in continuing = ProfileContinueAsTarget(agent: agent, from: from, to: to) },
+                            health: health, checkingHealth: checkingHealth,
                             checkHealth: { profile in
                                 let key = "\(agent.id).\(profile.id)"
                                 guard checkingHealth.insert(key).inserted else { return }
@@ -447,6 +452,14 @@ struct CodexIsolateSheet: View {
 }
 
 /// The profile whose proxy is being set.
+/// `Continue Terminals As`: the agent, the profile its terminals are under now, the one they go on under.
+struct ProfileContinueAsTarget: Identifiable {
+    let agent: ProfileAgent
+    let from: AgentProfile
+    let to: AgentProfile
+    var id: String { "\(agent.id)/\(from.id)/\(to.id)" }
+}
+
 struct ProfileProxyTarget: Identifiable {
     let agent: ProfileAgent
     let profile: AgentProfile
@@ -1010,6 +1023,9 @@ struct ProfilesSection: View {
     /// A Codex profile made before profiles had folders of their own (linked to the Mac's own, or one paying by a
     /// key that ran in it) given one (user #858).
     var makeIndependent: ((AgentProfile) -> Void)? = nil
+    /// Every terminal under the first going on under the second (user #3702/#3704: 批量 Continue As); Claude Code and
+    /// Codex only, as for one terminal.
+    var continueAll: ((AgentProfile, AgentProfile) -> Void)? = nil
     var health: [String: ProfileHealth] = [:]
     var checkingHealth: Set<String> = []
     var checkHealth: ((AgentProfile) -> Void)? = nil
@@ -1043,6 +1059,15 @@ struct ProfilesSection: View {
             if !profile.isDefault, let telemetry {
                 Toggle("Telemetry", isOn: Binding(get: { !profile.telemetryOff }, set: { telemetry(profile, $0) }))
             }
+        }
+        if agent.isClaude || agent.isCodex, let continueAll, profiles.profiles.count > 1 {
+            Divider()
+            Menu("Continue Terminals As") {
+                ForEach(profiles.profiles.filter { $0.id != profile.id }) { to in
+                    Button(ProfileWords.line(to)) { continueAll(profile, to) }
+                }
+            }
+            .help("这个配置下的终端都换到另一个配置接着做：先列出会换哪些，确认后一个一个换")
         }
         if agent.isCodex, !profile.isDefault, profile.isolated != true, let makeIndependent {
             Divider()
