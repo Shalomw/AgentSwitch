@@ -30,6 +30,8 @@ async function handle(line) {
   // Its own cursor drawn, the terminal's hidden (as agy does from its start); "showcursor" brings it back.
   if (line === "hidecursor") { process.stdout.write("\x1b[?25lcursor hidden\r\n"); return; }
   if (line === "showcursor") { process.stdout.write("\x1b[?25hcursor shown\r\n"); return; }
+  if (line === "hardreset") { process.stdout.write("\x1bchard reset\r\n"); return; }
+  if (line === "hidemouse") { process.stdout.write("\x1b[?1006;25lboth off\r\n"); return; }
   if (line === "softreset") { process.stdout.write("\x1b[!psoft reset\r\n"); return; }
   if (line === "kitty") { process.stdout.write("\x1b[?u\x1b[>7ukitty on\r\n"); return; }
   if (line === "nokitty") { process.stdout.write("\x1b[<ukitty off\r\n"); return; }

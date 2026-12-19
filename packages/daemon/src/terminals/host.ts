@@ -3844,13 +3844,14 @@ export class TerminalHost {
   }
 
   /** The screen as a newly attached one needs it. The serializer restores mouse tracking but not how it reports, nor
-   *  a hidden cursor (both added back):
+   *  whether the cursor is hidden (both added back; the cursor said either way — a screen reused for another terminal
+   *  keeps it hidden through its own reset, review #3771):
    *  SGR (1006, which Claude Code turns on) is added back, or a desktop screen would send the wheel and clicks in the
    *  old byte form, which the page does not forward and the program does not read. */
   private snapshot(s: Session): TerminalEvent {
     // With the kitty keyboard protocol's flags too (a native screen encodes its keys by them; others ignore it).
     const kitty = s.kitty.at(-1) ?? 0;
-    const data = s.ser.serialize({ scrollback: this.o.snapshotScrollback }) + (s.sgrMouse ? "\x1b[?1006h" : "") + (s.cursorHidden ? "\x1b[?25l" : "") + (kitty ? `\x1b[>${kitty}u` : "");
+    const data = s.ser.serialize({ scrollback: this.o.snapshotScrollback }) + (s.sgrMouse ? "\x1b[?1006h" : "") + (s.cursorHidden ? "\x1b[?25l" : "\x1b[?25h") + (kitty ? `\x1b[>${kitty}u` : "");
     return { type: "snapshot", seq: s.parsedSeq, cols: s.cols, rows: s.rows, data };
   }
 

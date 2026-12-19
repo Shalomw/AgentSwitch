@@ -96,20 +96,26 @@ describe("terminal host", () => {
     host.subscribe(info.id, null, (e) => events.push(e));
     await until(() => text(events).includes("fake agent ready"));
     const attach = () => { const got: TerminalEvent[] = []; host.subscribe(info.id, null, (e) => got.push(e)); return text(got); };
+    // Said either way: a screen that showed another terminal with a hidden cursor shows this one's again.
+    expect(attach()).toContain("\x1b[?25h");
     expect(attach()).not.toContain("\x1b[?25l");
     host.write(info.id, "hidecursor\r");
     await until(() => text(events).includes("cursor hidden"));
     expect(attach()).toContain("\x1b[?25l");
     host.write(info.id, "showcursor\r");
     await until(() => text(events).includes("cursor shown"));
+    expect(attach()).toContain("\x1b[?25h");
     expect(attach()).not.toContain("\x1b[?25l");
-    // A soft reset shows it again as well.
-    host.write(info.id, "hidecursor\r");
-    await until(() => text(events).split("cursor hidden").length > 2);
-    expect(attach()).toContain("\x1b[?25l");
-    host.write(info.id, "softreset\r");
-    await until(() => text(events).includes("soft reset"));
-    expect(attach()).not.toContain("\x1b[?25l");
+    // A soft reset and a full one show it again as well; hidden with another mode in one sequence, it is hidden.
+    for (const [reset, said] of [["softreset", "soft reset"], ["hardreset", "hard reset"]] as const) {
+      host.write(info.id, "hidemouse\r");
+      await until(() => text(events).split("both off").length > (reset === "softreset" ? 1 : 2));
+      expect(attach()).toContain("\x1b[?25l");
+      host.write(info.id, `${reset}\r`);
+      await until(() => text(events).includes(said));
+      expect(attach()).toContain("\x1b[?25h");
+      expect(attach()).not.toContain("\x1b[?25l");
+    }
   });
 
   it("follows the kitty keyboard protocol for Shift+Enter: CSI 13;2u while it is on, a line feed otherwise", async () => {
