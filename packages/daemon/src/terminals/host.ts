@@ -1305,6 +1305,8 @@ class Session {
   held = "";
   /** The program asked for mouse reports in SGR form. */
   sgrMouse = false;
+  /** The program hid the terminal's cursor (`CSI ? 25 l`) and has not shown it again. */
+  cursorHidden = false;
   /** The kitty keyboard protocol's flags, the current ones last. */
   kitty: number[] = [];
   heldTimer: NodeJS.Timeout | null = null;
@@ -1316,12 +1318,20 @@ class Session {
     // It reads the screen as shown: lines cut at the screen's width (screenView.ts: a narrowed screen keeps wider lines).
     this.ser.activate(screenView(this.term) as unknown as Parameters<typeof this.ser.activate>[0]);
     // xterm's modes do not say how mouse reports are encoded: watch the program set and reset SGR form (1006).
+    // Nor whether the cursor is hidden (DECTCEM, 25): watched too, so that a screen attaching later does not show and
+    // blink a cursor the program hid (agy hides it from its start and draws its own; user #3763).
     const sgr = (on: boolean) => (params: (number | number[])[]) => {
-      if (params.some((p) => p === 1006 || (Array.isArray(p) && p.includes(1006)))) this.sgrMouse = on;
+      const has = (n: number) => params.some((p) => p === n || (Array.isArray(p) && p.includes(n)));
+      if (has(1006)) this.sgrMouse = on;
+      if (has(25)) this.cursorHidden = !on;
       return false;   // the terminal still handles the sequence itself
     };
     this.term.parser.registerCsiHandler({ prefix: "?", final: "h" }, sgr(true));
     this.term.parser.registerCsiHandler({ prefix: "?", final: "l" }, sgr(false));
+    // A full reset (RIS, `ESC c`) or a soft one (DECSTR, `CSI ! p`) shows the cursor again.
+    const shown = () => { this.cursorHidden = false; return false; };
+    this.term.parser.registerEscHandler({ final: "c" }, shown);
+    this.term.parser.registerCsiHandler({ intermediates: "!", final: "p" }, shown);
     // The kitty keyboard protocol's flags, a stack the program pushes (`CSI > f u`), pops (`CSI < n u`) and sets
     // (`CSI = f ; m u`). Its query (`CSI ? u`) goes unanswered: xterm encodes no other key that way, so Claude Code,
     // which asks first, keeps the legacy keys.
@@ -3833,13 +3843,14 @@ export class TerminalHost {
     s.launches = [];
   }
 
-  /** The screen as a newly attached one needs it. The serializer restores mouse tracking but not how it reports:
+  /** The screen as a newly attached one needs it. The serializer restores mouse tracking but not how it reports, nor
+   *  a hidden cursor (both added back):
    *  SGR (1006, which Claude Code turns on) is added back, or a desktop screen would send the wheel and clicks in the
    *  old byte form, which the page does not forward and the program does not read. */
   private snapshot(s: Session): TerminalEvent {
     // With the kitty keyboard protocol's flags too (a native screen encodes its keys by them; others ignore it).
     const kitty = s.kitty.at(-1) ?? 0;
-    const data = s.ser.serialize({ scrollback: this.o.snapshotScrollback }) + (s.sgrMouse ? "\x1b[?1006h" : "") + (kitty ? `\x1b[>${kitty}u` : "");
+    const data = s.ser.serialize({ scrollback: this.o.snapshotScrollback }) + (s.sgrMouse ? "\x1b[?1006h" : "") + (s.cursorHidden ? "\x1b[?25l" : "") + (kitty ? `\x1b[>${kitty}u` : "");
     return { type: "snapshot", seq: s.parsedSeq, cols: s.cols, rows: s.rows, data };
   }
 

@@ -27,6 +27,10 @@ async function handle(line) {
   if (line === "raw") { process.stdin.setRawMode?.(true); process.stdout.write("raw on\r\n"); return; }
   // A full-screen program with the mouse on, as Claude Code's current screen is; "normal" goes back.
   if (line === "fullscreen") { process.stdout.write("\x1b[?1049h\x1b[?1003h\x1b[?1006hfullscreen on\r\n"); return; }
+  // Its own cursor drawn, the terminal's hidden (as agy does from its start); "showcursor" brings it back.
+  if (line === "hidecursor") { process.stdout.write("\x1b[?25lcursor hidden\r\n"); return; }
+  if (line === "showcursor") { process.stdout.write("\x1b[?25hcursor shown\r\n"); return; }
+  if (line === "softreset") { process.stdout.write("\x1b[!psoft reset\r\n"); return; }
   if (line === "kitty") { process.stdout.write("\x1b[?u\x1b[>7ukitty on\r\n"); return; }
   if (line === "nokitty") { process.stdout.write("\x1b[<ukitty off\r\n"); return; }
   if (line === "normal") { process.stdout.write("\x1b[?1006l\x1b[?1003l\x1b[?1049lnormal again\r\n"); return; }

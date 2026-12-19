@@ -88,6 +88,30 @@ describe("terminal host", () => {
     expect(text(after)).not.toContain("\x1b[?1006h");
   });
 
+  it("keeps a cursor the program hid hidden on a screen that attaches later (user #3763: agy's cursor blinked)", async () => {
+    const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", false) });
+    closers.push(() => host.closeAll());
+    const info = await host.spawn({ harness: "agy", cwd: tmpdir(), cols: 80, rows: 20 });
+    const events: TerminalEvent[] = [];
+    host.subscribe(info.id, null, (e) => events.push(e));
+    await until(() => text(events).includes("fake agent ready"));
+    const attach = () => { const got: TerminalEvent[] = []; host.subscribe(info.id, null, (e) => got.push(e)); return text(got); };
+    expect(attach()).not.toContain("\x1b[?25l");
+    host.write(info.id, "hidecursor\r");
+    await until(() => text(events).includes("cursor hidden"));
+    expect(attach()).toContain("\x1b[?25l");
+    host.write(info.id, "showcursor\r");
+    await until(() => text(events).includes("cursor shown"));
+    expect(attach()).not.toContain("\x1b[?25l");
+    // A soft reset shows it again as well.
+    host.write(info.id, "hidecursor\r");
+    await until(() => text(events).split("cursor hidden").length > 2);
+    expect(attach()).toContain("\x1b[?25l");
+    host.write(info.id, "softreset\r");
+    await until(() => text(events).includes("soft reset"));
+    expect(attach()).not.toContain("\x1b[?25l");
+  });
+
   it("follows the kitty keyboard protocol for Shift+Enter: CSI 13;2u while it is on, a line feed otherwise", async () => {
     const host = new TerminalHost({ launcher: fakeLauncher(() => "http://127.0.0.1:9", false) });
     closers.push(() => host.closeAll());
