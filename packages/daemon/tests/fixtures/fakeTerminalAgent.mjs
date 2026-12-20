@@ -112,6 +112,23 @@ async function handle(line) {
   if (line === "agy-retry") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\n⣿  Model unavailable (attempt 1/9), retrying in 2s...\r\n└ Tip: Use /diff to view uncommitted changes in your workspace.\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
   if (line === "agy-answer") { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\npong\r\n" + "─".repeat(60) + "\r\n> \r\n" + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
   if (line.startsWith("agy-typed ")) { process.stdout.write("\x1b[2J\x1b[H" + "─".repeat(60) + "\r\n> ping\r\npong\r\n" + "─".repeat(60) + `\r\n> ${line.slice(10)}\r\n` + "─".repeat(60) + "\r\nGemini 4 Neon (Medium)\r\n"); return; }
+  // Antigravity CLI's Agent View search overlay (2026-12-20): transcript preview above a bottom border, no input box.
+  if (line === "agy-agent-view") {
+    const pad = " ".repeat(49);
+    const border = `${pad}│ ${"─".repeat(60)}`;
+    const rows = [
+      " Agent View",
+      " Search: of progress at each step.",
+      " No matching conversations.",
+      border,
+      `${pad}│ > From: @安全bp (Claude Code ·`,
+      `${pad}│   OK、session_capture 未变。`,
+      border,
+      " ↑/↓ move · enter open · esc clear               │ Gemini 4 Neon (Medium)",
+    ];
+    process.stdout.write("\x1b[2J\x1b[H" + rows.join("\r\n") + "\r\n");
+    return;
+  }
   // Antigravity CLI (1.5.31) proactive feedback survey replacing the bottom input box (lead #2956/#2962).
   if (line === "agy-rating") {
     rating = true;

@@ -180,13 +180,16 @@ export function agyRatingOnScreen(lines: readonly string[], statusLine?: string)
  *      … │ > typed…
  *      … │ ────────────────
  *      ? all keys · alt+[ list │ model
- *  Transcript rows can look like `│ > [Room …]` or `│ > ↑ N more lines`; only the row immediately above the bottom
- *  border is the input. Without that border (the older single-pane view) fall back to a prompt at the line start. */
+ *  Transcript rows can look like `│ > [Room …]` or `│ > ↑ N more lines`; only the row sandwiched between two borders
+ *  is the input. Other full-screen views (Agent View search/list) put a transcript preview above a bottom border with
+ *  no top border next to it, so they have no input box. Without a bordered box (the older single-pane view) fall back
+ *  to a prompt at the line start. */
 const AGY_INPUT_BOTTOM_BORDER = /^(?:([\s\S]*)[│|]\s*)?─{4,}\s*$/u;
 const AGY_INPUT_PROMPT_AT_START = /^\s*>(?:\s|$)/u;
-function agyBorderedInputState(border: ScreenRow, input: ScreenRow | undefined): InputState | null {
-  const bm = AGY_INPUT_BOTTOM_BORDER.exec(border.text);
+function agyBorderedInputState(top: ScreenRow | undefined, input: ScreenRow | undefined, bottom: ScreenRow): InputState | null {
+  const bm = AGY_INPUT_BOTTOM_BORDER.exec(bottom.text);
   if (!bm) return null;
+  if (!top || !AGY_INPUT_BOTTOM_BORDER.test(top.text)) return null;
   if (!input) return "missing";
   const divider = bm[1] !== undefined ? bm[1]!.length : -1;
   let start = divider >= 0 && /[│|]/.test(input.text[divider] ?? "") ? divider + 1 : 0;
@@ -198,9 +201,9 @@ function agyBorderedInputState(border: ScreenRow, input: ScreenRow | undefined):
 export function agyInputState(rows: readonly ScreenRow[], statusLine?: string): InputState {
   // When the bottom rating prompt replaces the input box, do not scan up into prior `> user message` history as draft.
   if (agyRatingOnScreen(rows.map((r) => r.text), statusLine)) return "missing";
-  if (rows.length >= 2) {
-    const bordered = agyBorderedInputState(rows[rows.length - 2]!, rows[rows.length - 3]);
-    if (bordered !== null) return bordered;
+  if (rows.length >= 2 && AGY_INPUT_BOTTOM_BORDER.test(rows[rows.length - 2]!.text)) {
+    const bordered = agyBorderedInputState(rows[rows.length - 4], rows[rows.length - 3], rows[rows.length - 2]!);
+    return bordered ?? "missing";
   }
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]!;
