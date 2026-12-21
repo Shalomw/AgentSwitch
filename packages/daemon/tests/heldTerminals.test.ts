@@ -104,7 +104,7 @@ describe.skipIf(!compiler)("terminals held across a restart", () => {
     await until(() => !existsSync(kept.hold.socket));
   });
 
-  it("remembers bracketed paste across a restart, and old meta defaults it on for codex and claude-code (T11)", async () => {
+  it("remembers bracketed paste across a restart, and old meta defaults it on for codex, claude-code and agy (T11)", async () => {
     const separate = (launcher: Launcher, d = mkdtempSync(join(base, "u"))) => {
       const h = new TerminalHost({ launcher, killGraceMs: 300, hold: { holding, dir: d } });
       hosts.push(h);
@@ -127,10 +127,13 @@ describe.skipIf(!compiler)("terminals held across a restart", () => {
     await until(() => !b.h.list().some((t) => t.id === info.id && t.status !== "exited"));
 
     // An older daemon's meta has no field: codex and claude-code come back with bracketed paste on, others off; an
-    // explicit field is kept as saved.
+    // explicit field is kept as saved. agy comes back on even from an explicit false: T11's restore bug wrote false
+    // for held agy terminals, and agy always turns bracketed paste on at TUI start.
     for (const [harness, field, want] of [
       ["claude-code", undefined, true],
       ["codex", undefined, true],
+      ["agy", undefined, true],
+      ["agy", false, true],
       ["pi", undefined, false],
       ["pi", true, true],
       ["claude-code", false, false],
@@ -148,6 +151,22 @@ describe.skipIf(!compiler)("terminals held across a restart", () => {
       second.h.endHeld();
       await until(() => !second.h.list().some((t) => t.id === kept.id && t.status !== "exited"));
     }
+  });
+
+  it("writes bracketed paste mode to meta.json as soon as the program changes it", async () => {
+    const d = mkdtempSync(join(base, "u"));
+    const h = new TerminalHost({ launcher: shLauncher("printf '\\033[?2004h'; echo on; sleep 0.4; printf '\\033[?2004l'; echo off; read x"), killGraceMs: 300, hold: { holding, dir: d } });
+    hosts.push(h);
+    const info = await h.spawn({ harness: "pi", cwd: tmpdir() });
+    const meta = () => JSON.parse(readFileSync(join(d, info.id, "meta.json"), "utf8")) as { bracketedPaste?: boolean };
+    const seen: TerminalEvent[] = [];
+    h.subscribe(info.id, null, (e) => seen.push(e));
+    await until(() => text(seen).includes("on"));
+    await until(() => meta().bracketedPaste === true);
+    await until(() => text(seen).includes("off"));
+    await until(() => meta().bracketedPaste === false);
+    h.endHeld();
+    await until(() => !h.list().some((t) => t.id === info.id && t.status !== "exited"));
   });
 
   it("output made while no daemon was there is not lost", async () => {

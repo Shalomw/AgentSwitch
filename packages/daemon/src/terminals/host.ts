@@ -1349,6 +1349,8 @@ class Session {
   sgrMouse = false;
   /** Bracketed paste mode tracked across pty-hold restarts (where ?2004h may have rolled out of the ring buffer). */
   restoredBracketedPaste = false;
+  /** Called when the program changes bracketed paste mode, so the held meta.json records it even if the daemon stops abruptly. */
+  onBracketedPaste?: () => void;
   /** True while `say()` is in the paste→Enter submit window, preventing concurrent `say()` overlap. */
   saying = false;
   /** The program hid the terminal's cursor (`CSI ? 25 l`) and has not shown it again. */
@@ -1369,7 +1371,11 @@ class Session {
     const sgr = (on: boolean) => (params: (number | number[])[]) => {
       const has = (n: number) => params.some((p) => p === n || (Array.isArray(p) && p.includes(n)));
       if (has(1006)) this.sgrMouse = on;
-      if (has(2004)) this.restoredBracketedPaste = on;
+      if (has(2004) && this.restoredBracketedPaste !== on) {
+        this.restoredBracketedPaste = on;
+        // After xterm itself has applied the mode (this handler returns false), persist what the program asked for.
+        queueMicrotask(() => { try { this.onBracketedPaste?.(); } catch { /* a failed save never stops the screen */ } });
+      }
       if (has(25)) this.cursorHidden = !on;
       return false;   // the terminal still handles the sequence itself
     };
@@ -1457,6 +1463,7 @@ export class TerminalHost {
       throw new TerminalError("unavailable", (err as Error).message);
     }
     const s = new Session(id, req.harness, req.cwd, req.model ?? null, req.mode ?? "manual", hookToken, this.o.now(), req.cols ?? 120, req.rows ?? 36, this.o.scrollback);
+    s.onBracketedPaste = () => { if (this.sessions.get(s.id) === s && s.status !== "exited") this.persist(s); };
     s.hooks = plan.hooks;
     s.acp = plan.acp === true;
     // (Only a pi whose extension is loaded can say it is through: one without is not waited for.)
@@ -1628,13 +1635,16 @@ export class TerminalHost {
     await hold.restoring?.(kept);
     const held = await attachHeld(kept.hold, 0);
     const s = new Session(kept.id, kept.harness, kept.cwd, kept.model, kept.mode, kept.hookToken, kept.createdAt, kept.cols, kept.rows, this.o.scrollback);
+    s.onBracketedPaste = () => { if (this.sessions.get(s.id) === s && s.status !== "exited") this.persist(s); };
     s.hooks = kept.hooks; s.acp = kept.acp === true; s.program = kept.program; s.effort = kept.effort; s.customName = kept.customName; s.givenName = kept.givenName;
     s.resumedFrom = kept.resumedFrom; s.forked = kept.forked; s.attachedBg = Boolean(kept.attachedBg); s.ownSessionId = kept.ownSessionId; s.sessionByHook = kept.sessionByHook;
     if (s.attachedBg) s.notices = [{ id: BG_ATTACH_NOTICE, text: BG_ATTACH_TEXT, at: this.o.now() }];
     s.profile = kept.profile; s.apiBaseUrl = kept.given.apiBaseUrl?.trim() || null; s.browserKey = kept.browserKey; s.given = kept.given; s.hold = kept.hold;
-    s.restoredBracketedPaste = typeof kept.bracketedPaste === "boolean"
+    // agy always enables bracketed paste at TUI start (\x1b[?2004h). A daemon with T11's restore bug saved false for
+    // a held agy terminal, and that meta.json otherwise kept it broken across every later restart: don't trust it.
+    s.restoredBracketedPaste = kept.harness === "agy" || (typeof kept.bracketedPaste === "boolean"
       ? kept.bracketedPaste
-      : (kept.harness === "codex" || kept.harness === "claude-code");
+      : (kept.harness === "codex" || kept.harness === "claude-code"));
     s.device = this.device(s);
     if (kept.harness === "codex") {
       s.term.parser.registerOscHandler(9, () => { s.attention = true; this.mainWaitingStarted(s); return true; });
